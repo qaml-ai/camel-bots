@@ -275,6 +275,7 @@ function customIds(ctx: Context): CustomIds {
   const seen = new Set<string>();
   return (raw, field, modal, dm) => {
     const own = str(raw, field, Limits.customId);
+    if (own.startsWith("/")) throw new ValidationError(`${field} can't start with /. Commands use that. Choose another id.`);
     const id = dm ? dmButtonCustomId(ctx.bot, own) : modal === undefined ? namespaceCustomId(ctx.bot, own) : formCustomId(ctx.bot, modal, own);
     if (seen.has(id)) throw new ValidationError(`${field} "${raw as string}" is used twice in this message`);
     seen.add(id);

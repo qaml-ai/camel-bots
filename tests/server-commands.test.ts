@@ -9,6 +9,7 @@ import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import type { DiscordRest } from "../src/discord/rest.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
+import { PreviewCommandLimiter } from "../src/app/preview-server-commands.ts";
 
 const BOT = "b0000000000000001", GUILD = "100000000000000001", USER = "200000000000000001";
 const form: BotModal = { title: "Ticket", fields: [{ id: "question", label: "What happened?" }] };
@@ -16,6 +17,52 @@ const command = { name: "rules", description: "Read the rules" };
 const page = (): PageEvent => ({ kind: "page", bot: BOT, guild: GUILD, channel: null, at: Date.now(), user: { id: USER, name: "Ana" }, op: "method", name: "save", args: {},
   call: { id: "call-0001", user: { id: USER, name: "Ana" }, rights: "owner", guild: { id: GUILD, name: "Cafe" }, channel: null, surface: "web", instance: null, preview: false } });
 const refuses = (fn: () => unknown, message: string) => assert.throws(fn, { name: "HostError", message });
+
+test("both host setters share the event action cap, including unchanged sets and refused writes", async () => {
+  const directory = new MemoryBotDirectory();
+  await directory.createBot({ id: BOT, name: "mochi" });
+  for (const preview of [false, true]) for (const changed of [false, true]) {
+    let calls = 0;
+    const write = async () => {
+      if (++calls === 2) throw new HostError("write refused");
+      return { commands: [], forms: {}, changed };
+    };
+    const host = preview ? new RecordingDiscordHost(page(), { maxActionsPerEvent: 3, serverCommands: write })
+      : new DiscordBotHost({ event: page(), directory, rest: { within() { return this; } } as unknown as DiscordRest,
+        applicationId: "app", limiter: new SendLimiter(), maxActionsPerEvent: 3, serverCommands: { replace: write } as unknown as ServerCommands });
+    await host.setServerCommands([]);
+    await assert.rejects(host.setServerForms({}), /write refused/);
+    await host.setServerForms({});
+    await assert.rejects(host.setServerCommands([]), /at most 3 Discord actions per event/);
+    await assert.rejects(host.setServerForms({}), /at most 3 Discord actions per event/);
+    assert.equal(calls, 3, "over-budget calls never reach the store");
+  }
+});
+
+test("the preview change limiter scopes bot/server pairs and expires a rolling hour with live words and metrics", () => {
+  const limiter = new PreviewCommandLimiter();
+  for (let i = 0; i < 20; i++) limiter.take(BOT, GUILD, i * 1000);
+  takeLimitHits();
+  refuses(() => limiter.take(BOT, GUILD, 60_000), "Commands changed 20 times this hour. Try again in 59 minutes.");
+  assert.deepEqual(takeLimitHits(), [{ limit: "server_commands", bot: BOT, owner: null, value: 20, n: 1 }]);
+  limiter.take("another-bot", GUILD, 60_000);
+  limiter.take(BOT, "another-server", 60_000);
+  limiter.take(BOT, GUILD, 3_600_000);
+  refuses(() => limiter.take(BOT, GUILD, 3_600_000), "Commands changed 20 times this hour. Try again in 1 minutes.");
+});
+
+test("preview events share their change budget while unchanged commands and forms stay free", async () => {
+  const event = page(); event.bot = "preview-rate-test";
+  for (let i = 0; i < 20; i++) {
+    const host = new RecordingDiscordHost(event);
+    await host.setServerCommands([command]);
+    await host.setServerCommands([command]);
+    await host.setServerForms({});
+  }
+  const host = new RecordingDiscordHost(event);
+  await host.setServerCommands([]);
+  await assert.rejects(host.setServerForms({ ticket: form }), /Commands changed 20 times this hour/);
+});
 
 test("server commands validate names, clashes, fields, descriptions and forms with words", () => {
   const check = (value: unknown) => checkServerCommands(value, { commands: [{ name: "fixed", description: "Fixed" }, { name: "add", group: "staff", description: "Add" }], modals: { manifest: form } }, { ticket: form });

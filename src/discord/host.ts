@@ -2686,6 +2686,7 @@ export class DiscordBotHost implements DiscordHost {
 
   /** A page's trusted caller selects the server; the store validates and queues the replacement. */
   async setServerCommands(commands: ServerCommand[]): Promise<string[]> {
+    this.#take();
     const { guild, user } = serverCommandCaller(this.#event, "setServerCommands");
     if (!this.#serverCommands) throw new HostError("Server commands aren't available on this node. Try again later.");
     const row = await this.#serverCommands.replace(this.#bot, guild, user, "commands", commands);
@@ -2694,6 +2695,7 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async setServerForms(forms: Record<string, BotModal>): Promise<void> {
+    this.#take();
     const { guild, user } = serverCommandCaller(this.#event, "setServerForms");
     if (!this.#serverCommands) throw new HostError("Server forms aren't available on this node. Try again later.");
     const row = await this.#serverCommands.replace(this.#bot, guild, user, "forms", forms);

@@ -134,7 +134,7 @@ test("an enqueue failure rolls back the set and rate, leaving no change-log line
   const store = new ServerCommands(db, async () => { throw new Error("queue unavailable"); });
   await assert.rejects(store.replace(BOT, GUILD, USER, "commands", [command]), /queue unavailable/);
   assert.equal(await store.get(BOT, GUILD), null);
-  assert.equal((await db.query("select 1 from bot_server_command_changes")).rowCount, 0);
+  assert.equal((await db.query("select 1 from bot_server_command_changes where guild_id not like 'preview:%'")).rowCount, 0);
   assert.equal((await db.query("select 1 from bot_changes where kind = 'server_commands'")).rowCount, 0);
 });
 
@@ -451,7 +451,7 @@ test("preview sets persist across runs only in their generation and server, then
     assert.deepEqual(await previews.read(bot, generation, guild), { commands: [], forms: {}, revision: 0 });
   }
   assert.equal(await store.get(BOT, GUILD), null);
-  assert.equal((await db.query("select 1 from bot_server_command_changes")).rowCount, 0);
+  assert.equal((await db.query("select 1 from bot_server_command_changes where guild_id not like 'preview:%'")).rowCount, 0, "previews charge only their own preview: keys");
   await new PreviewServer(db).drop(BOT, 1);
   assert.equal((await previews.read(BOT, 1, GUILD)).revision, 0);
 });
@@ -655,7 +655,7 @@ test("the daily name refusal keeps the unchanged desired set queued for the next
   assert.ok(job.due_at >= tomorrow && job.due_at.getTime() < tomorrow.getTime() + 5000);
 });
 
-test("permanent Discord refusals finish jobs, retain errors, and queue again on a save or release", async () => {
+test("permanent Discord refusals survive audits and queue again on a save or release", async () => {
   const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
   const { DiscordApiError } = await import("../src/discord/rest.ts");
   for (const ownApp of [false, true]) {
@@ -675,8 +675,16 @@ test("permanent Discord refusals finish jobs, retain errors, and queue again on 
       assert.match(job.error, /Invalid command/);
       assert.match((await store.get(BOT, GUILD))!.sync_error!, /Invalid command/);
       assert.equal(await worker.runDue(), 0, "there is no timer retry");
+      for (let i = 0; i < 2; i++) {
+        await directory.serverCommands.enqueue(BOT);
+        assert.deepEqual((await db.query("select * from server_command_syncs")).rows, [job], "audits leave the finished failure untouched");
+        assert.equal(await worker.runDue(), 0, "the audit does not restart the failed job");
+      }
     };
     await fail();
+    await store.audit(BOT);
+    assert.equal((await db.query("select due_at from server_command_syncs")).rows[0].due_at, null, "audits leave a refused revision done");
+    assert.equal(await worker.runDue(), 0);
     await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Corrected" }]);
     await fail();
     const { rest, apps } = discordCommands();
@@ -684,6 +692,34 @@ test("permanent Discord refusals finish jobs, retain errors, and queue again on 
     await fail();
     assert.equal(calls, 3);
   }
+});
+
+test("an audit skips only the failed current row, and a newer page revision can retry an old terminal job", async () => {
+  const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
+  const { DiscordApiError } = await import("../src/discord/rest.ts");
+  const { db, directory, store, own } = await fixture();
+  await own();
+  await directory.serverCommands.replace(BOT, GUILD, USER, "commands", [command]);
+  await db.query("update server_command_syncs set due_at = now()");
+  await new ServerCommandWorker(db, async () => {
+    throw new DiscordApiError("PUT", "/commands", 400, { code: 50035, message: "Invalid command" });
+  }).runDue();
+  const failed = (await directory.serverCommands.get(BOT, GUILD))!;
+  const job = async (guild: string) => (await db.query("select * from server_command_syncs where app_id = $1 and guild_id = $2", [APP, guild])).rows[0];
+  const finished = await job(GUILD);
+  // This fixture's store records saves without queueing, leaving audit discovery to the real directory store.
+  await store.replace(BOT, G2, USER, "commands", [command]);
+  await directory.serverCommands.enqueue(BOT);
+  assert.deepEqual(await job(GUILD), finished);
+  assert.ok((await job(G2)).due_at);
+  const changed = await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Corrected" }]);
+  assert.ok(changed.revision > failed.revision);
+  assert.equal(changed.sync_error, null);
+  await directory.serverCommands.failed(BOT, GUILD, failed.revision, "Late old failure");
+  assert.equal((await directory.serverCommands.get(BOT, GUILD))!.sync_error, null);
+  await directory.serverCommands.enqueue(BOT);
+  assert.ok((await job(GUILD)).due_at, "a finished job from an older row must not suppress the new revision");
+  assert.equal((await job(GUILD)).error, null);
 });
 
 test("failed own-app syncs charge the same desired revision only once, including on another node", async () => {
@@ -784,7 +820,7 @@ test("Camel page-only slash commands allow five actual creates a day, refuse the
   assert.equal((await db.query("select creates from bot_server_command_creates where bot_id = $1 and guild_id = $2", [BOT, GUILD])).rows[0].creates, 1);
 });
 
-test("Discord 30034 records the row and keeps tomorrow's retry across releases and audits", async () => {
+test("Discord 30034 keeps its create retry while lifecycle work and page edits run now", async () => {
   const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
   const { DiscordApiError } = await import("../src/discord/rest.ts");
   const { db, directory } = await fixture();
@@ -799,9 +835,74 @@ test("Discord 30034 records the row and keeps tomorrow's retry across releases a
   assert.ok(first.due_at >= tomorrow);
   await directory.setManifest(BOT, {}); await directory.serverCommands.enqueue(BOT);
   const again = (await db.query("select * from server_command_syncs")).rows[0];
-  assert.equal(again.due_at.getTime(), first.due_at.getTime());
+  assert.equal(again.retry_after.getTime(), first.retry_after.getTime());
+  assert.ok(again.due_at.getTime() < Date.now() + 3000);
   assert.match(again.error, /30034/);
-  assert.equal(await new ServerCommandWorker(db, async () => assert.fail("tomorrow's job is not due")).runDue(), 0);
+  const { rest, scopes, writes } = discordCommands();
+  const registrar = new CommandRegistrar({ directory, rest, applicationId: "shared" });
+  await directory.setManifest(OTHER, { commands: [{ name: "fixed", description: "New" }] });
+  await registrar.syncGuild(GUILD);
+  assert.deepEqual(writes.map(write => [write.method, write.body.name]), [["POST", "pebble"]]);
+  assert.match((await store.get(BOT, GUILD))!.sync_error!, /30034/);
+  // A new page revision cannot clear the refused bot's create delay.
+  await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Edited" }]);
+  assert.match((await store.get(BOT, GUILD))!.sync_error!, /30034/);
+  await drain(db, directory, rest, registrar);
+  assert.equal(writes.length, 1);
+  assert.equal((await db.query("select due_at from server_command_syncs")).rows[0].due_at.getTime(), first.retry_after.getTime());
+  // Tomorrow the pending create is tried; other commands remain available throughout.
+  await db.query("update server_command_syncs set retry_after = now() - interval '1 second', due_at = now()");
+  await drain(db, directory, rest, registrar);
+  assert.deepEqual(scopes.get(`/applications/shared/guilds/${GUILD}/commands`)!.map(command => command.name).sort(), ["mochi", "pebble"]);
+  assert.equal((await store.get(BOT, GUILD))!.sync_error, null);
+});
+
+test("preview changes share a durable hourly allowance across generations and nodes, separate from live", async () => {
+  const { db, pool, store } = await fixture();
+  const previews = new PreviewServerCommands(db), otherNode = new PreviewServerCommands(pool());
+  const write = previews.writer(BOT, 1, {});
+  await Promise.all([
+    write(GUILD, "commands", [command]),
+    otherNode.writer(BOT, 1, {})(GUILD, "forms", { ticket: form }),
+  ]);
+  for (let i = 0; i < 18; i++) await write(GUILD, "commands", [{ ...command, description: String(i) }]);
+  const kept = await previews.read(BOT, 1, GUILD);
+  assert.equal((await write(GUILD, "commands", kept.commands)).changed, false);
+  assert.equal((await write(GUILD, "forms", kept.forms)).changed, false);
+  takeLimitHits();
+  await assert.rejects(otherNode.writer(BOT, 2, {})(GUILD, "forms", { ticket: form }), /Commands changed 20 times this hour/);
+  assert.ok(takeLimitHits().some(hit => hit.bot === BOT && hit.limit === "server_commands" && hit.value === 20));
+  await write(G2, "commands", [command]);
+  await previews.writer(OTHER, 1, {})(GUILD, "commands", [command]);
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  assert.equal((await db.query("select 1 from bot_server_command_changes where bot_id = $1 and guild_id = $2", [BOT, GUILD])).rowCount, 1);
+  await db.query("update bot_server_command_changes set at = now() - interval '61 minutes' where bot_id = $1 and guild_id = $2", [BOT, `preview:${GUILD}`]);
+  await otherNode.writer(BOT, 2, {})(GUILD, "forms", { ticket: form });
+  assert.equal((await db.query("select 1 from bot_server_command_changes where bot_id = $1 and guild_id = $2", [BOT, `preview:${GUILD}`])).rowCount, 1);
+});
+
+test("Missing Access deletes own-app jobs, retains page errors, logs once and stays out of audits", async t => {
+  const { ServerCommandWorker, syncOwnGuildCommands } = await import("../src/discord/server-command-sync.ts");
+  const { DiscordApiError } = await import("../src/discord/rest.ts");
+  for (const [status, code] of [[403, 50001], [404, 10004]]) {
+    const { db, directory, own } = await fixture();
+    await own(); await directory.setManifest(BOT, {});
+    const store = new ServerCommands(db);
+    await store.replace(BOT, GUILD, USER, "commands", [command]);
+    const logs: string[] = [];
+    const mocked = t.mock.method(console, "log", (line: string) => { logs.push(line); });
+    let reads = 0;
+    const rest = { get: async () => { reads++; throw new DiscordApiError("GET", "/commands", status!, { code, message: "Missing Access" }); } } as unknown as DiscordRest;
+    const worker = new ServerCommandWorker(db, (app, guild) => syncOwnGuildCommands(rest, app!, guild, directory));
+    await db.query("update server_command_syncs set due_at = now()");
+    assert.equal(await worker.runDue(), 1);
+    assert.equal((await db.query("select 1 from server_command_syncs where app_id = $1 and guild_id = $2", [APP, GUILD])).rowCount, 0);
+    assert.match((await store.get(BOT, GUILD))!.sync_error!, /Missing Access/);
+    for (let i = 0; i < 3; i++) { await store.audit(BOT); assert.equal(await worker.runDue(), 0); }
+    assert.equal(reads, 1);
+    assert.equal(logs.filter(line => line.includes('"type":"guild_sync_skipped"')).length, 1);
+    mocked.mock.restore();
+  }
 });
 
 test("the first page save racing an inline manifest write is requeued after that write finishes", { timeout: 15_000 }, async t => {

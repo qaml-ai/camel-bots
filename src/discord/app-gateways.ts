@@ -650,7 +650,7 @@ export class AppGateways {
           problem = { kind: "registration", detail: registrationDetail(bot.name, error, connection.app) };
         }
         // Page work is independent of the global command audit, including a queue database failure.
-        await directory.serverCommands?.enqueue(bot.id).catch(error => this.#error(error));
+        await directory.serverCommands?.audit(bot.id).catch(error => this.#error(error));
       }
     }
     // Last, as the least of them: an invite link that can't add the app (its commands work where it is already).

@@ -12,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { commandWork, INVISIBLE, type CommandWorkLane } from "./command-work.ts";
+import { deferredServerCommandCreate } from "./server-commands.ts";
 import type { BotManifest, CommandEvent, CommandPermission, Resolved, ServerCommand, Snowflake } from "../types.ts";
 import {
   CHANNEL_KINDS, CommandType, Limits, OptionType, Permissions, avatarUrl, displayName,
@@ -531,24 +532,27 @@ export const refusedPageCommands = (error: unknown): error is DiscordApiError =>
 
 /** Caller holds the app/server lock and has just read the desired state. Activity entry points stay out of this scope. */
 export async function syncAppGuildCommands(rest: DiscordRest, app: string, guild: string, commands: readonly ServerCommand[], revision: string,
-  charge: (names: string[], desired: string) => Promise<void> = async () => {}, settled = GUILD_SETTLED): Promise<{ changed: boolean }> {
-  const desired: CommandDef[] = commands.map(command => ({ type: 1, name: command.name, description: command.description, options: [], default_member_permissions: null }));
+  charge: (names: string[], desired: string) => Promise<void> = async () => {}, settled = GUILD_SETTLED, deferCreates = false): Promise<{ changed: boolean; deferred?: boolean }> {
+  let desired: CommandDef[] = commands.map(command => ({ type: 1, name: command.name, description: command.description, options: [], default_member_permissions: null }));
   const path = `/applications/${app}/guilds/${guild}/commands`;
   const key = JSON.stringify([app, guild]);
   const before = settled.get(key);
   if (before?.revision !== revision) settled.delete(key);
   const existing = ((await rest.get<RawApplicationCommand[]>(path)) ?? []).filter(command => command.type !== CommandType.PRIMARY_ENTRY_POINT);
+  const canUpdate = (command: CommandDef) => existing.some(current => current.name === command.name && (current.type ?? 1) === 1);
+  const deferred = deferCreates && desired.some(command => !canUpdate(command));
+  if (deferCreates) desired = desired.filter(canUpdate);
   const want = commandsKey(desired), have = commandsKey(existing);
-  if (want === have) { settled.delete(key); return { changed: false }; }
+  if (want === have) { settled.delete(key); return { changed: false, ...(deferred ? { deferred } : {}) }; }
   const memo = settled.get(key);
-  if (memo?.sent === want && memo.kept === have) return { changed: false };
+  if (memo?.sent === want && memo.kept === have) return { changed: false, ...(deferred ? { deferred } : {}) };
   await charge(desired.filter(command => !existing.some(current => current.name === command.name && (current.type ?? 1) === 1)).map(command => command.name), commandRevision(revision, want));
   // Charge once per desired revision and UTC day, before its first attempted write.
   const answer = await rest.put<RawApplicationCommand[] | null>(path, { body: desired, retries: 0 });
   const kept = Array.isArray(answer) ? commandsKey(answer.filter(command => command.type !== CommandType.PRIMARY_ENTRY_POINT)) : null;
   if (kept !== null && kept !== want) settled.set(key, { revision, sent: want, kept });
   else settled.delete(key);
-  return { changed: true };
+  return { changed: true, ...(deferred ? { deferred } : {}) };
 }
 
 /** A set of commands, compared in any order. */
@@ -721,14 +725,22 @@ export class CommandRegistrar {
     if (pages) return this.#directory.withCommandLock
       ? this.#directory.withCommandLock(this.#applicationId, guild, directory => this.#locked(guild, () => this.#sync(guild, bot, directory, true)))
       : commandWork(() => this.#locked(guild, () => this.#sync(guild, bot, this.#directory, true)));
-    // Short queries do not queue behind Discord writes. Requeue a save racing the later legacy write.
+    // Bulk eligibility reads take the lane too: a public release must not fill the pool before its writes queue.
     const store = this.#directory.serverCommands;
-    const revision = await store?.queueRevision(null, guild) ?? null;
-    if (await store?.defer(null, guild)) return { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
-    return commandWork(() => this.#locked(guild, async () => {
-      try { return await this.#sync(guild, bot, this.#directory, false); }
-      finally { await store?.requeueChanged(null, guild, revision); }
-    }), lane);
+    const run = async (inLane: boolean): Promise<SyncResult | null> => {
+      const revision = await store?.queueRevision(null, guild) ?? null;
+      const deferred = await store?.defer(null, guild);
+      if (await store?.createRetry?.(null, guild)) return null;
+      if (deferred) return { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
+      const write = () => this.#locked(guild, async () => {
+        try { return await this.#sync(guild, bot, this.#directory, false); }
+        finally { await store?.requeueChanged(null, guild, revision); }
+      });
+      return inLane ? write() : commandWork(write, lane);
+    };
+    const result = await (lane === "bulk" ? commandWork(() => run(true), lane) : run(false));
+    // Release the lane before taking the cross-node page lock; it owns its own lane slot.
+    return result ?? this.#run(guild, bot, true, lane);
   }
 
   #locked(guild: Snowflake, work: () => Promise<SyncResult>): Promise<SyncResult> {
@@ -742,7 +754,8 @@ export class CommandRegistrar {
 
   async #sync(guild: Snowflake, bot: string | undefined, directory: BotDirectory, pages: boolean): Promise<SyncResult> {
     const result: SyncResult = { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
-    const desired = new Map<string, { def: CommandDef; fallback: CommandDef | null; owner: string; revision: string; page?: { bot: string; revision: number; error: string | null }; carriesPage: boolean }>();
+    const createRetry = pages ? await directory.serverCommands?.createRetry?.(null, guild) : null;
+    const desired = new Map<string, { def: CommandDef; fallback: CommandDef | null; owner: string; revision: string; page?: { bot: string; revision: number; error: string | null }; carriesPage: boolean; createError: string | null }>();
     const keep = new Set<string>();
     const pageResults: Array<{ bot: string; revision: number; error: string | null }> = [];
     for (const { bot } of await directory.guildBots(guild)) {
@@ -754,7 +767,8 @@ export class CommandRegistrar {
         const status = page ? { bot: bot.id, revision: page.revision, error: merged.error } : undefined;
         if (status) pageResults.push(status);
         if (def) desired.set(def.name, { def, owner: bot.id, fallback: botCommand(bot, manifest!),
-          revision: commandRevision(page?.revision, manifest?.commands), page: status, carriesPage: merged.commands.length > 0 });
+          revision: commandRevision(page?.revision, manifest?.commands), page: status, carriesPage: merged.commands.length > 0,
+          createError: createRetry && merged.commands.length && deferredServerCommandCreate(page?.sync_error) ? page!.sync_error : null });
       } catch (error) {
         result.errors.push({ bot: bot.id, error: error instanceof Error ? error.message : String(error) });
         keep.add(bot.name);
@@ -771,11 +785,18 @@ export class CommandRegistrar {
         GUILD_SETTLED.delete(JSON.stringify([this.#applicationId, guild, command.name]));
         result.deleted.push(command.name);
       }
-      for (const { def, fallback, owner, revision, page, carriesPage } of desired.values()) {
+      for (const { def, fallback, owner, revision, page, carriesPage, createError } of desired.values()) {
         const current = byName.get(def.name);
+        // A daily create refusal leaves existing commands and every bot's manifest work available now.
+        const deferCreate = !current && page && createError;
+        if (deferCreate) {
+          page.error = createError;
+          if (!fallback) continue;
+        }
+        const body = deferCreate && fallback ? fallback : def;
         const key = JSON.stringify([this.#applicationId, guild, def.name]);
         if (GUILD_SETTLED.get(key)?.revision !== revision) GUILD_SETTLED.delete(key);
-        const want = canonical(def), have = current && canonical(current);
+        const want = canonical(body), have = current && canonical(current);
         const memo = GUILD_SETTLED.get(key);
         if (current && (current.type ?? 1) === 1 && (have === want || (memo?.sent === want && memo.kept === have))) {
           result.unchanged.push(def.name);
@@ -788,7 +809,7 @@ export class CommandRegistrar {
             : this.#rest.post<RawApplicationCommand | null>(base, { body, retries: 0 });
         };
         try {
-          const answer = await write(def);
+          const answer = await write(body);
           if (answer && canonical(answer) !== want) GUILD_SETTLED.set(key, { revision, sent: want, kept: canonical(answer) });
           else GUILD_SETTLED.delete(key);
           (current ? result.updated : result.created).push(def.name);

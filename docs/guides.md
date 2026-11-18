@@ -287,7 +287,8 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
   Discord form before the ticket opens.
 - `await ctx.discord.setServerCommands([{ name: "rules", description: "Read the rules", ephemeral: true }])` replaces
   this server's commands and returns how people type each: `/mochi rules` on Camel's app, `/rules` on the bot's own
-  app. At most 10, no options; a name can't be one of the manifest's. `form: "apply"` opens that form instead.
+  app. At most 10, no options; a name can't be one of the manifest's. `form: "apply"` opens that form instead;
+  its submit's `customId` is `"/" + name` (no `message`).
 - They reach `command` like any other: `event.name` is "rules". Keep each one's reply in your own table by server and
   name, and answer from it.
 - `await ctx.discord.setServerForms({ "ticket-support": { title: "Support", fields: [...] } })` replaces this server's
