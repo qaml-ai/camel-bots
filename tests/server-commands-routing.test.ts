@@ -187,7 +187,7 @@ test("form opens reuse cached absent rows; stored names and page commands read f
   const cachedReads = reads;
   row = { ...row, revision: 43, forms: { ticket: { ...form, title: "Fresh revision" } } };
   for (const input of [click(), shared("fixed"), shared("apply")]) {
-    const before = reads;
+    const before: number = reads;
     const opened = await route(directory, input);
     assert.ok(opened.ok && "modal" in opened);
     if (!opened.ok || !("modal" in opened)) assert.fail();
