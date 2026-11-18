@@ -78,10 +78,10 @@ export default (
               <Text size="sm" tone="muted" when={row.roblox_line}>{row.roblox_line}</Text>
               <Button action={bot.method("verification_act")} args={{ action: "approve", member: row.user_id }} label="Approve" when={row.can_approve} />
               <Button action={bot.method("verification_act")} args={{ action: "deny", member: row.user_id }} label="Deny" tone="danger" when={row.can_deny}
-                confirm="They get a ping in the verify channel, and see your reason when they press Verify.">
+                confirm="They see your reason the next time they press Verify.">
                 <Text title>Turn {row.name} away?</Text>
                 <Field name="reason" label="Reason (they'll see it)" type="text" multiline max={200} />
-                <Field name="remove" label="Also remove them from the server" type="boolean" when={row.can_kick} />
+                <Field name="remove" label="Also remove them from the server" type="boolean" when={row.can_kick} hint="Someone removed gets no ping." />
               </Button>
             </Section>
           )}
@@ -311,10 +311,10 @@ export default (
             when={bot.data("verification_person", { member: row.user_id }).can_approve} />
           <Button action={bot.method("verification_act")} args={{ action: "deny", member: row.user_id }} label="Deny" tone="danger"
             when={bot.data("verification_person", { member: row.user_id }).can_deny}
-            confirm="They get a ping in the verify channel, and see your reason when they press Verify.">
+            confirm="They see your reason the next time they press Verify.">
             <Text title>Turn {row.name} away?</Text>
             <Field name="reason" label="Reason (they'll see it)" type="text" multiline max={200} />
-            <Field name="remove" label="Also remove them from the server" type="boolean" when={row.can_kick} />
+            <Field name="remove" label="Also remove them from the server" type="boolean" when={row.can_kick} hint="Someone removed gets no ping." />
           </Button>
           <Button action={bot.method("verification_act")} args={{ action: "verify", member: row.user_id }} label="Verify now"
             when={bot.data("verification_person", { member: row.user_id }).can_verify} />

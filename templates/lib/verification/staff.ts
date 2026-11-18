@@ -114,10 +114,11 @@ export async function deny(ctx: Ctx, core: VerificationCore, guild: string, acto
   // A claimed name must not hold the real owner up after a denial.
   if (GAME === "minecraft") await dropLink(ctx, guild, member);
   await refreshCard(ctx, core, guild, denied, also);
-  await tellInVerify(ctx, core, guild, TEXT.pingLooked(userMention(member)));
   await log(core, guild, settings, TEXT.log.denied(userMention(actor.id), userMention(member), reason), false);
-  // The removal comes after the denial, which stands whatever Camel's app's kick limit says.
+  // The removal comes after the denial, which stands whatever Camel's app's kick limit says. The ping tells them to
+  // press Verify, so it goes only to someone who stays in the server for now.
   const removed = kick ? await removeNow(ctx, core, guild, member, reason ?? TEXT.auditTurnedAway) : "none";
+  if (removed !== "removed") await tellInVerify(ctx, core, guild, TEXT.pingLooked(userMention(member)));
   if (typeof removed === "object") return done(TEXT.deniedNotRemoved(removed.limit), PAGE.done.deniedNotRemoved(removed.limit));
   return done("", removed === "removed" ? PAGE.done.deniedRemoved : removed === "queued" ? PAGE.done.deniedQueued : PAGE.done.denied);
 }
@@ -157,8 +158,10 @@ export async function removeVerification(ctx: Ctx, core: VerificationCore, guild
   const settings = await core.settings(guild);
   await saveMember(ctx, guild, member, { status: "removed", by: actor.id, at: Date.now() });
   const held = [settings.verifiedRole, ...settings.alsoGive].filter((role): role is string => !!role && found.roles.includes(role));
-  await changeRoles(ctx, core, guild, member, settings.unverifiedRole ? [settings.unverifiedRole] : [], held);
-  return done(TEXT.removedNow(userMention(member)), PAGE.done.removed);
+  // Said as it went: the roles taken, on their way (queued), or refused (the bot's role is below one of them).
+  const roles = await changeRoles(ctx, core, guild, member, settings.unverifiedRole ? [settings.unverifiedRole] : [], held);
+  if (roles === "refused") return done(TEXT.removedRefused(userMention(member)), PAGE.done.removedRefused);
+  return done(TEXT.removedNow(userMention(member)), roles === "queued" ? PAGE.done.removedQueued : PAGE.done.removed);
 }
 
 export async function resetRecord(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, member: string): Promise<Result> {

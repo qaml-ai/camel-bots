@@ -3,10 +3,11 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { CAMEL_APP_RULES, camelRuleMessage } from "../src/discord/camel-app-rules.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
+import type { CommandPermission } from "../src/types.ts";
 import { PAGE, TEXT } from "../templates/lib/verification/config.ts";
 import { IDS, components, lastMessage, textOf, type PagePerson, type Person, type Run, type TemplateRig } from "./template-harness.ts";
 import { checkRunsAndClose, A, DAY, HOUR, MINUTE, JOINED, TIMED_OUT, LOGS, STAFF, VERIFY, account, ada, answer, bo, calls, configure, cy,
-  denyCard, drain, fire, general, member, method, ok, options, press, putMember, read, server, setUp, shown, start, type Args } from "./templates-verification-rig.ts";
+  denyCard, drain, fire, general, member, method, ok, options, press, putMember, read, server, setUp, shown, start, tap, type Args } from "./templates-verification-rig.ts";
 
 checkRunsAndClose();
 
@@ -29,6 +30,7 @@ function refused(run: Run, words: string) {
 const act = (rig: TemplateRig, action: string, args: Args = {}, who: PagePerson = "owner") => method(rig, "act", { action, ...args }, who);
 const settings = (rig: TemplateRig, part: string, args: Args = {}) => method(rig, "settings", { part, ...args });
 const jobs = (rig: TemplateRig) => rig.query<{ kind: string; data: string; tries: number }>("select kind,data,tries from core_queue order by id");
+const queuedJobs = (rig: TemplateRig) => jobs(rig).map(j => [j.kind, JSON.parse(j.data)]);
 const kickEvents = (rig: TemplateRig, id: string) => rig.query("select user_id from verification_events where guild_id = ? and kind = 'kick' and user_id = ?", A, id);
 const kickTimers = (rig: TemplateRig) => rig.query<{ key: string; data: string }>("select key,data from core_timers where guild = ? and module = 'verification' and kind = 'kick'", A);
 const posts = (run: Run, channel: string) => run.actions.flatMap(a => a.type === "send" && a.channel === channel ? [textOf(a.message)] : []);
@@ -113,13 +115,18 @@ test("approve, deny, deny and remove, verify now, remove verification, reset and
     if (action === "approve" || action === "deny") {
       assert.equal(calls(byPage, "edit")[0]?.args[1], member(right, p.id)!.review_message);
       assert.deepEqual(components(calls(byPage, "edit")[0]!.args[2]), []);
-      assert.deepEqual(calls(byPage, "send").map(c => c.args[0]).sort(), (remove ? [LOGS, LOGS, VERIFY] : [LOGS, VERIFY]).sort());
-      assert.ok(JSON.stringify(calls(byPage, "send").find(c => c.args[0] === VERIFY)).includes(`<@${p.id}>`));
+      assert.deepEqual(calls(byPage, "send").map(c => c.args[0]).sort(), (remove ? [LOGS, LOGS] : [LOGS, VERIFY]).sort());
+      const mention = `<@${p.id}>`;
+      const ping = action === "approve" ? TEXT.pingLetIn(mention) : TEXT.pingLooked(mention);
+      for (const run of [byPage, byCard]) assert.deepEqual(posts(run, VERIFY), remove ? [] : [ping]);
       assert.equal(member(right, p.id)!.status, action === "approve" ? "verified" : "denied");
       if (action === "deny") assert.equal(member(right, p.id)!.deny_reason, reason);
     }
     if (action === "approve" || action === "verify") assert.equal(right.roles.get(p.id)?.has(role), true);
-    if (action === "remove") assert.equal(right.roles.get(p.id)?.has(role), false);
+    if (action === "remove") {
+      assert.ok(answer(byCard).split("\n").includes(`> ${TEXT.removedNow(`<@${p.id}>`)}`));
+      assert.equal(right.roles.get(p.id)?.has(role), false);
+    }
     if (action === "reset") assert.deepEqual([member(right, p.id)!.break_until, member(right, p.id)!.deny_reason, right.query("select at from verification_events where user_id = ? and kind = 'miss'", p.id)], [0, null, []]);
     if (action === "unlink") assert.deepEqual(right.query("select * from verification_links where user_id = ?", p.id), []);
     if (remove) {
@@ -290,6 +297,45 @@ test("approval explains a member who left, a role queued and a role refused; ver
   done(await act(rig, "verify", { member: cy.id }), "The bot couldn't give the Verified role. In Server Settings > Roles, drag the bot's role above it.");
 });
 
+test("Remove verification reports when the roles are queued or Discord refuses to take the Verified role", options, async () => {
+  const rig = await ready();
+  const first = account(80, "Tess"), target = account(90, "Fran");
+  rig.roles.set(target.id, new Set([role]));
+  putMember(rig, target, { status: "verified" });
+
+  // A previous grant is still waiting when staff ask to take Fran's role.
+  await waitForStaff(rig, first);
+  rig.refuseRoles.set(role, "slow down");
+  done(await act(rig, "approve", { member: first.id }), PAGE.done.queued);
+  rig.refuseRoles.delete(role);
+  const queued = await act(rig, "remove", { member: target.id });
+  done(queued, PAGE.done.removedQueued);
+  assert.equal(member(rig, target.id)!.status, "removed");
+  assert.deepEqual(calls(queued, "removeRole"), []);
+  assert.equal(rig.roles.get(target.id)?.has(role), true);
+  assert.deepEqual(queuedJobs(rig), [
+    ["role", { user: first.id, add: [role], take: [] }], ["role", { user: target.id, add: [], take: [role] }],
+  ]);
+  await drain(rig);
+  assert.equal(rig.roles.get(target.id)?.has(role), false);
+
+  rig.refusals.set(`removeRole:${role}`, "Missing Permissions");
+  for (const surface of ["card", "page"]) {
+    const p = account(85, "Val");
+    rig.roles.set(p.id, new Set([role]));
+    putMember(rig, p, { status: "verified" });
+    const run = surface === "card" ? await card(rig, "remove", p) : await act(rig, "remove", { member: p.id });
+    if (surface === "card") {
+      ok(run);
+      assert.ok(answer(run).split("\n").includes(`> ${TEXT.removedRefused(`<@${p.id}>`)}`), answer(run));
+    } else done(run, PAGE.done.removedRefused);
+    assert.deepEqual(calls(run, "removeRole").map(c => c.args.slice(0, 3)), [[A, p.id, role]]);
+    assert.equal(member(rig, p.id)!.status, "removed");
+    assert.equal(rig.roles.get(p.id)?.has(role), true);
+    assert.deepEqual(jobs(rig), []);
+  }
+});
+
 test("Camel's app can stop removal on either surface after the denial stands", options, async () => {
   const left = await ready({ kicks: true }), right = await ready({ kicks: true });
   const target = account(80, "Mar"), mention = `<@${target.id}>`, reason = "Read the welcome post";
@@ -324,64 +370,139 @@ test("Camel's app can stop removal on either surface after the denial stands", o
   }
 });
 
-for (const cause of ["20 kicks in ten minutes", "a Discord error"] as const) {
-  test(`Deny queues the removal after ${cause} and the page says it is queued`, options, async () => {
-    const rig = await ready({ kicks: true }), target = account(90, "Moss"), reason = "Read the welcome post";
-    await waitForStaff(rig, target);
-    const full = cause === "20 kicks in ten minutes";
-    if (full) {
-      for (let i = 0; i < 20; i++) {
-        rig.exec("insert into verification_events (guild_id,user_id,kind,at) values (?,?,'kick',?)",
-          A, String(310000000000000000n + BigInt(i)), Date.now() - MINUTE - i);
+function fillKickWindow(rig: TemplateRig) {
+  for (let i = 0; i < 20; i++) {
+    rig.exec("insert into verification_events (guild_id,user_id,kind,at) values (?,?,'kick',?)",
+      A, String(310000000000000000n + BigInt(i)), Date.now() - MINUTE - i);
+  }
+}
+function expireKickWindow(rig: TemplateRig) {
+  rig.exec("update verification_events set at = at - ? where guild_id = ? and kind = 'kick'", 10 * MINUTE, A);
+}
+
+async function denyAndRemove(rig: TemplateRig, surface: "page" | "card", target: Person, reason: string, pageWords: string) {
+  if (surface === "page") {
+    const run = await act(rig, "deny", { member: target.id, reason, remove: true });
+    done(run, pageWords);
+    return run;
+  }
+  const run = await card(rig, "deny", target, ada, reason, true);
+  ok(run);
+  return run;
+}
+
+for (const surface of ["card", "page"] as const) {
+  test(`Deny on the ${surface} pings when removal has to wait, then kicks once if still denied`, options, async () => {
+    const rig = await ready({ kicks: true }), reason = "Read the welcome post";
+    assert.equal(PAGE.done.deniedQueued, "Turned away. They're being removed from the server too.");
+    for (const cause of ["20 kicks in ten minutes", "a Discord error"]) {
+      const target = account(90, "Moss"), full = cause === "20 kicks in ten minutes";
+      await waitForStaff(rig, target);
+      if (full) fillKickWindow(rig);
+      else rig.refusals.set("kick", "Missing Permissions");
+      const run = await denyAndRemove(rig, surface, target, reason, PAGE.done.deniedQueued);
+      assert.deepEqual(posts(run, VERIFY), [TEXT.pingLooked(`<@${target.id}>`)]);
+      assert.equal(member(rig, target.id)!.status, "denied");
+      assert.deepEqual(calls(run, "kick").map(c => c.args), full ? [] : [[A, target.id, { reason }]]);
+      assert.deepEqual(kickEvents(rig, target.id), []);
+      if (full) {
+        assert.deepEqual(jobs(rig), []);
+        assert.deepEqual(kickTimers(rig).map(t => [t.key, JSON.parse(t.data)]), [[target.id, { reason, denied: true }]]);
+        expireKickWindow(rig);
+        await fire(rig, "verification", "kick", target.id);
+      } else {
+        assert.deepEqual(kickTimers(rig), []);
+        rig.refusals.delete("kick");
       }
-    } else rig.refusals.set("kick", "Missing Permissions");
-    const press = await act(rig, "deny", { member: target.id, reason, remove: true });
-    done(press, "Turned away. They're being removed from the server too.");
-    assert.equal((press.outcome.result as { done: string }).done, PAGE.done.deniedQueued);
-    assert.equal(member(rig, target.id)!.status, "denied");
-    assert.deepEqual(calls(press, "kick").map(c => c.args), full ? [] : [[A, target.id, { reason }]]);
-    assert.deepEqual(kickEvents(rig, target.id), []);
-    if (full) {
-      assert.deepEqual(jobs(rig), []);
-      assert.deepEqual(kickTimers(rig).map(t => [t.key, JSON.parse(t.data)]), [[target.id, { reason }]]);
-      rig.exec("update verification_events set at = at - ? where guild_id = ? and kind = 'kick'", 10 * MINUTE, A);
-      await fire(rig, "verification", "kick", target.id);
-    } else {
-      assert.deepEqual(kickTimers(rig), []);
-      rig.refusals.delete("kick");
+      assert.deepEqual(queuedJobs(rig), [["kick", { user: target.id, reason, denied: true }]]);
+      assert.deepEqual((await drain(rig)).flatMap(r => calls(r, "kick")).map(c => c.args), [[A, target.id, { reason }]]);
+      assert.deepEqual(kickEvents(rig, target.id), [{ user_id: target.id }]);
     }
-    assert.deepEqual(jobs(rig).map(j => [j.kind, JSON.parse(j.data)]), [["kick", { user: target.id, reason }]]);
-    assert.deepEqual((await drain(rig)).flatMap(r => calls(r, "kick")).map(c => c.args), [[A, target.id, { reason }]]);
-    assert.deepEqual(kickEvents(rig, target.id), [{ user_id: target.id }]);
+  });
+
+  test(`Deny on the ${surface} still pings when the person left, gained Verified or became staff since review`, options, async () => {
+    const rig = await ready({ kicks: true });
+    general(rig, { staffRoles: [moderator] });
+    for (const change of ["left", "verified", "staff"]) {
+      const target = account(95, "Ash");
+      await waitForStaff(rig, target);
+      if (change === "left") rig.inServer.set(`${A}:${target.id}`, null);
+      else rig.roles.set(target.id, new Set([change === "verified" ? role : moderator]));
+      const run = await denyAndRemove(rig, surface, target, "", PAGE.done.denied);
+      assert.deepEqual(posts(run, VERIFY), [TEXT.pingLooked(`<@${target.id}>`)]);
+      assert.equal(member(rig, target.id)!.status, "denied");
+      assert.deepEqual(calls(run, "kick"), []);
+      assert.deepEqual(kickEvents(rig, target.id), []);
+      assert.deepEqual(jobs(rig), []);
+      assert.deepEqual(kickTimers(rig), []);
+    }
   });
 }
 
-test("Deny skips removal when the person left, gained Verified or became staff since review", options, async () => {
-  const rig = await ready({ kicks: true });
-  general(rig, { staffRoles: [moderator] });
-  for (const change of ["left", "verified", "staff"]) {
-    const target = account(95, "Ash");
+test("a Deny job delayed again at the kick limit skips people staff have since reset or approved", options, async () => {
+  const rig = await ready({ kicks: true }), reason = "Read the welcome post";
+  for (const decision of ["reset", "approve"]) {
+    const target = account(85, "Robin");
     await waitForStaff(rig, target);
-    if (change === "left") rig.inServer.set(`${A}:${target.id}`, null);
-    else rig.roles.set(target.id, new Set([change === "verified" ? role : moderator]));
-    const press = await act(rig, "deny", { member: target.id, remove: true });
-    done(press, PAGE.done.denied);
-    assert.equal(member(rig, target.id)!.status, "denied");
-    assert.deepEqual(calls(press, "kick"), []);
+    rig.refusals.set("kick", "Missing Permissions");
+    await denyAndRemove(rig, "page", target, reason, PAGE.done.deniedQueued);
+    rig.refusals.delete("kick");
+    fillKickWindow(rig);
+    assert.deepEqual((await drain(rig)).flatMap(r => calls(r, "kick")), []);
+    assert.deepEqual(kickTimers(rig).map(t => [t.key, JSON.parse(t.data)]), [[target.id, { reason, denied: true }]]);
+    expireKickWindow(rig);
+    await fire(rig, "verification", "kick", target.id);
+
+    done(await act(rig, "reset", { member: target.id }), PAGE.done.reset);
+    if (decision === "approve") {
+      await waitForStaff(rig, target);
+      // Staff approve while Robin is away. They return before the job, without the Verified role.
+      rig.inServer.set(`${A}:${target.id}`, null);
+      done(await act(rig, "approve", { member: target.id }), PAGE.done.left);
+      rig.inServer.delete(`${A}:${target.id}`);
+    }
+    assert.equal(member(rig, target.id)!.status, decision === "approve" ? "approved" : "started");
+    assert.ok(!rig.roles.get(target.id)?.has(role));
+    assert.deepEqual(queuedJobs(rig), [["kick", { user: target.id, reason, denied: true }]]);
+    assert.deepEqual((await drain(rig)).flatMap(r => calls(r, "kick")), []);
     assert.deepEqual(kickEvents(rig, target.id), []);
     assert.deepEqual(jobs(rig), []);
     assert.deepEqual(kickTimers(rig), []);
   }
 });
 
+test("removals after the verification wait or six misses still kick without any denial", options, async () => {
+  const rig = await ready({ kicks: true });
+  configure(rig, { challenge: "emoji", removeAfter: DAY, removeMisses: true });
+  const late = account(80, "Lou"), missed = account(85, "Kit");
+  const lateReason = TEXT.kickNoVerify("a day");
+  fillKickWindow(rig);
+  ok(await rig.member("join", { user: late }));
+  await fire(rig, "verification", "remove", late.id);
+  assert.deepEqual(kickTimers(rig).map(t => [t.key, JSON.parse(t.data)]), [[late.id, { reason: lateReason }]]);
+  expireKickWindow(rig);
+  await fire(rig, "verification", "kick", late.id);
+  const check = await press(rig, missed);
+  ok(check);
+  // One clock for the five, so two inserts in one millisecond can't share a key.
+  const base = Date.now() - HOUR;
+  for (let i = 1; i <= 5; i++) {
+    rig.exec("insert into verification_events (guild_id,user_id,kind,at) values (?,?,'miss',?)", A, missed.id, base - i);
+  }
+  ok(await tap(rig, missed, check, { wrong: true }));
+  const kicks = [{ user: late.id, reason: lateReason }, { user: missed.id, reason: TEXT.kickMisses }];
+  assert.deepEqual(queuedJobs(rig), kicks.map(data => ["kick", data]));
+  assert.deepEqual((await drain(rig)).flatMap(r => calls(r, "kick")).map(c => c.args), kicks.map(({ user, reason }) => [A, user, { reason }]));
+});
+
 // The pickers offer real roles and channels from this server. checkSettingIn reads the same lists on save.
-function settingsPickers(t: TestContext) {
+function settingsPickers(t: TestContext, workshopPermissions: CommandPermission[] = []) {
   const host = RecordingDiscordHost.prototype, { listRoles, listChannels } = host;
   t.mock.method(host, "listRoles", async function (this: RecordingDiscordHost, guild: string) {
     const roles = await listRoles.call(this, guild);
     if (guild !== A) return roles;
     const memberRole = roles.find(r => r.id === role)!;
-    return [...roles, { ...memberRole, id: IDS.roleB, name: "Workshop" }, { ...memberRole, id: IDS.roleC, name: "New arrival" }];
+    return [...roles, { ...memberRole, id: IDS.roleB, name: "Workshop", permissions: workshopPermissions }, { ...memberRole, id: IDS.roleC, name: "New arrival" }];
   });
   t.mock.method(host, "listChannels", async function (this: RecordingDiscordHost, guild: string | null) {
     const channels = await listChannels.call(this, guild);
@@ -465,7 +586,7 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
   done(await settings(right, "raid", { raidAt: 11, raidMode: "pause" }), "Saved Raid mode at and When raid mode is on.");
 });
 
-test("invalid settings, hidden parts, and unsafe Verified and Also give roles are refused in full before saving anything", options, async t => {
+test("invalid settings, hidden parts, and unsafe Verified, Also give and Unverified roles are refused before saving anything", options, async t => {
   settingsPickers(t);
   const rig = await ready();
   async function no(r: TemplateRig, part: string, args: Args, words: string) {
@@ -479,20 +600,46 @@ test("invalid settings, hidden parts, and unsafe Verified and Also give roles ar
   for (const part of ["roblox", "minecraft", "kicks", "channels"]) await no(rig, part, {}, hidden);
   await no(await start({ modules: ["welcome"] }), "rules", {}, hidden);
   const unsafe = PREVIEW_ROLES.find(r => r.id === moderator)!;
+  assert.equal(PAGE.refusal.role("powers", unsafe.name), TEXT.roleStaffPowers("The Moderator role"));
   const old = { managed: unsafe.managed, permissions: [...unsafe.permissions] };
   try {
-    for (const why of ["staff", "managed", "administrator", "ban", "manageServer"] as const) {
+    for (const why of ["staff", "managed", "administrator", "ban", "manageServer", "kick", "timeout", "manageMessages", "manageRoles", "manageChannels"] as const) {
       unsafe.managed = why === "managed";
-      unsafe.permissions.splice(0, unsafe.permissions.length, ...(["staff", "managed"].includes(why) ? [] : [why as "administrator" | "ban" | "manageServer"]));
+      unsafe.permissions.splice(0, unsafe.permissions.length);
+      if (why !== "staff" && why !== "managed") unsafe.permissions.push(why);
       general(rig, { staffRoles: why === "staff" ? [unsafe.id] : [] });
       const words = why === "staff" ? "The Moderator role is a staff role here. Choose a role that only opens the server."
         : why === "managed" ? "The Moderator role is managed by an integration, so nobody can give it. Choose another role."
-        : "The Moderator role can manage the server or ban people. People who pass would get that too. Choose a role that only opens the server.";
-      for (const field of ["verification_verifiedRole", "verification_alsoGive"]) {
-        await no(rig, "roles", { [field]: field.endsWith("alsoGive") ? [unsafe.id] : unsafe.id, verification_unverifiedRole: IDS.roleC }, words);
+        : ["administrator", "ban", "manageServer"].includes(why) ? "The Moderator role can manage the server or ban people. People who pass would get that too. Choose a role that only opens the server."
+        : PAGE.refusal.role("powers", unsafe.name);
+      for (const field of ["verification_verifiedRole", "verification_alsoGive", "verification_unverifiedRole"]) {
+        await no(rig, "roles", { verification_alsoGive: [IDS.roleB], verification_unverifiedRole: IDS.roleC,
+          [field]: field === "verification_alsoGive" ? [IDS.roleB, unsafe.id] : unsafe.id }, words);
       }
     }
   } finally { unsafe.managed = old.managed; unsafe.permissions.splice(0, unsafe.permissions.length, ...old.permissions); }
+
+  configure(rig, { alsoGive: [IDS.roleB], unverifiedRole: IDS.roleC });
+  for (const given of [role, IDS.roleB, IDS.roleC]) {
+    await no(rig, "staff", { verification_staffRoles: [moderator, given], review: "never" }, PAGE.refusal.staffGiven);
+  }
+});
+
+test("/settings clears an unsafe Unverified or Verified role and shows why on the settings card", options, async t => {
+  settingsPickers(t, ["manageRoles"]);
+  const rig = await ready();
+  general(rig, { staffRoles: [moderator] });
+  for (const [key, id, words] of [
+    ["unverifiedRole", IDS.roleB, TEXT.roleStaffPowers(`<@&${IDS.roleB}>`)],
+    ["unverifiedRole", moderator, TEXT.roleIsStaff(`<@&${moderator}>`)],
+    ["verifiedRole", IDS.roleB, TEXT.roleStaffPowers(`<@&${IDS.roleB}>`)],
+  ] as const) {
+    const run = await rig.click(`core:s:set:verification:${key}`, { values: [id] });
+    ok(run);
+    assert.ok(answer(run).includes(words), answer(run));
+    const [row] = rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'verification'", A);
+    assert.equal(JSON.parse(row!.value)[key], null);
+  }
 });
 
 test("the action still checks staff and timeout after the page's own permission gate", options, async () => {
@@ -517,6 +664,6 @@ test("every refusal and completion returned by act and settings fits a plain sen
   for (const words of outcomes) {
     assert.ok(words.length <= 200, words);
     assert.match(words, /\.$/);
-    assert.doesNotMatch(words, /<[@#]|<t:|<\/|\d{15,}|\*\*|__|~~|`|\|\||[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u);
+    assert.doesNotMatch(words, /<[@#]|<t:|<\/|\d{15,}|\*\*|__|~~|`|\|\||[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u);
   }
 });

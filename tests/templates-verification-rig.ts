@@ -219,7 +219,9 @@ export function putMember(rig: TemplateRig, person: Person, fields: Record<strin
 }
 export const member = (rig: TemplateRig, id: string) => rig.query<Answer>("select * from verification_members where guild_id = ? and user_id = ?", A, id)[0];
 export const replayChannels = { [VERIFY]: "verify", [STAFF]: "verification-staff", [LOGS]: "verification-log" };
-export const longAnswer = '“I came for the weekend builds 🐪.” ' + 'My sister showed me the lighthouse. '.repeat(10).trimEnd();
+const c1 = Array.from({ length: 32 }, (_, i) => String.fromCharCode(0x80 + i)).join("");
+const controls = `\r${c1}\u061c\u202e`;
+export const longAnswer = '“I came for the weekend builds 🐪.”\n' + 'My sister showed me the lighthouse. '.repeat(10).trimEnd();
 const first = ["Mira", "Rowan", "Inez", "Sol", "Nico", "Harper", "Jules", "Remy", "Asha", "Rafa", "Mei", "Theo", "Kit"];
 const last = ["Vale", "Park", "Brooks", "Lin", "Cruz", "Stone", "Khan", "Reed"];
 export const steps = ["emoji", "question", "agree", "break", "none"] as const;
@@ -231,7 +233,7 @@ export async function seedBusy(rig: TemplateRig) {
   decisions(rig, { genuine: 0.5 });
   const now = Date.now(), midnight = Math.floor(now / DAY) * DAY;
   const people = Array.from({ length: 104 }, (_, i) => {
-    const name = i === 5 ? "June%_Park" : i === 6 ? "Ari\u202e Park" : i === 49 ? "" : `${first[i % 13]} ${last[Math.floor(i / 13)]}`;
+    const name = i === 5 ? "June%_Park" : i === 6 ? `Ari${controls} Park` : i === 49 ? "" : `${first[i % 13]} ${last[Math.floor(i / 13)]}`;
     const days = i < 3 ? 2 + i / 10 : i < 32 ? [0.012, 2.25, 13.5, 370.5, 750.5][i % 5]! : 100.5 + i * 7;
     return account(days, name, i + 1, now);
   });
@@ -255,7 +257,7 @@ export async function seedBusy(rig: TemplateRig) {
     if (i < 32) {
       putMember(rig, user, { ...common, status: "pending", left_at: i === 3 ? now - 2 * MINUTE : null, denials: i === 4 ? 2 : 0,
         reason: i === 4 ? `their answer mentioned “<@${people[0]!.id}>”` : "their account is new",
-        answer: i === 4 ? longAnswer : null, signals: i === 4 ? '["answered quickly","no profile picture"]' : "[]" });
+        answer: i === 4 ? longAnswer.replace("\n", `${controls}\n`) : null, signals: i === 4 ? '["answered quickly","no profile picture"]' : "[]" });
       if (i === 3) JOINED.set(user.id, null);
     } else if (i < 52) {
       const j = i - 32, step = steps[j % 5]!, stopped = now - [0.25, 3.25, 14.25, 42.25][Math.floor(j / 5)]! * DAY - j * MINUTE;
@@ -285,5 +287,5 @@ export async function seedBusy(rig: TemplateRig) {
     }
   }
   return { now, people, visitor, waiting, unfinished, denied, removed, verified,
-    users: Object.fromEntries([ada, ...people, visitor].map(p => [p.id, p.name.replace(/\u202e/g, "") || "Unknown member"])) };
+    users: Object.fromEntries([ada, ...people, visitor].map(p => [p.id, p.name.replace(controls, "") || "Unknown member"])) };
 }

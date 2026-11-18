@@ -5,7 +5,7 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { currentUi } from "../src/templates/released-ui.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolvePath, type PageNode, type PagePath, type PageProp } from "../src/shared/pages/tree.ts";
-import { TEXT } from "../templates/lib/verification/config.ts";
+import { PAGE, TEXT } from "../templates/lib/verification/config.ts";
 import { checkBotClean, IDS, type TemplateRig } from "./template-harness.ts";
 import { checkRunsAndClose, A, DAY, HOUR, MINUTE, LOGS, STAFF, account, configure, longAnswer, member, method, ok, options, pool, press, read, seedBusy, setUp, start, steps, verifiedRole, type Answer, type Args } from "./templates-verification-rig.ts";
 
@@ -66,8 +66,13 @@ test("the staff buttons and the Deny form use the card's labels, with two fixed 
   const buttons = all.filter(n => n.t === "Button").map(n => lit(n.p?.label)).filter(Boolean);
   assert.deepEqual([...new Set(buttons)].sort(), [...cards, "Turn on raid mode", "Post the Verify button again"].sort());
   assert.deepEqual([TEXT.denyReason, TEXT.denyRemove], ["Reason (they'll see it)", "Also remove them from the server"]);
-  for (const button of all.filter(n => n.t === "Button" && lit(n.p?.label) === "Deny")) {
-    assert.deepEqual([...nodes(button)].filter(n => n.t === "Field").map(n => lit(n.p?.label)), [TEXT.denyReason, TEXT.denyRemove]);
+  const denyButtons = all.filter(n => n.t === "Button" && lit(n.p?.label) === "Deny");
+  assert.equal(denyButtons.length, 2);
+  for (const button of denyButtons) {
+    assert.equal(lit(button.p?.confirm), "They see your reason the next time they press Verify.");
+    const fields = [...nodes(button)].filter(n => n.t === "Field");
+    assert.deepEqual(fields.map(n => lit(n.p?.label)), [TEXT.denyReason, TEXT.denyRemove]);
+    assert.equal(lit(fields.find(n => lit(n.p?.name) === "remove")?.p?.hint), "Someone removed gets no ping.");
   }
 });
 
@@ -156,10 +161,10 @@ const activityWords: Record<string, [string, string]> = { pass: ["Got in", "succ
   start: ["Pressed Verify", "default"], join: ["Joined", "muted"] };
 const stepNames = ["The emoji", "The question", "The rules", "On a break", "Not on a step"];
 const picture = (id: string) => `https://cdn.discordapp.com/embed/avatars/${(BigInt(id) >> 22n) % 6n}.png`;
-const header = (r: Answer) => ({ id: r.user_id, user_id: r.user_id, name: r.name.replace(/\u202e/g, "") || "Unknown member", avatar: r.avatar || picture(r.user_id), at: r.at });
 
 test("each list and the person window show the stored record, cleaned names, answers, signals, and exactly the actions the owner can take", options, async () => {
-  const { rig, waiting, denied, removed, unfinished, verified } = await board();
+  const { rig, waiting, denied, removed, unfinished, verified, users } = await board();
+  const header = (r: Answer) => ({ id: r.user_id, user_id: r.user_id, name: users[r.user_id], avatar: r.avatar || picture(r.user_id), at: r.at });
   assert.deepEqual(rig.query("select status,count(*) as n from verification_members where guild_id = ? group by status order by status", A), [
     { status: "denied", n: 10 }, { status: "pending", n: 30 }, { status: "removed", n: 4 },
     { status: "started", n: 20 }, { status: "verified", n: 40 },
@@ -168,6 +173,8 @@ test("each list and the person window show the stored record, cleaned names, ans
     ["application", "before-setup", "button", "emoji", "manual", "minecraft", "question", "returning", "roblox", "staff"]);
   const now = Date.now();
   const one = async (id: string, view: string, extra: Args = {}) => (await read(rig, "people", { q: id, view, ...extra })).rows[0];
+  const ari = waiting.find(p => p.name.startsWith("Ari"))!;
+  assert.equal((await one(ari.id, "waiting")).name, "Ari Park");
   for (const [i, p] of waiting.slice(1, 3).entries()) {
     const r = member(rig, p.id)!;
     const why = i ? "their answer mentioned “Mira Vale”" : "their account is new";
@@ -203,7 +210,7 @@ test("each list and the person window show the stored record, cleaned names, ans
     const expected = events(rig).filter(e => view === "activity" || e.user_id === record);
     assert.deepEqual(data, { total: expected.length, rows: expected.slice(0, 10).map(e => {
       const m = member(rig, e.user_id);
-      return { id: `${e.kind}:${e.at}:${e.user_id}`, user_id: e.user_id, name: m?.name.replace(/\u202e/g, "") || "Unknown member", avatar: m?.avatar || picture(e.user_id), at: e.at,
+      return { id: `${e.kind}:${e.at}:${e.user_id}`, user_id: e.user_id, name: m ? users[e.user_id] : "Unknown member", avatar: m?.avatar || picture(e.user_id), at: e.at,
         what: activityWords[e.kind]![0], tone: activityWords[e.kind]![1], line: `Account ${age(e.at - (e.account_at || Number(BigInt(e.user_id) >> 22n) + 1_420_070_400_000))} old.` };
     }), ...(view === "activity" ? { whats: [{ value: "all", label: "Everything" }, ...Object.entries(activityWords).map(([value, [label]]) => ({ value, label }))] } : {}) });
   }
@@ -271,7 +278,7 @@ function plain(value: unknown, key = "") {
   if (value && typeof value === "object") { for (const [k, v] of Object.entries(value)) plain(v, k); return; }
   if (typeof value !== "string") return;
   assert.doesNotMatch(value, /<[@#]|<t:|<\/|[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u, key);
-  if (!["content", "panelMessage", "rules"].includes(key)) assert.doesNotMatch(value, /\n/, key);
+  if (!["answer", "content", "panelMessage", "rules"].includes(key)) assert.doesNotMatch(value, /\n/, key);
   if (pickers.has(key)) assert.match(value, /^\d{15,21}$/);
   else if (key !== "id" && key !== "user_id") assert.doesNotMatch(value, /\d{15,}/, key);
   if (key.endsWith("_line")) assert.match(value, /[.”"]$/u, key);
@@ -302,7 +309,7 @@ test("every seeded person's record and history, every list page, the panel and b
   } finally { configure(rig, { raidAt: 10 }); }
 });
 
-test("Needs fixing names the missing staff channel and the panel Discord refused to edit", options, async () => {
+test("Needs fixing keeps the module's own explanations and uses the page's words for invalid and other post refusals", options, async () => {
   const rig = await start(); await setUp(rig);
   assert.equal((await read(rig, "overview")).problems, undefined);
   configure(rig, { review: "everyone", challenge: "button", beforeSetup: false, checkNames: false, newAccounts: 0, logChannel: LOGS });
@@ -313,4 +320,23 @@ test("Needs fixing names the missing staff channel and the panel Discord refused
   assert.deepEqual(rows, [{ id: "panel", text: "I couldn't change the Verify button's message. Run /setup and press Post it again." },
     { id: "no-staff", text: "1 person is waiting for staff, and no staff channel is set." }]);
   plain(rows);
+
+  configure(rig, { staffChannel: STAFF });
+  rig.refuse.set(STAFF, "invalid message: private review detail");
+  rig.refuse.set(LOGS, "private log rejection from Discord");
+  ok(await press(rig, account(500, "Sid")));
+  const stored = rig.query<{ purpose: string; kind: string; detail: string }>(
+    "select purpose,kind,detail from core_problems where guild = ? and module = 'verification' and purpose in ('log','review') order by purpose", A);
+  assert.deepEqual(stored.map(row => [row.purpose, row.kind]), [["log", "other"], ["review", "invalid"]]);
+  assert.ok(stored[0]!.detail.includes("private log rejection"));
+  assert.ok(stored[1]!.detail.includes("private review detail"));
+  const problems = (await read(rig, "overview")).problems;
+  assert.deepEqual(problems.find((p: Args) => p.id === "log"), { id: "log", channel: LOGS, text: PAGE.problemPost });
+  assert.deepEqual(problems.find((p: Args) => p.id === "review"), { id: "review", channel: STAFF, text: PAGE.problemPost });
+  assert.doesNotMatch(JSON.stringify(problems), /private log rejection|private review detail/);
+
+  // An invalid message still uses the page's words when the problem has no channel recorded.
+  rig.exec("update core_problems set channel_id = '' where guild = ? and module = 'verification' and purpose = 'review'", A);
+  const withoutChannel = (await read(rig, "overview")).problems.find((p: Args) => p.id === "review");
+  assert.deepEqual(withoutChannel, { id: "review", text: PAGE.problemPost });
 });

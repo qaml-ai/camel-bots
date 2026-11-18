@@ -26,7 +26,7 @@ export function span(ms: number): string {
 }
 
 /** Member-typed text for a web page: no control or direction characters. */
-export const bare = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+export const bare = (text: string) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
 /** Only words reach the page, even from text written for a Discord card: a command as typed, a mention as "someone". */
 export const pageWords = (text: string) => bare(text).replace(/<\/([^:>]+):\d+>/g, "/$1")
   .replace(/<[@#][^>]*>?|<t:[^>]*>?|<\/[^>]*>?|\d{15,}/g, PAGE.someone);

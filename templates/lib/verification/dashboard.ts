@@ -147,8 +147,10 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
   const clean = raid ? await reasonsOf(ctx, guild, [raid.reason]) : plain;
   // The module's own problems, as /settings shows them, newest first: core's words name no channel ("the channel"), and
   // the row's channel id is shown beside them as Discord shows a channel.
+  // A refusal of a post may quote Discord or camel: the page says it in its own words.
   const problems = (await core.problems(guild)).slice(0, 3)
-    .map(problem => ({ id: problem.purpose, text: plain(problem.text), ...(problem.channel ? { channel: problem.channel } : {}) })).filter(problem => problem.text);
+    .map(problem => ({ id: problem.purpose, text: problem.kind === "invalid" || (problem.kind === "other" && problem.channel) ? PAGE.problemPost : plain(problem.text),
+      ...(problem.channel ? { channel: problem.channel } : {}) })).filter(problem => problem.text);
   return {
     waiting, passed, missed, unfinished: unfinished?.n ?? 0, set_up: setUp, ...(!setUp ? { setup_line: PAGE.setup(core.command("setup")) } : {}),
     ...(waiting ? { oldest_line: PAGE.oldest(span(now - wait!.oldest!)), newest_wait_at: wait!.newest!, deny_all_title: PAGE.denyAllTitle(waiting), deny_all_line: PAGE.denyAllLine } : {}),
@@ -408,12 +410,15 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
     if (sameValue(checked.value, was) || (typeof was === "string" && checked.value === words(was))) continue;
     changed.set(key, checked.value);
   }
-  // A pass gives these roles, so one that hands out staff powers is refused in words, with nothing saved.
-  const roles = [...(changed.has("verifiedRole") && changed.get("verifiedRole") ? [changed.get("verifiedRole") as string] : []), ...(changed.has("alsoGive") ? changed.get("alsoGive") as string[] : [])];
+  // A pass (or a join, for the Unverified role) gives these roles, so one that hands out staff powers is refused in
+  // words, with nothing saved; and no staff role may be one of them, or everyone who passes would be staff.
+  const one = (key: "verifiedRole" | "unverifiedRole") => changed.has(key) && changed.get(key) ? [changed.get(key) as string] : [];
+  const roles = [...one("verifiedRole"), ...(changed.has("alsoGive") ? changed.get("alsoGive") as string[] : []), ...one("unverifiedRole")];
   for (const role of roles) {
     const problem = await roleProblem(ctx, core, guild, role);
     if (problem) who.refuse(PAGE.refusal.role(problem.why, problem.name ? fitText(plain(problem.name), 40) : null));
   }
+  if (staffRoles?.some(role => role === current.verifiedRole || role === current.unverifiedRole || current.alsoGive.includes(role))) who.refuse(PAGE.refusal.staffGiven);
   for (const [key, value] of changed) await core.setSetting(guild, key, value as never);
   if (staffRoles) {
     try { await core.setGeneral(guild, "staffRoles", staffRoles); }

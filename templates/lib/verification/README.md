@@ -116,7 +116,7 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   missed`, 14 UTC days, oldest first), `settings` (what each Settings field starts on, by the Field's name; hidden
   settings left out) and `welcome_on roblox_on minecraft_on kicks_on channels_on`. No Discord call, but core.problems
   reads the server's channels once when a problem names one.
-- `verification_people`: `view` (waiting, unfinished, turned, activity, member), `page` (1,000 at most), `limit` (50 at
+- `verification_people`: `view` (waiting, unfinished, turned, activity, member), `page` (1,000 at most), `limit` (25 at
   most), `q` (a name or an ID), `age` (waiting), `since` and `step` (unfinished), `show` (turned), `what` and `when`
   (activity), `member` (member). `rows`, `total`, `steps` (unfinished) and `whats` (activity) for the filters. Each row
   has `id user_id name avatar at`; waiting `account_line tag? tone? why_line? answer? signals_line? roblox_line?

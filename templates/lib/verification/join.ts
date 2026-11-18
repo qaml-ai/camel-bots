@@ -54,12 +54,14 @@ export async function removeTimer(timer: Timer, ctx: Ctx, core: VerificationCore
  * One that Camel's app's limit stopped stays in the server: the log says so in core's words, and it isn't tried again.
  */
 export async function kickJob(job: Job, ctx: Ctx, core: VerificationCore): Promise<void> {
-  const { user, reason } = job.data as { user: string; reason: string };
+  const { user, reason, denied } = job.data as { user: string; reason: string; denied?: boolean };
   const settings = await core.settings(job.guild);
   const member = await core.member(job.guild, user);
   if (!KICKS || !member || isVerified(member, settings) || (await core.isStaff(job.guild, user, member.roles))) return;
+  // Deny's removal goes only while the denial stands (staff may have reset or approved them since).
+  if (denied && (await getMember(ctx, job.guild, user))?.status !== "denied") return;
   // Past camel's line (20 kicks in 10 minutes) it stops the bot's kicks and bans for 30 minutes: this one waits.
-  if ((await countEvents(ctx, job.guild, "kick", Date.now() - KICK_WINDOW_MS)).people >= KICKS_PER_WINDOW) return queueKick(ctx, core, job.guild, user, reason);
+  if ((await countEvents(ctx, job.guild, "kick", Date.now() - KICK_WINDOW_MS)).people >= KICKS_PER_WINDOW) return queueKick(ctx, core, job.guild, user, reason, denied);
   await kickOnce(ctx, core, job.guild, settings, user, reason);
 }
 
@@ -96,6 +98,6 @@ export async function removeNow(ctx: Ctx, core: VerificationCore, guild: string,
       core.log("a removal goes to the queue:", String(error));
     }
   }
-  await queueKick(ctx, core, guild, user, reason);
+  await queueKick(ctx, core, guild, user, reason, true);
   return "queued";
 }

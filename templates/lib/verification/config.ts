@@ -233,6 +233,7 @@ export const TEXT = {
   verifyNow: "Verify now", removeVerification: "Remove verification", reset: "Reset", unlinkMinecraft: "Unlink Minecraft",
   verifiedNow: (mention: string) => `${mention} is verified now.`,
   removedNow: (mention: string) => `${mention}'s roles are taken. They verify again from the start.`,
+  removedRefused: (mention: string) => `${mention} verifies again from the start, but the bot couldn't take their roles. In Server Settings > Roles, drag the bot's role above them.`,
   resetDone: (mention: string) => `${mention}'s misses, breaks and any denial are cleared.`,
   unlinked: (mention: string) => `${mention}'s Minecraft name is unlinked.`,
   notInServer: "They aren't in the server.",
@@ -365,6 +366,7 @@ export const TEXT = {
   roleTooStrong: (role: string) => `${role} can manage the server or ban people. People who pass would get that too. Choose a role that only opens the server.`,
   roleManaged: (role: string) => `${role} is managed by an integration, so nobody can give it. Choose another role.`,
   roleIsStaff: (role: string) => `${role} is a staff role here. Choose a role that only opens the server.`,
+  roleStaffPowers: (role: string) => `${role} gives staff powers, like kicking, timeouts, or managing messages, roles or channels. People who pass would get that too. Choose a role that only opens the server.`,
 };
 
 const and = (words: readonly string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
@@ -405,6 +407,7 @@ export const PAGE = {
   you: "you",
   unknown: "Unknown member",
   staffRoles: "Staff roles",
+  problemPost: "Discord refused the bot's message in the channel. Check the bot's permissions there, or pick another channel in Settings.",
 
   tag: { left: "Left the server", deniedBefore: "Turned away before", denied: "Turned away", removed: "Verification removed", young: "New account" },
   /** What each kind of event is called in Activity and a member's last 30 days, and the What filter's first choice. */
@@ -451,10 +454,11 @@ export const PAGE = {
     notSetUp: (setup: string) => `Verification isn't set up yet. Run /${setup} in Discord first.`,
     panel: "The bot couldn't post in the verify channel. Add the bot to that channel, then try again.",
     hidden: "This setting isn't used in this bot. Reload the page.",
-    role: (why: "staff" | "managed" | "strong", name: string | null) => {
+    role: (why: "staff" | "managed" | "strong" | "powers", name: string | null) => {
       const role = name ? `The ${name} role` : "That role";
-      return why === "staff" ? TEXT.roleIsStaff(role) : why === "managed" ? TEXT.roleManaged(role) : TEXT.roleTooStrong(role);
+      return why === "staff" ? TEXT.roleIsStaff(role) : why === "managed" ? TEXT.roleManaged(role) : why === "powers" ? TEXT.roleStaffPowers(role) : TEXT.roleTooStrong(role);
     },
+    staffGiven: "One of those roles is given by verification (the Verified, an Also give or the Unverified role), so everyone who passes would be staff. Pick staff roles of their own.",
     staffRoles: "Those staff roles couldn't be saved. Reload the page and pick them again.",
     reload: "This page is out of date. Reload it and try again.",
     busy: "Discord didn't answer. Try again in a minute.",
@@ -472,6 +476,8 @@ export const PAGE = {
     verified: "Verified. They have the Verified role now.",
     verifyRefused: "The bot couldn't give the Verified role. In Server Settings > Roles, drag the bot's role above it.",
     removed: "Their verification is removed. They verify again from the start.",
+    removedQueued: "Their verification is removed. Their roles are being taken, which can take a minute or two.",
+    removedRefused: "They verify again from the start, but the bot couldn't take their roles. In Server Settings > Roles, drag the bot's role above them.",
     reset: "Reset. Their misses, breaks and any denial are cleared.",
     unlinked: "Their Minecraft name is unlinked.",
     raidOn: (left: string) => `Raid mode is on for ${left}.`,
