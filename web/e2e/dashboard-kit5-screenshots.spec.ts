@@ -19,6 +19,9 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
  * and a short table); a test form's live Tag and Text after typing; a dice roller's rolls (a FieldList sized by its
  * fields' `max`); Discord forms on the page, live in a form, and in a window. SHOTS_TAG=before names a run's pictures
  * k5-before-…, for the §5 fixes' before and after.
+ * Round 3 (critic 1, the lead, the code review): toasts clear of what was pressed and of a window's footer, a phone's
+ * footer stacked, a window's head following its list, a live Discord layout whose words never split, a role cut in its
+ * cell, a shop's cards with whole tags. A phone's pictures are a touch screen's (`hasTouch`): no hover.
  * Run with `SHOTS=1 npx playwright test --project=screenshots e2e/dashboard-kit5-screenshots.spec.ts`.
  */
 
@@ -126,366 +129,449 @@ const wholeButtons = (box: Locator) => box.evaluate(at => {
     ];
   });
 });
+/**
+ * Round 3 (critic 1, item 1): the toast that says `words` lies clear of `what` (the buttons pressed, a window's
+ * footer): wholly above it or under it. Read once the toast has settled where it goes.
+ */
+async function toastClear(page: Page, words: string, what: Locator) {
+  const toast = page.locator("[data-sonner-toast]", { hasText: words });
+  await expect.poll(async () => {
+    const [a, b] = await Promise.all([toast.boundingBox(), what.boundingBox()]);
+    return a && b ? a.y + a.height <= b.y + 0.5 || a.y >= b.y + b.height - 0.5 : false;
+  }, { timeout: 5000 }).toBe(true);
+}
+
 /** A list row's own button (its words), not its handle ("Move …"). */
 const rowButton = (at: Locator, words: string) => at.locator(".dash-open", { hasText: words });
 
 for (const lang of ["en", "fr", "ja"] as const) {
   for (const width of [1920, 1440, 1100, 390]) {
     const phone = width < 560;
+    test.describe(`${lang} ${width}`, () => {
+      // Round 3: a phone's pictures are a touch screen's (no hover, a finger's pointer), as people see them.
+      test.use({ hasTouch: phone });
 
-    test(`kit 5 welcome: Send me a test beside Save, ${lang} ${width}`, async ({ page }) => {
-      test.setTimeout(180_000);
-      const shot = shooter(page, lang, width);
-      await open(page, "k5-welcome", lang, width, ".dash-form-acts");
-      const welcome = page.locator(".dash-form").first();
-      const acts = welcome.locator(".dash-form-acts");
-      // The test first, grey; the form's own Save last, blurple.
-      await expect(acts.getByRole("button")).toHaveText(["Send me a test", "Save"]);
-      await expect(acts.getByRole("button").last()).toHaveAttribute("data-variant", "blurple");
-      expect(await wholeButtons(acts)).toEqual([]);
-      await acts.scrollIntoViewIfNeeded();
-      await shot("01-welcome");
+      test(`kit 5 welcome: Send me a test beside Save, ${lang} ${width}`, async ({ page }) => {
+        test.setTimeout(180_000);
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-welcome", lang, width, ".dash-form-acts");
+        // A phone's pictures are a touch screen's: nothing is hovered.
+        expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(phone);
+        const welcome = page.locator(".dash-form").first();
+        const acts = welcome.locator(".dash-form-acts");
+        // The test first, grey; the form's own Save last, blurple.
+        await expect(acts.getByRole("button")).toHaveText(["Send me a test", "Save"]);
+        await expect(acts.getByRole("button").last()).toHaveAttribute("data-variant", "blurple");
+        expect(await wholeButtons(acts)).toEqual([]);
+        await acts.scrollIntoViewIfNeeded();
+        await shot("01-welcome");
 
-      // The announcement: two Submits before its own button, all in one row; a Submit asks first with its own words.
-      const announce = page.locator(".dash-form").nth(1);
-      await expect(announce.locator(".dash-form-acts").getByRole("button")).toHaveText(["Send me a test", "Post it now", "Schedule"]);
-      expect(await wholeButtons(announce.locator(".dash-form-acts"))).toEqual([]);
-      await announce.getByLabel("Title", { exact: true }).fill("Game night moved to Saturday");
-      await announce.getByLabel("Message", { exact: true }).fill("Same time, same place. Bring snacks!");
-      await announce.locator(".dash-form-acts").scrollIntoViewIfNeeded();
-      await shot("02-announcement");
-      await announce.getByRole("button", { name: "Post it now" }).click();
-      const ask = page.getByRole("alertdialog");
-      await expect(ask).toContainText("It goes to everyone in #announcements.");
-      await expect(ask.getByRole("button", { name: "Post it now" })).toBeVisible();
-      await still(ask);
-      await shot("03-submit-confirm");
-      await ask.getByRole("button", { name: "Post it now" }).click();
-      await done(page, "Posted in #announcements.");
-      await expect(ask).toHaveCount(0);
-      // It worked: the form starts again (it doesn't keep), the check on the button pressed.
-      await expect(announce.getByLabel("Title", { exact: true })).toHaveValue("");
-      await expect(announce.getByRole("button", { name: "Post it now" }).locator(".dash-btn-done")).toBeVisible();
-      await shot("04-submit-done");
-      await toastsGone(page);
+        // The announcement: two Submits before its own button, all in one row; a Submit asks first with its own words.
+        const announce = page.locator(".dash-form").nth(1);
+        await expect(announce.locator(".dash-form-acts").getByRole("button")).toHaveText(["Send me a test", "Post it now", "Schedule"]);
+        expect(await wholeButtons(announce.locator(".dash-form-acts"))).toEqual([]);
+        await announce.getByLabel("Title", { exact: true }).fill("Game night moved to Saturday");
+        await announce.getByLabel("Message", { exact: true }).fill("Same time, same place. Bring snacks!");
+        await announce.locator(".dash-form-acts").scrollIntoViewIfNeeded();
+        await shot("02-announcement");
+        await announce.getByRole("button", { name: "Post it now" }).click();
+        const ask = page.getByRole("alertdialog");
+        await expect(ask).toContainText("It goes to everyone in #announcements.");
+        await expect(ask.getByRole("button", { name: "Post it now" })).toBeVisible();
+        await still(ask);
+        await shot("03-submit-confirm");
+        await ask.getByRole("button", { name: "Post it now" }).click();
+        await done(page, "Posted in #announcements.");
+        await expect(ask).toHaveCount(0);
+        // It worked: the form starts again (it doesn't keep), the check on the button pressed.
+        await expect(announce.getByLabel("Title", { exact: true })).toHaveValue("");
+        await expect(announce.getByRole("button", { name: "Post it now" }).locator(".dash-btn-done")).toBeVisible();
+        // Round 3: the toast is clear of the buttons pressed.
+        await toastClear(page, "Posted in #announcements.", announce.locator(".dash-form-acts"));
+        await shot("04-submit-done");
+        await toastsGone(page);
 
-      // Typed: the form is unsaved; a test sends what it shows and keeps it, the check on the test's button.
-      const message = welcome.getByLabel("Message", { exact: true });
-      await message.fill("Hey {user}, welcome to **{server}**! Read #rules first.");
-      await expect(page.locator(".dash-save-box")).toBeVisible();
-      await acts.scrollIntoViewIfNeeded();
-      await shot("05-typed");
-      await acts.getByRole("button", { name: "Send me a test" }).click();
-      await done(page, "Sent you a test in your DMs.");
-      await expect(acts.getByRole("button", { name: "Send me a test" }).locator(".dash-btn-done")).toBeVisible();
-      await expect(acts.getByRole("button", { name: "Save" }).locator(".dash-btn-done")).toHaveCount(0);
-      await expect(message).toHaveValue("Hey {user}, welcome to **{server}**! Read #rules first.");
-      await expect(page.locator(".dash-save-box")).toBeVisible();
-      await shot("06-test-done");
-      await toastsGone(page);
+        // Typed: the form is unsaved; a test sends what it shows and keeps it, the check on the test's button.
+        const message = welcome.getByLabel("Message", { exact: true });
+        await message.fill("Hey {user}, welcome to **{server}**! Read #rules first.");
+        await expect(page.locator(".dash-save-box")).toBeVisible();
+        await acts.scrollIntoViewIfNeeded();
+        await shot("05-typed");
+        await acts.getByRole("button", { name: "Send me a test" }).click();
+        await done(page, "Sent you a test in your DMs.");
+        await expect(acts.getByRole("button", { name: "Send me a test" }).locator(".dash-btn-done")).toBeVisible();
+        await expect(acts.getByRole("button", { name: "Save" }).locator(".dash-btn-done")).toHaveCount(0);
+        await expect(message).toHaveValue("Hey {user}, welcome to **{server}**! Read #rules first.");
+        await expect(page.locator(".dash-save-box")).toBeVisible();
+        await shot("06-test-done");
+        await toastsGone(page);
 
-      // Saved: the bar goes, the form shows what was saved, the check on Save.
-      await acts.getByRole("button", { name: "Save" }).click();
-      await done(page, "Saved. New members get this message.");
-      await expect(page.locator(".dash-save-box")).toHaveCount(0);
-      await expect(message).toHaveValue("Hey {user}, welcome to **{server}**! Read #rules first.");
-      await expect(acts.getByRole("button", { name: "Save" }).locator(".dash-btn-done")).toBeVisible();
-      await shot("07-saved");
-    });
+        // Saved: the bar goes, the form shows what was saved, the check on Save.
+        await acts.getByRole("button", { name: "Save" }).click();
+        await done(page, "Saved. New members get this message.");
+        await expect(page.locator(".dash-save-box")).toHaveCount(0);
+        await expect(message).toHaveValue("Hey {user}, welcome to **{server}**! Read #rules first.");
+        await expect(acts.getByRole("button", { name: "Save" }).locator(".dash-btn-done")).toBeVisible();
+        await shot("07-saved");
+      });
 
-    test(`kit 5 reaction roles: a window's footer holds its Form's buttons, ${lang} ${width}`, async ({ page }) => {
-      test.setTimeout(180_000);
-      const shot = shooter(page, lang, width);
-      await open(page, "k5-roles", lang, width, ".dash-list");
-      await shot("10-roles");
-      await page.getByRole("button", { name: /Pick your colour/ }).click();
-      const dialog = page.getByRole("dialog");
-      await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("Pick your colour");
-      await still(dialog);
-      // The footer: Delete panel on the left, the form's Save and post then Save on the right; none in the body.
-      const foot = dialog.locator(".dash-window-foot");
-      await expect(foot.getByRole("button")).toHaveText(["Delete panel", "Save and post", "Save"]);
-      await expect(dialog.locator(".dash-window-body").getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-      expect(await wholeButtons(foot)).toEqual([]);
-      if (!phone) {
-        const [del, post] = await Promise.all([foot.getByRole("button", { name: "Delete panel" }).boundingBox(), foot.getByRole("button", { name: "Save and post" }).boundingBox()]);
-        expect(post!.x - (del!.x + del!.width)).toBeGreaterThan(40);
-      }
-      await shot("11-panel-footer");
+      test(`kit 5 reaction roles: a window's footer holds its Form's buttons, ${lang} ${width}`, async ({ page }) => {
+        test.setTimeout(180_000);
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-roles", lang, width, ".dash-list");
+        await shot("10-roles");
+        await page.getByRole("button", { name: /Pick your colour/ }).click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("Pick your colour");
+        await still(dialog);
+        // The footer: Delete panel on the left, the form's Save and post then Save on the right; none in the body.
+        const foot = dialog.locator(".dash-window-foot");
+        await expect(foot.getByRole("button")).toHaveText(["Delete panel", "Save and post", "Save"]);
+        await expect(dialog.locator(".dash-window-body").getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+        expect(await wholeButtons(foot)).toEqual([]);
+        // Round 3: on a phone, three buttons that can't share the line with 16px at their sides stack, Save on top.
+        if (phone) {
+          await expect(foot).toHaveAttribute("data-stack", "");
+          const [save, del] = await Promise.all([foot.getByRole("button", { name: "Save", exact: true }).boundingBox(), foot.getByRole("button", { name: "Delete panel" }).boundingBox()]);
+          expect(save!.y).toBeLessThan(del!.y);
+        }
+        if (!phone) {
+          const [del, post] = await Promise.all([foot.getByRole("button", { name: "Delete panel" }).boundingBox(), foot.getByRole("button", { name: "Save and post" }).boundingBox()]);
+          expect(post!.x - (del!.x + del!.width)).toBeGreaterThan(40);
+        }
+        await shot("11-panel-footer");
 
-      // Changed: the bar says so with Reset, and no second Save (the footer's is under it).
-      await dialog.getByLabel("Title", { exact: true }).fill("Pick a colour role");
-      const bar = dialog.locator(".dash-save-box");
-      await expect(bar).toBeVisible();
-      await expect(bar.locator(".dash-save-reset")).toBeVisible();
-      await expect(bar.locator(".dash-save-do")).toHaveCount(0);
-      await shot("12-panel-unsaved");
-      // Delete panel would act on what is saved: held back, the bar red.
-      await foot.getByRole("button", { name: "Delete panel" }).click();
-      await expect(bar).toHaveAttribute("data-asked", "");
-      await expect(page.getByRole("alertdialog")).toHaveCount(0);
-      await shot("13-panel-held");
-      await expect(bar).not.toHaveAttribute("data-asked", { timeout: 5000 });
+        // Changed: the bar says so with Reset, and no second Save (the footer's is under it).
+        await dialog.getByLabel("Title", { exact: true }).fill("Pick a colour role");
+        const bar = dialog.locator(".dash-save-box");
+        await expect(bar).toBeVisible();
+        await expect(bar.locator(".dash-save-reset")).toBeVisible();
+        await expect(bar.locator(".dash-save-do")).toHaveCount(0);
+        await shot("12-panel-unsaved");
+        // Delete panel would act on what is saved: held back, the bar red.
+        await foot.getByRole("button", { name: "Delete panel" }).click();
+        await expect(bar).toHaveAttribute("data-asked", "");
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
+        await shot("13-panel-held");
+        await expect(bar).not.toHaveAttribute("data-asked", { timeout: 5000 });
 
-      // Save and post: one call with the form's values, the check on its own button, the bar gone, the row's line new.
-      await foot.getByRole("button", { name: "Save and post" }).click();
-      await done(page, "Saved and posted in #roles.");
-      await expect(foot.getByRole("button", { name: "Save and post" }).locator(".dash-btn-done")).toBeVisible();
-      await expect(bar).toHaveCount(0);
-      await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("Pick a colour role");
-      await shot("14-save-and-post-done");
-      await toastsGone(page);
+        // Save and post: one call with the form's values, the check on its own button, the bar gone, the row's line new.
+        await foot.getByRole("button", { name: "Save and post" }).click();
+        await done(page, "Saved and posted in #roles.");
+        await expect(foot.getByRole("button", { name: "Save and post" }).locator(".dash-btn-done")).toBeVisible();
+        await expect(bar).toHaveCount(0);
+        await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("Pick a colour role");
+        await toastClear(page, "Saved and posted in #roles.", foot);
+        await shot("14-save-and-post-done");
+        await toastsGone(page);
 
-      // The keyboard's ring on the footer's Save: it has room inside the footer.
-      await dialog.getByLabel("Title", { exact: true }).focus();
-      await foot.getByRole("button", { name: "Save", exact: true }).focus();
-      await page.keyboard.press("Shift+Tab");
-      await page.keyboard.press("Tab");
-      await expect(foot.getByRole("button", { name: "Save", exact: true })).toBeFocused();
-      await shot("15-footer-ring");
-    });
+        // The keyboard's ring on the footer's Save: it has room inside the footer.
+        await dialog.getByLabel("Title", { exact: true }).focus();
+        await foot.getByRole("button", { name: "Save", exact: true }).focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        await expect(foot.getByRole("button", { name: "Save", exact: true })).toBeFocused();
+        await shot("15-footer-ring");
+      });
 
-    test(`kit 5 tickets: a category's window over its panel's, ${lang} ${width}`, async ({ page }) => {
-      test.setTimeout(240_000);
-      const shot = shooter(page, lang, width);
-      await open(page, "k5-tickets", lang, width, ".dash-list");
-      await page.getByRole("button", { name: /Support tickets/ }).click();
-      const windows = page.locator(".dash-window");
-      const outer = windows.first();
-      await expect(outer.getByLabel("Panel title", { exact: true })).toHaveValue("Need a hand? Pick a category.");
-      await expect(outer.locator(".dash-grip")).toHaveCount(3);
-      await still(outer);
-      // The panel: its categories in order, then its form; the form's Save in the footer, Post it now on its left.
-      await expect(outer.locator(".dash-window-foot").getByRole("button")).toHaveText(["Send me a test", "Save and post", "Save"]);
-      expect(await wholeButtons(outer.locator(".dash-window-foot"))).toEqual([]);
-      await shot("20-panel");
+      test(`kit 5 tickets: a category's window over its panel's, ${lang} ${width}`, async ({ page }) => {
+        test.setTimeout(240_000);
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-tickets", lang, width, ".dash-list");
+        await page.getByRole("button", { name: /Support tickets/ }).click();
+        const windows = page.locator(".dash-window");
+        const outer = windows.first();
+        await expect(outer.getByLabel("Panel title", { exact: true })).toHaveValue("Need a hand? Pick a category.");
+        await expect(outer.locator(".dash-grip")).toHaveCount(3);
+        await still(outer);
+        // The panel: its categories in order, then its form; the form's Save in the footer, Post it now on its left.
+        await expect(outer.locator(".dash-window-foot").getByRole("button")).toHaveText(["Send me a test", "Save and post", "Save"]);
+        expect(await wholeButtons(outer.locator(".dash-window-foot"))).toEqual([]);
+        await shot("20-panel");
 
-      // An edit to the panel, then a category opened over it: the panel's window stays as it is under it.
-      await outer.getByLabel("Panel title", { exact: true }).fill("Need help? Pick one.");
-      await rowButton(outer, "Bug report").click();
-      await expect(windows).toHaveCount(2);
-      const inner = windows.nth(1);
-      await expect(inner.getByLabel("Name", { exact: true })).toHaveValue("Bug report");
-      await still(inner);
-      if (!phone) await expect(outer).toHaveCSS("opacity", "0");
-      const back = say(lang, "Back to {title}", { title: "Panel" });
-      await expect(inner.getByRole("button", { name: back })).toHaveCount(1);
-      await shot("21-stack");
+        // An edit to the panel, then a category opened over it: the panel's window stays as it is under it.
+        await outer.getByLabel("Panel title", { exact: true }).fill("Need help? Pick one.");
+        await rowButton(outer, "Bug report").click();
+        await expect(windows).toHaveCount(2);
+        const inner = windows.nth(1);
+        await expect(inner.getByLabel("Name", { exact: true })).toHaveValue("Bug report");
+        await still(inner);
+        if (!phone) await expect(outer).toHaveCSS("opacity", "0");
+        const back = say(lang, "Back to {title}", { title: "Panel" });
+        await expect(inner.getByRole("button", { name: back })).toHaveCount(1);
+        await shot("21-stack");
 
-      // The back arrow by the keyboard: the first stop in the window (a phone's is in its header), with its ring.
-      await inner.focus();
-      await page.keyboard.press("Tab");
-      await expect(inner.getByRole("button", { name: back })).toBeFocused();
-      await shot("22-back-focused");
+        // The back arrow by the keyboard: the first stop in the window (a phone's is in its header), with its ring.
+        await inner.focus();
+        await page.keyboard.press("Tab");
+        await expect(inner.getByRole("button", { name: back })).toBeFocused();
+        await shot("22-back-focused");
 
-      // Its own form: a question added, then saved from its footer, the check on Save; the panel's list follows.
-      await inner.getByRole("button", { name: "Add a question" }).click();
-      // The new row's first field takes the focus once it is drawn: typed before, a space would press Add again.
-      await expect(inner.locator(".dash-flist-row").nth(2).locator("input").first()).toBeFocused();
-      await page.keyboard.type("Which version are you on?");
-      await expect(inner.locator(".dash-save-box")).toBeVisible();
-      // Its unsaved changes hold its own close: Escape shakes its bar, both windows stay.
-      await page.keyboard.press("Escape");
-      await expect(inner.locator(".dash-save-box")).toHaveAttribute("data-asked", "");
-      await expect(windows).toHaveCount(2);
-      await shot("23-category-unsaved");
-      await inner.locator(".dash-window-foot").getByRole("button", { name: "Save", exact: true }).click();
-      await done(page, "Saved. 3 questions.");
-      await expect(inner.locator(".dash-window-foot").getByRole("button", { name: "Save", exact: true }).locator(".dash-btn-done")).toBeVisible();
-      await shot("24-category-saved");
-      await toastsGone(page);
+        // Its own form: a question added, then saved from its footer, the check on Save; the panel's list follows.
+        await inner.getByRole("button", { name: "Add a question" }).click();
+        // The new row's first field takes the focus once it is drawn: typed before, a space would press Add again.
+        await expect(inner.locator(".dash-flist-row").nth(2).locator("input").first()).toBeFocused();
+        await page.keyboard.type("Which version are you on?");
+        await expect(inner.locator(".dash-save-box")).toBeVisible();
+        // Its unsaved changes hold its own close: Escape shakes its bar, both windows stay.
+        await page.keyboard.press("Escape");
+        await expect(inner.locator(".dash-save-box")).toHaveAttribute("data-asked", "");
+        await expect(windows).toHaveCount(2);
+        await shot("23-category-unsaved");
+        await inner.locator(".dash-window-foot").getByRole("button", { name: "Save", exact: true }).click();
+        await done(page, "Saved. 3 questions.");
+        await expect(inner.locator(".dash-window-foot").getByRole("button", { name: "Save", exact: true }).locator(".dash-btn-done")).toBeVisible();
+        await toastClear(page, "Saved. 3 questions.", inner.locator(".dash-window-foot"));
+        // Round 3: the window's head follows its list: it says what its own save changed.
+        await expect(inner.locator(".dash-window-sub")).toContainText("3 questions");
+        await shot("24-category-saved");
+        await toastsGone(page);
 
-      // Escape closes the top window only: the panel's is back with its edit, its list says 3 questions, and the
-      // focus is on the row the category was opened from.
-      await page.keyboard.press("Escape");
-      await expect(windows).toHaveCount(1);
-      await expect(outer).toHaveCSS("opacity", "1");
-      await expect(outer.getByLabel("Panel title", { exact: true })).toHaveValue("Need help? Pick one.");
-      await expect(rowButton(outer, "Bug report")).toBeFocused();
-      await expect(outer.locator(".dash-list").first()).toContainText("3 questions");
-      await shot("25-back");
+        // Escape closes the top window only: the panel's is back with its edit, its list says 3 questions, and the
+        // focus is on the row the category was opened from.
+        await page.keyboard.press("Escape");
+        await expect(windows).toHaveCount(1);
+        await expect(outer).toHaveCSS("opacity", "1");
+        await expect(outer.getByLabel("Panel title", { exact: true })).toHaveValue("Need help? Pick one.");
+        await expect(rowButton(outer, "Bug report")).toBeFocused();
+        await expect(outer.locator(".dash-list").first()).toContainText("3 questions");
+        await shot("25-back");
 
-      // The arrow (a phone's in its header) closes it too.
-      await rowButton(outer, "Billing").click();
-      await expect(windows).toHaveCount(2);
-      await windows.nth(1).getByRole("button", { name: back }).click();
-      await expect(windows).toHaveCount(1);
-      await expect(rowButton(outer, "Billing")).toBeFocused();
-    });
+        // The arrow (a phone's in its header) closes it too.
+        await rowButton(outer, "Billing").click();
+        await expect(windows).toHaveCount(2);
+        await windows.nth(1).getByRole("button", { name: back }).click();
+        await expect(windows).toHaveCount(1);
+        await expect(rowButton(outer, "Billing")).toBeFocused();
+      });
 
-    test(`kit 5 r2 welcome card: picture fields and the card's preview, ${lang} ${width}`, async ({ page }) => {
-      test.setTimeout(240_000);
-      const shot = shooter(page, lang, width);
-      await open(page, "k5-card", lang, width, ".dash-form-preview");
-      const card = page.locator(".dash-form").first();
-      // The banner, filled from what is saved; the preview's card with the thumbnail and the banner together (§5).
-      await expect(card.locator(".dash-picture-img img")).toBeVisible();
-      await expect(card.locator(".dash-dcm-embed.has-thumb .dash-dcm-embed-image img")).toBeVisible();
-      await expect(card.locator(".dash-form-preview-note")).toHaveCount(0);
-      await card.locator(".dash-dcm-embed").scrollIntoViewIfNeeded();
-      await shot("30-card");
-      await card.locator(".dash-picture").scrollIntoViewIfNeeded();
-      await shot("31-card-picture");
+      test(`kit 5 r2 welcome card: picture fields and the card's preview, ${lang} ${width}`, async ({ page }) => {
+        test.setTimeout(240_000);
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-card", lang, width, ".dash-form-preview");
+        const card = page.locator(".dash-form").first();
+        // The banner, filled from what is saved; the preview's card with the thumbnail and the banner together (§5).
+        await expect(card.locator(".dash-picture-img img")).toBeVisible();
+        await expect(card.locator(".dash-dcm-embed.has-thumb .dash-dcm-embed-image img")).toBeVisible();
+        await expect(card.locator(".dash-form-preview-note")).toHaveCount(0);
+        await card.locator(".dash-dcm-embed").scrollIntoViewIfNeeded();
+        await shot("30-card");
+        await card.locator(".dash-picture").scrollIntoViewIfNeeded();
+        await shot("31-card-picture");
 
-      // The goodbye card's banner is empty: the drop area, and the link to the server's pictures.
-      const bye = page.locator(".dash-form").nth(1);
-      const drop = bye.locator(".dash-picture-drop");
-      await expect(drop).toBeVisible();
-      await drop.scrollIntoViewIfNeeded();
-      await shot("32-picture-empty");
-      await bye.getByRole("button", { name: say(lang, "or pick one this server has") }).click();
-      const menu = page.locator(".dash-picture-menu");
-      await expect(menu.locator(".dash-picture-count")).toHaveText(say(lang, "{used} of {max}", { used: "11", max: "50" }));
-      await expect(menu.locator(".dash-picture-tile img").first()).toBeVisible();
-      await still(menu);
-      await shot("33-picture-list");
-      // A picture's bin asks first, in the list itself.
-      await menu.locator(".dash-picture-tile").nth(2).hover();
-      await menu.getByRole("button", { name: say(lang, "Remove picture {number}", { number: "2" }) }).click();
-      await expect(menu.getByText(say(lang, "Remove this picture? Messages already posted keep it."))).toBeVisible();
-      await shot("34-picture-remove-ask");
-      await menu.getByRole("button", { name: say(lang, "Cancel") }).click();
-      await page.keyboard.press("Escape");
-      await expect(menu).toHaveCount(0);
+        // The goodbye card's banner is empty: the drop area, and the link to the server's pictures.
+        const bye = page.locator(".dash-form").nth(1);
+        const drop = bye.locator(".dash-picture-drop");
+        await expect(drop).toBeVisible();
+        await drop.scrollIntoViewIfNeeded();
+        await shot("32-picture-empty");
+        await bye.getByRole("button", { name: say(lang, "or pick one this server has") }).click();
+        const menu = page.locator(".dash-picture-menu");
+        await expect(menu.locator(".dash-picture-count")).toHaveText(say(lang, "{used} of {max}", { used: "11", max: "50" }));
+        await expect(menu.locator(".dash-picture-tile img").first()).toBeVisible();
+        await still(menu);
+        await shot("33-picture-list");
+        // A picture's bin asks first, in the list itself.
+        await menu.locator(".dash-picture-tile").nth(2).hover();
+        await menu.getByRole("button", { name: say(lang, "Remove picture {number}", { number: "2" }) }).click();
+        await expect(menu.getByText(say(lang, "Remove this picture? Messages already posted keep it."))).toBeVisible();
+        await shot("34-picture-remove-ask");
+        await menu.getByRole("button", { name: say(lang, "Cancel") }).click();
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
 
-      // Uploading: held part way, the faded picture over its bar; then filled with Change and Remove.
-      await pictures(page, "hold");
-      await bye.locator('input[type="file"]').setInputFiles({ name: "goodbye.png", mimeType: "image/png", buffer: BANNER });
-      await expect(bye.locator('.dash-picture-bar[role="progressbar"]')).toBeVisible();
-      await bye.locator(".dash-picture").scrollIntoViewIfNeeded();
-      await shot("35-picture-uploading");
-      await pictures(page, "release");
-      await expect(bye.getByRole("button", { name: say(lang, "Change") })).toBeVisible();
-      await expect(bye.locator(".dash-picture-img img")).toBeVisible();
-      await shot("36-picture-filled");
-      // Change: the server's pictures, the new one first and picked, "12 of 50".
-      await bye.getByRole("button", { name: say(lang, "Change") }).click();
-      await expect(menu.locator(".dash-picture-count")).toHaveText(say(lang, "{used} of {max}", { used: "12", max: "50" }));
-      await expect(menu.locator(".dash-picture-tile.is-on")).toHaveCount(1);
-      await expect(menu.locator(".dash-picture-tile img").first()).toBeVisible();
-      await still(menu);
-      await shot("36b-picture-change");
-      await page.keyboard.press("Escape");
-      await expect(menu).toHaveCount(0);
+        // Uploading: held part way, the faded picture over its bar; then filled with Change and Remove.
+        await pictures(page, "hold");
+        await bye.locator('input[type="file"]').setInputFiles({ name: "goodbye.png", mimeType: "image/png", buffer: BANNER });
+        await expect(bye.locator('.dash-picture-bar[role="progressbar"]')).toBeVisible();
+        await bye.locator(".dash-picture").scrollIntoViewIfNeeded();
+        await shot("35-picture-uploading");
+        await pictures(page, "release");
+        await expect(bye.getByRole("button", { name: say(lang, "Change") })).toBeVisible();
+        await expect(bye.locator(".dash-picture-img img")).toBeVisible();
+        await shot("36-picture-filled");
+        // Change: the server's pictures, the new one first and picked, "12 of 50".
+        await bye.getByRole("button", { name: say(lang, "Change") }).click();
+        await expect(menu.locator(".dash-picture-count")).toHaveText(say(lang, "{used} of {max}", { used: "12", max: "50" }));
+        await expect(menu.locator(".dash-picture-tile.is-on")).toHaveCount(1);
+        await expect(menu.locator(".dash-picture-tile img").first()).toBeVisible();
+        await still(menu);
+        await shot("36b-picture-change");
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
 
-      // Refused by the server: its words under the field, the field as it was.
-      await bye.getByRole("button", { name: say(lang, "Remove") }).click();
-      await expect(bye.locator(".dash-picture-drop")).toBeVisible();
-      await pictures(page, "refuseNext");
-      await bye.locator('input[type="file"]').setInputFiles({ name: "nope.png", mimeType: "image/png", buffer: BANNER });
-      await expect(bye.locator(".dash-picture .dash-error")).toHaveText("This picture can't be used here.");
-      await expect(bye.locator(".dash-picture-drop")).toBeVisible();
-      await shot("37-picture-refused");
-    });
+        // Refused by the server: its words under the field, the field as it was.
+        await bye.getByRole("button", { name: say(lang, "Remove") }).click();
+        await expect(bye.locator(".dash-picture-drop")).toBeVisible();
+        await pictures(page, "refuseNext");
+        await bye.locator('input[type="file"]').setInputFiles({ name: "nope.png", mimeType: "image/png", buffer: BANNER });
+        await expect(bye.locator(".dash-picture .dash-error")).toHaveText("This picture can't be used here.");
+        await expect(bye.locator(".dash-picture-drop")).toBeVisible();
+        await shot("37-picture-refused");
+      });
 
-    test(`kit 5 r2 picture upload off, ${lang} ${width}`, async ({ page }) => {
-      const shot = shooter(page, lang, width);
-      await open(page, "k5-card", lang, width, ".dash-picture-off", "&mockPictures=off");
-      await expect(page.locator(".dash-picture-off").first()).toHaveText(say(lang, "Picture upload isn't on yet."));
-      await expect(page.locator(".dash-picture-drop, .dash-picture-btn")).toHaveCount(0);
-      await page.locator(".dash-picture-off").first().scrollIntoViewIfNeeded();
-      await shot("38-picture-off");
-    });
+      test(`kit 5 r2 picture upload off, ${lang} ${width}`, async ({ page }) => {
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-card", lang, width, ".dash-picture-off", "&mockPictures=off");
+        await expect(page.locator(".dash-picture-off").first()).toHaveText(say(lang, "Picture upload isn't on yet."));
+        await expect(page.locator(".dash-picture-drop, .dash-picture-btn")).toHaveCount(0);
+        await page.locator(".dash-picture-off").first().scrollIntoViewIfNeeded();
+        await shot("38-picture-off");
+      });
 
-    test(`kit 5 r2 server board: lit row, zones, pinned switches, number boxes, ${lang} ${width}`, async ({ page }) => {
-      test.setTimeout(180_000);
-      const shot = shooter(page, lang, width);
-      await open(page, "k5-board", lang, width, ".dash-table");
-      await shot("40-board");
-      const lit = page.locator("tr.is-lit");
-      await expect(lit).toHaveCount(1);
-      await expect(lit).toHaveAttribute("aria-current", "true");
-      await lit.scrollIntoViewIfNeeded();
-      await shot("41-leaderboard");
-      // Times on the server's clock, named after the column's label.
-      const posts = page.locator(".dash-table").nth(1);
-      await expect(posts.locator("th").nth(1)).toContainText("·");
-      await posts.scrollIntoViewIfNeeded();
-      await shot("42-zones");
-      // A row whose channel is gone: its switch faded, and pressing it does nothing.
-      await expect(posts.locator('tbody tr').nth(2).getByRole("switch")).toBeDisabled();
-      const log = page.locator(".dash-listbox").first();
-      await log.scrollIntoViewIfNeeded();
-      await shot("43-log");
-      const xp = page.locator(".dash-form").filter({ has: page.locator('input[type="number"]') });
-      await xp.scrollIntoViewIfNeeded();
-      const box = await xp.locator('input[type="number"]').first().boundingBox();
-      expect(box!.width).toBeLessThanOrEqual(121);
-      await shot("44-xp");
-      await page.getByRole("button", { name: /ticket-0412/ }).click();
-      const dialog = page.getByRole("dialog");
-      await expect(dialog.locator(".dash-table")).toBeVisible();
-      await still(dialog);
-      await shot("45-ticket-window");
-    });
+      test(`kit 5 r2 server board: lit row, zones, pinned switches, number boxes, ${lang} ${width}`, async ({ page }) => {
+        test.setTimeout(180_000);
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-board", lang, width, ".dash-table");
+        await shot("40-board");
+        const lit = page.locator("tr.is-lit");
+        await expect(lit).toHaveCount(1);
+        await expect(lit).toHaveAttribute("aria-current", "true");
+        await lit.scrollIntoViewIfNeeded();
+        await shot("41-leaderboard");
+        // Times on the server's clock, named after the column's label.
+        const posts = page.locator(".dash-table").nth(1);
+        await expect(posts.locator("th").nth(1)).toContainText("·");
+        await posts.scrollIntoViewIfNeeded();
+        await shot("42-zones");
+        // A row whose channel is gone: its switch faded, and pressing it does nothing.
+        await expect(posts.locator('tbody tr').nth(2).getByRole("switch")).toBeDisabled();
+        const log = page.locator(".dash-listbox").first();
+        await log.scrollIntoViewIfNeeded();
+        await shot("43-log");
+        const xp = page.locator(".dash-form").filter({ has: page.locator('input[type="number"]') });
+        await xp.scrollIntoViewIfNeeded();
+        const box = await xp.locator('input[type="number"]').first().boundingBox();
+        expect(box!.width).toBeLessThanOrEqual(121);
+        await shot("44-xp");
+        await page.getByRole("button", { name: /ticket-0412/ }).click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog.locator(".dash-table")).toBeVisible();
+        await still(dialog);
+        await shot("45-ticket-window");
+      });
 
-    test(`kit 5 r2 test form: a live Tag and Text after typing, ${lang} ${width}`, async ({ page }) => {
-      test.setTimeout(180_000);
-      const shot = shooter(page, lang, width);
-      await open(page, "k5-test", lang, width, ".dash-form-live");
-      const tryIt = page.locator(".dash-form").first();
-      await expect(tryIt.locator(".dash-form-live .dash-tag")).toContainText("Type a message");
-      await tryIt.scrollIntoViewIfNeeded();
-      await shot("50-test");
-      await tryIt.getByLabel("Message", { exact: true }).fill("what's the server ip?");
-      await expect(tryIt.locator(".dash-form-live .dash-tag")).toContainText('"ip" answers', { timeout: 5000 });
-      await expect(tryIt.locator(".dash-form-preview .dash-dcm")).toContainText("play.dicegoblins.gg");
-      // It tries something: nothing in it is unsaved.
-      await expect(tryIt.locator(".dash-form-preview-note")).toHaveCount(0);
-      await expect(page.locator(".dash-save-box")).toHaveCount(0);
-      await shot("51-test-answer");
-      await tryIt.getByText("Explain why", { exact: true }).click();
-      await expect(tryIt.locator(".dash-form-text")).toBeVisible();
-      await shot("52-test-why");
+      test(`kit 5 r2 test form: a live Tag and Text after typing, ${lang} ${width}`, async ({ page }) => {
+        test.setTimeout(180_000);
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-test", lang, width, ".dash-form-live");
+        const tryIt = page.locator(".dash-form").first();
+        await expect(tryIt.locator(".dash-form-live .dash-tag")).toContainText("Type a message");
+        await tryIt.scrollIntoViewIfNeeded();
+        await shot("50-test");
+        await tryIt.getByLabel("Message", { exact: true }).fill("what's the server ip?");
+        await expect(tryIt.locator(".dash-form-live .dash-tag")).toContainText('"ip" answers', { timeout: 5000 });
+        await expect(tryIt.locator(".dash-form-preview .dash-dcm")).toContainText("play.dicegoblins.gg");
+        // It tries something: nothing in it is unsaved.
+        await expect(tryIt.locator(".dash-form-preview-note")).toHaveCount(0);
+        await expect(page.locator(".dash-save-box")).toHaveCount(0);
+        await shot("51-test-answer");
+        await tryIt.getByText("Explain why", { exact: true }).click();
+        await expect(tryIt.locator(".dash-form-text")).toBeVisible();
+        await shot("52-test-why");
 
-      // Kit 4's quirk, fixed: right after Add, a typed space goes to the new row, never to Add a second time.
-      const rolls = page.locator(".dash-flist").first();
-      const rows = rolls.locator(".dash-flist-row");
-      const count = await rows.count();
-      await rolls.getByRole("button", { name: "Add a roll" }).focus();
-      await page.keyboard.press("Enter");
-      await page.keyboard.type(" Fire");
-      await expect(rows).toHaveCount(count + 1);
-      await expect(rows.last().locator("input").first()).toHaveValue(" Fire");
-    });
+        // Kit 4's quirk, fixed: right after Add, a typed space goes to the new row, never to Add a second time.
+        const rolls = page.locator(".dash-flist").first();
+        const rows = rolls.locator(".dash-flist-row");
+        const count = await rows.count();
+        await rolls.getByRole("button", { name: "Add a roll" }).focus();
+        await page.keyboard.press("Enter");
+        await page.keyboard.type(" Fire");
+        await expect(rows).toHaveCount(count + 1);
+        await expect(rows.last().locator("input").first()).toHaveValue(" Fire");
+      });
 
-    test(`kit 5 r2 Discord forms: on the page, live in a form, in a window, ${lang} ${width}`, async ({ page }) => {
-      test.setTimeout(180_000);
-      const shot = shooter(page, lang, width);
-      await open(page, "k5-forms", lang, width, ".dash-dmo");
-      await expect(page.locator(".dash-dmo").first()).toContainText("Bug report");
-      await shot("60-modal-page");
-      const edit = page.locator(".dash-form").first();
-      await edit.locator(".dash-form-preview").scrollIntoViewIfNeeded();
-      await shot("61-modal-live");
-      await edit.getByLabel("Form title", { exact: true }).fill("Report a bug");
-      await expect(edit.locator(".dash-form-preview .dash-dmo-title")).toHaveText("Report a bug", { timeout: 5000 });
-      await expect(edit.locator(".dash-form-preview-note")).toHaveText(say(lang, "Not saved yet"));
-      await shot("62-modal-live-typed");
-      await page.getByRole("button", { name: /Staff application/ }).click();
-      const dialog = page.getByRole("dialog");
-      await expect(dialog.locator(".dash-dmo")).toBeVisible();
-      await still(dialog);
-      await shot("63-modal-window");
-    });
+      test(`kit 5 r2 Discord forms: on the page, live in a form, in a window, ${lang} ${width}`, async ({ page }) => {
+        test.setTimeout(180_000);
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-forms", lang, width, ".dash-dmo");
+        await expect(page.locator(".dash-dmo").first()).toContainText("Bug report");
+        await shot("60-modal-page");
+        const edit = page.locator(".dash-form").first();
+        await edit.locator(".dash-form-preview").scrollIntoViewIfNeeded();
+        await shot("61-modal-live");
+        await edit.getByLabel("Form title", { exact: true }).fill("Report a bug");
+        await expect(edit.locator(".dash-form-preview .dash-dmo-title")).toHaveText("Report a bug", { timeout: 5000 });
+        await expect(edit.locator(".dash-form-preview-note")).toHaveText(say(lang, "Not saved yet"));
+        await shot("62-modal-live-typed");
+        await page.getByRole("button", { name: /Staff application/ }).click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog.locator(".dash-dmo")).toBeVisible();
+        await still(dialog);
+        await shot("63-modal-window");
+      });
 
-    // The §5 fixes the lead added last (with SHOTS_TAG=before on the build before them, for the before pictures).
-    test(`kit 5 r2 §5: rolls sized by max, a filter's choice, a window's facts, ${lang} ${width}`, async ({ page }) => {
-      test.setTimeout(180_000);
-      const shot = shooter(page, lang, width);
-      await open(page, "k5-test", lang, width, ".dash-flist");
-      const rolls = page.locator(".dash-flist").first();
-      await rolls.scrollIntoViewIfNeeded();
-      await shot("70-rolls");
-      await open(page, "k5-board", lang, width, ".dash-table");
-      const log = page.locator(".dash-listbox").first();
-      await log.scrollIntoViewIfNeeded();
-      await shot("71-filter");
-      await page.getByRole("button", { name: /ticket-0412/ }).click();
-      const dialog = page.getByRole("dialog");
-      await expect(dialog.locator(".dash-table")).toBeVisible();
-      await still(dialog);
-      await shot("72-facts");
+      // The §5 fixes the lead added last (with SHOTS_TAG=before on the build before them, for the before pictures).
+      test(`kit 5 r2 §5: rolls sized by max, a filter's choice, a window's facts, ${lang} ${width}`, async ({ page }) => {
+        test.setTimeout(180_000);
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-test", lang, width, ".dash-flist");
+        const rolls = page.locator(".dash-flist").first();
+        await rolls.scrollIntoViewIfNeeded();
+        await shot("70-rolls");
+        await open(page, "k5-board", lang, width, ".dash-table");
+        const log = page.locator(".dash-listbox").first();
+        await log.scrollIntoViewIfNeeded();
+        await shot("71-filter");
+        await page.getByRole("button", { name: /ticket-0412/ }).click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog.locator(".dash-table")).toBeVisible();
+        await still(dialog);
+        await shot("72-facts");
+      });
+
+      // Round 3: a live Discord layout beside its form (the streams critic's split words), a role longer than its cell,
+      // and a shop of cards three across (the lead's).
+      test(`kit 5 r3: a live alert's words, a role in a cell, cards with tags, ${lang} ${width}`, async ({ page }) => {
+        test.setTimeout(180_000);
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-test", lang, width, ".dash-form-preview .dash-dcm-section");
+        const alert = page.locator(".dash-form").filter({ has: page.locator(".dash-dcm-section") });
+        // A section's words keep at least their longest word's width: none is split inside.
+        const words = alert.locator(".dash-dcm-section-text");
+        const [text, longest] = await words.evaluate(at => {
+          const range = document.createRange();
+          let most = 0;
+          for (const node of [...at.querySelectorAll("*")].flatMap(one => [...one.childNodes]).filter(one => one.nodeType === Node.TEXT_NODE)) {
+            const words = (node.textContent ?? "").split(/\s+/);
+            let from = 0;
+            for (const word of words) {
+              const at2 = (node.textContent ?? "").indexOf(word, from);
+              if (!word || at2 < 0) continue;
+              range.setStart(node, at2); range.setEnd(node, at2 + word.length);
+              most = Math.max(most, ...[...range.getClientRects()].map(rect => rect.width));
+              if (range.getClientRects().length > 1) most = Infinity;
+              from = at2 + word.length;
+            }
+          }
+          return [at.getBoundingClientRect().width, most];
+        });
+        expect(longest).toBeLessThanOrEqual(text + 0.5);
+        await alert.locator(".dash-form-preview").scrollIntoViewIfNeeded();
+        await shot("80-alert-preview");
+
+        await open(page, "k5-board", lang, width, ".dash-table");
+        const roles = page.locator(".dash-table-wrap").filter({ hasText: "Members" }).last();
+        await roles.scrollIntoViewIfNeeded();
+        // The long role is cut with "…" inside its cell, never over the next column.
+        const cut = await roles.locator("td .dash-cell-text").evaluateAll(all => all.filter(one => one.querySelector(".dash-dcm-mention")).map(one => {
+          const cell = one.closest("td")!.getBoundingClientRect(), box = one.getBoundingClientRect();
+          return box.right <= cell.right + 0.5 && getComputedStyle(one).textOverflow === "ellipsis";
+        }));
+        expect(cut.length).toBeGreaterThan(0);
+        expect(cut.every(Boolean)).toBe(true);
+        await shot("81-role-cell");
+        const shop = page.locator(".dash-list.dash-cards").last();
+        await shop.scrollIntoViewIfNeeded();
+        // Every price tag whole, and each card's name at its left edge.
+        expect(await shop.locator(".dash-tag").evaluateAll(all => all.filter(one => one.scrollWidth > one.clientWidth + 1).map(one => one.textContent))).toEqual([]);
+        const lefts = await shop.locator(":scope > .dash-item").evaluateAll(all => all.map(card => {
+          const name = card.querySelector(".dash-row-lead")!.getBoundingClientRect(), box = card.getBoundingClientRect();
+          return Math.round(name.left - box.left);
+        }));
+        expect(new Set(lefts).size).toBe(1);
+        await shot("82-shop-cards");
+      });
     });
   }
 }

@@ -325,7 +325,7 @@ export const mockPages = {
           if (viewer === "member") throw new ApiError(403, "forbidden", "You no longer have access");
           const { value, mentions } = kit5Data(fetch.name, fetch.args);
           // Kit 5: and the signed links for the server's pictures in it, as the server adds them.
-          const pictures = kit5PictureLinks(value);
+          const pictures = kit5PictureLinks(value, fetch.name);
           return { ok: true, value: structuredClone(value), ...(mentions ? { mentions } : {}), ...(pictures ? { pictures } : {}) };
         }
         return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args, viewer)) };

@@ -32,16 +32,23 @@ export async function imageDataUri(file: File, width: number, height: number, ma
 export const PICTURE_SIDE = 2048;
 /** The most a page picture's upload may be: the server's body limit. */
 const PICTURE_BYTES = 10 * 1024 * 1024;
+/**
+ * The largest file a page's picture field reads at all (security review, round 3): a phone's photo is often over the
+ * server's 10 MB, and the browser shrinks it to 2,048 px before it is sent, so the server's limit applies to what is
+ * sent, not to the file picked. Past this, it isn't decoded (a huge picture can take the page's memory).
+ */
+export const PICTURE_FILE_MOST = 40 * 1024 * 1024;
 
 /**
  * Kit 5: a picture for a page's picture field, shrunk on a canvas first so its longest side is at most 2,048 px (never
  * up), as `imageDataUri` does for a bot's picture, and sent as the server takes it: a JPEG as JPEG, anything else as
- * PNG (its see-through parts kept), or JPEG past the server's 10 MB. The first frame of an animation. The server
- * redraws and checks it again: this only saves the upload.
+ * PNG (its see-through parts kept), or JPEG past the server's 10 MB. The first frame of an animation. A file up to
+ * 40 MB is read (`PICTURE_FILE_MOST`); what is sent stays under the server's 10 MB. The server redraws and checks it
+ * again: this only saves the upload.
  */
 export async function pictureBlob(file: File, side = PICTURE_SIDE): Promise<{ blob: Blob; width: number; height: number }> {
   if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new Error(translateText("Pick a PNG, JPEG, GIF or WebP image."));
-  if (file.size > MAX_FILE) throw new Error(translateText("That picture is too big. Pick one under 10 MB."));
+  if (file.size > PICTURE_FILE_MOST) throw new Error(translateText("That picture is too big. Pick one under 40 MB."));
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, side / bitmap.width, side / bitmap.height);
   const canvas = document.createElement("canvas");

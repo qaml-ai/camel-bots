@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PAGE_KIT, type PageTree } from "@shared/pages";
+import type { components } from "./openapi.gen";
 
 /**
  * What the web app asks of the pages routes (docs/design/pages.md §4, "API routes"; P4 builds them) and what comes
@@ -142,18 +143,19 @@ export type PageCallResponse = z.infer<typeof pageCallResponseSchema>;
 
 /**
  * Kit 5 (spec-pictures.md, "The route"): a picture a page's picture field uploaded for a bot in one server, redrawn
- * and checked by the server, with a fresh signed link. Not yet in openapi.json on this branch: the pictures builder
- * adds the routes server-side (PictureUpload, PictureList); these schemas are written to that contract.
+ * and checked by the server, with a fresh signed link. The types are the server's own (openapi.gen.ts, PictureUpload
+ * and PictureList); the schemas read an answer by them, and openapi-check.ts proves the two agree.
  */
-export const pagePictureSchema = z.object({ id: z.string(), width: z.number(), height: z.number(), url: z.string() });
-export type PagePicture = z.infer<typeof pagePictureSchema>;
+export type PagePicture = components["schemas"]["PictureUpload"];
+const pictureShape = { id: z.string(), width: z.number(), height: z.number(), url: z.string() };
+export const pagePictureSchema: z.ZodType<PagePicture> = z.object(pictureShape);
 /** `GET /api/servers/:guild/bots/:bot/pictures`: the server's pictures, newest first, and how many of its most it holds. */
-export const pagePictureListSchema = z.object({
-  pictures: z.array(pagePictureSchema.extend({ bytes: z.number(), at: z.string() })),
+export type PagePictureList = components["schemas"]["PictureList"];
+export const pagePictureListSchema: z.ZodType<PagePictureList> = z.object({
+  pictures: z.array(z.object({ ...pictureShape, bytes: z.number(), at: z.string() })),
   used: z.number(),
   max: z.number(),
 });
-export type PagePictureList = z.infer<typeof pagePictureListSchema>;
 /** Where a picture is kept: a server (a live page), or the owner's test server (`preview`, whose id the page names too). */
 export interface PictureScope { guild: string; preview: boolean }
 

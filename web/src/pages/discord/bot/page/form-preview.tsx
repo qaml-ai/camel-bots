@@ -6,6 +6,7 @@ import { DiscordMessage, messageShape } from "./discord-message";
 import { pageDate } from "./format";
 import { dataIndexOf, errorHeadline, useFetchRow, usePageHost, type DataState } from "./host";
 import { MentionsScope } from "./mentions";
+import { PicturesScope } from "./pictures";
 import { DiscordModal, ModalLoading, modalShape } from "./modal";
 
 /**
@@ -133,7 +134,8 @@ function PreviewBox({ node, state, states, retry }: { node: PageNode; state: Dat
             {state.error.status !== 403 ? <button type="button" className="dash-pick-retry dash-focus" onClick={retry}>{t("Try again")}</button> : null}
           </div>
         </div>
-        : shape ? <MentionsScope states={states} indexes={index === undefined ? [] : [index]}><DiscordMessage shape={shape} at={sent} /></MentionsScope>
+        // The live fetch's own names and signed picture links (code review, round 3: its pictures showed as grey boxes).
+        : shape ? <MentionsScope states={states} indexes={index === undefined ? [] : [index]}><PicturesScope states={states} indexes={index === undefined ? [] : [index]}><DiscordMessage shape={shape} at={sent} /></PicturesScope></MentionsScope>
           : form ? <DiscordModal shape={form} />
             : <p className="dash-form-preview-none">{t("Nothing to show yet.")}</p>}
   </div>;

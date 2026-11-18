@@ -18,12 +18,13 @@ import { ChipsField } from "./field-chips";
 import { ColorField, colourText } from "./field-color";
 import { EmojiField } from "./field-emoji";
 import { PICTURE_PENDING, PictureField } from "./field-picture";
+import { toastPlace } from "./toast-room";
 import { isPictureId } from "./pictures";
-import { cellFlex, cellSpan, FieldListBlock, fullLine } from "./field-list";
+import { cellFlex, FieldListBlock } from "./field-list";
 import { ChoicesField, PickerField, type PickSpec } from "./field-pick";
 import { isLiveLine, LiveArgsContext, LivePreview, livePreviewsOf, PREVIEW_WAIT_MS, useSettled } from "./form-preview";
 import { isSomething, knownZone, plain } from "./format";
-import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost } from "./host";
+import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost, InWindowContext } from "./host";
 import { Spoiler } from "./markdown-view";
 import { isSpoiler, textParts } from "./message";
 import { useWidthMarks } from "./own-width";
@@ -97,8 +98,8 @@ export function problemOf(result: CallResult | null, host: Pick<PageHost, "t" | 
   return { words: errorHeadline(error, host.t, "do"), ...(host.isOwner && error.message ? { details: `${error.message}${error.runId ? ` · ${host.t("Run {runId}", { runId: error.runId })}` : ""}` } : {}) };
 }
 /** The same as a toast, where a control has nowhere of its own to say it (a form's crash, as before kit 2). */
-function toastProblem(problem: Problem | null) {
-  if (problem) toast.error(problem.words, { description: problem.details });
+function toastProblem(problem: Problem | null, near?: Element | null) {
+  if (problem) toast.error(problem.words, { description: problem.details, ...toastPlace(near) });
 }
 
 /**
@@ -107,10 +108,13 @@ function toastProblem(problem: Problem | null) {
  * as the bot's no is in a toast, so they never read as the app's own (spec 9.2). Plain text; the toaster tells a screen
  * reader politely (its list is `aria-live="polite"`, what `role="status"` is). Nothing is drawn over the page.
  */
+/** A Form's row of buttons (or its one button), which its toast keeps clear of; in a window's footer, the footer is. */
+const buttonsOf = (form: HTMLFormElement | null) => form?.querySelector(":scope > .dash-form-acts, :scope > .dash-form-foot, :scope > .dash-btn") ?? null;
 /** The toast's check in Discord's green: the app's toasts are otherwise one colour. */
 const DONE_TOAST = { icon: "text-dc-green-text" };
-export function doneToast(words: string, host: Pick<PageHost, "t" | "botName">) {
-  toast.success(host.t("{bot} says", { bot: host.botName }), { description: words, position: "bottom-center", classNames: DONE_TOAST });
+export function doneToast(words: string, host: Pick<PageHost, "t" | "botName">, near?: Element | null) {
+  // Kit 5, round 3: above the buttons pressed and a window's footer, never over them (toast-room.ts).
+  toast.success(host.t("{bot} says", { bot: host.botName }), { description: words, position: "bottom-center", classNames: DONE_TOAST, ...toastPlace(near) });
 }
 
 /**
@@ -140,7 +144,7 @@ export function pressEnded(result: CallResult | null, here: boolean, host: Pick<
   if (result.outcome === "invalid") { if (here) note(result.words); else toastProblem(problemOf(result, host)); return; }
   if (result.outcome !== "refused") toastProblem(problemOf(result, host));
   else if (here) note(result.words);
-  else toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words });
+  else toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words, ...toastPlace() });
 }
 
 /**
@@ -177,11 +181,8 @@ function ProblemLine({ problem, className }: { problem: Problem; className?: str
   </div>;
 }
 
-/**
- * Whether what is drawn sits in a row's window (window.tsx): a confirm opened from there is stacked over it, and a
- * button there is sized for a window.
- */
-export const InWindowContext = createContext(false);
+/** Whether what is drawn sits in a row's window (host.ts). */
+export { InWindowContext };
 
 /**
  * The dashboard's one confirm window, to the measure of Discord's own (index.css): a title, a cross at the top right,
@@ -1211,9 +1212,12 @@ export function FormBlock({ node, at, props, place = "page", draw }: {
 }) {
   const host = usePageHost();
   const { t } = host;
-  const fields = fieldsOf(node, at);
+  // Kit 5, round 3 (critic 1): with picture upload off, a picture field can't be filled, so it never holds the form
+  // back: it is not a must then (the picture already set still shows, field-picture.tsx).
+  const loose = (field: FieldSpec): FieldSpec => (field.type === "picture" && field.required && !host.pictures?.on ? { ...field, required: false } : field);
+  const fields = fieldsOf(node, at).map(loose);
   const flat = place === "row";
-  const lists = flat ? [] : listsOf(node, at);
+  const lists = flat ? [] : listsOf(node, at).map(list => ({ ...list, fields: list.fields.map(loose) }));
   // Only what was changed here: a field nobody touched shows its default as it is now, so a default read from the
   // page's data follows the data (kit 3: "who hosts" shows who was saved). A list nobody touched, the same.
   const [values, setValues] = useState<Record<string, FieldValue>>({});
@@ -1279,13 +1283,13 @@ export function FormBlock({ node, at, props, place = "page", draw }: {
     if (result.outcome === "ok") {
       if (resetsAfter(button, result)) { setValues({}); setRows({}); }
       setSaves(old => old + 1);
-      if (result.done) { doneToast(result.done, host); setMarked(button.key); mark.show(); }
+      if (result.done) { doneToast(result.done, host, buttonsOf(form.current)); setMarked(button.key); mark.show(); }
     } else if (wrong !== null && result.outcome === "invalid") {
       // The server's words about one field go under it, as ours do.
       setProblems({ [wrong]: result.words });
       focusable(document.getElementById(idOfKey(wrong)))?.focus();
     } else if (result.outcome === "refused" || result.outcome === "invalid") setRefused(result.words);
-    else toastProblem(problemOf(result, host));
+    else toastProblem(problemOf(result, host), buttonsOf(form.current));
     return true;
   };
   /** A problem's key as the id of what has it: a field, a FieldList's cell, or a list (its Add button). */
@@ -1346,12 +1350,14 @@ export function FormBlock({ node, at, props, place = "page", draw }: {
         newRow={() => ({ key: `n${made.current++}`, values: Object.fromEntries(list.fields.map(field => [field.name, field.initial])) })}
         cells={(row, _index, layout) => list.fields.map(field => {
           const shows = fieldShows(field, list.fields, row.values);
-          // Stacked: long words, chips, a colour and a date with its time take a line, words two columns of three or more.
-          const place = layout.across ? cellFlex(field) : layout.columns > 1 ? { gridColumn: cellSpan(field, layout.columns, layout.sized) } : undefined;
-          // A hidden field keeps its place as an empty cell, so the rows' fields line up: its column side by side, its
-          // columns in a stacked grid (not a whole line of its own, which moves nothing sideways). In one column it
-          // takes no room.
-          if (!shows) return layout.across || (layout.columns > 1 && !fullLine(field)) ? <div key={field.name} className="dash-field is-cell is-gap" aria-hidden="true" style={place} /> : null;
+          // Kit 5, round 3: each cell's width by what the rows hold (field-list.tsx `cellSize`): words grow, a choice
+          // keeps its width, and stacked a cell with no room left on a line goes to the next one, whole.
+          // A switch stacked is as wide as its label and the switch (index.css).
+          const size = layout.sizes?.[field.name];
+          const place = size && (layout.across || field.type !== "boolean") ? cellFlex(size) : undefined;
+          // A hidden field keeps its column side by side as an empty cell, so the rows' fields line up. Stacked, each
+          // cell has its label, and a hidden one takes no room.
+          if (!shows) return layout.across ? <div key={field.name} className="dash-field is-cell is-gap" aria-hidden="true" style={place} /> : null;
           const key = problemKey(list.name, row.key, field.name), id = cellId(list, row, field);
           // Stacked, a switch is on its label's line.
           return <div key={field.name} className={cn("dash-flist-cell", field.type === "boolean" && "is-boolean")} style={place}>

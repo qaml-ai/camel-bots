@@ -363,10 +363,10 @@ describe("done words (docs/design/pages.md, Done words)", () => {
     let checks = 0;
     const said: string[] = [];
     pressEnded({ outcome: "ok", done: "Banned. Told them by DM." }, true, host, words => said.push(words), () => checks++);
-    expect(toastSuccess).toHaveBeenCalledWith("mochi says", { description: "Banned. Told them by DM.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } });
+    expect(toastSuccess).toHaveBeenCalledWith("mochi says", expect.objectContaining({ description: "Banned. Told them by DM.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } }));
     // Whoever pressed is told even when the button has gone (its row left the list); only the check needs the button.
     pressEnded({ outcome: "ok", done: "Gone." }, false, host, words => said.push(words), () => checks++);
-    expect(toastSuccess).toHaveBeenLastCalledWith("mochi says", { description: "Gone.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } });
+    expect(toastSuccess).toHaveBeenLastCalledWith("mochi says", expect.objectContaining({ description: "Gone.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } }));
     // A method that says nothing: no toast and no check, as before kit 3.
     pressEnded({ outcome: "ok" }, true, host, words => said.push(words), () => checks++);
     expect(toastSuccess).toHaveBeenCalledTimes(2);

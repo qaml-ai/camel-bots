@@ -2228,6 +2228,7 @@
   "Enter a number": "数字を入力してください",
   "Pick a PNG, JPEG, GIF or WebP image.": "PNG、JPEG、GIF、WebP画像を選択してください。",
   "That picture is too big. Pick one under 10 MB.": "画像が大きすぎます。10 MB未満のものを選んでください。",
+  "That picture is too big. Pick one under 40 MB.": "画像が大きすぎます。40 MB未満のものを選んでください。",
   "That image is too large even after shrinking it. Try a smaller one.": "縮小しても画像が大きすぎます。より小さい画像をお試しください。",
   "works in your DMs with camelBot, but nobody in a server can use it yet.": "camelBotとのDMでは動作しますが、サーバーではまだ誰も使えません。",
   "is live, but in no channel, so it answers nobody yet.": "公開中ですがチャンネルに追加されていないため、まだ誰にも応答しません。",
@@ -3685,7 +3686,5 @@
   "Picture {number}": "画像 {number}",
   "Remove picture {number}": "画像 {number} を削除",
   "Couldn't load the pictures.": "画像を読み込めませんでした。",
-  "member": "メンバー",
-  "role": "ロール",
   "Upload a file": "ファイルをアップロード"
 }

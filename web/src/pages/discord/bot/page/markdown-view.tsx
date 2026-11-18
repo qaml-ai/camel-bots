@@ -134,10 +134,12 @@ const bare = (name: unknown) => (typeof name === "string" && name ? name.replace
 function Mention({ node }: { node: Extract<MdInline, { k: "user" | "role" | "channel" | "everyone" | "here" | "command" }> }) {
   const { t } = usePageHost();
   const mentions = useMentions();
-  // Kit 5: a Modal's text names no one: a plain pill of the mention's kind.
+  // Kit 5: a Modal's text names no one: a plain pill of the mention's kind. Round 3 (critic 1, item 8): the pill is
+  // part of the bot's own words, so it is never in the admin's language: neutral, untranslated placeholders,
+  // "@member", "@role" and "#channel", the way Discord's own pill for a mention it can't name looks.
   const nameless = useContext(NamelessContext);
-  if (nameless && (node.k === "user" || node.k === "role")) return <span className="dash-dcm-mention">@<bdi>{node.k === "user" ? t("member") : t("role")}</bdi></span>;
-  if (nameless && node.k === "channel") return <span className="dash-dcm-mention"><Hash aria-hidden="true" className="dash-dcm-mention-icon" /><bdi>{t("channel")}</bdi></span>;
+  if (nameless && (node.k === "user" || node.k === "role")) return <span className="dash-dcm-mention">@<bdi>{node.k === "user" ? "member" : "role"}</bdi></span>;
+  if (nameless && node.k === "channel") return <span className="dash-dcm-mention"><Hash aria-hidden="true" className="dash-dcm-mention-icon" /><bdi>channel</bdi></span>;
   switch (node.k) {
     case "user": {
       const name = bare(mentions.users?.[node.id]);
