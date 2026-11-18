@@ -76,8 +76,8 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
     assert.equal(await act("settings", admin[2]![1]), PAGE.done.saved);
   });
 
-  for (const other of [false, true]) test(other ? "A reviewer for another position can read this one and has only the staff deletion power" :
-    "A manager without reviewer roles reads every part and cannot act", options, async () => {
+  for (const other of [false, true]) test(other ? "A manager reviewing another position can change setup and use the staff deletion action" :
+    "A manager without reviewer roles can read and change setup but cannot review", options, async () => {
       if (other) rig.roles.set(bo.id, new Set([IDS.roleA, IDS.roleB]));
       for (const [name, args] of reads) await read(rig, name, args, "manager");
       assert.equal((await read(rig, "app", { app: 2, part: "answers" }, "manager")).total, 8);
@@ -87,16 +87,33 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
       const before = guildState(rig);
       // The staff exception for Forget is the only application action a different position's reviewer may use.
       const calls = applicationActions(2).filter(([, a]) => !other || a.action !== "forget");
-      const failures: string[] = [];
-      for (const [name, args] of [...calls, ...admin]) {
+      for (const [name, args] of calls) {
         const run = await pageAs(rig, "manager", "method", name, args);
-        if (run.outcome.ok) failures.push(name + " " + (args.action ?? args.part ?? ""));
-        else assert.equal(refused(run), PAGE.refusal.reviewer("Staff"));
+        assert.equal(refused(run), PAGE.refusal.reviewer("Staff"), String(args.action));
       }
-      const after = guildState(rig);
-      if (other) assert.equal(doneOf(await pageAs(rig, "manager", "method", "review", { action: "forget", app: 2 })), PAGE.done.forgot("Cy"));
-      assert.deepEqual(failures, []);
-      assert.deepEqual(after, before);
+      if (!other) {
+        for (const [name, args] of extraReview) {
+          assert.equal(refused(await pageAs(rig, "manager", "method", name, args)), PAGE.refusal.notReviewer);
+        }
+      }
+      assert.deepEqual(guildState(rig), before);
+      const confirmations = [PAGE.done.closed("Staff"), PAGE.done.order, PAGE.done.saved];
+      for (const [i, [name, args]] of admin.entries()) {
+        assert.equal(doneOf(await pageAs(rig, "manager", "method", name, args)), confirmations[i]);
+      }
+      const setup = await read(rig, "setup", {}, "manager");
+      assert.equal(setup.positions.find((p: { id: string }) => p.id === "staff").open, false);
+      assert.equal(setup.settings.aiNotes, false);
+      const { questions } = await read(rig, "setup", { position: "staff" }, "manager");
+      assert.deepEqual(questions.map((q: { id: string }) => q.id), admin[1]![1].ids);
+      if (other) {
+        const reviewAsManager = (args: Args) => pageAs(rig, "manager", "method", "review", args);
+        assert.equal(doneOf(await reviewAsManager({ action: "pings", on: false })), PAGE.done.pingsOff);
+        rig.exec("update applications_apps set review_message_id='',review_channel='' where guild_id=? and number=2", G);
+        assert.equal(doneOf(await reviewAsManager({ action: "repost" })), PAGE.done.posted(1));
+        assert.ok(appRow(rig, 2).review_message_id);
+        assert.equal(doneOf(await reviewAsManager({ action: "forget", app: 2 })), PAGE.done.forgot("Cy"));
+      }
     });
 
   test("A position's own reviewers replace the server reviewer roles", options, async () => {
@@ -122,7 +139,7 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
     assert.deepEqual(guildState(rig), before);
   });
 
-  test("Timeout masks every method and review button until it ends", options, async t => {
+  test("Timeout blocks page methods and card review actions while card ping preferences still work", options, async t => {
     rig.roles.set(bo.id, new Set([IDS.roleC]));
     rig.inServer.set(G + ":" + bo.id, ["view", "history"]);
     const host = RecordingDiscordHost.prototype, get = host.fetchMember;
@@ -141,26 +158,33 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
       assert.equal(refused(run), "You're timed out in this server, so you can't do that until it ends.");
       assert.deepEqual(run.sql, []);
     }
-    const ids = ["vote:2:up", "vote:2:down", "note:2", "full:2:0", "join:2", "accept:2", "deny:2", "interview:2", "reread:2", "reopen:2", "role:2", "pings"];
-    const wrong: string[] = [];
+    const ids = ["vote:2:up", "vote:2:down", "note:2", "full:2:0", "join:2", "accept:2", "deny:2", "interview:2", "reread:2", "reopen:2", "role:2"];
     for (const id of ids) {
       const run = await onCard(rig, review, card, "applications:" + id, bo, { fields: { note: "A note" } });
       ok(run);
-      if (!said(run).includes(COPY.timedOut)) wrong.push(id);
+      assert.equal(said(run), COPY.timedOut, id);
     }
+    const records = await rig.command("apply records", { member: cy.id }, { user: bo });
+    ok(records);
+    const open = await rig.click("applications:rec-open", { messageId: rig.lastMessageId(records), user: bo, values: ["2"] });
+    ok(open);
+    assert.equal(said(open), COPY.timedOut);
     // Exercise the module refusal too, if the timeout starts after the host permission check.
     rig.inServer.set(G + ":" + bo.id, ["manageServer"]);
     assert.equal(refused(await pageAs(rig, "manager", "method", "review", { app: 2, action: "for" })), PAGE.refusal.timedOut);
+    assert.deepEqual(guildState(rig), before);
+    for (const on of [false, true]) {
+      const toggle = await onCard(rig, review, card, "applications:pings", bo);
+      ok(toggle);
+      assert.equal(said(toggle), on ? COPY.pingOn : COPY.pingOff);
+      assert.equal((await read(rig, "overview", {}, "manager")).pinged, on);
+    }
     until = Date.now() - 1;
-    rig.inServer.set(G + ":" + bo.id, ["manageServer"]);
     assert.equal((await read(rig, "app", { app: 2 }, "manager")).can_accept, true);
-    const after = guildState(rig);
     assert.equal(doneOf(await pageAs(rig, "manager", "method", "decide", { action: "accept", app: 2 })), PAGE.done.accepted("Cy"));
-    assert.deepEqual(wrong, []);
-    assert.deepEqual(after, before);
   });
 
-  test("A timed-out manager sees the timeout even without a reviewer role", options, async t => {
+  test("A timed-out manager without a reviewer role sees which position needs a reviewer", options, async t => {
     rig.inServer.set(G + ":" + bo.id, ["view", "history"]);
     const host = RecordingDiscordHost.prototype, fetch = host.fetchMember;
     t.mock.method(host, "fetchMember", async function(this: RecordingDiscordHost, guild: string, user: string) {
@@ -169,7 +193,7 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
     });
     const head = await read(rig, "app", { app: 2 }, "manager");
     noButtons(head);
-    assert.equal(head.missing_line, PAGE.missing.timedOut);
+    assert.equal(head.missing_line, PAGE.missing.reviewer("Staff"));
   });
 
   test("The first panel poster keeps review power only while managing the server", options, async () => {
@@ -297,6 +321,8 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
     try { ok(await rig.command("apply post-panel")); } finally { rig.refuse.delete(IDS.general); }
     const run = await pageAs(rig, "manager", "data", "overview");
     ok(run);
-    assert.deepEqual(run.calls.map(c => c.method), ["listChannels"]);
+    const overview = run.outcome.result as { problems: Array<{ id: string; channel?: string }> };
+    assert.equal(overview.problems.find(p => p.id === "panel")?.channel, IDS.general);
+    assert.deepEqual(run.calls, []);
   });
 });

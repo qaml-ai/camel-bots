@@ -9,7 +9,7 @@ import { freeFlags, readNotes } from "./ai.ts";
 import { pingTargets } from "./pings.ts";
 import { rereadEdits } from "./reread.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
-import { appsOf, listAnswers, listNotes, listPositions, listVotes, saveApp, waitingApps, type App, type Position } from "./store.ts";
+import { appsOf, listAnswers, listNotes, listPositions, listVotes, saveApp, cardless, type App, type Position } from "./store.ts";
 import { applicantApp, say, tell } from "./thread.ts";
 import { button, checkCard, reviewCard, row } from "./views.ts";
 
@@ -42,8 +42,7 @@ export async function postMissingCards(ctx: Ctx, core: AppsCore, guild: string):
   const settings = await core.settings(guild);
   const positions = await listPositions(ctx, guild);
   let posted = 0;
-  for (const app of await waitingApps(ctx, guild)) {
-    if (app.review_message_id) continue;
+  for (const app of await cardless(ctx, guild)) {
     if (core.timeLeft() < 3_000 || core.callsLeft() < 20) break;
     if (await postCard(ctx, core, app, positions.find(position => position.id === app.position_id), settings)) posted++;
     else break;

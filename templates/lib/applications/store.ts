@@ -224,6 +224,11 @@ export async function waitingApps(ctx: Ctx, guild: string): Promise<App[]> {
   return (await ctx.sql.query("select * from applications_apps where guild_id = ? and status in ('waiting', 'interview') order by number limit 500", guild)).map(toApp);
 }
 
+/** Waiting applications with no review card, oldest first: what Post the cards again posts. */
+export async function cardless(ctx: Ctx, guild: string): Promise<App[]> {
+  return (await ctx.sql.query("select * from applications_apps where guild_id = ? and status in ('waiting', 'interview') and review_message_id = '' order by number limit 100", guild)).map(toApp);
+}
+
 export async function countDrafts(ctx: Ctx, guild: string): Promise<number> {
   const [row] = await ctx.sql.query<{ n: number }>("select count(*) as n from applications_apps where guild_id = ? and status = 'drafting'", guild);
   return row?.n ?? 0;

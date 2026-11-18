@@ -203,15 +203,13 @@ Threads in the panel's channel (members need Send Messages in Threads too). Refu
 ## Size
 
 Measured the repo's way (`BUNDLE_BUDGET` in `tests/template-harness.ts`: core whole on both sides, so a core helper
-counts as core's), 2026-11-02: its own code bundles to 143,021 bytes. `BUNDLE_BUDGET.module("applications")` is
-150 KB (153,600), so it has 10,579 bytes spare, about 11 KB. That is an exception like moderation's 210 KB and
-roblox's 160 KB in the harness's `FLAGSHIP`; it is still a tier 1 module in `TIERS`, as tickets and helpdesk are.
+counts as core's), 2026-11-18: its own code bundles to 221,189 bytes, 147,243 of them before the dashboard. It is a
+tier 1 module (`TIERS`): a 200 KB target (204,800) and a 300 KB ceiling (307,200). The dashboard (its reads, its
+actions and their words, about 74 KB) takes it 16,389 bytes past the target, well inside the ceiling.
 
-The founder's decision: ship it complete rather than cut votes and interview. The spec's own cut order
-(docs/templates/applications.md section 14), measured by deleting each from a copy, is votes at 2,510 bytes and
-interview at 1,386 (3,896 together, which left 92 bytes under the old 135 KB ceiling), then the welcome post at 934,
-then the non-answer check and the records page's counts. Two of the spec's v1 features gone, and a third for any
-headroom, is not a size to build on; 150 KB keeps all of them and leaves about 11 KB for fixes.
+The founder's decision (2026-11-02): ship it complete rather than cut votes and interview. The spec's own cut order
+(docs/templates/applications.md section 14), measured then by deleting each from a copy, is votes at 2,510 bytes and
+interview at 1,386, then the welcome post at 934, then the non-answer check and the records page's counts.
 
 Positions, answers, panels and votes are written with `insert or replace` rather than naming every column twice in
 an upsert. `saveApp` builds nothing: it writes one fixed 32-column statement (142,044 bytes with a dynamic

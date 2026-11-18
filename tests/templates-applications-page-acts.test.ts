@@ -7,7 +7,7 @@ import { PRESETS, contentOf } from "../templates/lib/applications/positions.ts";
 import { checkSetting } from "../templates/lib/core/settings.ts";
 import { SETTINGS } from "../templates/lib/applications/settings.ts";
 import {
-  DAY, G, MEMBER, MODERATOR, ada, answerAll, appRow, apply, bo, checkpoint, compare, cy, discordDirectory, doneOf, fire, guildState,
+  DAY, G, MEMBER, MODERATOR, OTHER_ROLE, ada, answerAll, appRow, apply, bo, checkpoint, compare, cy, discordDirectory, doneOf, fire, guildState,
   ok, onCard, pageAs, read, refused, said, sendIt, server, setModule, skip, twin, type Args
 } from "./templates-applications-rig.ts";
 
@@ -271,7 +271,7 @@ test("Each role problem is refused in the builder's and the page's own words", o
   } finally { twins.close(); }
 });
 
-test("New position rules validate the whole role selection with one role list", options, async t => {
+test("Position rules reject foreign roles before saving and use at most three role lists per save", options, async t => {
   const twins = await shared(), { rig } = twins.card;
   rig.exec("update applications_positions set give_roles='[]' where guild_id=? and id='staff'", G);
   discordDirectory(t);
@@ -280,6 +280,10 @@ test("New position rules validate the whole role selection with one role list", 
       action: "rules", position: "staff", applications_gives: [MODERATOR], applications_takes: [MEMBER],
       applications_reviewers: [MEMBER], applications_reviewIn: IDS.spam
     };
+    const before = guildState(rig);
+    const foreign = await method(rig, "position", { ...args, applications_reviewers: [MEMBER, OTHER_ROLE] });
+    assert.equal(refused(foreign), PAGE.refusal.roleGone);
+    assert.deepEqual(guildState(rig), before);
     const saved = await method(rig, "position", args);
     assert.equal(doneOf(saved), PAGE.done.saved);
     assert.deepEqual(saved.calls.filter(c => c.method === "listChannels").map(c => c.args[0]), [G]);
@@ -296,8 +300,11 @@ test("New position rules validate the whole role selection with one role list", 
     assert.deepEqual(retained.calls.filter(c => c.method === "listChannels"), []);
     const position = (await read(rig, "setup", { position: "staff" })).position;
     assert.deepEqual([position.reviewers, position.review_in, position.min_member], [[oldRole], oldChannel, 7]);
-    const roleLists = (run: Run) => run.calls.filter(c => c.method === "listRoles").map(c => c.args[0]);
-    assert.deepEqual([roleLists(saved), roleLists(retained)], [[G], []]);
+    for (const run of [saved, retained]) {
+      const reads = run.calls.filter(c => c.method === "listRoles");
+      assert.ok(reads.length <= 3, `read roles ${reads.length} times`);
+      for (const call of reads) assert.deepEqual(call.args, [G]);
+    }
   } finally { twins.reset(); }
 });
 
@@ -359,13 +366,21 @@ test("Review and setup refusals return plain page words and preserve the stored 
   } finally { twins.reset(); }
 });
 
-test("A stale Give the role again button refuses when no failed role remains", options, async () => {
+test("A stale Give the role again button confirms the roles, clears the problem and redraws the card", options, async () => {
   const twins = await shared(), { rig, card, review } = twins.card;
   try {
     ok(await onCard(rig, review, card, "applications:accept:1", cy));
-    assert.deepEqual(JSON.parse(appRow(rig).failed_roles), []);
-    const before = guildState(rig);
-    assert.equal(refused(await method(rig, "decide", { action: "roles", app: 1 })), PAGE.refusal.noRoles);
-    assert.deepEqual(guildState(rig), before);
+    const accepted = appRow(rig);
+    assert.equal(accepted.status, "accepted");
+    assert.deepEqual(JSON.parse(accepted.failed_roles), []);
+    rig.exec("insert into core_problems (guild,module,purpose,failures,kind,detail,at) values (?,'applications','roles',1,'other',?,?)",
+      G, COPY.roleProblem("Moderator"), Date.now());
+    const retry = await method(rig, "decide", { action: "roles", app: 1 });
+    assert.equal(doneOf(retry), PAGE.done.roles);
+    assert.deepEqual(retry.calls.filter(c => c.method === "addRole" || c.method === "removeRole"), []);
+    assert.ok(retry.actions.some(a => a.type === "edit" && a.messageId === card && a.channel === review));
+    assert.deepEqual(rig.query("select purpose from core_problems where guild=? and module='applications' and purpose='roles'", G), []);
+    const after = appRow(rig);
+    assert.deepEqual([after.given_roles, after.taken_roles, after.failed_roles], [accepted.given_roles, accepted.taken_roles, accepted.failed_roles]);
   } finally { twins.reset(); }
 });

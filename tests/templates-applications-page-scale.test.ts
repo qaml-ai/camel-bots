@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
+import { PAGE_LIMITS } from "../src/shared/pages/tree.ts";
 import { IDS, TemplateRig } from "./template-harness.ts";
 import { DAY, G, ok, pageAs, pool, skip, type Args, type Row } from "./templates-applications-rig.ts";
 import { PAGE } from "../templates/lib/applications/copy.ts";
@@ -138,12 +138,19 @@ test("Five thousand applications page to the end with independent totals, orders
   }
 });
 
-test("Every position at the server limit can be selected in Waiting and History", options, async () => {
-  const { rig } = await world();
+test("Waiting and History offer All and the first 24 positions, and search finds the last position's applications", options, async () => {
+  const { rig, now } = await world();
+  const expected = [{ label: PAGE.allPositions, value: "all" }, ...Array.from({ length: PAGE_LIMITS.filterChoices - 1 },
+    (_, i) => ({ label: "North team " + i, value: posId(i) }))];
+  const applicant = baseRow(G, 1025, now);
+  assert.equal(applicant.position_id, posId(24));
   for (const view of ["waiting", "history"]) {
     const list = await timed(rig, G, "list", { view });
-    const options = list.positions.map((p: Row) => p.value);
-    for (let i = 0; i < 25; i++) assert.ok(options.includes(posId(i)), "missing position " + posId(i));
+    assert.deepEqual(list.positions, expected);
+    for (const q of [applicant.user_name, "#" + applicant.number]) {
+      const { rows } = await timed(rig, G, "list", { view, q });
+      assert.ok(rows.some((r: Row) => r.number === applicant.number && r.position === applicant.position_name), q);
+    }
   }
 });
 
@@ -174,17 +181,45 @@ test("The largest application window pages all 25 full answers, voters and thous
 });
 
 test("A full answers page fits the serialized limit when answers contain quotes and backslashes", options, async () => {
-  const { rig } = await world(), text = '"\\'.repeat(2000);
-  rig.exec("update applications_answers set text=? where guild_id=? and number=1", text, G);
+  const { rig, now } = await world(), app = 26; // Another Staff application with 25 questions.
+  const escaped = '"\\'.repeat(2000), ordinary = "x".repeat(4000);
+  const atLimit = "x".repeat(3002) + "\\".repeat(998);
+  assert.equal(JSON.stringify(atLimit).length, 5000);
+  const answers = Array.from({ length: 25 }, (_, i) => ({
+    guild_id: G, number: app, question_id: "q" + i, text: i === 10 ? ordinary : i === 11 ? atLimit : escaped, at: now
+  }));
+  insert(rig, G, "answers", answers, 10);
   const ids: string[] = [];
-  for (let page = 1; page <= 26; page++) {
-    const answer = await timed(rig, G, "app", { app: 1, part: "answers", page, limit: 10 });
+  for (let page = 1; page <= 3; page++) {
+    const answer = await timed(rig, G, "app", { app, part: "answers", page, limit: 10 });
     assert.equal(answer.total, 25);
-    if (!answer.rows.length) break;
+    assert.equal(answer.rows.length, page === 3 ? 5 : 10);
     for (const row of answer.rows) {
-      assert.equal(row.answer, text);
+      const input = answers[ids.length]!.text;
+      if (input === escaped) {
+        assert.match(row.answer, /^.+…$/u);
+        assert.ok(escaped.startsWith(row.answer.slice(0, -1)));
+        assert.ok(JSON.stringify(row.answer).length < 5000);
+      } else assert.equal(row.answer, input);
       ids.push(row.id);
     }
   }
-  assert.deepEqual(ids, Array.from({ length: 25 }, (_, i) => "q" + i));
+  assert.deepEqual(ids, answers.map(a => a.question_id));
+});
+
+test("Position questions keep complete choice lists within their JSON budget", options, async () => {
+  const { rig } = await world(), position = posId(24);
+  const [{ custom }] = rig.queryIn<{ custom: string }>(B, "select custom from applications_positions where guild_id=? and id=?", B, position);
+  const choices = Array.from({ length: 25 }, (_, i) => String(i + 1).padEnd(100, '"\\'));
+  const questions: Question[] = Array.from({ length: 8 }, (_, i) => ({ id: "q" + i, text: "Pick a shift", kind: "one", choices }));
+  const keep = Math.floor(30_000 / JSON.stringify(choices).length);
+  const update = "update applications_positions set custom=? where guild_id=? and id=?";
+  try {
+    rig.execIn(B, update, JSON.stringify({ ...JSON.parse(custom), questions }), B, position);
+    const detail = await timed(rig, B, "setup", { position });
+    assert.deepEqual(detail.questions.map((q: Row) => [q.id, q.choices]),
+      questions.map((q, i) => [q.id, i < keep ? choices : []]));
+  } finally {
+    rig.execIn(B, update, custom, B, position);
+  }
 });

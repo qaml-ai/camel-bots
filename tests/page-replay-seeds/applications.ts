@@ -138,7 +138,9 @@ export async function seedApplications(rig: TemplateRig) {
     rig.exec(`insert into applications_apps (guild_id,number,position_id,position_name,emoji,user_id,user_name,status,questions,step,
       thread_id,review_channel,review_message_id,facts,ai,started_at,last_at,sent_at,decided_at,decided_by,reason,reapply_at,
       given_roles,taken_roles,outcome,reopened_at,reopened_by,answers_deleted_at,pinged)
-      values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+              ?, ?, ?, ?, ?, ?, ?)`,
       G, n, ids[position]!, content.name, content.emoji, user.id, user.name, status, JSON.stringify(questions), questions.length,
       thread, n === 4 || n === 12 ? "" : position === 2 ? IDS.spam : review, n === 4 || n === 12 ? "" : snow(2, n), JSON.stringify(facts), ai && JSON.stringify(ai),
       sent - 17 * 60000, sent, sent, decided, open ? "" : status === "withdrawn" ? user.id : cy.id, reason, n === 18 ? -1 : null,

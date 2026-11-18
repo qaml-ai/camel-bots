@@ -235,7 +235,8 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
   const own = app.user_id === viewer, may = state === "ok" && !own, open = isOpen(app);
   const kept = app.answers_deleted_at === null && app.status !== "withdrawn";
   // A timed-out manager is refused at the page's door, so no button for them.
-  const canForget = !own && state !== "timedOut" && await core.isStaff(guild, viewer) && (state !== "reviewer" || await canReviewAny(ctx, core, guild, viewer));
+  const timedOut = state === "timedOut" || ((await core.member(guild, viewer))?.timedOutUntil ?? 0) > now;
+  const canForget = !own && !timedOut && await core.isStaff(guild, viewer) && (state !== "reviewer" || await canReviewAny(ctx, core, guild, viewer));
   const flags = { can_accept: may && open, can_deny: may && open, can_interview: may && app.status === "waiting", can_vote: may && open,
     can_note: may && kept, can_join: may && kept && !!app.thread_id, can_reopen: may && kept && decided(app.status),
     can_roles: may && app.status === "accepted" && app.failed_roles.length > 0, can_retry_ai: may && open && app.ai?.state === "failed", can_forget: canForget };

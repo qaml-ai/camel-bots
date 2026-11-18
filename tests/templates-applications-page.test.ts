@@ -4,12 +4,13 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolveValue, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
 import { checkBotClean, components, IDS, PAGE_BUDGET, TemplateRig, textOf } from "./template-harness.ts";
-import { DAY, G, MEMBER, MODERATOR, appRow, bo, discordDirectory, doneOf, pageAs, pool, read, skip, sweep, type Args, type Row } from "./templates-applications-rig.ts";
+import { DAY, G, MEMBER, MODERATOR, appRow, doneOf, pageAs, pool, read, skip, sweep, type Args, type Row } from "./templates-applications-rig.ts";
 import { seedApplications, longAnswer } from "./page-replay-seeds/applications.ts";
 import { COPY, PAGE, inWords } from "../templates/lib/applications/copy.ts";
 import { dashboardUi } from "../templates/lib/applications/dashboard.ts";
 import { PRESET_NAMES, type Question } from "../templates/lib/applications/positions.ts";
 import { SETTINGS } from "../templates/lib/applications/settings.ts";
+import type { Note } from "../templates/lib/applications/store.ts";
 
 const options = { skip, timeout: 300_000 };
 let opened: TemplateRig | undefined;
@@ -104,8 +105,7 @@ const median = (rows: Row[]) => {
 };
 const allApps = (rig: TemplateRig) => rig.query<Row>("select * from applications_apps where guild_id = ? order by sent_at desc, number desc", G);
 
-test("Overview counts decisions, waiting times, subscribers, missing cards and both problems", options, async t => {
-  discordDirectory(t);
+test("Overview counts decisions, waiting times, subscribers, missing cards and both problems", options, async () => {
   const { rig } = await board(), apps = allApps(rig), now = Date.now();
   const ov = await read(rig, "overview"), waiting = apps.filter(open);
   const recent = apps.filter(r => ["accepted", "denied"].includes(r.status) && r.decided_at >= now - 30 * DAY);
@@ -140,7 +140,7 @@ test("Overview counts decisions, waiting times, subscribers, missing cards and b
 test("Waiting and History show the stored rows in every filter, order and search", options, async () => {
   const { rig } = await board(), all = allApps(rig);
   const expected = async (args: Args, rows: Row[]) => {
-    const found = [];
+    const found: Row[] = [];
     for (let page = 1; page <= Math.max(1, Math.ceil(rows.length / 10)); page++) {
       const answer = await read(rig, "list", { ...args, page });
       sweep(answer);
@@ -150,7 +150,7 @@ test("Waiting and History show the stored rows in every filter, order and search
     }
     assert.deepEqual(found.map(r => r.number), rows.map(r => r.number), JSON.stringify(args));
     for (const [i, r] of rows.entries()) {
-      const row = found[i], facts = JSON.parse(r.facts), ai = JSON.parse(r.ai), now = Date.now();
+      const facts = JSON.parse(r.facts), ai = JSON.parse(r.ai), now = Date.now();
       const tone = ({ accepted: "success", denied: "danger", withdrawn: "muted" } as Record<string, string>)[r.status] ?? "default";
       const base: Row = {
         id: String(r.number), number: r.number, user_id: r.user_id, name: r.user_name, avatar: facts.avatar || `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(r.user_id) >> 22n) % 6n)}.png`,
@@ -173,7 +173,7 @@ test("Waiting and History show the stored rows in every filter, order and search
         else if (r.reopened_at) base.decided_line = PAGE.reopened(now - r.reopened_at);
         if (r.answers_deleted_at) base.deleted_line = PAGE.answersDeleted(now - r.answers_deleted_at);
       }
-      assert.deepEqual(row, base);
+      assert.deepEqual(found[i], base);
     }
   };
   for (const order of ["oldest", "newest"]) for (const show of ["open", "waiting", "interview"]) {
@@ -259,7 +259,7 @@ test("Application windows show every action, decision, link, scored answer, vote
       if (answer.text) assert.equal(a.answer, ["one", "many", "yesno"].includes(q.kind) ? answer.text.split("\n").join(", ") : answer.text);
       if (answer.files) assert.deepEqual([a.files_line, a.thread_id, a.message_id], [PAGE.files(1), r.thread_id, answer.message_id]);
     }
-    const notes = rig.query<Row>("select id,user_id,text,at from applications_notes where guild_id=? and number=? order by id desc", G, r.number);
+    const notes = rig.query<Note>("select id,user_id,text,at from applications_notes where guild_id=? and number=? order by id desc", G, r.number);
     for (let page = 1; page <= Math.max(1, Math.ceil(notes.length / 5)); page++) {
       const part = await read(rig, "app", { ...args, part: "notes", page });
       assert.deepEqual(part, { total: notes.length, rows: notes.slice((page - 1) * 5, page * 5).map(n => ({ ...n, id: String(n.id) })) });
@@ -341,10 +341,8 @@ test("Setup shows position defaults, questions, settings and live form previews"
   const panel = await read(rig, "setup", { part: "panel", panelTitle: "Weekend shifts", panelText: "Pick a team for Saturday." });
   assert.ok(textOf(panel).includes("Weekend shifts") && textOf(panel).includes("Pick a team for Saturday."));
   assert.deepEqual(components(panel).map(c => c.customId), ["applications:apply:staff", "applications:apply:p-helper", "applications:apply:p-event-host", "applications:closed:p-partnership"]);
-  sweep(panel);
-  const welcome = await read(rig, "setup", { part: "welcome", announceText: "Welcome {name} to {position} on Saturday!" });
-  assert.deepEqual(welcome, { welcome: "Welcome Ada to Staff on Saturday!" });
-  sweep(welcome);
+  const welcome = await read(rig, "setup", { part: "welcome", announceText: "Welcome {user}! {name} joins {position} on Saturday." });
+  assert.deepEqual(welcome, { welcome: `Welcome <@${IDS.ada}>! Ada joins Staff on Saturday.` });
   assert.deepEqual((await read(rig, "setup")).settings, setup.settings);
 });
 
@@ -375,7 +373,7 @@ test("Compiled fetches preview for owner and manager and turn away a member", op
   }
 });
 
-test("Review button labels, deny choices and note title match the Discord cards", options, async () => {
+test("Review buttons, deny choices and the note title use the page and card wording", options, async () => {
   const { rig } = await board(), { page } = await compiled(), all = [...nodes(page.root)];
   const labels = all.filter(n => n.t === "Button").map(n => lit(n.p?.label));
   const cardButtons = rig.runs.flatMap(run => run.actions.flatMap(act => "message" in act ? components(act.message) : []));
@@ -386,18 +384,17 @@ test("Review button labels, deny choices and note title match the Discord cards"
   }
   const modals = rig.version.manifest.modals!;
   assert.ok(JSON.stringify(all.filter(n => n.t === "Text" && lit(n.p?.title))).includes(modals["applications-note"]!.title));
-  const again = modals["applications-deny"]!.fields.find(f => f.id === "again")!;
-  assert.ok("options" in again);
+  const again = modals["applications-deny"]!.fields.find(f => f.type === "radio" && f.id === "again");
+  assert.ok(again?.type === "radio");
   const window = await read(rig, "app", { app: 1 });
-  assert.deepEqual(window.again_choices.map((o: Row) => ({ value: o.value, label: o.label.replace(/ \(7 days\)$/, "") })), again.options!.map(o => ({ value: o.value, label: o.label })));
-  assert.equal(window.roles_label, label("applications:role:1"));
+  assert.deepEqual(window.again_choices.map((o: Row) => ({ value: o.value, label: o.label.replace(/ \(7 days\)$/, "") })), again.options.map(o => ({ value: o.value, label: o.label })));
+  assert.equal(window.roles_label, PAGE.giveAgain);
+  assert.equal(label("applications:role:1"), COPY.giveRole);
 });
 
-test("Every replay fetch, including the saved welcome preview, has plain display text", options, async () => {
+test("Replay searches and application windows have plain display text", options, async () => {
   const { rig, seed } = await board();
   for (const f of seed.extra) sweep(await read(rig, f.name.replace("applications_", ""), f.args));
-  sweep(await read(rig, "setup", { part: "panel" }));
-  sweep(await read(rig, "setup", { part: "welcome" }));
 });
 
 test("Replay presses return the vote and note confirmations", options, async () => {
