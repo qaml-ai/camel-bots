@@ -1,6 +1,6 @@
 {
   "module": "streams",
-  "recordedAt": 1795035390464,
+  "recordedAt": 1795035659090,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -101,7 +101,7 @@
       "streams_remove"
     ],
     "configKeys": [],
-    "sourceHash": "1e9d1e07b1b56277",
+    "sourceHash": "4db3cf07ed75b78a",
     "root": {
       "t": "Page",
       "p": {
@@ -2116,19 +2116,15 @@
                 },
                 "c": [
                   {
-                    "t": "DiscordLink",
-                    "p": {
-                      "user": {
-                        "row": [
-                          "member_id"
-                        ]
-                      },
-                      "name": {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
                         "row": [
                           "member"
                         ]
                       }
-                    }
+                    ]
                   }
                 ]
               },
@@ -2197,6 +2193,19 @@
                     ]
                   }
                 ]
+              },
+              {
+                "t": "DiscordLink",
+                "p": {
+                  "user": {
+                    "row": [
+                      "member_id"
+                    ]
+                  },
+                  "label": {
+                    "lit": "Open their profile"
+                  }
+                }
               },
               {
                 "t": "Button",
@@ -2492,7 +2501,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035390:R>"
+                  "content": "-# Started <t:1795035659:R>"
                 }
               ]
             }
@@ -2733,7 +2742,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035391:R>"
+                  "content": "-# Started <t:1795035659:R>"
                 }
               ]
             }
