@@ -1,0 +1,2740 @@
+{
+  "module": "streams",
+  "recordedAt": 1795033457848,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "streams",
+    "title": {
+      "lit": "Stream alerts"
+    },
+    "order": 50,
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "streams_overview",
+        "args": {}
+      },
+      {
+        "name": "streams_channels",
+        "args": {
+          "scope": {
+            "lit": "server"
+          },
+          "show": {
+            "lit": "all"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "streams_channels",
+        "args": {
+          "scope": {
+            "lit": "members"
+          },
+          "show": {
+            "lit": "all"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "streams_history",
+        "args": {
+          "show": {
+            "lit": "all"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "streams_preview",
+        "args": {
+          "part": {
+            "lit": "alerts"
+          }
+        }
+      },
+      {
+        "name": "streams_preview",
+        "args": {
+          "id": {
+            "row": [
+              "id"
+            ]
+          }
+        }
+      },
+      {
+        "name": "streams_preview",
+        "args": {
+          "id": {
+            "row": [
+              "id"
+            ]
+          }
+        }
+      }
+    ],
+    "methods": [
+      "streams_run",
+      "streams_add",
+      "streams_settings",
+      "streams_edit",
+      "streams_remove"
+    ],
+    "configKeys": [],
+    "sourceHash": "758419e12d86ab5f",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Stream alerts"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 50
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Following"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "own"
+                  ]
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "own_hint"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Live now"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "live"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Members' channels"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "members"
+                  ]
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "members_hint"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Needs a look"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "trouble"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Needs a look"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "trouble"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "List",
+              "p": {
+                "of": {
+                  "data": 0,
+                  "path": [
+                    "notices"
+                  ]
+                }
+              },
+              "row": {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "tone": {
+                        "lit": "warning"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      },
+                      "format": {
+                        "lit": "channel"
+                      },
+                      "when": {
+                        "row": [
+                          "channel_id"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "channel_id"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "streams_run"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "test"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Test alert"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "can_test"
+                  ]
+                },
+                "confirm": {
+                  "lit": "A sample alert posts in the alerts channel. Nobody is pinged."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Send a test alert?"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Live now"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "live"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "List",
+              "p": {
+                "of": {
+                  "data": 0,
+                  "path": [
+                    "live_now"
+                  ]
+                },
+                "columns": {
+                  "lit": 2
+                }
+              },
+              "row": {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Person",
+                    "p": {
+                      "name": {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      "detail": {
+                        "row": [
+                          "detail"
+                        ]
+                      },
+                      "time": {
+                        "row": [
+                          "started_at"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Tag",
+                    "p": {
+                      "text": {
+                        "lit": "LIVE"
+                      },
+                      "tone": {
+                        "lit": "danger"
+                      }
+                    }
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "quote": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "title"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "title"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      },
+                      "when": {
+                        "row": [
+                          "game"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "game"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "DiscordLink",
+                    "p": {
+                      "channel": {
+                        "row": [
+                          "alert_channel"
+                        ]
+                      },
+                      "message": {
+                        "row": [
+                          "alert_id"
+                        ]
+                      },
+                      "label": {
+                        "lit": "Open the alert"
+                      },
+                      "when": {
+                        "row": [
+                          "alert_id"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Channels"
+                },
+                "count": {
+                  "data": 0,
+                  "path": [
+                    "own_trouble"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "streams_add"
+                    },
+                    "label": {
+                      "lit": "Add channels"
+                    },
+                    "submit": {
+                      "lit": "Add channels"
+                    },
+                    "disabled": {
+                      "data": 0,
+                      "path": [
+                        "full"
+                      ]
+                    },
+                    "confirm": {
+                      "lit": "Their alerts post here when they go live or post a video."
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "title": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Add channels"
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "links"
+                        },
+                        "label": {
+                          "lit": "Twitch or YouTube channels"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "multiline": {
+                          "lit": true
+                        },
+                        "max": {
+                          "lit": 1500
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "hint": {
+                          "lit": "One a line, up to 10. A Twitch name works too. For YouTube, the channel's link."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "streams_where"
+                        },
+                        "label": {
+                          "lit": "Post their alerts in"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text",
+                            "announcement"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Leave it empty for the alerts channel."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "streams_ping"
+                        },
+                        "label": {
+                          "lit": "Ping for these"
+                        },
+                        "type": {
+                          "lit": "role"
+                        },
+                        "hint": {
+                          "lit": "Leave it empty for the server's ping role."
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "full_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "full_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "opens": {
+                      "lit": "channel"
+                    },
+                    "search": {
+                      "lit": "Search by name"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "Everything",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Twitch",
+                              "value": "twitch"
+                            },
+                            {
+                              "label": "YouTube",
+                              "value": "youtube"
+                            },
+                            {
+                              "label": "Needs a look",
+                              "value": "trouble"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "name",
+                          "label": "Channel"
+                        },
+                        {
+                          "key": "status",
+                          "label": "Status",
+                          "tag": "status_tone"
+                        },
+                        {
+                          "key": "last_at",
+                          "label": "Last alert",
+                          "format": "relative"
+                        },
+                        {
+                          "key": "post_channel",
+                          "label": "Posts in",
+                          "format": "channel"
+                        },
+                        {
+                          "key": "ping_role",
+                          "label": "Pings",
+                          "format": "role"
+                        },
+                        {
+                          "key": "platform_name",
+                          "label": "Platform"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No channels yet. Press Add channels to follow a Twitch or YouTube channel."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Members"
+                },
+                "count": {
+                  "data": 0,
+                  "path": [
+                    "held"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "unless": {
+                      "data": 0,
+                      "path": [
+                        "member_adds"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Members can't link their own Twitch channels here. Turn it on in Settings."
+                    }
+                  ]
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 2,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "opens": {
+                      "lit": "member"
+                    },
+                    "search": {
+                      "lit": "Search by name"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "Everyone",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Held back",
+                              "value": "held"
+                            },
+                            {
+                              "label": "Blocked",
+                              "value": "blocked"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "member",
+                          "label": "Member",
+                          "format": "user"
+                        },
+                        {
+                          "key": "status",
+                          "label": "Status",
+                          "tag": "status_tone"
+                        },
+                        {
+                          "key": "name",
+                          "label": "Twitch channel"
+                        },
+                        {
+                          "key": "last_at",
+                          "label": "Last alert",
+                          "format": "relative"
+                        },
+                        {
+                          "key": "post_channel",
+                          "label": "Posts in",
+                          "format": "channel"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No member has linked a channel. Members link theirs from the panel."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "History"
+                }
+              },
+              "c": [
+                {
+                  "t": "List",
+                  "p": {
+                    "of": {
+                      "data": 3,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "search": {
+                      "lit": "Search by name or title"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "Everything",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Go-lives",
+                              "value": "lives"
+                            },
+                            {
+                              "label": "Videos",
+                              "value": "videos"
+                            },
+                            {
+                              "label": "Held back",
+                              "value": "held"
+                            },
+                            {
+                              "label": "Problems",
+                              "value": "problems"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "Nothing yet. Each go-live, video and problem is listed here."
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Person",
+                        "p": {
+                          "name": {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          "detail": {
+                            "row": [
+                              "detail"
+                            ]
+                          },
+                          "time": {
+                            "row": [
+                              "at"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "tag"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "tone"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "quote": {
+                            "lit": true
+                          },
+                          "when": {
+                            "row": [
+                              "title"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "title"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "format": {
+                            "lit": "channel"
+                          },
+                          "when": {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "DiscordLink",
+                        "p": {
+                          "channel": {
+                            "row": [
+                              "alert_channel"
+                            ]
+                          },
+                          "message": {
+                            "row": [
+                              "alert_id"
+                            ]
+                          },
+                          "label": {
+                            "lit": "Open the alert"
+                          },
+                          "when": {
+                            "row": [
+                              "alert_id"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Settings"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Alerts"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "streams_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "part": {
+                              "lit": "alerts"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "streams_channel"
+                            },
+                            "label": {
+                              "lit": "Alerts channel"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "announcement"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "channel"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Where alerts go. Leave it empty for the server's system channel. In an announcement channel, press Publish on an alert to send it on."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "streams_ping_role"
+                            },
+                            "label": {
+                              "lit": "Ping role"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "pingRole"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Pinged by each alert. Members add or drop it with Notify me. It must allow anyone to @mention it. Leave it empty to ping nobody."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "liveMessage"
+                            },
+                            "label": {
+                              "lit": "Live message"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "max": {
+                              "lit": 300
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "liveMessage"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "The line above each live alert. {name} is the channel, {ping} the ping role, {platform} Twitch. You can also use {title} and {game}. Words between ** show in bold."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "videoMessage"
+                            },
+                            "label": {
+                              "lit": "New video message"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "max": {
+                              "lit": 300
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "videoMessage"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "The line above each new video. The video's link goes under it."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "ended"
+                            },
+                            "label": {
+                              "lit": "When a stream ends"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "ended"
+                              ]
+                            },
+                            "choices": {
+                              "lit": [
+                                {
+                                  "label": "Show it ended, with the replay",
+                                  "value": "edit"
+                                },
+                                {
+                                  "label": "Delete the alert",
+                                  "value": "delete"
+                                },
+                                {
+                                  "label": "Leave it as it was",
+                                  "value": "keep"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "streams_quiet_for"
+                            },
+                            "label": {
+                              "lit": "Ping again only after"
+                            },
+                            "type": {
+                              "lit": "duration"
+                            },
+                            "min": {
+                              "lit": 0
+                            },
+                            "max": {
+                              "lit": 86400000
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "quietFor"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "A channel that goes live or posts again sooner gets its alert without the ping."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "shorts"
+                            },
+                            "label": {
+                              "lit": "YouTube Shorts"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "shorts"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Post Shorts too, not only videos."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Message",
+                          "p": {
+                            "of": {
+                              "data": 4,
+                              "path": []
+                            },
+                            "live": {
+                              "lit": true
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "role_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "role_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "streams_run"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "make_role"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Make a ping role"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "can_make_role"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "The bot makes a Stream pings role and pings it with each alert."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Make a ping role?"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "streams_run"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "test"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Test alert"
+                        },
+                        "confirm": {
+                          "lit": "A sample alert posts in the alerts channel. Nobody is pinged."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Send a test alert?"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Members' channels"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "twitch_on"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "streams_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "part": {
+                              "lit": "members"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "memberAdds"
+                            },
+                            "label": {
+                              "lit": "Members link their own"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "memberAdds"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Members link their own Twitch channel from the panel. A code in their Twitch bio proves it's theirs."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "streams_member_role"
+                            },
+                            "label": {
+                              "lit": "Who may link their own"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "showIf": {
+                              "lit": {
+                                "key": "memberAdds",
+                                "equals": true
+                              }
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "memberRole"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Only members with this role, like a Streamer role. Leave it empty for everyone."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "streams_member_channel"
+                            },
+                            "label": {
+                              "lit": "Members' alerts channel"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "announcement"
+                              ]
+                            },
+                            "showIf": {
+                              "lit": {
+                                "key": "memberAdds",
+                                "equals": true
+                              }
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "memberChannel"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Self-promo usually lives apart from the creator's announcements. Leave it empty for the alerts channel."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "memberTopic"
+                            },
+                            "label": {
+                              "lit": "Only members' streams about"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "max": {
+                              "lit": 200
+                            },
+                            "showIf": {
+                              "lit": {
+                                "key": "memberAdds",
+                                "equals": true
+                              }
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "memberTopic"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "In plain words, like \"Minecraft on our server\". Leave it empty to post every stream. The AI checks each title and game."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "memberMature"
+                            },
+                            "label": {
+                              "lit": "Members' 18+ streams"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "showIf": {
+                              "lit": {
+                                "key": "memberAdds",
+                                "equals": true
+                              }
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "memberMature"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Post members' streams that Twitch marks for mature audiences."
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "panel_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "panel_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "channel"
+            },
+            "title": {
+              "lit": "Channel"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Person",
+                "p": {
+                  "name": {
+                    "row": [
+                      "name"
+                    ]
+                  },
+                  "detail": {
+                    "row": [
+                      "handle_line"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "row": [
+                      "trouble_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "trouble_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Status"
+                  },
+                  "fact": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Tag",
+                    "p": {
+                      "text": {
+                        "row": [
+                          "status"
+                        ]
+                      },
+                      "tone": {
+                        "row": [
+                          "status_tone"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Posts in"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "post_channel"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "channel"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "post_channel"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Pings"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "ping_role"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "role"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "ping_role"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Last alert"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "last_at"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "relative"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "last_at"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Form",
+                "p": {
+                  "action": {
+                    "lit": "streams_edit"
+                  },
+                  "args": {
+                    "args": {
+                      "id": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "submit": {
+                    "lit": "Save"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "streams_where"
+                      },
+                      "label": {
+                        "lit": "Posts in"
+                      },
+                      "type": {
+                        "lit": "channel"
+                      },
+                      "channelTypes": {
+                        "lit": [
+                          "text",
+                          "announcement"
+                        ]
+                      },
+                      "default": {
+                        "data": 5,
+                        "path": [
+                          "post_channel"
+                        ]
+                      },
+                      "hint": {
+                        "lit": "Leave it empty for the alerts channel."
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "streams_ping"
+                      },
+                      "label": {
+                        "lit": "Pings"
+                      },
+                      "type": {
+                        "lit": "role"
+                      },
+                      "default": {
+                        "data": 5,
+                        "path": [
+                          "ping_role"
+                        ]
+                      },
+                      "hint": {
+                        "lit": "Leave it empty for the server's ping role."
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "message"
+                      },
+                      "label": {
+                        "lit": "Message"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "max": {
+                        "lit": 300
+                      },
+                      "default": {
+                        "data": 5,
+                        "path": [
+                          "message"
+                        ]
+                      },
+                      "hint": {
+                        "row": [
+                          "message_hint"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Message",
+                    "p": {
+                      "of": {
+                        "data": 6,
+                        "path": [
+                          "preview"
+                        ]
+                      },
+                      "live": {
+                        "lit": true
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "The last alert"
+                  },
+                  "when": {
+                    "data": 5,
+                    "path": [
+                      "last"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Message",
+                    "p": {
+                      "of": {
+                        "data": 5,
+                        "path": [
+                          "last"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "DiscordLink",
+                    "p": {
+                      "channel": {
+                        "row": [
+                          "alert_channel"
+                        ]
+                      },
+                      "message": {
+                        "row": [
+                          "alert_id"
+                        ]
+                      },
+                      "label": {
+                        "lit": "Open the alert"
+                      },
+                      "when": {
+                        "row": [
+                          "alert_id"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "data": 5,
+                    "path": [
+                      "last_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "data": 5,
+                    "path": [
+                      "last_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "streams_remove"
+                  },
+                  "args": {
+                    "args": {
+                      "id": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Remove channel"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "confirm": {
+                    "lit": "Its alerts stop in this server."
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Remove "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": "?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "lit": "Alerts already posted stay up."
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "member"
+            },
+            "title": {
+              "lit": "Member's channel"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Person",
+                "p": {
+                  "name": {
+                    "row": [
+                      "name"
+                    ]
+                  },
+                  "detail": {
+                    "row": [
+                      "handle_line"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "row": [
+                      "held_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "held_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "blocked_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "blocked_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "row": [
+                      "trouble_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "trouble_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Status"
+                  },
+                  "fact": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Tag",
+                    "p": {
+                      "text": {
+                        "row": [
+                          "status"
+                        ]
+                      },
+                      "tone": {
+                        "row": [
+                          "status_tone"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Member"
+                  },
+                  "fact": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "t": "DiscordLink",
+                    "p": {
+                      "user": {
+                        "row": [
+                          "member_id"
+                        ]
+                      },
+                      "name": {
+                        "row": [
+                          "member"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Posts in"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "post_channel"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "channel"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "post_channel"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Last alert"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "last_at"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "relative"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "last_at"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "streams_remove"
+                  },
+                  "args": {
+                    "args": {
+                      "id": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Remove and block"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "unless": {
+                    "row": [
+                      "blocked"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "Their alerts stop, and they can't link it again here."
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Remove "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": "?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "lit": "Alerts already posted stay up."
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "search": [
+    "sam",
+    "zzzz"
+  ],
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000041",
+        "name": "stream-alerts",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000042",
+        "name": "member-streams",
+        "kind": "text",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Stream pings",
+        "color": 9520895
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Cooking crew",
+        "color": 15105570
+      }
+    ],
+    "members": [
+      {
+        "id": "300000000000000001",
+        "name": "Ada",
+        "username": "ada",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000002",
+        "name": "Bo",
+        "username": "bo",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000003",
+        "name": "Cy",
+        "username": "cy",
+        "avatar": null
+      }
+    ],
+    "emojis": []
+  },
+  "access": {
+    "data": {
+      "streams_channels": "guildAdmin",
+      "streams_history": "guildAdmin",
+      "streams_overview": "guildAdmin",
+      "streams_preview": "guildAdmin"
+    },
+    "methods": {
+      "streams_add": "guildAdmin",
+      "streams_edit": "guildAdmin",
+      "streams_remove": "guildAdmin",
+      "streams_run": "guildAdmin",
+      "streams_settings": "guildAdmin"
+    }
+  },
+  "empty": {
+    "streams_channels": {
+      "rows": [],
+      "total": 0
+    },
+    "streams_history": {
+      "rows": [],
+      "total": 0
+    },
+    "streams_overview": {
+      "own": 0,
+      "own_max": 25,
+      "members": 0,
+      "members_max": 25,
+      "live": 0,
+      "trouble": 0,
+      "own_trouble": 0,
+      "held": 0,
+      "own_hint": "of 25",
+      "members_hint": "of 25",
+      "twitch_on": true,
+      "member_adds": false,
+      "can_make_role": true,
+      "can_test": false,
+      "full": false,
+      "notices": [],
+      "live_now": [],
+      "settings": {
+        "liveMessage": "{ping} **{name}** is live on {platform}!",
+        "videoMessage": "{ping} **{name}** posted a new video!",
+        "ended": "edit",
+        "quietFor": 7200000,
+        "shorts": false,
+        "memberAdds": false,
+        "memberTopic": "",
+        "memberMature": false
+      },
+      "role_line": "Alerts ping nobody. Pick a Ping role, or press Make a ping role."
+    },
+    "streams_preview": {
+      "found": false
+    }
+  },
+  "answers": [
+    {
+      "name": "streams_overview",
+      "args": {},
+      "value": {
+        "own": 0,
+        "own_max": 25,
+        "members": 0,
+        "members_max": 25,
+        "live": 0,
+        "trouble": 0,
+        "own_trouble": 0,
+        "held": 0,
+        "own_hint": "of 25",
+        "members_hint": "of 25",
+        "twitch_on": true,
+        "member_adds": false,
+        "can_make_role": true,
+        "notices": [],
+        "can_test": false,
+        "full": false,
+        "role_line": "Alerts ping nobody. Pick a Ping role, or press Make a ping role.",
+        "panel_line": "To post the members' panel, use /setup in Discord, in the channel where it should go, and press Post the panel.",
+        "live_now": [],
+        "settings": {
+          "liveMessage": "{ping} **{name}** is live on {platform}!",
+          "videoMessage": "{ping} **{name}** posted a new video!",
+          "ended": "edit",
+          "quietFor": 7200000,
+          "shorts": false,
+          "memberAdds": false,
+          "memberTopic": "",
+          "memberMature": false
+        }
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "scope": "server",
+        "show": "all"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "scope": "members",
+        "show": "all"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_history",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "all"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "part": "alerts"
+      },
+      "value": {
+        "found": true,
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "**Your channel** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Your channel](https://www.twitch.tv) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795033458:R>"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "scope": "server",
+        "show": "twitch"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "scope": "server",
+        "show": "youtube"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "scope": "server",
+        "show": "trouble"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "scope": "members",
+        "show": "held"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "scope": "members",
+        "show": "blocked"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_history",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "lives"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_history",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "videos"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_history",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "held"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_history",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "problems"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "sam",
+        "scope": "server",
+        "show": "all"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "scope": "server",
+        "show": "all"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "sam",
+        "scope": "members",
+        "show": "all"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_channels",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "scope": "members",
+        "show": "all"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_history",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "sam",
+        "show": "all"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_history",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "show": "all"
+      },
+      "value": {
+        "total": 0,
+        "rows": []
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "ended": "edit",
+        "liveMessage": "{ping} **{name}** is live on {platform}!",
+        "part": "alerts",
+        "shorts": false,
+        "streams_quiet_for": 7200000,
+        "videoMessage": "{ping} **{name}** posted a new video!"
+      },
+      "value": {
+        "found": true,
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "**Your channel** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Your channel](https://www.twitch.tv) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795033458:R>"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "done": []
+}

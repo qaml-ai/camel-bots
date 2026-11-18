@@ -94,9 +94,13 @@ function channelIds(all: BigRow[], log: Entry[], guild: string, scope: string, s
     && (!query || `${row.name}\n${row.key}`.toLowerCase().includes(query))
     && (show === "all" || row.platform === show || (show === "held" && row.state === "on" && row.skipped)
       || (show === "blocked" && row.state === "blocked") || (show === "trouble" && trouble(row, log))))
-    .sort((a, b) => Number(a.state === "blocked") - Number(b.state === "blocked") || (a.platform === b.platform ? 0 : a.platform === "youtube" ? -1 : 1)
+    // What needs a look first (a problem, a held stream), then who is live, then the rest; blocked last; by platform and
+    // name within each, as the module's list keeps them.
+    .sort((a, b) => rank(a, log) - rank(b, log) || Number(a.state === "blocked") - Number(b.state === "blocked") || (a.platform === b.platform ? 0 : a.platform === "youtube" ? -1 : 1)
       || (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0)).map(id);
 }
+const rank = (row: BigRow, log: Entry[]) => row.state === "blocked" ? 3
+  : trouble(row, log) || (row.source === "member" && row.skipped) ? 0 : row.live && row.state === "on" ? 1 : 2;
 function trouble(row: BigRow, log: Entry[]) {
   if (row.state === "blocked") return false;
   return row.state === "gone" || row.key === "UC0000000000000000000020"

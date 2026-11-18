@@ -169,7 +169,8 @@ async function channels(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
       || (show === "held" && row.state === "on" && row.skipped) || (show === "blocked" && row.state === "blocked")))
     // serverRows' order (by name) within each rank: a stable sort keeps it.
     .sort((a, b) => rank(a, state.trouble(a)) - rank(b, state.trouble(b)));
-  return { total: rows.length, rows: rows.slice(offset, offset + limit).map(row => {
+  const empty_line = scope === "server" ? PAGE.noChannels : settings.memberAdds ? PAGE.noMembers : PAGE.membersOff;
+  return { total: rows.length, empty_line, rows: rows.slice(offset, offset + limit).map(row => {
     const problem = state.trouble(row), member = row.source === "member";
     const result = bare({ id: rowId(row), key: row.key, name: outside(row.name || row.key, 60), platform: row.platform,
       platform_name: PAGE.platform[row.platform], handle_line: plain(PAGE.handle(row.platform, outside(row.key, 25))),
@@ -407,7 +408,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       empty: { own: 0, own_max: LIMITS.server, members: 0, members_max: LIMITS.members, live: 0, trouble: 0, own_trouble: 0, held: 0,
         own_hint: PAGE.of(LIMITS.server), members_hint: PAGE.of(LIMITS.members), twitch_on: TWITCH, member_adds: MEMBERS_START_ON,
         can_make_role: NOTIFY_ME, can_test: false, full: false, notices: [], live_now: [], settings: defaultSettings, ...(NOTIFY_ME ? { role_line: PAGE.noPing } : {}) } },
-    channels: { needs, run: channels, empty: emptyList, output: listOutput(channelRow),
+    channels: { needs, run: channels, empty: emptyList, output: object({ rows: array(channelRow), total: integer, empty_line: string }, ["rows", "total"]),
       input: object({ scope: oneOf("server", "members"), ...paging, show: oneOf("all", "twitch", "youtube", "trouble", "held", "blocked") }, ["scope"]) },
     history: { needs, run: history, empty: emptyList, output: listOutput(historyRow),
       input: object({ ...paging, show: oneOf("all", "lives", "videos", "held", "problems") }, []) },

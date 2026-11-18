@@ -1,7 +1,6 @@
 // Stream alerts' recorded page (tests/page-replay.ts): a creator community's server, from the page tests' own seed
-// (seedServer in templates-streams-page-rig.ts): 25 Twitch and YouTube channels it follows (the most it can, so Add
-// channels is greyed), one live now, one Twitch can't find, one whose last alert couldn't post and a YouTube feed that
-// has gone quiet; 12 members' channels, one held back and one blocked; about 40 things in its history over ten days, a
+// (seedServer in templates-streams-page-rig.ts): 24 Twitch and YouTube channels it follows, one live now, one Twitch
+// can't find, one whose last alert couldn't post and a YouTube feed that has gone quiet; 12 members' channels, one held back and one blocked; about 40 things in its history over ten days, a
 // long title among them. The presses are the page's everyday ones, in an order the server allows (a channel removed
 // before one is added). `empty` is a new server: nothing followed yet, Add channels open.
 import type { ReplayNames, ReplaySeed } from "../page-replay.ts";
@@ -39,6 +38,8 @@ const seed: ReplaySeed = {
     rig.feedsApi = new FakeFeeds();
     twitch.know("tess_tinkers", { name: "Tess Tinkers" });
     const { ids } = await seedServer(rig);
+    // 24 of 25, so Add channels opens (the screenshot spec waits for a window a greyed button never opens).
+    rig.execIn(null, "delete from streams_channels where guild_id = ? and key = 'sage_stories'", IDS.guildA);
     return {
       press: [
         { method: "streams_run", args: { action: "test" } },

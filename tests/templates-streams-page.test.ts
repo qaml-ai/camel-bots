@@ -82,15 +82,15 @@ test("the streams bot and page check with no problems or warnings", options, asy
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page has 107 parts, seven fetches in order, five methods and order 50, within the page byte limits", options, async () => {
+test("the compiled page has 106 parts, seven fetches in order, five methods and order 50, within the page byte limits", options, async () => {
   const { page, files } = await compiled();
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
   const fetches = page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/streams.tsx"]!);
   console.log(JSON.stringify({ streamsPage: { parts, fetches, treeBytes, sourceBytes } }));
-  assert.deepEqual(parts, { Page: 1, Section: 20, Stat: 4, List: 3, Text: 27, Button: 6, Person: 4, Tag: 5, DiscordLink: 4, Tabs: 1, Tab: 4, Field: 18, Table: 2, Form: 3, Message: 3, Window: 2 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 107);
+  assert.deepEqual(parts, { Page: 1, Section: 19, Stat: 4, List: 3, Text: 28, Button: 6, Person: 4, Tag: 4, DiscordLink: 4, Tabs: 1, Tab: 4, Field: 18, Table: 2, Form: 3, Message: 3, Window: 2 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 106);
   assert.deepEqual([page.access, lit(page.title), page.order], ["guildAdmin", "Stream alerts", 50]);
   assert.deepEqual(fetches, [
     ["streams_overview", {}], ["streams_channels", { scope: "server", show: "all", page: 1, limit: 25 }],
@@ -171,6 +171,8 @@ test("the overview pins every tile, notice in row order, made role, panel instru
   assert.deepEqual(await read(rig, "overview"), {
     own: 25, own_max: 25, members: 11, members_max: 25, live: 1, trouble: 4, own_trouble: 4, held: 1,
     own_hint: "of 25", members_hint: "of 25", twitch_on: true, member_adds: true, can_make_role: false,
+    // Nova's last alert didn't post, which a test can prove fixed; the server follows 25, the most it can.
+    can_test: true, full: true, full_line: PAGE.full,
     notices: [{ id: `row:${ids.pixel}`, line: PAGE.feedQuiet("Pixel Workshop", 3) }, { id: "row:twitch:hazel_draws", line: PAGE.gone("Hazel Draws") },
       { id: `row:${ids.lee}`, line: PAGE.gone("Lee Builds") }, { id: `row:${ids.nova}`, line: PAGE.failed("Nova Speedruns", "no_permission"), channel_id: ALERTS }],
     role_line: PAGE.madeRole, panel_line: PAGE.panel("setup"),
@@ -186,22 +188,22 @@ test("the named channels and members answer field by field, including gone, fail
   const own = (await read(rig, "channels", { scope: "server", limit: 50 })).rows as Answer[];
   const members = (await read(rig, "channels", { scope: "members", limit: 50 })).rows as Answer[];
   const base = (id: string, name: string, more: Answer = {}) => ({ id, key: id.split(":")[1], name, platform: "twitch", platform_name: "Twitch",
-    handle_line: `twitch.tv/${id.split(":")[1]}`, status: "Following", status_tone: "success", post_channel: ALERTS, ping_role: PING, live: false,
-    message_hint: PAGE.messageHint.twitch, remove_line: PAGE.removeLine, ...more });
+    handle_line: `twitch.tv/${id.split(":")[1]}`, status: "Posting", status_tone: "success", post_channel: ALERTS, ping_role: PING, live: false,
+    message_hint: PAGE.messageHint.twitch, ...more });
   const expected = [
     base(ids.sam, "Sam Plays", { status: "Live", status_tone: "danger", live: true, last_at: now - 2 * HOUR, title: "Ranked grind with viewers | !discord", game: "VALORANT", alert_channel: ALERTS, alert_id: alert(1) }),
     base(ids.kim, "Kim Cooks", { post_channel: MEMBERS, ping_role: QUIET, last_at: now - DAY, alert_channel: MEMBERS, alert_id: alert(2) }),
     base(ids.lee, "Lee Builds", { status: "Needs a look", status_tone: "warning", trouble_line: PAGE.gone("Lee Builds") }),
     base(ids.nova, "Nova Speedruns", { status: "Needs a look", status_tone: "warning", last_at: now - 3 * DAY, trouble_line: PAGE.failed("Nova Speedruns", "no_permission") }),
     { id: ids.pixel, key: ids.pixel.split(":")[1], name: "Pixel Workshop", platform: "youtube", platform_name: "YouTube", handle_line: "YouTube channel",
-      status: "Needs a look", status_tone: "warning", post_channel: ALERTS, ping_role: PING, live: false, trouble_line: PAGE.feedQuiet("Pixel Workshop", 3), message_hint: PAGE.messageHint.youtube, remove_line: PAGE.removeLine },
+      status: "Needs a look", status_tone: "warning", post_channel: ALERTS, ping_role: PING, live: false, trouble_line: PAGE.feedQuiet("Pixel Workshop", 3), message_hint: PAGE.messageHint.youtube },
   ];
   for (const row of expected) assert.deepEqual(own.find(found => found.id === row.id), row);
   const member = (id: string, name: string, user: string, more: Answer = {}) => ({ id, key: id.split(":")[1], name, platform: "twitch", platform_name: "Twitch",
-    handle_line: `twitch.tv/${id.split(":")[1]}`, status: "Posting", status_tone: "success", post_channel: MEMBERS, member: user, member_id: user, remove_line: PAGE.removeMemberLine, ...more });
+    handle_line: `twitch.tv/${id.split(":")[1]}`, status: "Posting", status_tone: "success", post_channel: MEMBERS, member: user, member_id: user, ...more });
   assert.deepEqual(members.find(row => row.id === ids.cy), member(ids.cy, "Cy Mines", IDS.cy, { last_at: now - 4 * HOUR }));
-  assert.deepEqual(members.find(row => row.id === ids.bo), member(ids.bo, "Bo Blocks", IDS.bo, { status: "Held back", status_tone: "warning", held_line: PAGE.heldLine("topic") }));
-  const { remove_line: _, ...blocked } = member(ids.blocked, "Dee Digs", "300000000000000004", { status: "Blocked", status_tone: "muted", blocked: true, blocked_line: PAGE.blockedLine });
+  assert.deepEqual(members.find(row => row.id === ids.bo), member(ids.bo, "Bo Blocks", IDS.bo, { status: PAGE.heldTag.topic, status_tone: "warning", held_line: PAGE.heldLine("topic") }));
+  const blocked = member(ids.blocked, "Dee Digs", "300000000000000004", { status: "Blocked", status_tone: "muted", blocked: true, blocked_line: PAGE.blockedLine });
   assert.deepEqual(members.find(row => row.id === ids.blocked), blocked);
 });
 
@@ -235,7 +237,10 @@ test("both channel scopes and History page, filter and search with exact totals 
   }
   const pasta = expected.filter(row => row.title === "Sunday pasta from scratch");
   assert.deepEqual(await read(rig, "history", { q: "PASTA" }), { rows: pasta, total: 2 });
-  for (const [handler, args] of [["history", { q: "' OR 1=1 --" }], ["channels", { scope: "server", q: "%" }]] as const) assert.deepEqual(await read(rig, handler, args), { rows: [], total: 0 });
+  for (const [handler, args] of [["history", { q: "' OR 1=1 --" }], ["channels", { scope: "server", q: "%" }]] as const) {
+    const { rows, total } = await read(rig, handler, args);
+    assert.deepEqual({ rows, total }, { rows: [], total: 0 });
+  }
 });
 
 test("previews draw saved Twitch and YouTube messages, refuse member and foreign rows, and use form values including a cleared override", options, async () => {

@@ -62,11 +62,10 @@ export default (
             { key: "ping_role", label: "Pings", format: "role" },
             { key: "platform_name", label: "Platform" },
           ]}
-          empty="No channels yet. Press Add channels to follow a Twitch or YouTube channel." />
+          empty={bot.data("streams_channels", { scope: "server" }).empty_line} />
       </Tab>
 
       <Tab title="Members" count={bot.data("streams_overview").held}>
-        <Text tone="muted" when={!bot.data("streams_overview").member_adds}>Members can't link their own Twitch channels here. Turn it on in Settings.</Text>
         <Table of={bot.data("streams_channels", { scope: "members" }).rows} paged limit={25} opens="member" search="Search by name"
           filters={[{ name: "show", label: "Show", choices: [
             { label: "Everyone", value: "all" }, { label: "Held back", value: "held" }, { label: "Blocked", value: "blocked" }] }]}
@@ -77,7 +76,7 @@ export default (
             { key: "last_at", label: "Last alert", format: "relative" },
             { key: "post_channel", label: "Posts in", format: "channel" },
           ]}
-          empty="No member has linked a channel. Members link theirs from the panel." />
+          empty={bot.data("streams_channels", { scope: "members" }).empty_line} />
       </Tab>
 
       <Tab title="History">
@@ -119,7 +118,7 @@ export default (
               hint="A channel that goes live or posts again sooner gets its alert without the ping." />
             <Field name="shorts" label="YouTube Shorts" type="boolean" default={bot.data("streams_overview").settings.shorts}
               hint="Post Shorts too, not only videos." />
-            <Message of={bot.data("streams_preview")} live />
+            <Message of={bot.data("streams_preview").preview} live />
           </Form>
           <Text tone="muted" when={bot.data("streams_overview").role_line}>{bot.data("streams_overview").role_line}</Text>
           <Button action={bot.method("streams_run")} args={{ action: "make_role" }} label="Make a ping role"

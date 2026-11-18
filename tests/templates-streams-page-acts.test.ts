@@ -221,14 +221,14 @@ test("Settings resets empty and whitespace messages, clears emptied channels and
 
 test("Settings validates a channel's value and kind and rejects everyone and managed roles before saving", options, async t => {
   const bot = await start(); await base(bot);
-  await no(bot.rig, "settings", { part: "alerts", streams_channel: "abc" }, "Alerts channel: a channel, or none.");
+  await no(bot.rig, "settings", { part: "alerts", streams_channel: "abc" }, "Alerts channel takes a channel, or none.");
   const channels = RecordingDiscordHost.prototype.listChannels;
   t.mock.method(RecordingDiscordHost.prototype, "listChannels", async function(this: RecordingDiscordHost, guild: string | null) {
     return (await channels.call(this, guild)).map(channel => channel.id === IDS.general ? { ...channel, type: "voice" as const } : channel);
   });
   setStreams(bot.rig, { channel: ALERTS });
   // core.checkSettingIn's words: the server's own channels the bot can see, of the setting's kinds, and its roles.
-  const inServer = (label: string, what: string) => `${label}: ${what}, or none.`;
+  const inServer = (label: string, what: string) => `${label} takes ${what}, or none.`;
   const textChannel = "a channel of this server that the bot can see (text or announcement)";
   await no(bot.rig, "settings", { part: "alerts", streams_channel: IDS.general }, inServer("Alerts channel", textChannel));
   await no(bot.rig, "settings", { part: "alerts", streams_ping_role: IDS.guildA }, PAGE.pickRole);
@@ -242,7 +242,7 @@ test("Settings validates a channel's value and kind and rejects everyone and man
 test("another server's channel or role is refused by every method that takes one, and nothing is saved", options, async () => {
   const bot = await start(); await base(bot); const { rig } = bot;
   setStreams(rig, { channel: ALERTS, memberAdds: true, memberChannel: MEMBERS });
-  const inServer = (label: string, what: string) => `${label}: ${what}, or none.`;
+  const inServer = (label: string, what: string) => `${label} takes ${what}, or none.`;
   const textChannel = "a channel of this server that the bot can see (text or announcement)";
   // OTHER_ALERTS and OTHER_MEMBERS are guild B's text channels; OTHER_PING is no role of guild A's.
   await no(rig, "settings", { part: "alerts", streams_channel: OTHER_ALERTS }, inServer("Alerts channel", textChannel));
