@@ -245,7 +245,9 @@ function answeringRoutes() {
     methods: { gate: { access: "member", input: { type: "object" } } },
   } } as any;
   // A method runs only as a page offers it: the draft's one page has the button that calls `gate`.
-  const pages = compilePages({ "ui/index.tsx": 'import { Page, Button, bot } from "@camel/ui"; export default <Page title="Gate" access="member"><Button action={bot.method("gate")} label="Go" /></Page>;' }, manifest).pages;
+  const compiled = compilePages({ "ui/index.tsx": 'import { Page, Button, bot } from "@camel/ui"; export default <Page title="Gate" access="member"><Button action={bot.method("gate")} label="Go" /></Page>;' }, manifest);
+  assert.deepEqual(compiled.problems, []);
+  const pages = compiled.pages;
   const next: { outcome: unknown } = { outcome: null };
   const events: any[] = [];
   const bots = {

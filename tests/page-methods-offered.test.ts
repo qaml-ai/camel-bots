@@ -52,6 +52,18 @@ test("a method in the manifest that no page offers is refused as a missing one, 
   assert.deepEqual(state.runs, []);
 });
 
+test("a name every object inherits (toString) is missing, as a method and as data, live and in a preview, and nothing runs", async () => {
+  // The owner's own access: an inherited entry has no `access`, so it would pass as owner-only if the lookup found it.
+  const { state, routes, refused } = serving({ "ui/index.tsx": SAVE }, { save: { access: "member" } });
+  const fetch = (name: string, preview = false) => routes.data(session, "bot", { guild: G, preview, version: 1, fetches: [{ name, args: {} }] });
+  for (const name of ["toString", "constructor", "valueOf", "hasOwnProperty"]) for (const preview of [false, true]) {
+    assert.deepEqual(await refused(name, {}, { preview }), missing, `method ${name}`);
+    assert.deepEqual(await fetch(name, preview), [{ ok: false, error: missing }], `data ${name}`);
+  }
+  assert.deepEqual(await fetch("nothere"), [{ ok: false, error: missing }]);
+  assert.deepEqual(state.runs, []);
+});
+
 test("the same method offered on a page runs as before, live and in a preview", async () => {
   const offered = { "ui/index.tsx": SAVE.replace("</Form>", '</Form><Form action={bot.method("close")}><Field name="text" label="Text" type="text" /></Form>') };
   const { state, call } = serving(offered, { save: { access: "member" }, close: { access: "member" } });

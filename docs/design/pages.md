@@ -270,7 +270,7 @@ server.
 **A method runs only as a page offers it.** A method that no page of the version names (no Button, Form, Switch or
 reorder in any of its trees: `tree.methods`) is refused as a missing one, 403 `page_forbidden` "You no longer have
 access", before anything runs. A bot can have one: an update never adds a module's page the bot never had, and an owner
-can delete a page. So every method that runs gets its pages' Field checks (below). Which pages offer it is the bot's,
+can delete a page. So every method that runs gets the Field checks of the pages that offer it (below). Which pages offer it is the bot's,
 not the caller's: who may call it is the access check's, and a Field the caller's own pages don't offer takes nothing
 from them. Data handlers only read, and stay callable without a page.
 
