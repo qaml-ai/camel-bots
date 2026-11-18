@@ -368,6 +368,33 @@ test("one damaged day in the stats is left out alone: the other days, the sequen
   assert.deepEqual((await readLog(kv, guild)).map(entry => entry.i), [0]);
 });
 
+test("names and notes lose Discord markup and long ids, even ones that taking markup out would rebuild (security lens A, L1)", () => {
+  const ROLE = "<@&123456789012345678>", WHEN = "<t:1700000000:R>", ID = "123456789012345678";
+  for (const name of [ROLE, WHEN, ID, `<@${ID}>`, `<@!${ID}>`, `<#${ID}>`, "</ban:12>", "<<@x>t:1700000000:R>", `<<#>/ban:${ID}>`, "؜⁠"]) {
+    assert.equal(cleanName(name), "", JSON.stringify(name));
+  }
+  assert.equal(cleanName(`Bram ${ROLE} the Bold`), "Bram the Bold");
+  assert.equal(cleanName("Ada؜⁠ Lovelace"), "Ada Lovelace");
+  // A long id glued to a word goes; short numbers stay.
+  assert.deepEqual([cleanName(`${ID}_x`), cleanName("Player 1999"), cleanName("Room 101")], ["_x", "Player 1999", "Room 101"]);
+  assert.equal(cleanNote(`Ask ${ROLE} first, ${WHEN}.`), "Ask first, .");
+});
+
+test("a nickname made of markup reaches the page as Member, in Recent rolls, the players and the last natural 20", options, async () => {
+  const rig = await diceRig(undefined, undefined, pool);
+  try {
+    const map = new Map<string, unknown>(), kv = memoryKv(map), now = Date.now();
+    await keepRoll(kv, IDS.guildA, "UTC", { id: IDS.bo, name: "<@&123456789012345678>" }, { x: "d20", t: 20, f: 20 }, now);
+    ok(await rig.command("fun pick", { options: "a, b" }));
+    putKv(rig, map);
+    ok(await rig.command("fun roll", { dice: "2d6" }, { user: { id: IDS.cy, name: "<t:1700000000:R> 123456789012345678" } }));
+    const rows = (await read<List<RollRow>>(rig, "rolls")).rows;
+    assert.deepEqual(rows.map(row => row.name), ["Member", "Member"]);
+    assert.deepEqual((await read<List<{ name: string }>>(rig, "people")).rows.map(row => row.name), ["Member", "Member"]);
+    assert.equal((await read<Overview>(rig, "overview")).n20_line, "Member rolled the last natural 20, just now.");
+  } finally { rig.close(); }
+});
+
 test("saved validation gives the first row's problem and preserves metadata only for an unchanged roll", () => {
   const old: SavedRoll[] = [{ name: "fireball", dice: "8d6", note: "Fire", by: IDS.ada, at: 1 }];
   assert.deepEqual(checkSaved([{ name: "FireBall", dice: "8D6", note: " Fire " }], old, IDS.bo, 2), { rolls: old });

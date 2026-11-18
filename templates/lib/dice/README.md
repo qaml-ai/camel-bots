@@ -52,11 +52,16 @@ was cut short on a phone), then three tabs:
 - **Saved rolls**: a line saying how players use them (`help_line`, with the commands as this bot names them), a Table
   of the saved rolls (Name, Roll, Note), a closed fold right under it, Add or change saved rolls, holding the one Form
   with a list of rows and one Save, and Try a roll (notation or a saved roll's name; only the person who pressed sees it).
+  Every member sees a saved roll's note beside it in /rolls, and the Note field says so.
 - **Recent rolls**: the last 200 rolls and coin flips as message rows (the saved roll's name and the total bold, as the
   reply has them), newest first, 25 a page, with a Show filter and a search, and Clear roll history (red, shown while
-  there is history, asks first and names what goes).
+  there is history, asks first and names what goes). They come from every channel, private ones too (an entry keeps no
+  channel), and the line under the list says so.
 - **This month**: a chart of rolls a day this month (natural 20s green, natural 1s orange, the rest), and Players this
   month, most natural 20s first.
+
+Names and notes reach the page without control, bidi or zero-width characters, Discord markup (mentions, timestamps,
+command pills) or bare ids of 15 digits or more (`clean` in `store.ts`, applied again as values are read).
 
 Data (read only; a field that doesn't apply is left out, never null):
 

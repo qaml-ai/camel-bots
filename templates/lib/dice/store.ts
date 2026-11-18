@@ -44,7 +44,22 @@ export function memoryKv(map = new Map<string, unknown>()): Kv {
 }
 
 export const isName = (text: string): boolean => /^[a-z0-9_-]{1,24}$/.test(text);
-const clean = (text: string) => text.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069\u200b-\u200d\ufeff]/g, "").replace(/\s+/g, " ").trim();
+/** Control, bidi and zero-width characters. */
+const HIDDEN = /[\u0000-\u001f\u007f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+/** Discord markup (a member, role or channel mention, a timestamp, a command pill) and bare ids of 15 digits or more. */
+const MARKUP = /<(?:@[!&]?|#|t:|\/)[^<>]*>/g, LONG_ID = /(?<!\d)\d{15,}(?!\d)/g;
+/**
+ * People's and staff's words as the page may show them: no hidden characters, no Discord markup and no long ids. The
+ * markup goes again until nothing changes, since taking one out can join the text around it into another.
+ */
+function clean(text: string): string {
+  let out = text.replace(HIDDEN, ""), before = "";
+  while (out !== before) {
+    before = out;
+    out = out.replace(MARKUP, "").replace(LONG_ID, "");
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
 export const cleanName = (name: string): string => fitText(clean(name), 32);
 export const cleanNote = (text: string): string => fitText(clean(text), NOTE_MAX);
 export const shardOf = (userId: string): number => userId.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0) % SHARDS;

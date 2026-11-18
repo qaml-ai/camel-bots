@@ -22,7 +22,7 @@ export default (
               hint="A name is one word, like fireball or sneak-attack. A roll is like 8d6, 2d6+3, 4d6kh3 (keep the best 3) or adv (the better of two d20s).">
               <Field name="name" label="Name" type="text" required max={24} />
               <Field name="dice" label="Roll" type="text" required max={40} />
-              <Field name="note" label="Note" type="text" max={100} />
+              <Field name="note" label="Note" type="text" max={100} hint="Players see it beside the roll when they list saved rolls in Discord." />
             </FieldList>
           </Form>
         </Section>
@@ -48,7 +48,7 @@ export default (
             </Section>
           )}
         </List>
-        <Text tone="muted">The bot keeps the last 200 rolls and coin flips.</Text>
+        <Text tone="muted">The bot keeps the last 200 rolls and coin flips, from every channel.</Text>
         <Button action={bot.method("dice_clear")} label="Clear roll history" tone="danger" when={bot.data("dice_overview").history}
           confirm="This deletes the rolls listed here, the counts for the last 7 days, and this month's chart and players, for good."
           submit="Clear roll history">
