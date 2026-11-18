@@ -226,9 +226,9 @@ export const PAGE = {
     early: (at: number, total: number) => `Ended after question ${at} of ${total}.`,
   },
   result: {
-    won: (name: string, points: number, players: number) => `${name} won with ${n(points)} points. ${people(players)} played.`,
+    won: (name: string, points: number, players: number) => `${name} won with ${n(points)} points. ${n(players)} played.`,
     solo: (name: string, points: number) => `${name} played alone and scored ${plural(points, "point")}.`,
-    noScore: (players: number) => `Nobody scored. ${people(players)} played.`,
+    noScore: (players: number) => `Nobody scored. ${n(players)} played.`,
     nobody: "Nobody answered.",
     leads: (name: string, points: number, players: number) => `${name} leads with ${n(points)} points. ${people(players)} so far.`,
     noLead: (players: number) => `${people(players)} so far. Nobody has scored yet.`,

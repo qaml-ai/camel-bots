@@ -1,5 +1,5 @@
 // A lively trivia server for the dashboard's tests and pictures (templates/lib/trivia/page.tsx): a few weeks of points
-// over 48 players (long names, emoji, a name with a bidi control), a round playing now and some that ended, reported
+// over 44 players (long names, emoji, a name with a bidi control), a round playing now and some that ended, reported
 // and benched questions (built-in, AI-written and the server's own), 42 of the server's own questions, a month of the
 // question of the day with Ada on a 6-day streak and today's still open, a week of AI use, and Cy, a member with nothing
 // yet. `seed(rig)` is the one function: the tests use it, and so does the scratch run that writes sample-data.json.
@@ -77,7 +77,7 @@ export const OWN_QUESTIONS = [
   "What is the name of the server's welcome bot?|camelBot",
   "Finish the server motto: Be kind, be curious, be ...|cozy",
   "What snack is banned from voice chat?|Crunchy chips;Chips",
-  "Which emoji is the server's unofficial logo?|🍵|☕|🧋|🍪|Server history",
+  "Which drink is on the server's icon?|Matcha|Coffee|Bubble tea|Cocoa|Server history",
 ].join("\n");
 
 /** One of the AI cache's questions on a topic, as the writer stores them (guild_id ''): its id. */
@@ -157,7 +157,7 @@ export async function seed(rig: TemplateRig, now = Date.now()) {
   rig.exec("update trivia_scores set notify = 1 where guild_id = ? and user_id in (select value from json_each(?))", GUILD, JSON.stringify(PLAYERS.slice(0, 9).map(([id]) => id)));
 
   // Rounds: one playing now, four that ended in the last week (one in the staff room), one from 9 days ago.
-  const [mika, rowan, noor, kai, jun, priya, theo] = PLAYERS.map(([id, name]) => [id, name] as const);
+  const [mika, rowan, , noor, kai, jun, priya, theo] = PLAYERS.map(([id, name]) => [id, name] as const);
   const p = (person: readonly [string, string], points: number[]) => [person[0], person[1], points] as const;
   round(rig, CHANNELS.general, { starter: "Mika", source: "bank", category: "mixed", total: 10, n: 4, state: "asking", asked_at: now - 5_000, due_at: now + 30 * MINUTE },
     [p(mika!, [160, 0, 210]), p(kai!, [140, 175, 0]), p(noor!, [0, 150, 0]), p(priya!, [120, 0, 0]), p([ADA.id, ADA.name], [100, 150, 200])]);

@@ -359,12 +359,10 @@ const FIELD_KEYS = { trivia_questionTime: "questionTime", trivia_channels: "chan
 const SHOWN = ["answerMode", "questions", "questionTime", "difficulty", "channels", "language", "aiRounds", "dailyChannel", "dailyHour", "dailySource", "dailyTopic", "weekly"] as const;
 type Shown = typeof SHOWN[number];
 
-/** core's check of a setting's value, words included; a refusal's words only when they are plain sentences. */
-async function checked(core: TriviaCore, who: PageCaller, key: Shown, value: unknown): Promise<unknown> {
-  const result = await core.checkSetting(key, value as never);
-  if (result.ok) return result.value;
-  const said = typeof result.words === "string" ? result.words.trim() : "";
-  return who.refuse(said && said.length <= 200 && /[.!?]$/.test(said) && !/[<`/*_|]/.test(said) ? said : PAGE.reload);
+/** A setting's value checked as /settings checks it (core.checkSetting): the clean value, or no in its words. */
+function checked(core: TriviaCore, who: PageCaller, key: Shown, value: unknown) {
+  const result = core.checkSetting(key, value);
+  return result.ok ? result.value : who.refuse(result.words);
 }
 
 /**
@@ -390,7 +388,7 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaC
   const changed: Shown[] = [];
   for (const key of SHOWN) {
     if (sent[key] === undefined) continue;
-    const value = await checked(core, who, key, sent[key]);
+    const value = checked(core, who, key, sent[key]);
     if (JSON.stringify(value) === JSON.stringify(stored[key] ?? null)) continue;
     await core.setSetting(guild, key, value as never);
     changed.push(key);
