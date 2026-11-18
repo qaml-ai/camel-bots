@@ -502,7 +502,7 @@
         "lib/moderation/settings.ts"
       ],
       "data": false,
-      "summary": "Moderation's Keep message text for setting now says a message deleted or edited after that time isn't logged, its first card in Mod alerts names the server's own time, and pages ask Discord less often about members."
+      "summary": "Moderation's Keep message text for setting now says a message deleted or edited after that time isn't logged, its first card in Mod alerts says how long this server keeps message text, and pages ask Discord less often about members."
     }
   ]
 }
