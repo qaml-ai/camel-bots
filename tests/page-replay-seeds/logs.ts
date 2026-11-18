@@ -28,3 +28,15 @@ export const empty = {
     return { names: { channels: { [IDS.general]: "general", [A]: "rules", [B]: "memes", [C]: "mod-chat" } } };
   },
 } satisfies ReplaySeed;
+
+/** The same server after Stop logging: its settings kept, no log channel, so the page asks for one. */
+export const unset = {
+  module: "logs",
+  async seed(rig) {
+    await seedLogsServer(rig, { noLog: true });
+    return {
+      names: { channels: { [LOG]: "server-log", [A]: "message-log", [B]: "memes", [C]: "bot-commands", [IDS.general]: "general" } },
+      press: [{ method: "logs_settings", args: { action: "save", group: "log", logs_logChannel: LOG } }],
+    };
+  },
+} satisfies ReplaySeed;

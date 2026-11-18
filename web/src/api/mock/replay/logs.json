@@ -1,6 +1,6 @@
 {
   "module": "logs",
-  "recordedAt": 1795033135561,
+  "recordedAt": 1795036441748,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -22,7 +22,7 @@
       "logs_post"
     ],
     "configKeys": [],
-    "sourceHash": "62d3ee33ef56e97c",
+    "sourceHash": "3081827e47c76a4a",
     "root": {
       "t": "Page",
       "p": {
@@ -52,6 +52,26 @@
               "lit": "The log itself stays in its channel, and staff read it there."
             }
           ]
+        },
+        {
+          "t": "DiscordLink",
+          "p": {
+            "channel": {
+              "data": 0,
+              "path": [
+                "logChannel"
+              ]
+            },
+            "label": {
+              "lit": "Open the server log"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "logChannel"
+              ]
+            }
+          }
         },
         {
           "t": "Section",
@@ -99,7 +119,7 @@
                   "lit": "Pick a log channel"
                 },
                 "confirm": {
-                  "lit": "Entries start posting there within a few seconds."
+                  "lit": "Pick a channel only staff can see."
                 },
                 "submit": {
                   "lit": "Start logging"
@@ -124,7 +144,7 @@
                   "p": {},
                   "c": [
                     {
-                      "lit": "Only staff should see it. Every kind of entry posts there unless you give it its own channel."
+                      "lit": "Every kind of entry posts there unless you give it its own channel."
                     }
                   ]
                 },
@@ -157,6 +177,80 @@
         {
           "t": "Section",
           "p": {
+            "title": {
+              "lit": "Needs fixing"
+            },
+            "description": {
+              "lit": "After a fix in Discord, press Send a test entry to check it."
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "problems"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "List",
+              "p": {
+                "of": {
+                  "data": 0,
+                  "path": [
+                    "problems"
+                  ]
+                }
+              },
+              "row": {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "tone": {
+                        "lit": "warning"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "format": {
+                        "lit": "channel"
+                      },
+                      "when": {
+                        "row": [
+                          "channel"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "channel"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
             "tone": {
               "lit": "danger"
             },
@@ -176,25 +270,6 @@
                   "data": 0,
                   "path": [
                     "waiting_line"
-                  ]
-                }
-              ]
-            },
-            {
-              "t": "Text",
-              "p": {
-                "when": {
-                  "data": 0,
-                  "path": [
-                    "problem_line"
-                  ]
-                }
-              },
-              "c": [
-                {
-                  "data": 0,
-                  "path": [
-                    "problem_line"
                   ]
                 }
               ]
@@ -220,1174 +295,1175 @@
           ]
         },
         {
-          "t": "Text",
+          "t": "Section",
           "p": {
-            "tone": {
-              "lit": "muted"
+            "title": {
+              "lit": "Server log"
             },
-            "unless": {
-              "data": 0,
-              "path": [
-                "ready"
-              ]
+            "description": {
+              "lit": "Every kind of entry posts here unless you give it its own channel. Only staff should see it."
             }
           },
           "c": [
             {
-              "lit": "The log's settings show here once the bot has seen something happen in this server, like a message."
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "save"
+                    },
+                    "group": {
+                      "lit": "log"
+                    }
+                  }
+                },
+                "submit": {
+                  "lit": "Save"
+                }
+              },
+              "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "logs_logChannel"
+                    },
+                    "label": {
+                      "lit": "Channel"
+                    },
+                    "type": {
+                      "lit": "channel"
+                    },
+                    "channelTypes": {
+                      "lit": [
+                        "text"
+                      ]
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "logChannel"
+                      ]
+                    },
+                    "required": {
+                      "lit": true
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "size": {
+                  "lit": "sm"
+                },
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "logChannel"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "lit": "A test entry goes to each channel the log posts in, to check the bot can post there."
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "logs_post"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "test"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Send a test entry"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "logChannel"
+                  ]
+                }
+              }
             }
           ]
         },
         {
-          "t": "Tabs",
+          "t": "Section",
           "p": {
-            "when": {
-              "data": 0,
-              "path": [
-                "ready"
-              ]
+            "title": {
+              "lit": "Messages"
+            },
+            "description": {
+              "lit": "Deleted messages with what they said, and edits with the words before and after."
             }
           },
           "c": [
             {
-              "t": "Tab",
+              "t": "Switch",
               "p": {
-                "title": {
-                  "lit": "What's logged"
+                "label": {
+                  "lit": "Log deleted messages"
+                },
+                "hint": {
+                  "lit": "A bulk delete is one entry, with a file of the messages."
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "logDeletes"
+                  ]
+                },
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "switch"
+                    },
+                    "key": {
+                      "lit": "logDeletes"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "t": "Switch",
+              "p": {
+                "label": {
+                  "lit": "Log edited messages"
+                },
+                "hint": {
+                  "lit": "Only when the words change."
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "logEdits"
+                  ]
+                },
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "switch"
+                    },
+                    "key": {
+                      "lit": "logEdits"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "save"
+                    },
+                    "group": {
+                      "lit": "messages"
+                    }
+                  }
+                },
+                "submit": {
+                  "lit": "Save"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "keep_shown"
+                  ]
                 }
               },
               "c": [
                 {
-                  "t": "Section",
+                  "t": "Field",
                   "p": {
-                    "title": {
-                      "lit": "Messages"
+                    "name": {
+                      "lit": "post"
                     },
-                    "description": {
-                      "lit": "Deleted messages with what they said, and edits with the words before and after."
-                    }
-                  },
-                  "c": [
-                    {
-                      "t": "Switch",
-                      "p": {
-                        "label": {
-                          "lit": "Log deleted messages"
-                        },
-                        "hint": {
-                          "lit": "A bulk delete is one entry, with a file of the messages."
-                        },
-                        "value": {
-                          "data": 0,
-                          "path": [
-                            "logDeletes"
-                          ]
-                        },
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "switch"
-                            },
-                            "key": {
-                              "lit": "logDeletes"
-                            }
-                          }
-                        }
-                      }
+                    "label": {
+                      "lit": "Post in"
                     },
-                    {
-                      "t": "Switch",
-                      "p": {
-                        "label": {
-                          "lit": "Log edited messages"
-                        },
-                        "hint": {
-                          "lit": "Only when the words change."
-                        },
-                        "value": {
-                          "data": 0,
-                          "path": [
-                            "logEdits"
-                          ]
-                        },
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "switch"
-                            },
-                            "key": {
-                              "lit": "logEdits"
-                            }
-                          }
-                        }
-                      }
+                    "type": {
+                      "lit": "select"
                     },
-                    {
-                      "t": "Form",
-                      "p": {
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "save"
-                            },
-                            "group": {
-                              "lit": "messages"
-                            }
-                          }
-                        },
-                        "submit": {
-                          "lit": "Save"
-                        },
-                        "when": {
-                          "data": 0,
-                          "path": [
-                            "keep_shown"
-                          ]
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "post"
-                            },
-                            "label": {
-                              "lit": "Post in"
-                            },
-                            "type": {
-                              "lit": "select"
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "messages_to"
-                              ]
-                            },
-                            "choices": {
-                              "lit": [
-                                {
-                                  "label": "The server log",
-                                  "value": "log"
-                                },
-                                {
-                                  "label": "Its own channel",
-                                  "value": "own"
-                                }
-                              ]
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "logs_messagesChannel"
-                            },
-                            "label": {
-                              "lit": "Channel"
-                            },
-                            "type": {
-                              "lit": "channel"
-                            },
-                            "channelTypes": {
-                              "lit": [
-                                "text"
-                              ]
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "messagesChannel"
-                              ]
-                            },
-                            "showIf": {
-                              "lit": {
-                                "key": "post",
-                                "equals": "own"
-                              }
-                            },
-                            "required": {
-                              "lit": true
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "logs_logSkip"
-                            },
-                            "label": {
-                              "lit": "Channels the log skips"
-                            },
-                            "type": {
-                              "lit": "channel"
-                            },
-                            "multiple": {
-                              "lit": true
-                            },
-                            "max": {
-                              "lit": 25
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "logSkip"
-                              ]
-                            },
-                            "hint": {
-                              "lit": "Messages deleted or edited there aren't logged."
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "logs_keepText"
-                            },
-                            "label": {
-                              "lit": "Keep message text for"
-                            },
-                            "type": {
-                              "lit": "duration"
-                            },
-                            "min": {
-                              "lit": 3600000
-                            },
-                            "max": {
-                              "lit": 259200000
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "keepText"
-                              ]
-                            },
-                            "hint": {
-                              "lit": "How long the bot keeps what messages said, so an entry can show a deleted one's words."
-                            }
-                          }
-                        }
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "messages_to"
                       ]
                     },
-                    {
-                      "t": "Form",
-                      "p": {
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "save"
-                            },
-                            "group": {
-                              "lit": "messages"
-                            }
-                          }
-                        },
-                        "submit": {
-                          "lit": "Save"
-                        },
-                        "unless": {
-                          "data": 0,
-                          "path": [
-                            "keep_shown"
-                          ]
-                        }
-                      },
-                      "c": [
+                    "choices": {
+                      "lit": [
                         {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "post"
-                            },
-                            "label": {
-                              "lit": "Post in"
-                            },
-                            "type": {
-                              "lit": "select"
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "messages_to"
-                              ]
-                            },
-                            "choices": {
-                              "lit": [
-                                {
-                                  "label": "The server log",
-                                  "value": "log"
-                                },
-                                {
-                                  "label": "Its own channel",
-                                  "value": "own"
-                                }
-                              ]
-                            }
-                          }
+                          "label": "The server log",
+                          "value": "log"
                         },
                         {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "logs_messagesChannel"
-                            },
-                            "label": {
-                              "lit": "Channel"
-                            },
-                            "type": {
-                              "lit": "channel"
-                            },
-                            "channelTypes": {
-                              "lit": [
-                                "text"
-                              ]
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "messagesChannel"
-                              ]
-                            },
-                            "showIf": {
-                              "lit": {
-                                "key": "post",
-                                "equals": "own"
-                              }
-                            },
-                            "required": {
-                              "lit": true
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "logs_logSkip"
-                            },
-                            "label": {
-                              "lit": "Channels the log skips"
-                            },
-                            "type": {
-                              "lit": "channel"
-                            },
-                            "multiple": {
-                              "lit": true
-                            },
-                            "max": {
-                              "lit": 25
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "logSkip"
-                              ]
-                            },
-                            "hint": {
-                              "lit": "Messages deleted or edited there aren't logged."
-                            }
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "t": "Text",
-                      "p": {
-                        "size": {
-                          "lit": "sm"
-                        },
-                        "tone": {
-                          "lit": "muted"
-                        },
-                        "when": {
-                          "data": 0,
-                          "path": [
-                            "keep_line"
-                          ]
-                        }
-                      },
-                      "c": [
-                        {
-                          "data": 0,
-                          "path": [
-                            "keep_line"
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "t": "Section",
-                      "p": {
-                        "title": {
-                          "lit": "What it looks like"
-                        },
-                        "fold": {
-                          "lit": true
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Text",
-                          "p": {
-                            "size": {
-                              "lit": "sm"
-                            },
-                            "tone": {
-                              "lit": "muted"
-                            }
-                          },
-                          "c": [
-                            {
-                              "lit": "An example entry, with you in it."
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Message",
-                          "p": {
-                            "of": {
-                              "data": 0,
-                              "path": [
-                                "samples",
-                                "messages"
-                              ]
-                            }
-                          }
+                          "label": "Its own channel",
+                          "value": "own"
                         }
                       ]
                     }
-                  ]
+                  }
                 },
                 {
-                  "t": "Section",
+                  "t": "Field",
                   "p": {
-                    "title": {
-                      "lit": "Joins and leaves"
+                    "name": {
+                      "lit": "logs_messagesChannel"
                     },
-                    "description": {
-                      "lit": "Who joins and leaves, and how old their accounts are."
-                    }
-                  },
-                  "c": [
-                    {
-                      "t": "Form",
-                      "p": {
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "save"
-                            },
-                            "group": {
-                              "lit": "joins"
-                            }
-                          }
-                        },
-                        "submit": {
-                          "lit": "Save"
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "logJoins"
-                            },
-                            "label": {
-                              "lit": "Log joins and leaves"
-                            },
-                            "type": {
-                              "lit": "select"
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "logJoins"
-                              ]
-                            },
-                            "choices": {
-                              "lit": [
-                                {
-                                  "label": "Only new accounts",
-                                  "value": "new"
-                                },
-                                {
-                                  "label": "Everyone",
-                                  "value": "all"
-                                },
-                                {
-                                  "label": "Off",
-                                  "value": "off"
-                                }
-                              ]
-                            },
-                            "hint": {
-                              "lit": "New accounts are less than a week old. Leaves are logged only with Everyone."
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "post"
-                            },
-                            "label": {
-                              "lit": "Post in"
-                            },
-                            "type": {
-                              "lit": "select"
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "joins_to"
-                              ]
-                            },
-                            "choices": {
-                              "lit": [
-                                {
-                                  "label": "The server log",
-                                  "value": "log"
-                                },
-                                {
-                                  "label": "Its own channel",
-                                  "value": "own"
-                                }
-                              ]
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "logs_joinsChannel"
-                            },
-                            "label": {
-                              "lit": "Channel"
-                            },
-                            "type": {
-                              "lit": "channel"
-                            },
-                            "channelTypes": {
-                              "lit": [
-                                "text"
-                              ]
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "joinsChannel"
-                              ]
-                            },
-                            "showIf": {
-                              "lit": {
-                                "key": "post",
-                                "equals": "own"
-                              }
-                            },
-                            "required": {
-                              "lit": true
-                            }
-                          }
-                        }
+                    "label": {
+                      "lit": "Channel"
+                    },
+                    "type": {
+                      "lit": "channel"
+                    },
+                    "channelTypes": {
+                      "lit": [
+                        "text"
                       ]
                     },
-                    {
-                      "t": "Section",
-                      "p": {
-                        "title": {
-                          "lit": "What it looks like"
-                        },
-                        "fold": {
-                          "lit": true
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Text",
-                          "p": {
-                            "size": {
-                              "lit": "sm"
-                            },
-                            "tone": {
-                              "lit": "muted"
-                            }
-                          },
-                          "c": [
-                            {
-                              "lit": "An example entry, with you in it."
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Message",
-                          "p": {
-                            "of": {
-                              "data": 0,
-                              "path": [
-                                "samples",
-                                "joins"
-                              ]
-                            }
-                          }
-                        }
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "messagesChannel"
                       ]
-                    }
-                  ]
-                },
-                {
-                  "t": "Section",
-                  "p": {
-                    "title": {
-                      "lit": "Roles and staff actions"
                     },
-                    "description": {
-                      "lit": "Roles given or taken, and what staff do in Discord."
-                    }
-                  },
-                  "c": [
-                    {
-                      "t": "Switch",
-                      "p": {
-                        "label": {
-                          "lit": "Log role changes"
-                        },
-                        "hint": {
-                          "lit": "Also bans, kicks and timeouts staff give in Discord."
-                        },
-                        "value": {
-                          "data": 0,
-                          "path": [
-                            "logRoles"
-                          ]
-                        },
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "switch"
-                            },
-                            "key": {
-                              "lit": "logRoles"
-                            }
-                          }
-                        }
+                    "showIf": {
+                      "lit": {
+                        "key": "post",
+                        "equals": "own"
                       }
                     },
-                    {
-                      "t": "Form",
-                      "p": {
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "save"
-                            },
-                            "group": {
-                              "lit": "roles"
-                            }
-                          }
-                        },
-                        "submit": {
-                          "lit": "Save"
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "post"
-                            },
-                            "label": {
-                              "lit": "Post in"
-                            },
-                            "type": {
-                              "lit": "select"
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "roles_to"
-                              ]
-                            },
-                            "choices": {
-                              "lit": [
-                                {
-                                  "label": "The server log",
-                                  "value": "log"
-                                },
-                                {
-                                  "label": "Its own channel",
-                                  "value": "own"
-                                }
-                              ]
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "logs_rolesChannel"
-                            },
-                            "label": {
-                              "lit": "Channel"
-                            },
-                            "type": {
-                              "lit": "channel"
-                            },
-                            "channelTypes": {
-                              "lit": [
-                                "text"
-                              ]
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "rolesChannel"
-                              ]
-                            },
-                            "showIf": {
-                              "lit": {
-                                "key": "post",
-                                "equals": "own"
-                              }
-                            },
-                            "required": {
-                              "lit": true
-                            }
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "t": "Section",
-                      "p": {
-                        "title": {
-                          "lit": "What it looks like"
-                        },
-                        "fold": {
-                          "lit": true
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Text",
-                          "p": {
-                            "size": {
-                              "lit": "sm"
-                            },
-                            "tone": {
-                              "lit": "muted"
-                            }
-                          },
-                          "c": [
-                            {
-                              "lit": "An example entry, with you in it."
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Message",
-                          "p": {
-                            "of": {
-                              "data": 0,
-                              "path": [
-                                "samples",
-                                "roles"
-                              ]
-                            }
-                          }
-                        }
-                      ]
+                    "required": {
+                      "lit": true
                     }
-                  ]
+                  }
                 },
                 {
-                  "t": "Section",
+                  "t": "Field",
                   "p": {
-                    "title": {
-                      "lit": "Server changes"
+                    "name": {
+                      "lit": "logs_logSkip"
                     },
-                    "description": {
-                      "lit": "Changes to channels, roles, permissions and the server itself, and webhooks and bots added."
+                    "label": {
+                      "lit": "Channels the log skips"
+                    },
+                    "type": {
+                      "lit": "channel"
+                    },
+                    "multiple": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 25
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "logSkip"
+                      ]
+                    },
+                    "hint": {
+                      "lit": "Messages deleted or edited there aren't logged."
                     }
-                  },
-                  "c": [
-                    {
-                      "t": "Switch",
-                      "p": {
-                        "label": {
-                          "lit": "Log server changes"
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "logs_keepText"
+                    },
+                    "label": {
+                      "lit": "Keep message text for"
+                    },
+                    "type": {
+                      "lit": "duration"
+                    },
+                    "min": {
+                      "lit": 3600000
+                    },
+                    "max": {
+                      "lit": 259200000
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "keepText"
+                      ]
+                    },
+                    "hint": {
+                      "lit": "How long the bot keeps what messages say. A message deleted or edited after this isn't logged."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "save"
+                    },
+                    "group": {
+                      "lit": "messages"
+                    }
+                  }
+                },
+                "submit": {
+                  "lit": "Save"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "keep_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "post"
+                    },
+                    "label": {
+                      "lit": "Post in"
+                    },
+                    "type": {
+                      "lit": "select"
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "messages_to"
+                      ]
+                    },
+                    "choices": {
+                      "lit": [
+                        {
+                          "label": "The server log",
+                          "value": "log"
                         },
-                        "value": {
-                          "data": 0,
-                          "path": [
-                            "logServer"
-                          ]
-                        },
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "switch"
-                            },
-                            "key": {
-                              "lit": "logServer"
-                            }
-                          }
+                        {
+                          "label": "Its own channel",
+                          "value": "own"
                         }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "logs_messagesChannel"
+                    },
+                    "label": {
+                      "lit": "Channel"
+                    },
+                    "type": {
+                      "lit": "channel"
+                    },
+                    "channelTypes": {
+                      "lit": [
+                        "text"
+                      ]
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "messagesChannel"
+                      ]
+                    },
+                    "showIf": {
+                      "lit": {
+                        "key": "post",
+                        "equals": "own"
                       }
                     },
-                    {
-                      "t": "Form",
-                      "p": {
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "save"
-                            },
-                            "group": {
-                              "lit": "server"
-                            }
-                          }
-                        },
-                        "submit": {
-                          "lit": "Save"
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "post"
-                            },
-                            "label": {
-                              "lit": "Post in"
-                            },
-                            "type": {
-                              "lit": "select"
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "server_to"
-                              ]
-                            },
-                            "choices": {
-                              "lit": [
-                                {
-                                  "label": "The server log",
-                                  "value": "log"
-                                },
-                                {
-                                  "label": "Its own channel",
-                                  "value": "own"
-                                }
-                              ]
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "logs_serverChannel"
-                            },
-                            "label": {
-                              "lit": "Channel"
-                            },
-                            "type": {
-                              "lit": "channel"
-                            },
-                            "channelTypes": {
-                              "lit": [
-                                "text"
-                              ]
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "serverChannel"
-                              ]
-                            },
-                            "showIf": {
-                              "lit": {
-                                "key": "post",
-                                "equals": "own"
-                              }
-                            },
-                            "required": {
-                              "lit": true
-                            }
-                          }
-                        }
+                    "required": {
+                      "lit": true
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "logs_logSkip"
+                    },
+                    "label": {
+                      "lit": "Channels the log skips"
+                    },
+                    "type": {
+                      "lit": "channel"
+                    },
+                    "multiple": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 25
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "logSkip"
                       ]
                     },
-                    {
-                      "t": "Section",
-                      "p": {
-                        "title": {
-                          "lit": "What it looks like"
-                        },
-                        "fold": {
-                          "lit": true
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Text",
-                          "p": {
-                            "size": {
-                              "lit": "sm"
-                            },
-                            "tone": {
-                              "lit": "muted"
-                            }
-                          },
-                          "c": [
-                            {
-                              "lit": "An example entry, with you in it."
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Message",
-                          "p": {
-                            "of": {
-                              "data": 0,
-                              "path": [
-                                "samples",
-                                "server"
-                              ]
-                            }
-                          }
-                        }
-                      ]
+                    "hint": {
+                      "lit": "Messages deleted or edited there aren't logged."
                     }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "size": {
+                  "lit": "sm"
+                },
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "keep_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "keep_line"
                   ]
                 }
               ]
             },
             {
-              "t": "Tab",
+              "t": "Section",
               "p": {
                 "title": {
-                  "lit": "Where it goes"
+                  "lit": "What it looks like"
+                },
+                "fold": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "samples"
+                  ]
                 }
               },
               "c": [
                 {
-                  "t": "Section",
+                  "t": "Text",
                   "p": {
-                    "title": {
-                      "lit": "Server log"
+                    "size": {
+                      "lit": "sm"
                     },
-                    "description": {
-                      "lit": "Every kind of entry posts here unless you give it its own channel. Only staff should see it."
+                    "tone": {
+                      "lit": "muted"
                     }
                   },
                   "c": [
                     {
-                      "t": "Form",
-                      "p": {
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "save"
-                            },
-                            "group": {
-                              "lit": "log"
-                            }
-                          }
-                        },
-                        "submit": {
-                          "lit": "Save"
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "logs_logChannel"
-                            },
-                            "label": {
-                              "lit": "Channel"
-                            },
-                            "type": {
-                              "lit": "channel"
-                            },
-                            "channelTypes": {
-                              "lit": [
-                                "text"
-                              ]
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "logChannel"
-                              ]
-                            },
-                            "required": {
-                              "lit": true
-                            }
-                          }
-                        }
-                      ]
+                      "lit": "An example entry, with you in it."
                     }
                   ]
                 },
                 {
-                  "t": "Section",
+                  "t": "Message",
                   "p": {
-                    "title": {
-                      "lit": "Test the log"
-                    },
-                    "when": {
+                    "of": {
                       "data": 0,
                       "path": [
-                        "logChannel"
+                        "samples",
+                        "messages"
                       ]
                     }
-                  },
-                  "c": [
-                    {
-                      "t": "Text",
-                      "p": {},
-                      "c": [
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Joins and leaves"
+            },
+            "description": {
+              "lit": "Who joins and leaves, and how old their accounts are."
+            }
+          },
+          "c": [
+            {
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "save"
+                    },
+                    "group": {
+                      "lit": "joins"
+                    }
+                  }
+                },
+                "submit": {
+                  "lit": "Save"
+                }
+              },
+              "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "logJoins"
+                    },
+                    "label": {
+                      "lit": "Log joins and leaves"
+                    },
+                    "type": {
+                      "lit": "select"
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "logJoins"
+                      ]
+                    },
+                    "choices": {
+                      "lit": [
                         {
-                          "lit": "A test entry goes to each channel the log posts in, so you can see the bot can post there."
+                          "label": "Only new accounts",
+                          "value": "new"
+                        },
+                        {
+                          "label": "Everyone",
+                          "value": "all"
+                        },
+                        {
+                          "label": "Off",
+                          "value": "off"
                         }
                       ]
                     },
-                    {
-                      "t": "Button",
-                      "p": {
-                        "action": {
-                          "lit": "logs_post"
+                    "hint": {
+                      "lit": "New accounts are less than a week old. Leaves are logged only with Everyone."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "save"
+                    },
+                    "group": {
+                      "lit": "joins"
+                    }
+                  }
+                },
+                "submit": {
+                  "lit": "Save"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "joins_on"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "post"
+                    },
+                    "label": {
+                      "lit": "Post in"
+                    },
+                    "type": {
+                      "lit": "select"
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "joins_to"
+                      ]
+                    },
+                    "choices": {
+                      "lit": [
+                        {
+                          "label": "The server log",
+                          "value": "log"
                         },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "test"
-                            }
-                          }
-                        },
-                        "label": {
-                          "lit": "Send a test entry"
+                        {
+                          "label": "Its own channel",
+                          "value": "own"
                         }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "logs_joinsChannel"
+                    },
+                    "label": {
+                      "lit": "Channel"
+                    },
+                    "type": {
+                      "lit": "channel"
+                    },
+                    "channelTypes": {
+                      "lit": [
+                        "text"
+                      ]
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "joinsChannel"
+                      ]
+                    },
+                    "showIf": {
+                      "lit": {
+                        "key": "post",
+                        "equals": "own"
                       }
-                    }
-                  ]
-                },
-                {
-                  "t": "Section",
-                  "p": {
-                    "title": {
-                      "lit": "Stop logging"
                     },
-                    "when": {
-                      "data": 0,
-                      "path": [
-                        "logChannel"
-                      ]
+                    "required": {
+                      "lit": true
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "What it looks like"
+                },
+                "fold": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "samples"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
                     }
                   },
                   "c": [
                     {
-                      "t": "Text",
-                      "p": {},
-                      "c": [
-                        {
-                          "lit": "Nothing is logged while it's off. Your choices on this page stay for when you start it again."
-                        }
+                      "lit": "An example entry, with you in it."
+                    }
+                  ]
+                },
+                {
+                  "t": "Message",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "samples",
+                        "joins"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Roles and staff actions"
+            },
+            "description": {
+              "lit": "Roles given or taken, and bans, unbans, kicks and timeouts staff make in Discord."
+            }
+          },
+          "c": [
+            {
+              "t": "Switch",
+              "p": {
+                "label": {
+                  "lit": "Log role changes"
+                },
+                "hint": {
+                  "lit": "One switch for both."
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "logRoles"
+                  ]
+                },
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "switch"
+                    },
+                    "key": {
+                      "lit": "logRoles"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "save"
+                    },
+                    "group": {
+                      "lit": "roles"
+                    }
+                  }
+                },
+                "submit": {
+                  "lit": "Save"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "logRoles"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "post"
+                    },
+                    "label": {
+                      "lit": "Post in"
+                    },
+                    "type": {
+                      "lit": "select"
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "roles_to"
                       ]
                     },
-                    {
-                      "t": "Button",
-                      "p": {
-                        "action": {
-                          "lit": "logs_settings"
-                        },
-                        "args": {
-                          "args": {
-                            "action": {
-                              "lit": "off"
-                            }
-                          }
-                        },
-                        "label": {
-                          "lit": "Stop logging"
-                        },
-                        "tone": {
-                          "lit": "danger"
-                        },
-                        "confirm": {
-                          "lit": "Nothing is logged until you pick a log channel again."
-                        },
-                        "submit": {
-                          "lit": "Stop logging"
-                        }
-                      },
-                      "c": [
+                    "choices": {
+                      "lit": [
                         {
-                          "t": "Text",
-                          "p": {
-                            "title": {
-                              "lit": true
-                            }
-                          },
-                          "c": [
-                            {
-                              "lit": "Stop the server log?"
-                            }
-                          ]
+                          "label": "The server log",
+                          "value": "log"
                         },
                         {
-                          "t": "Text",
-                          "p": {},
-                          "c": [
-                            {
-                              "lit": "The bot stops posting entries. Your choices on this page stay as they are."
-                            }
-                          ]
+                          "label": "Its own channel",
+                          "value": "own"
                         }
                       ]
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "logs_rolesChannel"
+                    },
+                    "label": {
+                      "lit": "Channel"
+                    },
+                    "type": {
+                      "lit": "channel"
+                    },
+                    "channelTypes": {
+                      "lit": [
+                        "text"
+                      ]
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "rolesChannel"
+                      ]
+                    },
+                    "showIf": {
+                      "lit": {
+                        "key": "post",
+                        "equals": "own"
+                      }
+                    },
+                    "required": {
+                      "lit": true
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "What it looks like"
+                },
+                "fold": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "samples"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "An example entry, with you in it."
+                    }
+                  ]
+                },
+                {
+                  "t": "Message",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "samples",
+                        "roles"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Server changes"
+            },
+            "description": {
+              "lit": "Changes to channels, roles, permissions and the server itself, and webhooks and bots added."
+            }
+          },
+          "c": [
+            {
+              "t": "Switch",
+              "p": {
+                "label": {
+                  "lit": "Log server changes"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "logServer"
+                  ]
+                },
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "switch"
+                    },
+                    "key": {
+                      "lit": "logServer"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "save"
+                    },
+                    "group": {
+                      "lit": "server"
+                    }
+                  }
+                },
+                "submit": {
+                  "lit": "Save"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "logServer"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "post"
+                    },
+                    "label": {
+                      "lit": "Post in"
+                    },
+                    "type": {
+                      "lit": "select"
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "server_to"
+                      ]
+                    },
+                    "choices": {
+                      "lit": [
+                        {
+                          "label": "The server log",
+                          "value": "log"
+                        },
+                        {
+                          "label": "Its own channel",
+                          "value": "own"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "logs_serverChannel"
+                    },
+                    "label": {
+                      "lit": "Channel"
+                    },
+                    "type": {
+                      "lit": "channel"
+                    },
+                    "channelTypes": {
+                      "lit": [
+                        "text"
+                      ]
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "serverChannel"
+                      ]
+                    },
+                    "showIf": {
+                      "lit": {
+                        "key": "post",
+                        "equals": "own"
+                      }
+                    },
+                    "required": {
+                      "lit": true
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "What it looks like"
+                },
+                "fold": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "samples"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "An example entry, with you in it."
+                    }
+                  ]
+                },
+                {
+                  "t": "Message",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "samples",
+                        "server"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Stop logging"
+            },
+            "description": {
+              "lit": "The bot stops posting until you pick a log channel again. Your choices on this page stay."
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "logChannel"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "logs_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "off"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Stop logging"
+                },
+                "tone": {
+                  "lit": "danger"
+                },
+                "confirm": {
+                  "lit": "Nothing is logged until you pick a log channel again."
+                },
+                "submit": {
+                  "lit": "Stop logging"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Stop the server log?"
                     }
                   ]
                 }
@@ -1482,8 +1558,21 @@
   },
   "empty": {
     "logs_overview": {
-      "ready": false,
-      "waiting": 0
+      "waiting": 0,
+      "unset_line": "There's no log channel, so nothing is logged. Pick one to start.",
+      "logDeletes": true,
+      "logEdits": true,
+      "logRoles": true,
+      "logServer": true,
+      "logJoins": "new",
+      "logSkip": [],
+      "keepText": 86400000,
+      "keep_shown": true,
+      "joins_on": true,
+      "messages_to": "log",
+      "joins_to": "log",
+      "roles_to": "log",
+      "server_to": "log"
     }
   },
   "answers": [
@@ -1491,7 +1580,6 @@
       "name": "logs_overview",
       "args": {},
       "value": {
-        "ready": true,
         "logChannel": "200000000000000002",
         "logDeletes": true,
         "logEdits": true,
@@ -1504,6 +1592,7 @@
         ],
         "keepText": 7200000,
         "keep_shown": true,
+        "joins_on": true,
         "messages_to": "own",
         "joins_to": "log",
         "roles_to": "log",
@@ -1511,7 +1600,12 @@
         "messagesChannel": "200000000000000031",
         "waiting": 14,
         "waiting_line": "14 entries are waiting to post. The oldest is from 20 minutes ago. Entries that can't post within an hour are dropped.",
-        "problem_line": "The bot can't post in the channel for messages. Give its role Send Messages and Embed Links there.",
+        "problems": [
+          {
+            "text": "The bot can't post in the channel for messages. Give its role Send Messages and Embed Links there.",
+            "channel": "200000000000000031"
+          }
+        ],
         "samples": {
           "messages": {
             "embeds": [
@@ -1532,18 +1626,18 @@
                   },
                   {
                     "name": "Sent",
-                    "value": "<t:1795032835:R>",
+                    "value": "<t:1795036141:R>",
                     "inline": true
                   }
                 ],
                 "footer": {
-                  "text": "1572706443411324928"
+                  "text": "1572720310573072384"
                 }
               },
               {
                 "title": "Message edited",
                 "color": 16705372,
-                "description": "[Go to it](https://discord.com/channels/100000000000000001/100000000000000001/1572706443411324928)",
+                "description": "[Go to it](https://discord.com/channels/100000000000000001/100000000000000001/1572720310573072384)",
                 "fields": [
                   {
                     "name": "Before",
@@ -1581,12 +1675,12 @@
               {
                 "title": "Roles changed",
                 "color": 5793266,
-                "description": "<@300000000000000001> gave <@300000000000000001> **Event host**."
+                "description": "<@300000000000000001> gave Sam **Event host**."
               },
               {
                 "title": "Member timed out",
                 "color": 10070709,
-                "description": "Timed out in Discord. <@300000000000000001>, by <@300000000000000001>, who said 'Spamming invites'."
+                "description": "Timed out in Discord. Sam, by <@300000000000000001>, who said 'Spamming invites'."
               }
             ]
           },
@@ -1604,6 +1698,9 @@
       "mentions": {
         "users": {
           "300000000000000001": "Ada"
+        },
+        "channels": {
+          "200000000000000031": "message-log"
         }
       }
     }

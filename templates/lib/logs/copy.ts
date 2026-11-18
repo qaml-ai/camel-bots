@@ -59,11 +59,14 @@ const where = (purpose: string) => WHERE[purpose] ?? WHERE.log!;
  * never shows what a deleted message said or a staff reason: those stay in the log channel.
  */
 export const PAGE = {
-  unset: "No log channel yet, so nothing is logged. Pick one to start.",
+  unset: "There's no log channel, so nothing is logged. Pick one to start.",
   waiting: (n: number, ago: string) => `${plural(n, "entry is", "entries are")} waiting to post. The oldest is from ${ago}. Entries that can't post within an hour are dropped.`,
-  keepModeration: "Moderation keeps what messages said, for as long as its own Keep message text for says. Change it in /settings, under Moderation.",
-  /** Sample data for the previews: every other part of a sample is the viewer's own. */
-  sample: { deleted: "See you all at game night on Friday!", before: "Game night starts at 8", after: "Game night starts at 9", channel: "#general", role: "Event host", reason: "Spamming invites", timedOut: "Timed out", channelName: "announcements" },
+  keepModeration: "With moderation in the bot, its own Keep message text for is used. A message deleted or edited after that time isn't logged. Change it in /settings, under Moderation.",
+  /**
+   * Sample data for the previews. The viewer is the one who acts (they wrote, joined, gave the role, made the channel);
+   * `member` is the other person, a plain name, so no sample has the viewer acting on themselves.
+   */
+  sample: { deleted: "See you all at game night on Friday!", before: "Game night starts at 8", after: "Game night starts at 9", channel: "#general", role: "Event host", reason: "Spamming invites", timedOut: "Timed out", channelName: "announcements", member: "Sam" },
 
   switched: { logDeletes: "Deleted messages", logEdits: "Edited messages", logRoles: "Role changes and staff actions", logServer: "Server changes" } as Readonly<Record<string, string>>,
   on: (what: string, live: boolean) => live ? `${what} are logged now.` : `${what} are on. Nothing is logged until you pick a log channel.`,
@@ -72,6 +75,9 @@ export const PAGE = {
   logMoved: "Saved. Entries post in the new channel from now on.",
   saved: (group: keyof typeof GROUP_NAMES, own: boolean) => `Saved. ${GROUP_NAMES[group]} post in ${own ? "their own channel" : "the server log"}.`,
   savedOff: "Saved. Joins and leaves aren't logged now.",
+  /** The joins choice saved on its own (its Post in is a form of its own, shown while joins are on). */
+  joinsSaved: (choice: "new" | "all", live: boolean) => !live ? "Saved. Nothing is logged until you pick a log channel."
+    : choice === "all" ? "Saved. Every join and leave is logged now." : "Saved. Joins of new accounts are logged now.",
   nothing: "Nothing changed.",
   stopped: "The log is off. Nothing is logged until you pick a log channel again.",
   posted: (n: number) => `Posted ${plural(n, "entry", "entries")}.`,
@@ -81,6 +87,7 @@ export const PAGE = {
   droppedAll: "Nothing could post. Discord refused those entries as they were written, so they were dropped.",
   testSent: (n: number) => n === 1 ? "Sent a test entry to the server log." : `Sent a test entry to each of the ${n} log channels.`,
   testSome: (sent: number, total: number, why: string) => `Sent a test entry to ${sent} of the ${total} log channels. ${why}`,
+  testWait: (seconds: number) => `A test entry went out less than a minute ago. You can send another in ${plural(seconds, "second")}.`,
   /** Why a channel the log posts in refused, by core.post's problem: what to do next. */
   why(problem: string, purpose: string): string {
     const there = where(purpose);
@@ -101,6 +108,9 @@ export const PAGE = {
     busy: "Discord asked the bot to wait. Try again in a minute.",
     alreadyOff: "The log is already off.",
     keepModeration: "With moderation in the bot, its own Keep message text for is used. Change it in /settings, under Moderation.",
-    value: (label: string) => `That doesn't fit ${label}. Pick another and save again.`,
+    /** A channel the server doesn't have, the bot can't see, or of another kind (core.checkSettingIn). */
+    channel: "The bot can't find that channel in this server. Pick another and save again.",
+    channels: "The bot can't find one of those channels in this server. Pick others and save again.",
+    keep: (from: string, to: string) => `Keep message text for goes from ${from} to ${to}. Pick another time and save again.`,
   },
 };
