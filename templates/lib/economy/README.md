@@ -128,9 +128,11 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   request items they hold, an item's message only to them), `roles` (`id role_id until_line reply_line?`), `casino`
   (`flip_line slots_line here_line where_line`, only while it is on). No Discord read.
 - `economy_lists` (`needs: []`): `view` (shop, history, board), `page`, `limit` (25 at most), `board` (rich, week).
-  `rows` and `total`. Shop: `id item_id name price price_line about_line? why_line? cannot buy_label buy_line`, with
-  hidden and deleted items left out and no item's message; at most two Discord reads (the viewer's member, when an
-  item needs or gives a role, and the server's roles). History: the viewer's own (`id at line tone delta_line?`).
+  `rows` and `total`. Shop: `id item_id name price price_line about_line? why_line? needs_role? cannot buy_label
+  buy_line`, with hidden and deleted items left out and no item's message; at most one Discord read (the viewer's
+  member, when an item needs or gives a role). The server's roles aren't read: what a role itself keeps from being
+  sold (deleted, staff powers, a staff role, above a buyer with staff powers) is said when they press Buy, and the role
+  an item is only for shows by its id (`needs_role`, a role pill). History: the viewer's own (`id at line tone delta_line?`).
   Board: `id user_id place name amount_line`, frozen coins left off.
 - `economy_overview` (Manage Server): `view` (server, member), `member`. Server: `held_line members earned_line
   spent_line days (id day earned spent lost) open_requests boost_on boost_line casino_line start_line? discord_line
@@ -150,32 +152,44 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 Methods. Done answers `{ done }`, the words shown after the press; a refusal is one sentence saying what to do next.
 
 - `economy_item` (`needs: []`, for the presser alone): `item`, `what` (buy, use), `price` (what the confirm showed).
-  Discord's Buy and Use it. Free checks first, from this server's rows: 3 seconds since the presser's last purchase or
-  use (the page's only, from their last log line), the item still for sale at that price, frozen coins, stock, the
-  each-member limit, the balance; then a member Discord timed out is refused (camel's member read, already made). Then
-  `shopper` (the server's roles, the one Discord read, for an item that gives one) and the card's `buyItem`, which
-  checks it all again with every shop-role check of the card (staff powers, one of the bot's staff roles, a role above
-  a buyer with staff powers, a deleted role) before the charge. Use is the card's `useItem`: staff are told first (the
-  request post or a ticket), then the item is used up.
+  Discord's Buy and Use it. Free checks first, from this server's rows: 3 seconds since the presser's last press on the
+  page (`BUY_GAP_MS`, core's `item` cooldown, taken first and kept by every answer but a refusal), the item still for
+  sale at that price, frozen coins, stock, the each-member limit, the balance; then a member Discord timed out is
+  refused (camel's member read, already made). Then `shopper` (the server's roles, the one Discord read, for an item
+  that gives one) and the card's `buyItem`, which checks it all again with every shop-role check of the card (staff
+  powers, one of the bot's staff roles, a role above a buyer with staff powers, a deleted role) before the charge. Use
+  is the card's `useItem`: staff are told first (the request post or a ticket), then the item is used up. What Discord
+  refuses after those checks is answered with done words, never refused, as the cards answer it: a role it won't give
+  (not charged, and the `shop-roles` problem stays for /settings), and a request post it won't take (the item stays;
+  core.post keeps its count and stops after three, and staff are told only where it kept the problem). A refusal would
+  undo the gap, the problem and that count, so the next press would ask Discord again at once.
 - `economy_change` (Manage Server): `member`, `what` (give, take, set, reset, freeze, unfreeze, undo), `amount`,
   `reason`, `undo`. `/coins change` and its Undo, through `changeCoins` and `undoChange`: never a bot or the server's
   owner, only a member below the presser (`core.mayActOn`), their own coins only with Staff can change their own coins
   or as the owner, Undo only the presser's own and only once, for 15 minutes.
 - `economy_shop` (Manage Server): `item` (0 for a new one), `what` (save, show, delete), `on`, `name`, `price`,
   `description`, `reply`, `limit`, `kind` (collectible, role, request), `economy_role`, `length`, `stock`,
-  `economy_only_for`. The staff card's item form and Role and stock page, through `saveItem` and `changeItem`: the
-  real-money check, and a role picked now goes through `roleProblem` with the presser's own roles; a request item
-  needs a request or log channel. A role kept as it was isn't checked again. Delete keeps the row, so members keep
-  what they bought. The default items are added first, as the staff card adds them.
+  `stock_was`, `economy_only_for`. The staff card's item form and Role and stock page, through `saveItem` and
+  `changeProblem`/`applyChange` (`changeItem`'s two halves): a role picked now goes through `roleProblem` with the
+  presser's own roles, and a request item needs a request or log channel, both before the real-money check, whose AI
+  use counts for the day; an item with real money is answered `Not saved.` with the card's words (a refusal would
+  undo that count). A role kept as it was isn't checked again. `stock_was` is the stock the item's window loaded
+  (none: no limit): Stock is written only when the field differs from it, so what members bought while the window was
+  open stays bought (`sold` is never written by a save). Delete keeps the row, so members keep what they bought. The
+  default items are added first, as the staff card adds them.
 - `economy_staff` (Manage Server): `what` (done, job, delete_job, pay, unpay, boost, end_boost), `request`, `job`,
   `name`, `economy_role`, `low`, `high`, `lines`, `pay`, `coins`, `times`, `length`. A request's Done (its post is
   edited as Done edits it; a post someone deleted is named in the done words), the staff card's Jobs (25 at most;
-  empty lines are written for you), Role pay and Coin boost, with the card's own choices.
-- `economy_settings` (Manage Server): any shown setting, by its Field's name, and `form` (channels: an empty channel
-  Field clears it). What `/settings` does: `core.checkSetting` for each value (and the money's name and emoji as
-  `/coins manage` checks them; a channel with `core.checkSettingIn`, one read that it is this server's and of the
-  setting's kind), then `core.setSetting` for each. Economy has no `settingsChanged`. The boost and the done-once
-  flags aren't settable here.
+  empty lines are written for you, or the plain line once the day's AI for staff saves is used, as the done words
+  say), Role pay and Coin boost, with the card's own choices.
+- `economy_settings` (Manage Server): any shown setting, by its Field's name, `form` (channels: an empty channel
+  Field clears it) and `was`, the overview's `settings` the caller loaded (every Form and Switch sends it; a call
+  without it is refused, and the schema keeps it to the shown settings' Field names). Only a value that differs from
+  `was` is checked and saved, so a form left open in another tab never puts back what someone changed since in
+  `/settings` or on the page; "Nothing changed." when none differs. What `/settings` does with each: `core.checkSetting`
+  (and the money's name and emoji as `/coins manage` checks them; a channel with `core.checkSettingIn`, one read that
+  it is this server's and of the setting's kind), then `core.setSetting`. Economy has no `settingsChanged`. The boost
+  and the done-once flags aren't settable here.
 
 Economy sends no DMs, here or in Discord, and kicks or bans no one: every message goes to a channel (`core.post`) or
 answers the press.
@@ -215,7 +229,9 @@ the end of `MIGRATIONS` in `store.ts`.
   coins stop while core's raid mode is on.
 - AI is used twice, once each: `ctx.decide` checks a new or renamed shop item for real money (the word list decides when
   the day's AI budget is out; camel saying wait undoes the event rather than answering), and `ctx.ai` writes a new job's
-  lines when staff leave them empty (an AI that can't answer gets the plain line).
+  lines when staff leave them empty (an AI that can't answer gets the plain line). Staff saves get `AI_A_DAY` (30) of
+  these a server a day, the card's and the page's together (`takeAi` in `store.ts`, kv `economy:ai:<guild>:<day>`);
+  past them, the word list and the plain line, and the card and the page say so.
 - Two forms, `economy-item` and `economy-job`. A bot has 25 in all, and the commonest all-in-one (core's two,
   moderation's eight, welcome's five, tickets' eight) leaves two, so an item's role, length, stock and who may buy it
   are picked on its Role and stock page, and role pay and boosts are picked from short lists.

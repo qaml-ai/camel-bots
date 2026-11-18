@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { PAGE } from "../templates/lib/economy/copy.ts";
 import { HIDDEN, SETTINGS } from "../templates/lib/economy/settings.ts";
 import { components, IDS, lastMessage, type PagePerson, type Person, type Run, type TemplateRig } from "./template-harness.ts";
-import { A, DAY, MEDAL, POWER, SHOUT, TROPHY, VIP, ada, answer, assertLedger, bo, bots, cy, economyRig, lastPress, ok, patchHost, pool,
+import { A, DAY, MEDAL, POWER, SHOUT, TROPHY, VIP, ada, answer, assertLedger, bo, bots, cy, economyRig, lastPress, loaded, ok, patchHost, pool,
   roles, seed, skip, timedOut, type Args } from "./templates-economy-page-seed.ts";
 
 const options = { skip, timeout: 300_000 };
@@ -202,6 +202,7 @@ test("the shop forms, jobs, role pay and both boost buttons store what the staff
   await pair("staff", { what: "end_boost" }, () => click("m:unboost"), PAGE.boostEnded);
 });
 
+const REAL_MONEY = "This shop is for things in this server, like roles and perks. Coins can't buy things that cost real money, such as Nitro, gift cards, Robux or crypto. To give those away, use a giveaway.";
 async function refuses(rig: TemplateRig, short: string, args: Args, words: string, who: PagePerson = "owner") {
   const before = state(rig);
   const run = await rig.pageAs(who, "method", `economy_${short}`, args);
@@ -242,12 +243,12 @@ test("a buy rechecks the confirm, wallet and stock before it looks up any roles"
   try { await buy(items[VIP]!, 300, PAGE.timedOut); } finally { timedOut.delete(cy.id); }
 });
 
-test("a role buy reads the buyer and the roles once and never charges for a refused grant", options, async () => {
+test("a role buy reads the buyer and the roles once and refuses each role the shop can't sell", options, async () => {
   const { rig, items } = await start();
   const buy = async (name: string, price: number, words: string) => {
     const run = await refuses(rig, "item", { what: "buy", item: items[name], price }, words, "member");
     assert.deepEqual(roleReads(run), ["fetchMember", "listRoles"]);
-    assert.equal(run.calls.filter(c => c.method === "addRole").length, words === PAGE.roleRefused("@Gold") ? 1 : 0);
+    assert.equal(run.calls.filter(c => c.method === "addRole").length, 0);
     assert.ok(!rig.roles.get(cy.id)?.has(IDS.roleC));
   };
   const gold = roles.find(r => r.id === IDS.roleC)!;
@@ -271,20 +272,75 @@ test("a role buy reads the buyer and the roles once and never charges for a refu
     rig.roles.set(cy.id, new Set([POWER]));
     await buy("Gold", 650, PAGE.why.above);
     rig.roles.delete(cy.id);
-    rig.refuseRoles.set(IDS.roleC, "Missing Permissions");
-    await buy("Gold", 650, PAGE.roleRefused("@Gold"));
   } finally { gold.permissions = []; }
 });
 
-test("Use needs a held request item, a member who can act, and a way to tell staff", options, async () => {
+test("a role Discord won't give is answered: Cy isn't charged, staff's notice stays, and the gap holds the next press", options, async () => {
+  const { rig, items } = await start();
+  rig.refuseRoles.set(IDS.roleC, "Missing Permissions");
+  const args = { what: "buy", item: items.Gold, price: 650 };
+  const had = balance(rig, cy.id), before = state(rig);
+  assert.deepEqual(before.core_problems, []);
+  const first = await method(rig, "item", args, "member");
+  assert.equal(done(first), PAGE.roleRefused("@Gold"));
+  assert.deepEqual([roleReads(first), first.calls.filter(c => c.method === "addRole").length], [["fetchMember", "listRoles"], 1]);
+  assert.ok(!rig.roles.get(cy.id)?.has(IDS.roleC));
+  // No charge, stock, item or log line: only the problem staff see on the Economy page of /settings.
+  const after = state(rig);
+  assert.deepEqual({ ...after, core_problems: [] }, { ...before, core_problems: [] });
+  assert.deepEqual(after.core_problems.map(r => [r.module, r.purpose, r.detail]),
+    [["economy", "shop-roles", "I can't give @Gold. My role must be above it, and I need Manage Roles."]]);
+  // Pressed again at once, it is held back before Discord is asked anything (camel's own member check is the one read).
+  const again = await refuses(rig, "item", args, PAGE.oneAtATime, "member");
+  assert.deepEqual(again.calls.map(c => c.method), ["fetchMember"]);
+  lastPress(rig, cy.id);
+  assert.equal(done(await method(rig, "item", args, "member")), PAGE.roleRefused("@Gold"));
+  assert.equal(balance(rig, cy.id), had);
+  assertLedger(rig);
+});
+
+test("Use needs a held request item and a member who can act", options, async () => {
   const { rig, items } = await start();
   const use = (item: number, words: string) => refuses(rig, "item", { what: "use", item }, words);
   await use(items.Gold!, PAGE.noItem);
   await use(items[MEDAL]!, PAGE.notRequest);
   timedOut.add(ada.id);
   try { await use(items[SHOUT]!, PAGE.timedOut); } finally { timedOut.delete(ada.id); }
-  await method(rig, "settings", { form: "channels" });
-  await use(items[SHOUT]!, PAGE.untold);
+});
+
+test("a Use that can't reach staff is answered: the item stays, the gap holds, and core.post stops after three refusals", options, async () => {
+  const { rig, items } = await start();
+  const args = { what: "use", item: items[SHOUT] };
+  const held = () => rig.query("select qty from economy_inventory where guild_id=? and user_id=? and item_id=?", A, ada.id, items[SHOUT]!)[0]!.qty;
+  const made = () => rig.query("select count(*) as n from economy_requests where guild_id=?", A)[0]!.n;
+  const problem = () => rig.query("select failures, kind from core_problems where guild=? and module='economy' and purpose='requests'", A)[0];
+  const kept = [held(), made()];
+  const use = async (words: string) => {
+    lastPress(rig, ada.id);
+    const run = await method(rig, "item", args);
+    assert.equal(done(run), words);
+    assert.deepEqual([held(), made()], kept, words);
+    return run;
+  };
+  // No request or log channel: nothing to post in.
+  await method(rig, "settings", { form: "channels", was: await loaded(rig) });
+  await use(PAGE.noRequestChannel);
+  // Discord busy: nothing for staff to fix, so nothing is kept for them.
+  await method(rig, "settings", { form: "channels", economy_requestChannel: IDS.spam, was: await loaded(rig) });
+  rig.refuse.set(IDS.spam, "slow down: a bot can make 200 Discord actions per 10 s");
+  await use(PAGE.untold);
+  assert.equal(problem(), undefined);
+  // The bot can't post there: staff see it in /settings, and after three in a row post() stops asking Discord.
+  rig.refuse.set(IDS.spam, "Missing Permissions");
+  for (const failures of [1, 2, 3]) {
+    const run = await use(PAGE.cantPost);
+    assert.equal(run.calls.filter(c => c.method === "send").length, 1);
+    assert.deepEqual(problem(), { failures, kind: "no_permission" });
+    const again = await refuses(rig, "item", args, PAGE.oneAtATime);
+    assert.deepEqual(again.calls.map(c => c.method), ["fetchMember"]);
+  }
+  const stopped = await use(PAGE.cantPost);
+  assert.equal(stopped.calls.filter(c => c.method === "send").length, 0);
 });
 
 test("staff changes respect the owner, bots, role order, the self rule, amount and who owns an Undo", options, async () => {
@@ -319,7 +375,12 @@ test("the item form refuses an invalid price, real money and each role the staff
   const normal = rig.decide;
   rig.decide = async () => { throw Object.assign(new Error("the day's AI budget is out"), { limit: "day" }); };
   try {
-    await save({ name: "Gift card" }, "This shop is for things in this server, like roles and perks. Coins can't buy things that cost real money, such as Nitro, gift cards, Robux or crypto. To give those away, use a giveaway.");
+    // Answered, not refused: a refusal would undo the day's count of the AI check (and the log line's post count).
+    const before = state(rig);
+    const run = await method(rig, "shop", { what: "save", item: 0, name: "Gift card", price: 10 });
+    assert.equal(done(run), PAGE.notSaved(REAL_MONEY));
+    assert.deepEqual(state(rig), before);
+    assert.ok(run.calls.some(c => c.method === "send" && c.args[0] === IDS.levels));
   } finally { rig.decide = normal; }
   const pick = (id: string) => ({ kind: "role", economy_role: id });
   rig.botRole = { id: "400000000000000088", name: "camel", position: 7 };
@@ -330,7 +391,7 @@ test("the item form refuses an invalid price, real money and each role the staff
   await save(pick(IDS.roleC), "@Gold isn't below your highest role, so you can't put it in the shop. Pick a role below yours.", "manager");
   rig.exec("insert into core_settings(guild,module,value) values(?,'core',?) on conflict(guild,module) do update set value=excluded.value", A, JSON.stringify({ staffRoles: [IDS.roleC] }));
   await save(pick(IDS.roleC), "@Gold is one of the bot's staff roles, so the shop can't sell it. Pick another role.");
-  await method(rig, "settings", { form: "channels" });
+  await method(rig, "settings", { form: "channels", was: await loaded(rig) });
   await save({ kind: "request" }, "Pick a request or log channel in /settings first, so I can tell staff.");
 });
 
@@ -377,22 +438,22 @@ test("every shown setting stores the value its Discord control stores", options,
         fields: { value: durations[key] ?? String(value) } });
     }
     ok(d);
-    assert.equal(done(await method(page, "settings", { [field]: value })), PAGE.saved);
+    assert.equal(done(await method(page, "settings", { [field]: value, was: {} })), PAGE.saved);
     assert.deepEqual([stored(page)[key], stored(card)[key]], [value, value], key);
   }
 });
 
 test("the settings forms check the money and ranges, save a toggle and clear an omitted channel", options, async () => {
   const { rig } = await start();
-  const no = (args: Args, words: string) => refuses(rig, "settings", args, words);
+  const no = (args: Args, words: string) => refuses(rig, "settings", { ...args, was: {} }, words);
   await no({ dailyAmount: 1_000_001, casino: false }, "Daily coins takes a whole number from 0 to 1,000,000.");
   await no({ currencyName: " " }, PAGE.nameLength);
   await no({ currencyName: "a".repeat(25) }, PAGE.nameLength);
-  for (const size of [1,24]) assert.equal(done(await method(rig, "settings", { currencyName: "a".repeat(size) })), PAGE.saved);
+  for (const size of [1,24]) assert.equal(done(await method(rig, "settings", { currencyName: "a".repeat(size), was: {} })), PAGE.saved);
   await no({ currencyEmoji: "taco" }, PAGE.notEmoji);
-  await method(rig, "settings", { form: "channels", economy_requestChannel: IDS.spam });
+  await method(rig, "settings", { form: "channels", economy_requestChannel: IDS.spam, was: await loaded(rig) });
   assert.deepEqual([stored(rig).logChannel, stored(rig).requestChannel], [null, IDS.spam]);
-  await method(rig, "settings", { casino: false });
+  await method(rig, "settings", { casino: false, was: await loaded(rig) });
   const wallet = answer(rig, "data", "me", await rig.page("data", "economy_me"));
   assert.equal(wallet.casino, undefined);
 });
@@ -409,17 +470,130 @@ for (const [where, args, words] of [
   ["the no-coin channels refuse a channel of guild B among this server's", { economy_noCoinChannels: [IDS.general, IDS.otherGeneral] }, NO_COINS_TAKES],
 ] as const) test(`${where}, and nothing is saved`, options, async () => {
   const { rig } = await start();
-  const run = await refuses(rig, "settings", args, words);
+  const run = await refuses(rig, "settings", { ...args, was: {} }, words);
   assert.ok(run.calls.filter(c => c.method === "listChannels").length <= 2, run.calls.map(c => c.method).join(", "));
 });
 
 test("a channel of this server saves after one read of the server's channels, and one left empty is cleared with no read of its own", options, async () => {
   const { rig } = await start();
   // After camel's own read of the presser's permissions (memberPermissions, the gate's).
-  const saved = await method(rig, "settings", { economy_logChannel: IDS.general });
+  const saved = await method(rig, "settings", { economy_logChannel: IDS.general, was: await loaded(rig) });
   assert.deepEqual(saved.calls.map(c => c.method), ["memberPermissions", "listChannels"]);
-  const cleared = await method(rig, "settings", { form: "channels", economy_requestChannel: IDS.spam });
+  const cleared = await method(rig, "settings", { form: "channels", economy_requestChannel: IDS.general, was: await loaded(rig) });
   assert.deepEqual(cleared.calls.map(c => c.method), ["memberPermissions", "listChannels"]);
   const stored = rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'economy'", A)[0]!;
-  assert.deepEqual([JSON.parse(stored.value).logChannel, JSON.parse(stored.value).requestChannel], [null, IDS.spam]);
+  assert.deepEqual([JSON.parse(stored.value).logChannel, JSON.parse(stored.value).requestChannel], [null, IDS.general]);
+});
+
+test("a settings form left open in another tab saves only what was changed in it", options, async () => {
+  const { rig } = await start();
+  // The tab opens, then /settings changes Daily coins and the log channel.
+  const was = await loaded(rig);
+  const messageId = rig.lastMessageId(ok(await rig.command("settings")));
+  ok(await rig.click("core:s:go", { messageId, values: ["economy"] }));
+  ok(await rig.click("core:s:ask:economy:dailyAmount", { messageId, modal: "core-value", fields: { value: "250" } }));
+  ok(await rig.click("core:s:set:economy:logChannel", { messageId, values: [IDS.general] }));
+  assert.deepEqual([stored(rig).dailyAmount, stored(rig).logChannel], [250, IDS.general]);
+  // The old tab's Daily form, with only the streak bonus changed, still sends the daily coins it showed.
+  assert.equal(done(await method(rig, "settings", { dailyAmount: was.dailyAmount, streakBonus: 25, streakMax: was.streakMax, was })), PAGE.saved);
+  // Its Channels form, with only the request channel changed, still sends the log channel it showed.
+  assert.equal(done(await method(rig, "settings", { form: "channels", economy_logChannel: was.economy_logChannel, economy_requestChannel: IDS.general, was })), PAGE.saved);
+  // And a field it showed empty and left empty stays as /settings has it.
+  ok(await rig.click("core:s:set:economy:noCoinChannels", { messageId, values: [IDS.spam] }));
+  assert.equal(done(await method(rig, "settings", { chatMin: was.chatMin, chatMax: 8, economy_chatCooldown: was.economy_chatCooldown, chatDailyCap: was.chatDailyCap,
+    economy_noCoinChannels: was.economy_noCoinChannels, was })), PAGE.saved);
+  const now = stored(rig);
+  assert.deepEqual([now.dailyAmount, now.streakBonus, now.logChannel, now.requestChannel, now.chatMax, now.noCoinChannels], [250, 25, IDS.general, IDS.general, 8, [IDS.spam]]);
+  // A form sent as it loaded changes nothing; a call without what its form loaded, or with a field no form has, is refused.
+  const fresh = await loaded(rig);
+  assert.equal(done(await method(rig, "settings", { dailyAmount: fresh.dailyAmount, streakBonus: fresh.streakBonus, streakMax: fresh.streakMax, was: fresh })), PAGE.nothingChanged);
+  assert.deepEqual(stored(rig), now);
+  await refuses(rig, "settings", { dailyAmount: 300 }, PAGE.reload);
+  const before = state(rig);
+  const odd = await rig.pageAs("owner", "method", "economy_settings", { dailyAmount: 300, was: { ...fresh, seeded: true } });
+  assert.deepEqual([odd.outcome.ok, odd.outcome.reason], [false, "request"]);
+  assert.deepEqual(state(rig), before);
+});
+
+test("an item's window saves its stock only when staff changed it, so what sold while it was open stays sold", options, async () => {
+  const { rig, items } = await start();
+  const item = items.Postcard!;
+  const row = () => rig.query<{ stock: number | null; sold: number }>("select stock, sold from economy_items where guild_id=? and id=?", A, item)[0]!;
+  const open = async () => answer(rig, "data", "records", await rig.page("data", "economy_records", { view: "item", item }));
+  rig.exec("update economy_items set stock=5 where guild_id=? and id=?", A, item);
+  const window = await open();
+  // The form as the window sends it: its defaults, and the stock it loaded.
+  const form = { item, what: "save", name: window.name, price: window.price, kind: window.kind, description: "From the harbor.", reply: window.reply,
+    limit: window.limit, stock: window.stock, stock_was: window.stock };
+  assert.equal(form.stock, 5);
+  for (let i = 0; i < 3; i++) {
+    lastPress(rig, cy.id);
+    await method(rig, "item", { what: "buy", item, price: 25 }, "member");
+  }
+  assert.deepEqual(row(), { stock: 2, sold: 3 });
+  assert.equal(done(await method(rig, "shop", form)), PAGE.saved);
+  assert.deepEqual(row(), { stock: 2, sold: 3 });
+  assert.equal(rig.query("select description from economy_items where guild_id=? and id=?", A, item)[0]!.description, "From the harbor.");
+  // Changed in the form, it is what staff typed.
+  assert.equal(done(await method(rig, "shop", { ...form, stock: 10 })), PAGE.saved);
+  assert.deepEqual(row(), { stock: 10, sold: 3 });
+  // With no limit loaded (the window sends none), an empty field keeps no limit, and a number sets one.
+  rig.exec("update economy_items set stock=null where guild_id=? and id=?", A, item);
+  assert.equal((await open()).stock, undefined);
+  const { stock: _stock, stock_was: _was, ...unlimited } = form;
+  assert.equal(done(await method(rig, "shop", unlimited)), PAGE.saved);
+  assert.deepEqual(row(), { stock: null, sold: 3 });
+  assert.equal(done(await method(rig, "shop", { ...unlimited, stock: 7 })), PAGE.saved);
+  assert.deepEqual(row(), { stock: 7, sold: 3 });
+  assertLedger(rig);
+});
+
+test("staff saves get 30 AI uses a server a day, card and page together; past them, the word list and the plain line, said so", options, async () => {
+  const { rig } = await start();
+  let decides = 0, ais = 0;
+  const deciding = (noul: number) => (async (request: { questions: object } | { items: Array<{ questions: object }> }) => {
+    decides++;
+    const one = (item: { questions: object }) => ({ answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul", noul }])) });
+    return "items" in request ? { results: request.items.map(one) } : one(request);
+  }) as TemplateRig["decide"];
+  rig.decide = deciding(0.01);
+  rig.ai = (async () => { ais++; return { text: "", json: { lines: ["Swept the docks for {coins}."] } }; }) as TemplateRig["ai"];
+  const counts = () => rig.query<{ key: string; value: string }>("select key, value from kv where key like 'economy:ai:%' order by key").map(r => [r.key, Number(r.value)]);
+  const save = async (name: string, who: PagePerson = "owner") => done(await method(rig, "shop", { what: "save", item: 0, name, price: 10 }, who));
+  const job = async (name: string) => done(await method(rig, "staff", { what: "job", job: 0, name, low: 5, high: 9 }));
+  // The seed's 14 new items each had one check.
+  const [[key]] = counts() as [[string, number]];
+  assert.match(String(key), new RegExp(`^economy:ai:${A}:\\d+$`));
+  assert.deepEqual(counts(), [[key, 14]]);
+  // A real-money item is answered, not refused, so its check stays counted.
+  rig.decide = deciding(0.99);
+  assert.equal(await save("Robux pack"), PAGE.notSaved(REAL_MONEY));
+  assert.deepEqual([counts(), decides, rig.query("select count(*) as n from economy_items where guild_id=? and name='Robux pack'", A)[0]!.n], [[[key, 15]], 1, 0]);
+  rig.decide = deciding(0.01);
+  assert.equal(await job("Docker"), PAGE.jobSaved("Docker"));
+  assert.deepEqual([counts(), ais], [[[key, 16]], 1]);
+  rig.exec("update kv set value='29' where key=?", key);
+  assert.equal(await save("Lantern"), PAGE.added("Lantern"));
+  assert.deepEqual([counts(), decides], [[[key, 30]], 2]);
+  // Past 30: no AI, and the done words say what was used instead.
+  assert.equal(await save("Lamp"), PAGE.added("Lamp") + PAGE.cappedItem);
+  assert.equal(await save("Nitro gift"), PAGE.notSaved(REAL_MONEY));
+  assert.equal(await job("Lighthouse keeper"), PAGE.jobSaved("Lighthouse keeper") + PAGE.cappedJob);
+  assert.equal(rig.query("select lines from economy_jobs where guild_id=? and name='Lighthouse keeper'", A)[0]!.lines, "");
+  const messageId = rig.lastMessageId(ok(await rig.command("coins manage")));
+  const item = ok(await rig.click("economy:mi:new:form", { messageId, modal: "economy-item", fields: { name: "Bell", price: "10" } }));
+  assert.match(JSON.stringify(lastMessage(item)), /Added Bell to the shop\..*Today's AI for staff saves is used up, so a word list checked its words instead\./);
+  const shift = ok(await rig.click("economy:mj:new", { messageId, modal: "economy-job", fields: { name: "Ferryman", min: "10", max: "20" } }));
+  assert.match(JSON.stringify(lastMessage(shift)), /Saved Ferryman\. Today's AI for staff saves is used up, so it has a plain line\./);
+  assert.deepEqual([counts(), decides, ais], [[[key, 30]], 2, 1]);
+  // Another server has its own.
+  ok(await rig.command("coins richest", {}, { guild: IDS.guildB, channel: IDS.otherGeneral }));
+  assert.equal(await save("Lantern", "otherServer"), PAGE.added("Lantern"));
+  assert.equal(decides, 3);
+  // The next day starts again, and its first use clears the day before.
+  const day = Number(String(key).split(":").pop()), yesterday = `economy:ai:${A}:${day - 1}`;
+  rig.exec("update kv set key=? where key=?", yesterday, key);
+  assert.equal(await save("Candle"), PAGE.added("Candle"));
+  assert.equal(decides, 4);
+  assert.deepEqual(counts().filter(([k]) => String(k).startsWith(`economy:ai:${A}:`)), [[key, 1]]);
 });

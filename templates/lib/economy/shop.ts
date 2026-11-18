@@ -8,7 +8,7 @@ import { IN_GAME_ITEMS_OK } from "./config.ts";
 import { refund, spend } from "./ledger.ts";
 import { beside, box, button, buttons, cmd, here, inWords, lines, log, money, noPing, roleName, safe, staffPowers, type Here } from "./format.ts";
 import type { EconomyCore } from "./settings.ts";
-import { addPending, getItem, inventory, listItems, nextIds, shopRoles, wallet, type Held, type Item, type ShopRole, type Wallet } from "./store.ts";
+import { addPending, getItem, inventory, listItems, nextIds, shopRoles, takeAi, wallet, type Held, type Item, type ShopRole, type Wallet } from "./store.ts";
 
 /** An item as written in code: `role` gives Starter shop's role, `days` for how long; `request` makes a request item. */
 export interface ItemSpec { name: string; price: number; description: string; perMember?: number | null; role?: boolean; days?: number; request?: boolean }
@@ -39,17 +39,21 @@ const REAL_MONEY = {
   criteria: { false: `Roles, perks and fun things in this server${IN_GAME_ITEMS_OK ? ", and items inside a game the server plays" : ""}.` },
 } as const;
 
-/** Whether an item's name or description is about real money (Principle 1: coins are for fun). */
-export async function realMoney(h: Here, name: string, description: string): Promise<boolean> {
+/**
+ * Whether an item's name or description is about real money (Principle 1: coins are for fun). `capped`: staff saves
+ * have used the server's AI for today (AI_A_DAY), so the word list decided.
+ */
+export async function realMoney(h: Here, name: string, description: string): Promise<{ money: boolean; capped: boolean }> {
   const text = `${name}\n${description}`;
+  if (!(await takeAi(h.ctx, h.guild, h.day))) return { money: REAL_MONEY_WORDS.test(text), capped: true };
   try {
-    return (await h.ctx.decide({ state: text, questions: { money: REAL_MONEY } })).answers.money.noul > REAL_MONEY_LINE;
+    return { money: (await h.ctx.decide({ state: text, questions: { money: REAL_MONEY } })).answers.money.noul > REAL_MONEY_LINE, capped: false };
   } catch (error) {
     // Camel saying wait isn't an answer either way: the event is undone and staff try again, rather than a fair item
     // being refused or a real-money one let in. Only the day's AI budget (or a decision service that is down) falls
     // back on the word list, which refuses the real-money words it knows.
     if (isBusy(error) && !isDayBudget(error, /day|daily|budget|allowance/i)) throw error;
-    return REAL_MONEY_WORDS.test(text);
+    return { money: REAL_MONEY_WORDS.test(text), capped: false };
   }
 }
 
@@ -86,16 +90,17 @@ export type Barred = "powers" | "staffRole" | "above";
  * What whyNotBuy needs about `user` for `items`: their member (core reads it once per event, and a page's press has
  * read it already) when an item needs a role or gives one, and the server's roles when one gives a role. `report`: a
  * deleted role, or one the shop can't sell, shows as a problem on the Economy page of /settings (a page's read can't
- * write, so it passes false).
+ * write, so it passes false). `serverRoles` false: the server's roles aren't read, so a deleted or barred role isn't
+ * seen (the page's shop list, whose Buy checks them at the press).
  */
-export async function shopper(h: Here, user: string, items: readonly Item[], report = true): Promise<Shopper> {
+export async function shopper(h: Here, user: string, items: readonly Item[], report = true, serverRoles = true): Promise<Shopper> {
   const held = new Map((await inventory(h.ctx, h.guild, user)).map(row => [row.item_id, row]));
   // Their Discord roles: for an item that needs one, and for a role item, since a timed role they got elsewhere is not
   // sold to them (its end would take it away).
   const roles = items.some(item => item.needs_role || item.role_id) ? (await h.core.member(h.guild, user))?.roles ?? [] : [];
   const gone = new Set<string>(), barred = new Map<string, Barred>();
   let known: GuildRole[] = [];
-  if (items.some(item => item.role_id)) {
+  if (serverRoles && items.some(item => item.role_id)) {
     known = await h.ctx.discord.listRoles(h.guild);
     const byId = new Map(known.map(role => [role.id, role])), staff = await h.core.staffRoles(h.guild);
     // A buyer whose roles give a staff power can't buy a role above their own highest one: the shop would lift them past

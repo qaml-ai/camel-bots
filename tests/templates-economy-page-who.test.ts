@@ -26,7 +26,7 @@ function reads(s: Seeded): Call[] {
 function methods(s: Seeded): Call[] {
   return [["item", { what: "buy", item: s.items[SHOUT], price: 100 }], ["item", { what: "use", item: s.items[SHOUT] }],
     ["change", { what: "give", member: cy.id, amount: 1 }], ["shop", { what: "show", item: s.items.Backstage, on: true }],
-    ["staff", { what: "done", request: s.requests.open[0] }], ["settings", { casino: false }]];
+    ["staff", { what: "done", request: s.requests.open[0] }], ["settings", { casino: false, was: {} }]];
 }
 const readAs = async (rig: TemplateRig, who: PagePerson, [short, args]: Call) =>
   answer(rig, "data", short, await rig.pageAs(who, "data", `economy_${short}`, args));
@@ -178,7 +178,7 @@ for (const storage of ["bot", "server"] as const) describe(`economy page permiss
       await refused("method", "staff", { what: "delete_job", job: n }, PAGE.jobGone);
     }
     for (const n of [s.requests.open[0]!, 9999]) await refused("method", "staff", { what: "done", request: n }, PAGE.requestGone);
-    await actAs(rig, other, ["settings", { casino: false }]);
+    await actAs(rig, other, ["settings", { casino: false, was: {} }]);
     assert.equal((await readAs(rig, other, ["overview", {}])).settings.casino, false);
     assert.deepEqual(state(rig), before);
   });

@@ -83,9 +83,21 @@ export function answer(rig: TemplateRig, kind: "data" | "methods", short: string
   return value as Answer;
 }
 
-/** Move just the latest press back on the real clock. The next press can run without sleeping. */
+/** The page's gap between one member's presses (BUY_GAP_MS). */
+export const BUY_GAP = 3_000;
+
+/**
+ * Move just the latest press back on the real clock: its log line, and the page's gap after it (core's `item`
+ * cooldown, BUY_GAP_MS in economy's dashboard.ts from the press). The next press can run without sleeping.
+ */
 export function lastPress(rig: TemplateRig, user: string, at = Date.now() - 60_000) {
   rig.exec("update economy_log set at = ? where guild_id = ? and id = (select max(id) from economy_log where guild_id = ? and user_id = ? and kind in ('bought', 'used'))", at, A, A, user);
+  rig.exec("update core_cooldowns set until = ? where guild = ? and module = 'economy' and name = 'item' and user_id = ?", at + BUY_GAP, A, user);
+}
+
+/** The settings the page's forms loaded (their defaults and their `was`), as staff see them now. */
+export async function loaded(rig: TemplateRig): Promise<Answer> {
+  return answer(rig, "data", "overview", await rig.page("data", "economy_overview", {})).settings as Answer;
 }
 
 export function assertLedger(rig: TemplateRig) {
@@ -117,7 +129,7 @@ export async function seed(rig: TemplateRig): Promise<Seeded> {
   const seededAt = Date.now(), today = Math.floor(seededAt / DAY);
   const method = async (short: string, args: Args, user: Person = ada) =>
     answer(rig, "methods", short, await rig.page("method", `economy_${short}`, args, { user }));
-  await method("settings", { form: "channels", economy_logChannel: IDS.levels, economy_requestChannel: IDS.spam, chatCoins: true });
+  await method("settings", { form: "channels", economy_logChannel: IDS.levels, economy_requestChannel: IDS.spam, chatCoins: true, was: {} });
   await method("staff", { what: "boost", times: 2, length: DAY });
   for (const [user, amount] of [[ada, 16_000], [bo, 7_000], [cy, 6_500]] as const) {
     ok(await rig.command("coins change", { action: "give", member: user.id, amount, reason: `Welcome, ${user.name}` }));

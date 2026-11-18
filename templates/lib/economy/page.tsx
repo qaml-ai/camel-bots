@@ -90,6 +90,7 @@ export default (
               <Tag text={row.price_line} />
               <Text size="sm" tone="muted" when={row.about_line}>{row.about_line}</Text>
               <Text size="sm" tone="warning" when={row.why_line}>{row.why_line}</Text>
+              <Text size="sm" format="role" when={row.needs_role}>{row.needs_role}</Text>
               <Button action={bot.method("economy_item")} args={{ item: row.item_id, what: "buy", price: row.price }} label={row.buy_label} disabled={row.cannot}
                 confirm="It's paid from your balance now." submit="Buy">
                 <Text title>Buy {row.name}?</Text>
@@ -192,7 +193,7 @@ export default (
 
       <Tab title="Earning">
         <Section title="Daily">
-          <Form action={bot.method("economy_settings")} submit="Save">
+          <Form action={bot.method("economy_settings")} args={{ was: bot.data("economy_overview").settings }} submit="Save">
             <Field name="dailyAmount" label="Daily coins" type="number" min={0} max={1000000} required default={bot.data("economy_overview").settings.dailyAmount} hint="The daily's base pay." />
             <Field name="streakBonus" label="Streak bonus" type="number" min={0} max={100000} required default={bot.data("economy_overview").settings.streakBonus} hint="Extra for each day in a row." />
             <Field name="streakMax" label="Streak bonus days" type="number" min={0} max={365} required default={bot.data("economy_overview").settings.streakMax} hint="Days the bonus keeps growing." />
@@ -200,7 +201,7 @@ export default (
         </Section>
         <Section title="Work">
           <Text tone="muted">{bot.data("economy_overview").work_line}</Text>
-          <Form action={bot.method("economy_settings")} submit="Save">
+          <Form action={bot.method("economy_settings")} args={{ was: bot.data("economy_overview").settings }} submit="Save">
             <Field name="workMin" label="Least work pay" type="number" min={0} max={1000000} required default={bot.data("economy_overview").settings.workMin} hint="Odd jobs' pay." />
             <Field name="workMax" label="Most work pay" type="number" min={0} max={1000000} required default={bot.data("economy_overview").settings.workMax} hint="Odd jobs' pay." />
             <Field name="economy_workCooldown" label="Time between shifts" type="duration" min={60000} max={86400000} required default={bot.data("economy_overview").settings.economy_workCooldown} />
@@ -219,8 +220,8 @@ export default (
           </Section>
         </Section>
         <Section title="Chat">
-          <Switch label="Coins for chatting" value={bot.data("economy_overview").settings.chatCoins} action={bot.method("economy_settings")} name="chatCoins" />
-          <Form action={bot.method("economy_settings")} submit="Save">
+          <Switch label="Coins for chatting" value={bot.data("economy_overview").settings.chatCoins} action={bot.method("economy_settings")} name="chatCoins" args={{ was: bot.data("economy_overview").settings }} />
+          <Form action={bot.method("economy_settings")} args={{ was: bot.data("economy_overview").settings }} submit="Save">
             <Field name="chatMin" label="Least chat coins" type="number" min={0} max={1000} required default={bot.data("economy_overview").settings.chatMin} hint="Coins a message." />
             <Field name="chatMax" label="Most chat coins" type="number" min={0} max={1000} required default={bot.data("economy_overview").settings.chatMax} hint="Coins a message." />
             <Field name="economy_chatCooldown" label="Chat coin cooldown" type="duration" min={10000} max={3600000} required default={bot.data("economy_overview").settings.economy_chatCooldown} hint="A message earns at most once in this time." />
@@ -245,7 +246,7 @@ export default (
           </Form>
         </Section>
         <Section title="Coin multiplier">
-          <Form action={bot.method("economy_settings")} submit="Save">
+          <Form action={bot.method("economy_settings")} args={{ was: bot.data("economy_overview").settings }} submit="Save">
             <Field name="multiplier" label="Coin multiplier" type="number" min={0.1} max={10} required default={bot.data("economy_overview").settings.multiplier}
               hint="Multiplies daily, streak, role pay, work and chat. A boost replaces it while on." />
           </Form>
@@ -269,21 +270,21 @@ export default (
 
       <Tab title="Settings">
         <Section title="Money">
-          <Form action={bot.method("economy_settings")} submit="Save">
+          <Form action={bot.method("economy_settings")} args={{ was: bot.data("economy_overview").settings }} submit="Save">
             <Field name="currencyName" label="Money's name" type="text" max={24} required default={bot.data("economy_overview").settings.currencyName} hint="What the money is called, like coins or tacos." />
             <Field name="currencyEmoji" label="Money's emoji" type="emoji" required default={bot.data("economy_overview").settings.currencyEmoji} hint="Shown before every amount in Discord." />
           </Form>
         </Section>
         <Section title="Casino">
-          <Switch label="Casino" value={bot.data("economy_overview").settings.casino} action={bot.method("economy_settings")} name="casino"
+          <Switch label="Casino" value={bot.data("economy_overview").settings.casino} action={bot.method("economy_settings")} name="casino" args={{ was: bot.data("economy_overview").settings }}
             hint="Coin flip and slots. Turn off for a younger server, or one that doesn't want them." />
-          <Form action={bot.method("economy_settings")} submit="Save">
+          <Form action={bot.method("economy_settings")} args={{ was: bot.data("economy_overview").settings }} submit="Save">
             <Field name="economy_casinoChannels" label="Casino channels" type="channel" multiple default={bot.data("economy_overview").settings.economy_casinoChannels} hint="Where games can be played. None: anywhere." />
             <Field name="maxBet" label="Biggest bet" type="number" min={10} max={1000000000} required default={bot.data("economy_overview").settings.maxBet} hint="Most one game can bet. The least is 10." />
           </Form>
         </Section>
         <Section title="Sending coins">
-          <Form action={bot.method("economy_settings")} submit="Save">
+          <Form action={bot.method("economy_settings")} args={{ was: bot.data("economy_overview").settings }} submit="Save">
             <Field name="economy_minAccountAge" label="Account age to send" type="duration" min={0} max={7776000000} required default={bot.data("economy_overview").settings.economy_minAccountAge} hint="Discord accounts newer than this can't send coins." />
             <Field name="economy_newMemberWait" label="Wait to send" type="duration" min={0} max={2592000000} required default={bot.data("economy_overview").settings.economy_newMemberWait} hint="Members who joined more recently can't send coins." />
             <Field name="receiveLimit" label="Most received a day" type="number" min={0} max={1000000000} required default={bot.data("economy_overview").settings.receiveLimit}
@@ -291,13 +292,13 @@ export default (
           </Form>
         </Section>
         <Section title="Channels">
-          <Form action={bot.method("economy_settings")} args={{ form: "channels" }} submit="Save">
+          <Form action={bot.method("economy_settings")} args={{ form: "channels", was: bot.data("economy_overview").settings }} submit="Save">
             <Field name="economy_logChannel" label="Log channel" type="channel" channelTypes={["text"]} default={bot.data("economy_overview").settings.economy_logChannel} hint="Where staff changes, big sends, purchases and resets go. Empty: off." />
             <Field name="economy_requestChannel" label="Request channel" type="channel" channelTypes={["text"]} default={bot.data("economy_overview").settings.economy_requestChannel} hint="Where request items reach staff. Empty: the log channel." />
           </Form>
         </Section>
         <Section title="Staff">
-          <Switch label="Staff can change their own coins" value={bot.data("economy_overview").settings.staffSelfEdit} action={bot.method("economy_settings")} name="staffSelfEdit"
+          <Switch label="Staff can change their own coins" value={bot.data("economy_overview").settings.staffSelfEdit} action={bot.method("economy_settings")} name="staffSelfEdit" args={{ was: bot.data("economy_overview").settings }}
             hint="Here and in Discord. The server owner always can." />
         </Section>
         <Text tone="muted">{bot.data("economy_overview").discord_line}</Text>
@@ -398,7 +399,7 @@ export default (
           </Section>
           <Switch label="In the shop" value={bot.data("economy_records", { view: "item", item: row.item_id }).in_shop} action={bot.method("economy_shop")} args={{ item: row.item_id, what: "show" }}
             hint="Hidden items can't be bought. Members keep what they bought." />
-          <Form action={bot.method("economy_shop")} args={{ item: row.item_id, what: "save" }} submit="Save">
+          <Form action={bot.method("economy_shop")} args={{ item: row.item_id, what: "save", stock_was: bot.data("economy_records", { view: "item", item: row.item_id }).stock }} submit="Save">
             <Field name="name" label="Name" type="text" max={60} required default={bot.data("economy_records", { view: "item", item: row.item_id }).name} />
             <Field name="price" label="Price" type="number" min={1} max={1000000000} required default={bot.data("economy_records", { view: "item", item: row.item_id }).price} />
             <Field name="kind" label="What it is" type="select" default={bot.data("economy_records", { view: "item", item: row.item_id }).kind}

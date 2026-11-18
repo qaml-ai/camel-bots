@@ -158,31 +158,42 @@ export async function roleProblem(h: Here, presser: string, roleId: string): Pro
   return "";
 }
 
-/** The real-money check (the name, the description and the item's own message), said and logged. "" when it is fine. */
-async function moneyProblem(h: Here, staff: string, name: string, text: string): Promise<string> {
-  if (!(await realMoney(h, name, text))) return "";
+/**
+ * The real-money check (the name, the description and the item's own message), said and logged: "" when it is fine.
+ * `capped`: the word list checked it, as today's AI for staff saves is used.
+ */
+async function moneyProblem(h: Here, staff: string, name: string, text: string): Promise<{ why: string; capped: boolean }> {
+  const { money, capped } = await realMoney(h, name, text);
+  if (!money) return { why: "", capped };
   await log(h, `🚫 ${safe(staff)} tried to add ${safe(name)} to the shop. Coins can't buy things that cost real money.`);
-  return REAL_MONEY_TEXT;
+  return { why: REAL_MONEY_TEXT, capped };
 }
 
 /** An item's words, price and limit: what the item form sets. */
 export interface ItemWords { name: string; price: number; description: string; reply: string; perMember: number | null }
 
+/** What the card says after a save that the word list checked (today's AI for staff saves is used). */
+export const CAPPED_ITEM = "Today's AI for staff saves is used up, so a word list checked its words instead.";
+/** What the card says after a new job that got the plain line for the same reason. */
+export const CAPPED_JOB = "Today's AI for staff saves is used up, so it has a plain line. Add your own lines any time.";
+
 /**
  * Save an item's words, price and limit: a new item (`old` null, added by `staff`) or changes to one. Its words are
- * checked for real money when any changed. The id, or why not (nothing saved). The card's form and the page's both
- * save through this.
+ * checked for real money when any changed (`capped`: by the word list, today's AI being used). The id, or why not
+ * (nothing saved). The card's form and the page's both save through this.
  */
-export async function saveItem(h: Here, staff: { id: string; name: string }, old: Item | null, spec: ItemWords): Promise<{ ok: true; id: number } | { ok: false; text: string }> {
+export async function saveItem(h: Here, staff: { id: string; name: string }, old: Item | null, spec: ItemWords): Promise<{ ok: true; id: number; capped: boolean } | { ok: false; text: string }> {
   const { name, price, description, reply, perMember } = spec;
+  let capped = false;
   // The item's own message is checked too: it is read by the member who buys it, so it could say "DM me for $10 PayPal".
   if (name !== old?.name || description !== old?.description || reply !== old?.reply) {
-    const why = await moneyProblem(h, staff.name, name, `${description}\n${reply}`);
-    if (why) return { ok: false, text: why };
+    const checked = await moneyProblem(h, staff.name, name, `${description}\n${reply}`);
+    if (checked.why) return { ok: false, text: checked.why };
+    capped = checked.capped;
   }
-  if (!old) return { ok: true, id: await addItem(h, { name, price, description, reply, perMember }, staff.id) };
+  if (!old) return { ok: true, id: await addItem(h, { name, price, description, reply, perMember }, staff.id), capped };
   await h.ctx.sql.exec("update economy_items set name = ?, price = ?, description = ?, reply = ?, per_member = ? where guild_id = ? and id = ?", name, price, description, reply, perMember, h.guild, old.id);
-  return { ok: true, id: old.id };
+  return { ok: true, id: old.id, capped };
 }
 
 /** The item form: a new item (`old` null) or changes to one. `reply` and the limit are here; role and stock are on its page. */
@@ -198,7 +209,8 @@ async function itemForm(h: Here, event: InteractionEvent, old: Item | null): Pro
   const saved = await saveItem(h, event.user, old, { name, price, description, reply, perMember: limit });
   if (!saved.ok) return itemsPage(h, saved.text);
   const item = (await getItem(h.ctx, h.guild, saved.id))!;
-  return itemCard(h, item, old ? "Saved." : `Added ${safe(name)} to the shop. ${cmd(h, "manage")} → Shop items → Role and stock gives it a role.`);
+  const done = old ? "Saved." : `Added ${safe(name)} to the shop. ${cmd(h, "manage")} → Shop items → Role and stock gives it a role.`;
+  return itemCard(h, item, saved.capped ? `${done} ${CAPPED_ITEM}` : done);
 }
 
 /**
@@ -212,18 +224,32 @@ export interface ItemChange {
 }
 
 /**
- * Change those parts of `item` for `presser`: "" when done, else why not, and nothing changed. A role is checked
- * (roleProblem, against the presser's own roles) when it is picked, or with `recheck` false only when it is a new one.
- * Staff are told of a request only where the bot can tell them.
+ * Why `change` can't be made to `item` (null: one not added yet) by `presser`, or "": changeItem's checks, which the
+ * page makes before it saves anything. A role is checked (roleProblem, against the presser's own roles) when it is
+ * picked, or with `recheck` false only when it is a new one. Staff are told of a request only where the bot can tell
+ * them.
  */
-export async function changeItem(h: Here, presser: string, item: Item, change: ItemChange, recheck = true): Promise<string> {
-  if (change.role && (recheck || change.role.id !== item.role_id)) {
+export async function changeProblem(h: Here, presser: string, item: Pick<Item, "role_id" | "tell_staff"> | null, change: ItemChange, recheck = true): Promise<string> {
+  if (change.role && (recheck || change.role.id !== item?.role_id)) {
     const why = await roleProblem(h, presser, change.role.id);
     if (why) return why;
   }
-  if (change.tell && !item.tell_staff && !h.s.requestChannel && !h.s.logChannel && !(REQUEST_TICKET_TYPE && h.core.module("tickets"))) {
+  if (change.tell && !item?.tell_staff && !h.s.requestChannel && !h.s.logChannel && !(REQUEST_TICKET_TYPE && h.core.module("tickets"))) {
     return "Pick a request or log channel in /settings first, so I can tell staff.";
   }
+  return "";
+}
+
+/** Change those parts of `item` for `presser`: "" when done, else why not (changeProblem), and nothing changed. */
+export async function changeItem(h: Here, presser: string, item: Item, change: ItemChange, recheck = true): Promise<string> {
+  const why = await changeProblem(h, presser, item, change, recheck);
+  if (why) return why;
+  await applyChange(h, item, change);
+  return "";
+}
+
+/** Write a change changeProblem passed. */
+export async function applyChange(h: Here, item: Item, change: ItemChange): Promise<void> {
   const { guild } = h, id = item.id, sql = h.ctx.sql;
   if (change.role === null) await sql.exec("update economy_items set role_id = null, role_name = '', duration_ms = null where guild_id = ? and id = ?", guild, id);
   else if (change.role) await sql.exec("update economy_items set role_id = ?, role_name = ? where guild_id = ? and id = ?", change.role.id, await change.role.name(), guild, id);
@@ -232,7 +258,6 @@ export async function changeItem(h: Here, presser: string, item: Item, change: I
   if (change.needsRole !== undefined) await sql.exec("update economy_items set needs_role = ? where guild_id = ? and id = ?", change.needsRole, guild, id);
   if (change.tell !== undefined) await sql.exec("update economy_items set tell_staff = ? where guild_id = ? and id = ?", change.tell ? 1 : 0, guild, id);
   if (change.hidden !== undefined) await sql.exec("update economy_items set hidden = ? where guild_id = ? and id = ?", change.hidden ? 1 : 0, guild, id);
-  return "";
 }
 
 /** Delete an item: the row stays, marked deleted, so members' items keep their names. */
@@ -274,17 +299,19 @@ async function jobsPage(h: Here, said = ""): Promise<LayoutMessage> {
 /**
  * Save a job (`old` null: a new one, while the server has fewer than MAX_JOBS): its name, the role it needs, its least
  * and most pay (either order), and what they do, one line each. A line without {coins} gets "You earned {coins}.";
- * no lines keep the old ones, or AI writes them for a new job. Its lines, or "" when it can't be added.
+ * no lines keep the old ones, or AI writes them (`capped`: today's AI for staff saves is used, so the plain line).
+ * Its lines, or why not when it can't be added.
  */
-export async function saveJob(h: Here, old: Job | null, spec: { name: string; roleId: string | null; low: number; high: number; lines: string }): Promise<{ ok: true; lines: string } | { ok: false }> {
+export async function saveJob(h: Here, old: Job | null, spec: { name: string; roleId: string | null; low: number; high: number; lines: string }): Promise<{ ok: true; lines: string; capped: boolean } | { ok: false }> {
   if (!old && (await listJobs(h.ctx, h.guild)).length >= MAX_JOBS) return { ok: false };
   const written = spec.lines.split("\n").map(line => line.trim()).filter(Boolean).map(line => (line.includes("{coins}") ? line : `${line} You earned {coins}.`));
-  const jobLines = written.length ? written.join("\n") : old?.lines || (await writeLines(h.ctx, spec.name));
+  const wrote = written.length || old?.lines ? null : await writeLines(h, spec.name);
+  const jobLines = written.length ? written.join("\n") : old?.lines || wrote!.lines;
   const jobId = old?.id ?? (await nextIds(h.ctx, h.guild, "job"));
   await h.ctx.sql.exec(
     "insert into economy_jobs (guild_id, id, name, role_id, pay_min, pay_max, lines) values (?, ?, ?, ?, ?, ?, ?) on conflict (guild_id, id) do update set name = excluded.name, role_id = excluded.role_id, pay_min = excluded.pay_min, pay_max = excluded.pay_max, lines = excluded.lines",
     h.guild, jobId, spec.name, spec.roleId, Math.min(spec.low, spec.high), Math.max(spec.low, spec.high), jobLines);
-  return { ok: true, lines: jobLines };
+  return { ok: true, lines: jobLines, capped: wrote?.capped ?? false };
 }
 
 /** Delete a job. */
@@ -306,7 +333,7 @@ async function jobForm(h: Here, event: InteractionEvent, id: number | null): Pro
   if (!name || low === null || high === null) return jobsPage(h, "Give the job a name, and its least and most pay as whole numbers.");
   const saved = await saveJob(h, old, { name, roleId: picked(event, "role")?.id ?? old?.role_id ?? null, low, high, lines: typed(event, "lines") });
   if (!saved.ok) return jobsPage(h, `A server has ${MAX_JOBS} jobs at most.`);
-  return jobsPage(h, `Saved ${safe(name)}.${saved.lines ? ` What they do: ${noPing(saved.lines.split("\n")[0]!)}` : ""}`);
+  return jobsPage(h, `Saved ${safe(name)}.${saved.lines ? ` What they do: ${noPing(saved.lines.split("\n")[0]!)}` : ""}${saved.capped ? ` ${CAPPED_JOB}` : ""}`);
 }
 
 async function payPage(h: Here, said = ""): Promise<LayoutMessage> {

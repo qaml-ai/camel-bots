@@ -1,13 +1,12 @@
 // `/coins work`: one shift per cooldown, paid by the best job the member can do. Staff's jobs need a role (the
 // applications template's "hired" role, a police or medic role); without one, Odd jobs (its pay is in /settings).
 // Choosing a job, or promotions after a number of shifts, go here.
-import type { Ctx } from "camel-bots";
 import { fillTemplate, isBusy, isDayBudget, privately, timestamp } from "../core/index.ts";
 import { earnWork } from "./ledger.ts";
 import { money, roll, safe, type Here } from "./format.ts";
 import { multiplierNote } from "./daily.ts";
 import { multiplierNow } from "./settings.ts";
-import { listJobs, wallet } from "./store.ts";
+import { listJobs, takeAi, wallet } from "./store.ts";
 
 export const ODD_JOBS = "Odd jobs";
 /** Odd jobs' lines: `{coins}` is the pay. */
@@ -46,19 +45,23 @@ export async function work(h: Here, user: { id: string; name: string }, ephemera
   await h.ctx.reply({ content: `💼 ${line}\n-# ${safe(job.name)}. Next shift ${timestamp(h.now + h.s.workCooldown)}.${multiplierNote(h)}`, ephemeral });
 }
 
-/** Eight lines for a new job, written once by AI when staff leave them empty; "" when AI isn't there. */
-export async function writeLines(ctx: Ctx, job: string): Promise<string> {
+/**
+ * Eight lines for a new job, written once by AI when staff leave them empty; "" when AI isn't there. `capped`: staff
+ * saves have used the server's AI for today (AI_A_DAY), so it gets the plain line.
+ */
+export async function writeLines(h: Here, job: string): Promise<{ lines: string; capped: boolean }> {
+  if (!(await takeAi(h.ctx, h.guild, h.day))) return { lines: "", capped: true };
   try {
-    const { json } = await ctx.ai({
+    const { json } = await h.ctx.ai({
       json: true,
       prompt: `Write 8 short, fun lines for a Discord bot's "work" command, for someone working as "${job}". Each line says what they did on the shift and has {coins} where the pay goes, like "You patrolled downtown and earned {coins}." Answer as JSON: {"lines": [...]}`,
     });
     const lines = (json as { lines?: unknown } | undefined)?.lines;
-    return Array.isArray(lines) ? lines.filter((line): line is string => typeof line === "string" && line.includes("{coins}") && line.length <= 200).slice(0, 8).join("\n") : "";
+    return { lines: Array.isArray(lines) ? lines.filter((line): line is string => typeof line === "string" && line.includes("{coins}") && line.length <= 200).slice(0, 8).join("\n") : "", capped: false };
   } catch (error) {
     // The day's AI budget, or an AI service that is down: the plain line is better than no job. Camel saying wait is
     // neither: the event is undone and staff press save again.
     if (isBusy(error) && !isDayBudget(error, /day|daily|budget|allowance/i)) throw error;
-    return "";
+    return { lines: "", capped: false };
   }
 }

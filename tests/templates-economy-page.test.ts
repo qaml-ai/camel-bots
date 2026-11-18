@@ -53,7 +53,7 @@ test("the economy page checks and compiles with its four reads and five actions"
   assert.deepEqual([page.access, lit(page.title), page.refresh], ["member", "Economy", "off"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 41, Text: 70, Stat: 8, Tabs: 1, Tab: 8, Table: 5, List: 7, Chart: 1,
+  assert.deepEqual(parts, { Page: 1, Section: 41, Text: 71, Stat: 8, Tabs: 1, Tab: 8, Table: 5, List: 7, Chart: 1,
     Form: 14, Field: 64, Button: 14, Switch: 5, Person: 2, Tag: 6, DiscordLink: 2, Window: 3 });
   const fetches = page.data.map(({ name, args }) => [name, Object.fromEntries(Object.entries(args).map(([key, v]) =>
     [key, "lit" in v ? v.lit : "row" in v ? `row.${v.row.join(".")}` : v]))]);
@@ -141,7 +141,7 @@ test("before any tables exist each read returns its empty after one readiness qu
 
 // Every successful read passes through the same word, row-id and Discord-read checks, including later pages.
 function checkWords(value: unknown, key = "") {
-  const idField = /^(id|user_id|role_id|channel_id|message_id|ticket_id|economy_.*)$/.test(key);
+  const idField = /^(id|user_id|role_id|needs_role|channel_id|message_id|ticket_id|economy_.*)$/.test(key);
   if (typeof value === "number" && !idField) {
     assert.doesNotMatch(String(value), /\d{15,}/, key);
   } else if (typeof value === "string" && key === "currencyEmoji") {
@@ -166,10 +166,8 @@ async function read(rig: TemplateRig, short: string, args: Args = {}, as: PageAs
   checkWords(value);
   const calls = run.calls.map(c => c.method);
   if (short === "me" || short === "lists" && args.view !== "shop") assert.deepEqual(calls, []);
-  if (short === "lists" && args.view === "shop") {
-    assert.ok(calls.length <= 2);
-    assert.ok(calls.every(c => c === "fetchMember" || c === "listRoles"));
-  }
+  // A member's shop costs one Discord read at most: their own member, never the server's roles.
+  if (short === "lists" && args.view === "shop") assert.ok(calls.length <= 1 && calls.every(c => c === "fetchMember"), calls.join(", "));
   if (short === "records" && args.view === "items") assert.ok(calls.length <= 3, calls.join(", "));
   return value;
 }
@@ -244,8 +242,13 @@ test("the shop explains every unavailable buy and what a purchase or a renewal w
   }
   assert.equal(row(all, MEDAL).why_line, PAGE.why.have);
   assert.equal(row(all, "Last print").why_line, PAGE.why.soldOut);
-  assert.equal(row(all, "Old badge").why_line, PAGE.why.powers);
-  assert.equal(row(all, "Crew pin").why_line, PAGE.why.onlyFor("@Crew"));
+  // The role it needs shows as a role (the page names it), since the list reads no roles of the server.
+  assert.deepEqual([row(all, "Crew pin").why_line, row(all, "Crew pin").needs_role, row(all, "Crew pin").cannot], [PAGE.why.onlyForRole, IDS.roleB, true]);
+  assert.ok(all.rows.filter((r: Answer) => r.name !== "Crew pin").every((r: Answer) => r.needs_role === undefined));
+  // What a role itself keeps from being sold (staff powers here) needs the server's roles: Buy says it at the press
+  // (templates-economy-page-acts.test.ts), so the list offers it.
+  const canBuy = (r: Answer) => [r.cannot, r.why_line];
+  assert.deepEqual(canBuy(row(all, "Old badge")), [false, undefined]);
   assert.equal(row(all, TROPHY).why_line, PAGE.why.short(coins(25000 - 12579)));
   assert.equal(row(all, VIP).buy_line, PAGE.afterBuy(coins(12279)) + " " + PAGE.adds("@VIP", "168 hours", "7 days"));
   assert.equal(row(all, SHOUT).buy_line, PAGE.afterBuy(coins(12479)));
@@ -256,11 +259,11 @@ test("the shop explains every unavailable buy and what a purchase or a renewal w
     rig.roles.set(cy.id, new Set([IDS.roleA]));
     assert.equal(row(await shop(cy), VIP).why_line, PAGE.why.timed("@VIP"));
     rig.roles.set(cy.id, new Set([POWER]));
-    assert.equal(row(await shop(cy), "Gold").why_line, PAGE.why.above);
+    assert.deepEqual(canBuy(row(await shop(cy), "Gold")), [false, undefined]);
     rig.exec("insert into core_settings(guild,module,value) values(?,'core',?) on conflict(guild,module) do update set value=excluded.value", A, JSON.stringify({ staffRoles: [IDS.roleC] }));
-    assert.equal(row(await shop(bo), "Gold").why_line, PAGE.why.staffRole);
+    assert.deepEqual(canBuy(row(await shop(bo), "Gold")), [false, undefined]);
     const i = roles.findIndex(r => r.id === IDS.roleC), [gone] = roles.splice(i, 1);
-    try { assert.equal(row(await shop(bo), "Gold").why_line, PAGE.why.gone); }
+    try { assert.deepEqual(canBuy(row(await shop(bo), "Gold")), [false, undefined]); }
     finally { roles.splice(i, 0, gone!); }
   } finally {
     rig.roles.delete(cy.id);
@@ -354,7 +357,7 @@ test("a server emoji makes amounts read as 1,250 tacos", options, async () => {
   const rig = await economyRig();
   try {
     await seed(rig);
-    for (const [short, args] of [["settings", { currencyName: "tacos", currencyEmoji: "<:taco:400000000000000099>" }],
+    for (const [short, args] of [["settings", { currencyName: "tacos", currencyEmoji: "<:taco:400000000000000099>", was: {} }],
       ["change", { what: "set", member: cy.id, amount: 1250 }]] as const) answer(rig, "methods", short, await rig.page("method", `economy_${short}`, args));
     assert.equal((await read(rig, "me", {}, { user: cy, rights: "member" })).balance_line, "1,250 tacos");
     const shop = await read(rig, "lists", { view: "shop", limit: 25 }, { user: cy, rights: "member" });

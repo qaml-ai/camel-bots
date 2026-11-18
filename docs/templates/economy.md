@@ -694,6 +694,9 @@ no call.
   outage), a word list decides.
 - `ctx.ai` writes a job's lines once, when staff leave them empty: a few hundred tokens, well under $0.001 a job (an
   estimate; the bot model's price isn't in our docs).
+- Both together are capped at 30 a server a day, card and dashboard alike, so a script saving again and again (a
+  manager of a server that added the bot through its public link, say) can't spend the owner's AI. Past it, the word
+  list and the plain line, as when the budget is out, and staff are told so.
 - No agent, and no AI on messages, games or balances: those must be exact, instant and free. camel-builder is the AI
   that personalises the economy (names, items, jobs, lines) when it builds the bot.
 

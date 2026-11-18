@@ -3,7 +3,7 @@
 // themselves only, through the cards' own functions and checks. Staff (Manage Server, asked of Discord on every press)
 // read and change the rest. Reads stay in this server and change nothing. copy.ts keeps the page's words.
 import type { Ctx, JsonSchema } from "camel-bots";
-import { fillTemplate, fitText, formatNumber, zoneOffset, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { fillTemplate, fitText, formatNumber, zoneOffset, type ModuleUi, type PageCaller, type PostProblem } from "../core/index.ts";
 import { PAGE } from "./copy.ts";
 import { DAY, cmd, here, inWords, type Here } from "./format.ts";
 import { boostOn, multiplierNow, type EconomyCore, type SETTINGS, type Values } from "./settings.ts";
@@ -14,7 +14,8 @@ import { buyItem, ensureSeeded, shopper, whyNotBuy, type WhyNot } from "./shop.t
 import { donePost, markDone, useItem } from "./items.ts";
 import { changeCoins, undoChange, type Change, type Undo } from "./admin.ts";
 import {
-  BOOST_LENGTHS, BOOSTS, DURATIONS, EMOJI, PAYS, boostStart, changeItem, deleteItem, deleteJob, endBoost, roleProblem, saveItem, saveJob, setPay,
+  BOOST_LENGTHS, BOOSTS, DURATIONS, EMOJI, PAYS, applyChange, boostStart, changeItem, changeProblem, deleteItem, deleteJob, endBoost, roleProblem, saveItem, saveJob, setPay,
+  type ItemChange,
 } from "./manage.ts";
 import { LOG_TEXT, boardRows, dayLabel, dayWords, lastDays, placeOf } from "./views.ts";
 import { casinoMonth } from "./casino/play.ts";
@@ -196,23 +197,24 @@ function whyWords(s: Values, no: WhyNot, named: (role: string) => string): strin
   }
 }
 
-/** A page of the shop, as /coins shop shows it to the viewer: what each costs, and why they can't buy one yet. */
+/**
+ * A page of the shop, as /coins shop shows it to the viewer: what each costs, and why they can't buy one yet. One
+ * Discord read at most: their member, for an item that needs a role or gives one. The server's roles aren't read, so
+ * what a role itself keeps from being sold (deleted, staff powers, a staff role, above them) is said when they press
+ * Buy, and an "only for" role shows by its id (`needs_role`), as the page shows any role.
+ */
 async function shopRows(h: Here, user: string, limit: number, offset: number) {
   const all = await listItems(h.ctx, h.guild), shown = all.slice(offset, offset + limit);
-  // Their member (for an item that needs a role or gives one) and the server's roles (for one that gives a role) are
-  // read once for the page; the roles are read for an item that needs one too, to name it.
-  const p = await shopper(h, user, shown, false);
-  const known = p.known.length || !shown.some(item => item.needs_role) ? p.known : await h.ctx.discord.listRoles(h.guild);
-  const named = (role: string) => roleWords(known.find(found => found.id === role)?.name);
+  const p = await shopper(h, user, shown, false, false);
   const rows = shown.map(item => {
     const no = whyNotBuy(item, p), price = cash(h.s, item.price);
     const had = item.duration_ms ? p.shop.find(row => row.role_id === item.role_id && row.expires_at) : undefined;
-    const why_line = no ? whyWords(h.s, no, named) : "";
+    const why_line = !no ? "" : no.why === "onlyFor" ? PAGE.why.onlyForRole : whyWords(h.s, no, () => PAGE.aRole);
     return {
       id: String(item.id), item_id: item.id, name: nameOr(item.name, "An item"), price: item.price, price_line: price, cannot: no !== null, buy_label: PAGE.buyLabel(price),
       buy_line: [PAGE.afterBuy(cash(h.s, p.w.balance - item.price)),
         had ? PAGE.adds(roleWords(item.role_name), inWords(Math.max(60_000, had.expires_at! - h.now)), inWords(item.duration_ms!)) : ""].filter(Boolean).join(" "),
-      ...(aboutLine(item) ? { about_line: aboutLine(item) } : {}), ...(why_line ? { why_line } : {}),
+      ...(aboutLine(item) ? { about_line: aboutLine(item) } : {}), ...(why_line ? { why_line } : {}), ...(no?.why === "onlyFor" ? { needs_role: no.role } : {}),
     };
   });
   return { rows, total: all.length };
@@ -446,24 +448,37 @@ async function records(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore)
 /** The gap between one member's purchases and uses, so a held key or a script can't run them back to back. */
 export const BUY_GAP_MS = 3_000;
 
+/** Why a Use didn't reach staff, from core.post's answer: staff are told only where post() kept the problem for /settings. */
+function untoldWords(problem: PostProblem): string {
+  if (problem === "no_channel") return PAGE.noRequestChannel;
+  if (problem === "busy" || problem === "empty") return PAGE.untold;
+  return PAGE.cantPost;
+}
+
 /**
- * Buy or use, for the person pressing alone. The free checks first, from this server's rows (the item, the price
- * seen, the gap, frozen, stock, the limit, the balance), then what Discord says: their member, read already by camel's
+ * Buy or use, for the person pressing alone. The free checks first, from this server's rows (the gap, the item, the
+ * price seen, frozen, stock, the limit, the balance), then what Discord says: their member, read already by camel's
  * check that they are in the server, and the server's roles for an item that gives one (the one read a press makes).
- * Then the card's own buyItem or useItem, which check it all again.
+ * Then the card's own buyItem or useItem, which check it all again. What Discord refuses after that (the role, the
+ * request's post) is answered with done words, never refused: a refusal would undo the gap, the refusal count
+ * core.post keeps (it stops after three) and the problem staff see in /settings, and the next press would ask Discord
+ * again at once.
  */
 async function item(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   const what = choice(args.what, ["buy", "use"] as const, who), id = rowArg(args.item, who);
   const h = await here(ctx, core, who.guild.id), user = who.user.id;
-  const [last] = await ctx.sql.query<{ at: number }>("select at from economy_log where guild_id = ? and user_id = ? and kind in ('bought', 'used') order by id desc limit 1", h.guild, user);
-  if (last && h.now - last.at < BUY_GAP_MS && h.now >= last.at) who.refuse(PAGE.oneAtATime);
+  // Taken now and kept by every answer. A refusal undoes it, and every refusal comes before Discord is asked to give or post anything.
+  if (await core.cooldown(h.guild, user, "item", BUY_GAP_MS)) who.refuse(PAGE.oneAtATime);
   if (what === "use") {
     const held = (await inventory(ctx, h.guild, user)).find(row => row.item_id === id && row.qty > 0);
     if (!held) who.refuse(PAGE.noItem);
     if (!held.tell_staff) who.refuse(PAGE.notRequest);
     if (((await core.member(h.guild, user))?.timedOutUntil ?? 0) > h.now) who.refuse(PAGE.timedOut);
     const used = await useItem(h, who.user, id);
-    if (!used.ok) who.refuse(used.why === "refused" ? pageWords(used.text) || PAGE.ticketNo : used.why === "none" ? PAGE.noItem : PAGE.untold);
+    if (!used.ok) {
+      if (used.why === "none") who.refuse(PAGE.noItem);
+      return { done: used.why === "refused" ? pageWords(used.text) || PAGE.ticketNo : untoldWords(used.problem) };
+    }
     return { done: used.ticket ? PAGE.usedTicket : PAGE.used };
   }
   const price = rowArg(args.price, who);
@@ -482,9 +497,10 @@ async function item(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   const p = await shopper(h, user, [found]);
   const done = await buyItem(h, who.user, { item: id, price }, p);
   if (!done.ok) {
+    // Discord refused the role: buyItem undid the charge, the stock and the item, and kept the problem for /settings.
+    if (done.why === "role") return { done: PAGE.roleRefused(roleWords(done.item.role_name)) };
     if (done.why === "missing") who.refuse(PAGE.itemGone);
     if (done.why === "price") who.refuse(PAGE.priceChanged(cash(h.s, done.price)));
-    if (done.why === "role") who.refuse(PAGE.roleRefused(roleWords(done.item.role_name)));
     if (done.no.why === "soldOut") who.refuse(PAGE.soldOut);
     if (done.no.why === "short") who.refuse(PAGE.notEnough(cash(h.s, done.balance)));
     who.refuse(whyWords(h.s, done.no, role => roleWords(p.known.find(found => found.id === role)?.name)));
@@ -558,18 +574,25 @@ async function shop(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   const price = wholeArg(args.price, 1, 1_000_000_000, who, PAGE.price);
   const limit = wholeArg(args.limit, 0, 1_000_000, who, PAGE.limit, 0) || null;
   const stock = args.stock === undefined ? null : wholeArg(args.stock, 0, 1_000_000, who, PAGE.limit);
+  // The stock the item's window loaded (none sent: no limit). Members buy while it is open, so its Stock field is
+  // written only when staff changed it from that: a fixed typo never puts back what sold.
+  const stockWas = args.stock_was === undefined ? null : typeof args.stock_was === "number" && Number.isInteger(args.stock_was) ? args.stock_was : who.refuse(PAGE.reload);
   const kind = choice(args.kind, ["collectible", "role", "request"] as const, who, "collectible");
   const role = kind === "role" ? await pickedRole(h, args.economy_role, who) : null;
   if (kind === "role" && !role) who.refuse(PAGE.needRole);
   const length = kind !== "role" ? "none" : choice(args.length, DURATIONS.map(entry => entry.value), who, "none");
   const only = await pickedRole(h, args.economy_only_for, who);
-  const saved = await saveItem(h, who.user, old, { name, price, description: fitText(textArg(args.description, who).trim(), 200), reply: fitText(textArg(args.reply, who).trim(), 300), perMember: limit });
-  if (!saved.ok) who.refuse(pageWords(saved.text));
-  const fresh = (await getItem(ctx, h.guild, saved.id))!;
-  // A role kept as it was isn't checked again (the card checks one when it is picked); a new one is.
-  const why = await changeItem(h, who.user.id, fresh, { role, durationMs: length === "none" ? null : Number(length), stock, needsRole: only?.id ?? null, tell: kind === "request" }, false);
+  const change: ItemChange = {
+    role, durationMs: length === "none" ? null : Number(length), needsRole: only?.id ?? null, tell: kind === "request", ...(old && stock === stockWas ? {} : { stock }),
+  };
+  // Every check that can refuse comes before the real-money check: its AI use is counted for the day (takeAi), and a
+  // refusal would undo the count. A role kept as it was isn't checked again (the card checks one when it is picked).
+  const why = await changeProblem(h, who.user.id, old, change, false);
   if (why) who.refuse(pageWords(why));
-  return { done: old ? PAGE.saved : PAGE.added(name) };
+  const saved = await saveItem(h, who.user, old, { name, price, description: fitText(textArg(args.description, who).trim(), 200), reply: fitText(textArg(args.reply, who).trim(), 300), perMember: limit });
+  if (!saved.ok) return { done: PAGE.notSaved(pageWords(saved.text)) };
+  await applyChange(h, (await getItem(ctx, h.guild, saved.id))!, change);
+  return { done: `${old ? PAGE.saved : PAGE.added(name)}${saved.capped ? PAGE.cappedItem : ""}` };
 }
 
 async function staff(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
@@ -605,7 +628,7 @@ async function staff(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
     const role = await pickedRole(h, args.economy_role, who);
     const saved = await saveJob(h, old, { name, roleId: role?.id ?? null, low, high, lines: fitText(textArg(args.lines, who), 1000) });
     if (!saved.ok) who.refuse(PAGE.jobs(MAX_JOBS));
-    return { done: PAGE.jobSaved(name) };
+    return { done: `${PAGE.jobSaved(name)}${saved.capped ? PAGE.cappedJob : ""}` };
   }
   if (what === "pay" || what === "unpay") {
     if (what === "unpay") {
@@ -638,13 +661,26 @@ const FORMS: Readonly<Record<string, readonly Shown[]>> = { channels: ["logChann
  * money's name and emoji as /coins manage checks them; a channel with core.checkSettingIn, which also reads that it is
  * this server's and of the setting's kind, as Discord's picker offers), then core.setSetting for each. Economy has no
  * settingsChanged, so nothing is called after. A value that doesn't fit refuses the whole save, in /settings' words.
+ *
+ * Every caller also sends `was`: the settings its form loaded (the same `settings` its defaults come from, by Field
+ * name). Only a value the person changed from that is checked and saved, so a form left open in another tab never
+ * puts back what someone changed since in /settings or on the page. /settings changes one value a click, and so does
+ * this: whatever the form sends unchanged stays as it is now.
  */
 async function settings(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   const guild = who.guild.id, form = args.form === undefined ? undefined : choice(args.form, Object.keys(FORMS), who);
+  // The schema keeps `was` to the shown settings' Field names (settingsOutput), so only its presence is checked here.
+  const was = args.was;
+  if (!was || typeof was !== "object" || Array.isArray(was)) who.refuse(PAGE.reload);
+  const loaded = (name: string) => JSON.stringify((was as Args)[name] ?? null);
   const changes: Array<[Shown, unknown]> = [];
+  let sentAny = false;
   for (const key of SHOWN) {
     const sent = args[fieldName(key)];
     if (sent === undefined && !(form && FORMS[form]!.includes(key))) continue;
+    sentAny = true;
+    // A setting the form loaded as null (none) isn't in `was`: an empty channel Field matches it.
+    if (JSON.stringify(sent ?? null) === loaded(fieldName(key))) continue;
     let value: unknown = sent === undefined ? null : sent;
     if (key === "currencyName") {
       value = typeof sent === "string" ? sent.trim() : "";
@@ -658,7 +694,8 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore
     if (!checked.ok) who.refuse(pageWords(checked.words));
     changes.push([key, checked.value]);
   }
-  if (!changes.length) who.refuse(PAGE.reload);
+  if (!sentAny) who.refuse(PAGE.reload);
+  if (!changes.length) return { done: PAGE.nothingChanged };
   for (const [key, value] of changes) await core.setSetting(guild, key, value as never);
   // Economy has no settingsChanged: nothing in it follows a setting's change but the values it reads each event.
   return { done: PAGE.saved };
@@ -688,7 +725,7 @@ const settingsOutput = object(Object.fromEntries(SHOWN.map(key => {
   return [fieldName(key), kind === "toggle" ? boolean : kind === "channels" ? list(string) : kind === "number" || kind === "duration" ? number : string];
 })), []);
 const settingsInput = object({
-  form: oneOf(...Object.keys(FORMS)),
+  form: oneOf(...Object.keys(FORMS)), was: settingsOutput,
   ...Object.fromEntries(SHOWN.map(key => {
     const kind = (SETTINGS_KINDS as Record<string, string>)[key];
     return [fieldName(key), kind === "toggle" ? boolean : kind === "channels" ? { type: "array", items: id, maxItems: 25 } as JsonSchema : kind === "number" || kind === "duration" ? number : { type: "string", maxLength: 100 } as JsonSchema];
@@ -717,7 +754,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       input: object({ ...paging, view: oneOf("shop", "history", "board"), board: oneOf("rich", "week") }, ["view"]),
       output: listOutput(object({
         ...fields(integer, "item_id price place"), id: { type: "string", maxLength: 21 }, ...fields(number, "at"), cannot: boolean,
-        ...fields(string, "user_id name price_line about_line why_line buy_label buy_line amount_line line tone delta_line"),
+        ...fields(string, "user_id name price_line about_line why_line buy_label buy_line amount_line line tone delta_line"), needs_role: id,
       }, ["id"])),
     },
     overview: {
@@ -755,7 +792,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
     item: method(object({ item: { type: "integer", minimum: 1 }, what: oneOf("buy", "use"), price: integer }, ["item", "what"]), item, []),
     change: method(object({ member: id, what: oneOf("give", "take", "set", "reset", "freeze", "unfreeze", "undo"), amount: number, reason: { type: "string", maxLength: 300 }, undo: integer }, ["member", "what"]), change),
     shop: method(object({
-      item: { type: "integer", minimum: 0 }, what: oneOf("save", "show", "delete"), on: boolean, ...fields(number, "price limit stock"),
+      item: { type: "integer", minimum: 0 }, what: oneOf("save", "show", "delete"), on: boolean, ...fields(number, "price limit stock"), stock_was: integer,
       name: { type: "string", maxLength: 100 }, ...fields(short, "description reply"), kind: oneOf("collectible", "role", "request"), length: { type: "string", maxLength: 20 },
       ...fields(id, "economy_role economy_only_for"),
     }, ["item", "what"]), shop),

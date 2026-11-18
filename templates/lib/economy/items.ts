@@ -2,7 +2,7 @@
 // emoji). Using one posts in the request channel with a Done button, or, with REQUEST_TICKET_TYPE set and the tickets
 // template in the bot, opens a ticket (tickets' bus events: economy never imports tickets).
 import type { InteractionEvent, LayoutMessage } from "camel-bots";
-import { channelMention, privately, timestamp, type TicketInfo } from "../core/index.ts";
+import { channelMention, privately, timestamp, type PostProblem, type TicketInfo } from "../core/index.ts";
 import { logUse } from "./ledger.ts";
 import { beside, box, button, buttons, cmd, lines, noPing, roleName, safe, staffOnly, type Here } from "./format.ts";
 import { addPending, getItem, inventory, nextIds, shopRoles, type Item, type ShopRole } from "./store.ts";
@@ -41,9 +41,10 @@ export async function useClick(h: Here, user: string, itemId: number): Promise<L
 
 /**
  * What using an item did: used, with the ticket's channel when it opened one; or why not (they don't hold it, tickets
- * said no in its own words, or staff couldn't be told).
+ * said no in its own words, or staff couldn't be told: `problem` is core.post's, or no_channel when none is set).
  */
-export type Used = { ok: true; item: Item; ticket: string | null } | { ok: false; why: "none" | "untold" } | { ok: false; why: "refused"; text: string };
+export type Used = { ok: true; item: Item; ticket: string | null } | { ok: false; why: "none" } | { ok: false; why: "untold"; problem: PostProblem }
+  | { ok: false; why: "refused"; text: string };
 
 /**
  * Use one of `user`'s request items: staff are told first (a post with Done, or a ticket); only then is it used up.
@@ -67,7 +68,7 @@ export async function useItem(h: Here, user: { id: string; name: string }, itemI
     const channel = h.s.requestChannel ?? h.s.logChannel;
     const posted = channel && await h.core.post({ guild: h.guild, channel, purpose: "requests" },
       { content: `🛎️ **${safe(user.name)}** used **${safe(item.name)}** (request ${id}).`, components: [buttons(button(`req:${id}`, "Done", "success"))] });
-    if (!posted || !posted.ok) return { ok: false, why: "untold" };
+    if (!posted || !posted.ok) return { ok: false, why: "untold", problem: posted ? posted.problem : "no_channel" };
     where = { channel, message: posted.id, ticket: null };
   }
   await h.ctx.sql.exec("update economy_inventory set qty = qty - 1 where guild_id = ? and user_id = ? and item_id = ? and qty > 0", h.guild, user.id, itemId);
