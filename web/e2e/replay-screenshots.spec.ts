@@ -184,7 +184,10 @@ test.describe("pictures of a recorded page", () => {
         const confirm = async (button: Locator, name: string, what: string) => {
           // A button inside a closed fold isn't drawn until the fold opens: open the closed folds until it shows. One
           // that never shows is left out (isEnabled would wait for it until the test's timeout).
-          const closedHeads = page.locator('.dash-fold-head[aria-expanded="false"]');
+          // Only the folds where the button lives: an open Window's, else the active tab's (never a fold behind a window).
+          const dialogs = page.getByRole("dialog");
+          const holder = (await dialogs.count()) ? dialogs.last() : page.locator('.dash-tab-panel[data-state="active"]').or(page.locator("body")).first();
+          const closedHeads = holder.locator('.dash-fold-head[aria-expanded="false"]');
           for (let n = 0; n < 20 && !(await button.count()) && (await closedHeads.count()); n++) await press(closedHeads.first(), "a fold's header");
           if (!(await button.count())) {
             console.log(`replay pictures: ${what}: its button isn't on the page, so it isn't pictured`);
