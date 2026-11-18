@@ -14,6 +14,11 @@ import { endedAlert, liveAlert, PAGE, videoPost } from "./views.ts";
 
 const needs = ["manageServer"] as const;
 const DAY = 86_400_000;
+/** Lines the notice box shows; the rest of the channels' are "And n more in Channels." */
+const NOTICES = 6;
+/** One of core.problems' rows; `channel` is the id of the channel it is about, once core's next version gives it. */
+type CoreProblem = Awaited<ReturnType<StreamsCore["problems"]>>[number] & { channel?: string };
+type InServer = (guild: string, key: string, value: unknown) => Promise<{ ok: true; value: unknown } | { ok: false; words: string }>;
 type Args = Record<string, unknown>;
 type Entry = LogEntry & { id: string };
 type SettingKey = keyof typeof SETTINGS;
@@ -106,25 +111,33 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: StreamsCor
   // core.problems reads Discord once, for channel names, only while a problem names a channel.
   const made = await joinRole(ctx, guild), problems = await core.problems(guild), now = Date.now();
   const own = rows.filter(row => row.source !== "member" && row.state !== "blocked"), members = rows.filter(row => row.source === "member");
-  const lines = [...own, ...members].map(state.trouble).filter((line): line is string => Boolean(line));
-  for (const problem of problems) {
-    const { purpose, kind, text } = problem;
-    if (purpose.startsWith("youtube ")) continue;
-    if (["live", "member-live", "video"].includes(purpose) && rows.some(row => last(log, row)?.kind === "failed"
-      && state.trouble(row) === plain(PAGE.failed(outside(row.name || row.key, 60), last(log, row)?.why ?? "other"))
-      && (purpose === "video" ? row.platform === "youtube" : row.platform === "twitch" && (row.source === "member") === (purpose === "member-live")))) continue;
-    lines.push(["live", "member-live", "video", "test", "panel"].includes(purpose) ? PAGE.postProblem(purpose, kind)
-      : plain(text) || (purpose === "ping-role" ? PAGE.pingRole : purpose === "notify-role" ? PAGE.notifyRole : PAGE.otherProblem));
+  // What needs a look, one row each with the channel it is about when there is one: the server's own problems (core
+  // keeps one per purpose) first, then each channel's, so a long list's cut says "more in Channels" truly.
+  type Notice = { id: string; line: string; channel_id?: string };
+  const server: Notice[] = [], channels: Notice[] = [];
+  for (const row of [...own, ...members]) {
+    const line = state.trouble(row), attempt = last(log, row);
+    if (line) channels.push({ id: `row:${rowId(row)}`, line, ...(attempt?.kind === "failed" && attempt.channel ? { channel_id: attempt.channel } : {}) });
   }
-  const unique = [...new Set(lines)], live = rows.filter(row => row.live && row.state === "on");
+  for (const { purpose, kind, text, channel } of problems as CoreProblem[]) {
+    if (purpose.startsWith("youtube ")) continue;
+    // A kind of alert that failed is said by the channel whose last alert did, when one does.
+    if (["live", "member-live", "video"].includes(purpose) && rows.some(row => row.state !== "blocked" && last(log, row)?.kind === "failed"
+      && (purpose === "video" ? row.platform === "youtube" : row.platform === "twitch" && (row.source === "member") === (purpose === "member-live")))) continue;
+    const line = ["live", "member-live", "video", "test", "panel"].includes(purpose) ? PAGE.postProblem(purpose, kind)
+      : plain(text) || (purpose === "ping-role" ? PAGE.pingRole : purpose === "notify-role" ? PAGE.notifyRole : PAGE.otherProblem);
+    if (!server.some(found => found.line === line)) server.push({ id: `problem:${purpose}`, line, ...(channel ? { channel_id: channel } : {}) });
+  }
+  const room = Math.max(0, NOTICES - server.length), shown = [...server, ...channels.slice(0, room)];
+  if (channels.length > room) shown.push({ id: "more", line: PAGE.more(channels.length - room) });
+  const live = rows.filter(row => row.live && row.state === "on");
   return {
     own: own.length, own_max: LIMITS.server, members: members.filter(row => row.state === "on").length, members_max: LIMITS.members,
-    // Needs a look counts the notice box's lines; the Channels tab its own channels with one.
-    live: live.length, trouble: unique.length, own_trouble: own.filter(row => state.trouble(row)).length,
+    // Needs a look counts everything that does; the Channels tab its own channels with a problem.
+    live: live.length, trouble: server.length + channels.length, own_trouble: own.filter(row => state.trouble(row)).length,
     held: members.filter(row => row.state === "on" && row.skipped).length,
     own_hint: PAGE.of(LIMITS.server), members_hint: PAGE.of(LIMITS.members), twitch_on: TWITCH, member_adds: settings.memberAdds,
-    can_make_role: NOTIFY_ME && (!settings.pingRole || settings.pingRole !== made),
-    ...(unique.length ? { notice_line: [...unique.slice(0, 5), ...(unique.length > 5 ? [PAGE.more(unique.length - 5)] : [])].join("\n") } : {}),
+    can_make_role: NOTIFY_ME && (!settings.pingRole || settings.pingRole !== made), notices: shown,
     ...(NOTIFY_ME ? { role_line: !settings.pingRole ? PAGE.noPing : settings.pingRole === made ? PAGE.madeRole : PAGE.pickedRole } : {}),
     ...(TWITCH ? { panel_line: plain(PAGE.panel(core.command("setup"))) } : {}),
     live_now: live.sort((a, b) => (b.back_at ?? b.started_at ?? now) - (a.back_at ?? a.started_at ?? now)).slice(0, 50).map(row => bare({
@@ -302,7 +315,7 @@ async function run(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   const members = result.posts.find(post => post.to === "members"), role = result.role;
   return { done: plain([PAGE.tested(Boolean(members?.ok)), members && !members.ok ? PAGE.membersTestFailed(members.problem ?? "other") : "",
     !role ? PING_EVERYONE ? "" : PAGE.testedRole.none : role.warning === "The ping role was deleted. Pick another one." ? PAGE.testedRole.deleted
-      : role.warning ? PAGE.notMentionable(outside(role.name ?? "the ping role", 60)) : PAGE.testedRole.ok].filter(Boolean).join(" ")) };
+      : role.warning ? PAGE.testedRole.unpingable : PAGE.testedRole.ok].filter(Boolean).join(" ")) };
 }
 
 const settingFields: Record<SettingKey, string> = { channel: "streams_channel", pingRole: "streams_ping_role", quietFor: "streams_quiet_for",
@@ -324,6 +337,14 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
     const checked = core.checkSetting(key, value);
     if (!checked.ok) who.refuse(plain(checked.words) || PAGE.settingBad(setting.label));
     if (JSON.stringify(checked.value) !== JSON.stringify(current[key])) { values[key] = checked.value; changed.push(key); }
+  }
+  // A channel or role is this server's: core's check (checkSettingIn, until the core in this tree has it), then ours for
+  // the kind of channel and a bot's role.
+  const inServer = (core as StreamsCore & { checkSettingIn?: InServer }).checkSettingIn;
+  for (const key of changed) {
+    if ((SETTINGS[key].kind !== "channel" && SETTINGS[key].kind !== "role") || values[key] === null || typeof inServer !== "function") continue;
+    const found = await inServer.call(core, guild, key, values[key]);
+    if (!found.ok) who.refuse(plain(found.words) || PAGE.settingBad(SETTINGS[key].label));
   }
   const ids = (kind: "channel" | "role") => changed.filter(key => SETTINGS[key].kind === kind && values[key] !== null)
     .map(key => snowflake(values[key], who) ?? who.refuse(PAGE.reload));
@@ -352,14 +373,15 @@ const channelRow: JsonSchema = object({ ...fields(string, "id key name platform 
 const historyRow: JsonSchema = object({ ...fields(string, "id kind tag tone name detail line title channel_id alert_channel alert_id"), at: integer },
   ["id", "at", "kind", "tag", "tone", "name", "detail", "line"]);
 const liveRow: JsonSchema = object({ ...fields(string, "id name detail title game alert_channel alert_id"), started_at: integer }, ["id", "name", "detail", "started_at"]);
+const noticeRow: JsonSchema = object({ ...fields(string, "id line channel_id") }, ["id", "line"]);
 const settingsSchema: JsonSchema = object({ ...fields(string, "channel pingRole liveMessage videoMessage ended memberRole memberChannel memberTopic"),
   quietFor: integer, ...fields(boolean, "shorts memberAdds memberMature") }, ["liveMessage", "videoMessage", "ended", "quietFor", "shorts", "memberAdds", "memberTopic", "memberMature"]);
 const defaultSettings: Record<string, string | number | boolean> = Object.fromEntries(Object.entries(SETTINGS)
   .flatMap(([key, setting]) => "default" in setting ? [[key, setting.default]] : []));
 const overviewCounts = fields(integer, "own own_max members members_max live trouble own_trouble held");
 const overviewFlags = fields(boolean, "twitch_on member_adds can_make_role");
-const overviewOutput: JsonSchema = object({ ...overviewCounts, ...overviewFlags, ...fields(string, "own_hint members_hint notice_line role_line panel_line"),
-  live_now: array(liveRow), settings: settingsSchema }, [...Object.keys(overviewCounts), ...Object.keys(overviewFlags), "own_hint", "members_hint", "live_now", "settings"]);
+const overviewOutput: JsonSchema = object({ ...overviewCounts, ...overviewFlags, ...fields(string, "own_hint members_hint role_line panel_line"),
+  notices: array(noticeRow), live_now: array(liveRow), settings: settingsSchema }, [...Object.keys(overviewCounts), ...Object.keys(overviewFlags), "own_hint", "members_hint", "notices", "live_now", "settings"]);
 
 // Alert layouts have at most a container, its children, and a row's buttons. Gallery items have no type field.
 const accessory: JsonSchema = object({ type: oneOf("button", "thumbnail"), ...fields(string, "style label url customId emoji") }, ["type"]);
@@ -380,7 +402,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
     overview: { needs, run: overview, input: object({}), output: overviewOutput,
       empty: { own: 0, own_max: LIMITS.server, members: 0, members_max: LIMITS.members, live: 0, trouble: 0, own_trouble: 0, held: 0,
         own_hint: PAGE.of(LIMITS.server), members_hint: PAGE.of(LIMITS.members), twitch_on: TWITCH, member_adds: MEMBERS_START_ON,
-        can_make_role: NOTIFY_ME, live_now: [], settings: defaultSettings, ...(NOTIFY_ME ? { role_line: PAGE.noPing } : {}) } },
+        can_make_role: NOTIFY_ME, notices: [], live_now: [], settings: defaultSettings, ...(NOTIFY_ME ? { role_line: PAGE.noPing } : {}) } },
     channels: { needs, run: channels, empty: emptyList, output: listOutput(channelRow),
       input: object({ scope: oneOf("server", "members"), ...paging, show: oneOf("all", "twitch", "youtube", "trouble", "held", "blocked") }, ["scope"]) },
     history: { needs, run: history, empty: emptyList, output: listOutput(historyRow),

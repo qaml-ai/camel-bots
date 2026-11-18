@@ -108,9 +108,9 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   and one `ctx.decide` call per members' go-live (about 0.3 s and about $0.00001; it has its own $0.25 a day first,
   then the bot's AI budget). Out of budget, busy, or no answer: the alert posts without the title, the topic check
   passes, and the log says which. Alerts never wait for the AI.
-- **Size**: the module's own code is **81.3 KB** (83,222 bytes) bundled with every core helper, against the tier-3 target of 45 KB and
-  the 135 KB ceiling (streams.md section 14 says what to cut first: the topic check, `YOUTUBE_KEY` @names, Shorts,
-  members' channels).
+- **Size**: the module's own code is **123.8 KB** (126,815 bytes, about 43 KB of it the dashboard and its log) bundled with every
+  core helper, against the tier-3 target of 120 KB and the 300 KB ceiling (streams.md section 14 says what to cut
+  first: the topic check, `YOUTUBE_KEY` @names, Shorts, members' channels).
 
 ## What a server owner has to do
 
@@ -158,8 +158,9 @@ reads started failing.
 
 `page.tsx` is a bot's `ui/streams.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`, asked of Discord fresh on each press; an Administrator has it). Members keep the Discord panel; there
-is no member page. From the top: four tiles (Following, Live now, Members' channels, Needs a look), a notice box while
-something needs a look (one line each, with Test alert), the channels live now, and four tabs.
+is no member page. From the top: four tiles (Following, Live now, Members' channels, Needs a look), a Needs a look
+list while something does (one line each, with the channel it is about, then Test alert), the channels live now, and
+four tabs.
 
 - **Channels**: Add channels (the card's form: links one a line, Post their alerts in, Ping for these), and a table of
   the server's own channels (where each posts, whom it pings, its last alert, its status), paged, searched and
@@ -195,8 +196,9 @@ problem per purpose, and a success anywhere clears it.
 Data (read-only; a field that doesn't apply is left out, never null):
 
 - `streams_overview`: no args. `own own_max own_hint members members_max members_hint live held`, `trouble` (how
-  many lines need a look), `own_trouble` (the server's own channels with one: the Channels tab's count),
-  `notice_line` (the lines that need a look: each channel's own, then core's problems by purpose, five at most),
+  many things need a look), `own_trouble` (the server's own channels with one: the Channels tab's count),
+  `notices` (`id line channel_id?`: core's problems by purpose first, then each channel's own, six channels' at most
+  and then "And n more in Channels."),
   `twitch_on member_adds can_make_role`, `role_line`, `panel_line`, `live_now` (`id name detail title? game?
   started_at alert_channel? alert_id?`), and `settings` (each setting's value under its key; the forms' defaults).
 - `streams_channels`: `scope` (server, members), `q`, `show` (server: all, twitch, youtube, trouble; members: all,
@@ -215,7 +217,7 @@ Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`
 
 - `streams_add`: `links`, `streams_where`, `streams_ping`. The card's Add channels (`addMany` in setup.ts); the
   channel must be a text or announcement channel of this server and the role one of its roles (not @everyone, not a
-  bot's), read from Discord. Nothing added is refused with the first reason.
+  bot's), read from Discord. Nothing added is refused with each line's reason, as the card says them.
 - `streams_edit`: `id`, `streams_where`, `streams_ping`, `message`. New, with no card: one channel's own place, ping
   role and message (300 characters; `{ping} {name} {platform} {title} {game}`, or for YouTube `{title} {url}`). A field
   left out is cleared (the alerts channel, the server's ping role, the server's message). Not on a member's channel.
@@ -223,7 +225,8 @@ Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`
 - `streams_run`: `action` test (the card's Test alert, 10 seconds apart a person) or make_role (Make a ping role;
   refused while the role it made is still in the server, which the card would make twice).
 - `streams_settings`: `part` (alerts, members) and that form's fields. What /settings does: each value checked as
-  /settings checks it (`core.checkSetting`), channels and roles checked against the server, `core.setSetting` for each
+  /settings checks it (`core.checkSetting`), a changed channel or role as this server's (`core.checkSettingIn`) and
+  for its kind (a text or announcement channel; not @everyone or a bot's role), `core.setSetting` for each
   one that changed, then `onSettingsChanged` (the module's `settingsChanged`). An emptied text is its default, an
   emptied channel or role none. The members' four stay as they are while Members link their own is off.
 

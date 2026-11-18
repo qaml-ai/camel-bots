@@ -316,9 +316,13 @@ export const PAGE = {
   saved: "Saved.",
   savedChannel: (name: string) => `Saved. ${name}'s next alert uses it.`,
   notMentionable: (role: string) => `Bots can't ping @${role} yet. In Server Settings, Roles, ${role}, turn on Allow anyone to @mention this role.`,
-  tested: (members: boolean) => `Posted a test in the alerts channel${members ? " and the members' alerts channel" : ""}. Nobody was pinged.`,
-  testedRole: { ok: "The ping role can be pinged.", none: "There's no ping role, so nobody is pinged.", deleted: "The ping role was deleted. Pick another one in Settings." },
-  membersTestFailed: (why: string) => `The test in the members' alerts channel didn't post. ${whyNot(why, "it")}`,
+  /** Test alert's done words: short, since the page cuts them at 200 characters (the notice box has the details). */
+  tested: (members: boolean) => `Posted a test in the alerts channel${members ? " and the members' one" : ""}.`,
+  testedRole: {
+    ok: "The ping role can be pinged.", none: "There's no ping role, so nobody is pinged.",
+    deleted: "The ping role was deleted. Pick another one in Settings.", unpingable: "The ping role can't be pinged yet. See Needs a look.",
+  },
+  membersTestFailed: (why: string) => `The members' test didn't post. ${whyNot(why, "it")}`,
   roleMade: "Made @Stream pings and set it as the ping role. Members get it with Notify me on each alert.",
 
   /** Refusals: what to do next, in plain words. */

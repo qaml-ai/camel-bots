@@ -9,8 +9,15 @@ export default (
       <Stat label="Needs a look" value={bot.data("streams_overview").trouble} format="number" />
     </Section>
 
-    <Section tone="warning" title="Needs a look" when={bot.data("streams_overview").notice_line}>
-      <Text>{bot.data("streams_overview").notice_line}</Text>
+    <Section title="Needs a look" when={bot.data("streams_overview").trouble}>
+      <List of={bot.data("streams_overview").notices}>
+        {(row) => (
+          <Section>
+            <Text tone="warning">{row.line}</Text>
+            <Text size="sm" tone="muted" format="channel" when={row.channel_id}>{row.channel_id}</Text>
+          </Section>
+        )}
+      </List>
       <Button action={bot.method("streams_run")} args={{ action: "test" }} label="Test alert"
         confirm="A sample alert posts in the alerts channel. Nobody is pinged.">
         <Text title>Send a test alert?</Text>
@@ -154,6 +161,9 @@ export default (
           </Section>
           <Section title="Status" fact>
             <Tag text={row.status} tone={row.status_tone} />
+          </Section>
+          <Section title="Posts in" fact when={row.post_channel}>
+            <Text format="channel">{row.post_channel}</Text>
           </Section>
           <Section title="Last alert" fact when={row.last_at}>
             <Text format="relative">{row.last_at}</Text>
