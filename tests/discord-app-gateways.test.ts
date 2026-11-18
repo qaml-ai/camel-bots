@@ -684,7 +684,7 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
   await directory.bind("mochi", GUILD, [CHANNEL]);
   await directory.bind("mochi", "100000000000000099", []);
   await directory.serverCommands.replace("mochi", GUILD, ANA, "commands", [{ name: "rules", description: "Page rules" }]);
-  const handler = rest.handler;
+  const baseHandler = rest.handler;
   let guildCalls = 0;
   try {
     for (const [status, code] of [[403, 50001], [404, 10004], [400, 50035]]) {
