@@ -53,7 +53,8 @@ export const quiet = {
   module: "tickets",
   async seed(rig) {
     const made = await seedBusyServer(rig);
-    const now = Date.now();
+    // The seed's own clock, so every close time is whole minutes after its ticket's times.
+    const now = made.anchor;
     closeAll(rig, now);
     rig.exec("update tickets_state set burst='[]' where guild_id=?", G);
     const test = await open(rig, made.panelId, ADA, "support", "Testing the new panel before we announce it.");
