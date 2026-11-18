@@ -237,14 +237,19 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   }
 }
 
+/** The manifest's own `ui.data` or `ui.methods` entry by that name, never an inherited one such as `toString`. */
+export function pageSpec(manifest: Pick<BotVersion["manifest"], "ui">, op: "data" | "method", name: string): PageHandlerSpec | undefined {
+  const items = op === "data" ? manifest.ui?.data : manifest.ui?.methods;
+  return items && Object.hasOwn(items, name) ? items[name] : undefined;
+}
+
 /**
  * Whether a page call may run, before anything of it is recorded or run: a declared handler, for a call the server
  * built (pageCallProblem), by someone its access lets in, with args its input takes. The dispatcher asks before it
  * claims a method's call id; runEvent asks again.
  */
 export function pageProblem(version: Pick<BotVersion, "manifest">, event: PageEvent): { spec: PageHandlerSpec } | { problem: string } {
-  const items = event.op === "data" ? version.manifest.ui?.data : event.op === "method" ? version.manifest.ui?.methods : undefined;
-  const spec = items && Object.hasOwn(items, event.name) ? items[event.name] : undefined;
+  const spec = event.op === "data" || event.op === "method" ? pageSpec(version.manifest, event.op, event.name) : undefined;
   const kind = event.op === "data" ? "data" : "method";
   if (!spec) return { problem: `This bot has no page ${kind} ${String(event.name).slice(0, 64)}` };
   const problem = pageCallProblem(event.call, event) ?? (event.user?.id !== event.call.user.id ? "the call is for another user than its event" : null)

@@ -542,7 +542,7 @@ function uiFor(all: readonly AnyModule[], serverStorage: boolean): Required<Ui> 
         const other = owners[op].get(name);
         if (other !== undefined) throw new Error(`${other} and ${module.id} both have a page ${op === "data" ? "data" : "method"} that comes out as "${name}": rename one`);
         owners[op].set(name, module.id);
-        checkPageEntry(at, op, entry, module.manifest ?? {});
+        checkPageEntry(at, op, entry);
         ui[op][name] = { ...describedPage(entry), run: op === "data" ? dataRun(all, module, entry as ModulePageData<any>, serverStorage) : methodRun(all, module, entry, serverStorage) };
       }
     }
@@ -552,15 +552,14 @@ function uiFor(all: readonly AnyModule[], serverStorage: boolean): Required<Ui> 
 
 /**
  * What is wrong with a page handler as written, thrown as the bot loads: `check` shows it before anything is
- * published. `manifest` is the module's own: it asks for what it uses, whatever else is in the bot.
+ * published. `needs` takes no manifest flag: the gate and `who.can` read only the page call's own caller in its own
+ * server, which camel lets any bot do (a module that reads other members' permissions still takes `roles` or
+ * `moderation`).
  */
-function checkPageEntry(at: string, op: PageOp, entry: PageEntry, manifest: Partial<Manifest>): void {
+function checkPageEntry(at: string, op: PageOp, entry: PageEntry): void {
   if (typeof entry?.run !== "function") throw new Error(`${at}: needs a run function`);
   if (!Array.isArray(entry.needs) || entry.needs.some(permission => typeof permission !== "string" || !permission)) {
     throw new Error(`${at}: say who may run it. needs: ["manageServer"] (the Discord permissions someone must hold in the server; [] for anyone in it)`);
-  }
-  if (entry.needs.length && !manifest.roles && !manifest.moderation) {
-    throw new Error(`${at}: reading someone's Discord permissions takes roles: true or moderation: true in the module's manifest`);
   }
   if (op === "data" && (entry as ModulePageData<any>).empty === undefined) {
     throw new Error(`${at}: needs \`empty\`, what the page gets before the module's tables are there: { rows: [] }`);
@@ -625,6 +624,10 @@ function methodRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePa
  * keeps nothing for the next call; with no permission named it only asks whether they are a member (fetchMember). In a
  * read, someone camel calls a manager holds Manage Server with no call at all, as `readSettled` trusts it: camel read
  * it in the same request, and a live page's refetches (every viewer's, on every write) would otherwise ask each time.
+ * Someone camel calls a member doesn't, also with no call, when Manage Server is all that is asked: camel's member is
+ * the same reading of the person in that server (src/api/guild-access.ts, pageRightsFor), with no Manage Server found.
+ * That fails closed: a member just made a manager reads as a member until camel reads them again. Owners and editors
+ * (camel's "owner": owning the bot isn't Manage Server) and every action still ask Discord.
  * Someone who isn't in the server (an editor of the bot, say) can do nothing. In the preview there is no Discord to
  * ask (its people are stand-ins, and a copied server answers for the builder's own account), so `can` follows who the
  * builder is viewing as: camel sets `preview` itself, only on a preview run, whose actions are recorded and not sent.
@@ -651,6 +654,7 @@ function callerOf(scope: Scope, pageCall: PageCall, op: PageOp): { who: PageCall
       if (pageCall.preview) return pageCall.rights !== "member" || wanted.length === 0;
       if (!real) return false;
       if (op === "data" && pageCall.rights === "manager" && wanted.every(permission => permission === "manageServer")) return true;
+      if (op === "data" && pageCall.rights === "member" && wanted.length > 0 && wanted.every(permission => permission === "manageServer")) return false;
       if (!wanted.length) return (await member(scope, guild, user)) !== null;
       const list = await permissions();
       return list !== null && wanted.every(permission => list.includes(permission));
@@ -681,8 +685,8 @@ function readSettled(rights: PageCall["rights"], needs: readonly CommandPermissi
  * Stop anyone who may not run a page handler, before the module's code. An action is always asked from Discord: the
  * person's own permissions in the server, fresh, whatever camel calls them. So is a read that `readSettled` doesn't
  * settle. Only the call's own `rights` are read here, never the page's arguments. Someone Discord says isn't in the
- * server is told so. A server reached by a public link that hasn't allowed the bot to read roles makes the read throw
- * the host's "This server hasn't allowed …": the bot can't check. Any other failed read stays a fault.
+ * server is told so. Should the host refuse the read for a server reached by a public link ("This server hasn't
+ * allowed …"; camel lets a page call read its own caller there), the bot can't check. Any other failed read stays a fault.
  */
 async function admit(op: PageOp, entry: PageEntry, caller: ReturnType<typeof callerOf>, pageCall: PageCall): Promise<void> {
   const { who, permissions } = caller;

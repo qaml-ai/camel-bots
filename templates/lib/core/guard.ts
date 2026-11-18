@@ -28,6 +28,21 @@ export function isBusy(error: unknown): boolean {
   return /rate.?limit|slow down|try it again later|service is busy|try again in a moment|how fast the app opens DMs|failed: 5\d\d|timed out|ECONNRESET|fetch failed/i.test(errorText(error));
 }
 
+/** How camel's refusal of a kick or ban past Camel's app's limit starts (camel_app_kick_ban, docs/operations/camel-app-rules.md). */
+const KICK_BAN_LIMIT = "Not done: bots on Camel's app can kick or ban ";
+
+/**
+ * A kick or ban camel refused because this bot, on Camel's app, has used its kicks and bans for now (so many an hour
+ * and a day, for all its servers): what to tell staff, with the numbers camel's refusal gives. Null for any other
+ * error. A bot on its own app has no such limit. It is no wait (isBusy): a retry soon is refused the same way.
+ */
+export function kickBanLimit(error: unknown): string | null {
+  const said = errorText(error);
+  if (!said.startsWith(KICK_BAN_LIMIT)) return null;
+  const [, hour, day] = /^(\d+) people an hour and (\d+) a day\./.exec(said.slice(KICK_BAN_LIMIT.length)) ?? [];
+  return `This bot has used its kicks and bans for now.${hour && day ? ` Bots on Camel's app can do ${hour} an hour and ${day} a day.` : ""} Try again later.`;
+}
+
 /** Run `run` as `module`'s part of the event: its result, or BUSY or FAILED (its writes undone, logged, counted). */
 export async function isolated<T>(s: Scope, module: AnyModule, what: string, guild: string | null | undefined, run: () => T | Promise<T>, failed?: (error: unknown) => Promise<void>): Promise<T | typeof BUSY | typeof FAILED> {
   try {

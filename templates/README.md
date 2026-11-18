@@ -80,8 +80,9 @@ handler's `needs`, never take one away, so that loosening who may ban is never a
 loses or narrows a released handler or takes a permission away from one, and when the record is behind the tree. The
 script refuses to record any of those, `--force` or not (`--force` replaces `released.json`'s history only).
 
-**A bot from before pages updates first.** A module's page needs a `lib/core` that can hold one (version 4,
-`PAGES_CORE` in `src/templates/assemble.ts`), and adding a module never writes over the `lib/core` a bot has. So
+**A bot from before pages updates first.** A module's page needs a `lib/core` that can hold one (version 6, with
+`checkSetting`, `checkSettingIn`, `problems` and no flag for `needs`: `PAGES_CORE` in `src/templates/assemble.ts`),
+and adding a module never writes over the `lib/core` a bot has. So
 `use_template` refuses to add a module with a page to a bot whose `lib/core` is older, writes nothing, and tells
 camel-builder to update the bot's template parts first (`template_updates`, then `update_templates` with the owner's
 yes) and then add the module. It refuses in that case only: a module without a page is added to any bot as before.
@@ -291,10 +292,10 @@ tests/page-replay-seeds/moderation.ts has `empty`: a new server's page, nothing 
   role, member and emoji pickers answer with while a recording is on, so a Form's recorded default id shows its name.
 - **The pictures**: every Tab, each list's first-row Window, the confirm window of each Button the first rows and
   the Windows show and of each Button the Tab has outside its lists' rows, the searched words, at 1920, 1440, 1100 and 390 wide, in English, French and Japanese, into
-  web/test-results/replay/<module>/ (or `SHOTS_DIR`) with an INDEX.md:
+  web/replay-shots/<module>/ (gitignored, and not in Playwright's `test-results`, which every run wipes; or `SHOTS_DIR`) with an INDEX.md. Times read in New York's. A page whose Tabs are hidden is pictured as one "page" picture. `REPLAY_AS=member` (or `admin`) pictures it as that viewer sees it, `-as-<who>` in the names. Several recordings go in one run, comma-separated:
 
   ```sh
-  scripts/sprite-test --dirty --artifacts=web/test-results/replay --output=/tmp/shots HEAD bash -lc 'cd web && npm ci && npx playwright install chromium && SHOTS=1 REPLAY=<module> npx playwright test --project=screenshots e2e/replay-screenshots.spec.ts'
+  scripts/sprite-test --dirty --artifacts=web/replay-shots --output=/tmp/shots HEAD bash -lc 'cd web && npm ci && npx playwright install chromium && SHOTS=1 REPLAY=<module>,<module>-<variant> npx playwright test --project=screenshots e2e/replay-screenshots.spec.ts'
   ```
 
   They come back in /tmp/shots/shard-1/<module>/.

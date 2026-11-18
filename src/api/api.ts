@@ -1953,7 +1953,6 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const handle = async () => {
         const context: Context = { session: await auth.session(request) };
         // camel-builder's chat: @camelai/run's agent handler, which checks the session itself.
-        if (path === CHAT_PATH && !builder().v2) return await builder().chat(request);
         if (path === CHAT_PATH || path.startsWith(CHAT_PATH + "/")) return await builder().handleChat(request, context.session?.user.id);
         const found = match(request.method, path);
         if (!found) throw notFound();

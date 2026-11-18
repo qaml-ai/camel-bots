@@ -13,7 +13,7 @@ import {
 } from "../discord/index.ts";
 import {
   checkAuditLog, checkMemberList, checkBan, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
-  checkThreadOptions, checkTimeout, channelListing, MANAGE_LIMITS, namedPermissions, requireCapability, snowflake, checkPinList,
+  checkThreadOptions, checkTimeout, channelListing, MANAGE_LIMITS, namedPermissions, pageCaller, requireCapability, snowflake, checkPinList,
 } from "../discord/manage.ts";
 import { TWITCH_NO_REPLY } from "./twitch.ts";
 import { checkEmojiOptions, checkStickerOptions, emojiId, serverEmoji, serverSticker } from "../discord/expressions.ts";
@@ -938,9 +938,11 @@ export class RecordingDiscordHost implements DiscordHost {
   /**
    * A test person's permissions: the server's owner (the person) has all of them; Alex and Sam @everyone's
    * (PREVIEW_EVERYONE) and their roles' (those the bot gave them). The test server's channels set nothing of their own.
+   * As live, a page call reads its own caller's in its own server with no flag. Live, a channel other than the call's
+   * also passes a public link's consent (pageCallChannel); the test server is no public-link server, so here it passes.
    */
   async memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[]> {
-    requireCapability(this.manifest, ["roles", "moderation"], "memberPermissions");
+    if (!pageCaller(this.event, guild, user)) requireCapability(this.manifest, ["roles", "moderation"], "memberPermissions");
     snowflake(guild, "guild");
     const id = snowflake(user, "user");
     if (channel !== null && channel !== undefined && !this.channelType(snowflake(channel, "channel"))) {

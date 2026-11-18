@@ -1,12 +1,16 @@
 // Templates (templates/README.md, src/templates/assemble.ts): every catalog entry assembles to a bot that passes
 // camel-builder's check with no problem and no warning, within the typecheck's limits; and lib/core and leveling do what
 // they say, run through the real runtime as a preview runs a bot (tests/template-harness.ts).
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs, readCatalog, resolveModules, type CatalogEntry } from "../src/templates/assemble.ts";
-import { ALL_IN_ONE, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, TYPECHECK_COLD_MS, TYPECHECK_WARM_MS, type Run } from "./template-harness.ts";
+import {
+  ALL_IN_ONE, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, MEMBER_METHODS, memberMethodWarning, PICKER_FIELDS,
+  pickerFieldProblems, pickerFieldsOf, pickerModule, TemplateRig, textOf, TYPECHECK_COLD_MS, TYPECHECK_WARM_MS, unacknowledged, type Run,
+} from "./template-harness.ts";
+import { pagedBot, pagedTemplates } from "./templates-pages-rig.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -17,17 +21,134 @@ test.after(() => pool.close());
 // Each entry has its own deadline. Even half the growing catalogue exceeded 180 s on draft PR runners;
 // independent tests keep that cumulative work from timing out while retaining each check's limits.
 const entryChecks: Array<[string, string[]]> = [["core alone", []], ...readCatalog().map((entry): [string, string[]] => [entry.id, [entry.id]])];
+const catalogModules = new Set(readCatalog().filter(entry => entry.kind === "module").map(entry => entry.id));
 for (const [name, ids] of entryChecks) test(`catalog entry ${name} assembles to a bot that checks clean: no problems, no warnings, within limits`, { skip, timeout: 180_000 }, async () => {
   const { files, problems } = await assembleTemplate(ids);
   assert.deepEqual(problems, [], name);
   const checked = await checkBotClean(files, { pool });
   assert.deepEqual(checked.problems, [], `${name}: problems`);
-  assert.deepEqual(checked.warnings, [], `${name}: warnings`);
+  // A member method's warning only for one MEMBER_METHODS lists, with the test that proves it; still there for each.
+  assert.deepEqual(unacknowledged(checked.warnings), [], `${name}: warnings`);
+  for (const method of Object.keys(MEMBER_METHODS[name] ?? {})) assert.ok(checked.warnings.includes(memberMethodWarning(name, method)), `${name}: MEMBER_METHODS lists ${method}, which isn't a member method`);
+  // Each channel and role picker Field on the module's page is in PICKER_FIELDS, offering no more than the setting it saves takes.
+  if (catalogModules.has(name)) assert.deepEqual(pickerFieldProblems(name, pickerFieldsOf(checked.pages ?? [], name), await pickerModule(name)), [], `${name}: picker Fields`);
   const budget = checked.commands!;
   assert.ok(budget.total <= budget.limits.total && budget.top <= budget.limits.top && budget.characters <= budget.limits.characters, `${name}: ${JSON.stringify(budget)}`);
   for (const [group, count] of Object.entries(budget.groups)) assert.ok(count <= budget.limits.perGroup, `${name}: group ${group}`);
   assert.ok(checked.typecheckMs.warm <= TYPECHECK_WARM_MS && checked.typecheckMs.cold <= TYPECHECK_COLD_MS, `${name}: typecheck ${JSON.stringify(checked.typecheckMs)}`);
   console.log(JSON.stringify({ template: name, files: Object.keys(files).length, sourceBytes: checked.sourceBytes, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: { total: budget.total, top: budget.top, characters: budget.characters }, handlers: checked.handlers }));
+});
+
+test("the catalog check takes a member method's warning only for one MEMBER_METHODS lists, each with the test that proves it", { skip, timeout: 180_000 }, async () => {
+  // Each entry names a test file that is there, and what it proves.
+  for (const [module, methods] of Object.entries(MEMBER_METHODS)) {
+    assert.ok(readCatalog().some(entry => entry.id === module && entry.kind === "module"), `${module} is a catalog module`);
+    for (const [method, proof] of Object.entries(methods)) {
+      const [, file] = /^(tests\/[\w.-]+\.test\.ts): \S/.exec(proof) ?? [];
+      assert.ok(file && existsSync(new URL(`../${file}`, import.meta.url)), `${module}.${method}: "${proof}" names a test file and what it proves`);
+    }
+  }
+  // pagedemo's jot (tests/templates-pages-rig.ts) is a member method nobody listed: its warning still fails the check.
+  const { warnings } = await checkBotClean(await pagedBot(), { pool });
+  const jot = memberMethodWarning("pagedemo", "jot");
+  assert.ok(warnings.includes(jot), JSON.stringify(warnings));
+  assert.ok(unacknowledged(warnings).includes(jot), "unlisted");
+  assert.ok(unacknowledged(warnings, { pagedemo: { add: "tests/templates-pages.test.ts: not a member method" } }).includes(jot), "another method of the module listed");
+  assert.ok(unacknowledged(warnings, { plain: { jot: "tests/templates-pages.test.ts: another module's" } }).includes(jot), "the same name in another module");
+  // Listed, exactly that warning goes, and every other stays.
+  assert.deepEqual(unacknowledged(warnings, { pagedemo: { jot: "tests/templates-pages.test.ts: jot writes only the caller's note" } }), warnings.filter(warning => warning !== jot));
+  assert.deepEqual(unacknowledged(["lint: something else", jot], { pagedemo: { jot: "tests/templates-pages.test.ts: jot" } }), ["lint: something else"]);
+});
+
+/** A test-only module's settings for its page's pickers (pagedemo with a page of picker Fields, below). */
+const PICKED = {
+  postChannel: { kind: "channel", label: "Post channel", channelTypes: ["text", "announcement"] },
+  pingRole: { kind: "role", label: "Ping role" },
+  skipChannels: { kind: "channels", label: "Skip channels", max: 5 },
+  fewChannels: { kind: "channels", label: "Few channels", max: 3 },
+  anyChannel: { kind: "channel", label: "Any channel" },
+  quiet: { kind: "toggle", label: "Quiet", default: false },
+} as const;
+const PICKERS_MODULE = `import { defineModule } from "../core/index.ts";
+
+export default defineModule({
+  id: "pagedemo", title: "Page demo", description: "Pickers on a page.",
+  staff: true,
+  settings: ${JSON.stringify(PICKED)},
+  ui: {
+    methods: {
+      save: {
+        needs: ["manageServer"],
+        input: { type: "object", additionalProperties: false, properties: {
+          post: { type: "string" }, ping: { type: "string" }, skip: { type: "array", items: { type: "string" } }, staff: { type: "array", items: { type: "string" } },
+          once: { type: "string" }, rows: { type: "array", items: { type: "object", additionalProperties: false, properties: { where: { type: "string" } } } },
+        } },
+        run() { return { saved: true }; },
+      },
+    },
+  },
+});
+`;
+const PICKERS_PAGE = `import { Page, Section, Form, Field, FieldList, bot } from "@camel/ui";
+
+export default (
+  <Page title="Page demo" access="guildAdmin">
+    <Section title="Pickers">
+      <Form action={bot.method("pagedemo_save")} submit="Save">
+        <Field name="post" label="Post in" type="channel" channelTypes={["text"]} />
+        <Field name="ping" label="Ping" type="role" />
+        <Field name="skip" label="Skip" type="channel" multiple max={5} />
+        <Field name="staff" label="Staff" type="role" multiple />
+        <Field name="once" label="Post once in" type="channel" />
+        <FieldList name="rows" label="Rows"><Field name="where" label="Where" type="channel" /></FieldList>
+      </Form>
+    </Section>
+  </Page>
+);
+`;
+
+test("the catalog check holds each picker Field on a module's page to PICKER_FIELDS: listed with the setting it saves, and offering no more than that setting takes", { skip, timeout: 180_000 }, async () => {
+  // Each module PICKER_FIELDS lists is a catalog module, and each entry is a setting key, the staff roles or none.
+  for (const [module, fields] of Object.entries(PICKER_FIELDS)) {
+    assert.ok(catalogModules.has(module), `${module} is a catalog module`);
+    for (const [name, saves] of Object.entries(fields)) assert.ok(saves === null || typeof saves === "string", `${module}.${name}`);
+  }
+  // The Fields, found in the page the real check compiled: a FieldList's cell by its row path, and no other kind of Field.
+  const checked = await checkBotClean(await pagedBot([], { module: PICKERS_MODULE, page: PICKERS_PAGE }), { pool });
+  assert.deepEqual(checked.problems, []);
+  const fields = pickerFieldsOf(checked.pages ?? [], "pagedemo");
+  assert.deepEqual(fields.map(field => [field.name, field.type, field.multiple]),
+    [["post", "channel", false], ["ping", "role", false], ["skip", "channel", true], ["staff", "role", true], ["once", "channel", false], ["rows[].where", "channel", false]]);
+  const declared = { settings: PICKED, staff: true };
+  const problems = (listed: Record<string, string | null>, module = declared) => pickerFieldProblems("pagedemo", fields, module, { pagedemo: listed });
+  const matched = { post: "postChannel", ping: "pingRole", skip: "skipChannels", staff: "core.staffRoles", once: null, "rows[].where": null };
+  // Listed, each matching its setting: nothing to say. A Field may offer less than its setting takes (text of text and announcement).
+  assert.deepEqual(problems(matched), []);
+  // Not listed.
+  assert.deepEqual(problems(Object.fromEntries(Object.entries(matched).filter(([name]) => name !== "once"))), ['List pagedemo\'s channel Field "once" in PICKER_FIELDS (tests/template-harness.ts) with the setting it saves, or null if it saves none.']);
+  assert.equal(pickerFieldProblems("pagedemo", fields, declared, {}).length, fields.length, "a module with no entries: every Field");
+  // Offering a kind its setting refuses: no channelTypes is every kind but threads.
+  assert.deepEqual(problems({ ...matched, once: "postChannel" }), ['Write channelTypes={["text", "announcement"]} or fewer on pagedemo\'s channel Field "once", since "postChannel" doesn\'t take voice, stage, forum, media or category.']);
+  // A channel Field matched to a role setting, and a role Field to a channel one or to a setting that isn't a picker.
+  assert.deepEqual(problems({ ...matched, post: "pingRole" }), ['Match pagedemo\'s channel Field "post" to a channel setting, since "pingRole" takes roles.']);
+  assert.deepEqual(problems({ ...matched, ping: "postChannel" }), ['Match pagedemo\'s role Field "ping" to a role setting, since "postChannel" takes channels.']);
+  assert.deepEqual(problems({ ...matched, ping: "quiet" }), ['Match pagedemo\'s role Field "ping" to a role setting, since "quiet" takes a toggle.']);
+  // One where the setting takes a list, a list where it takes one, and more than its most.
+  assert.deepEqual(problems({ ...matched, post: "skipChannels" }), ['Give pagedemo\'s channel Field "post" multiple, since "skipChannels" takes a list.']);
+  assert.deepEqual(problems({ ...matched, skip: "postChannel" }), ['Take multiple off pagedemo\'s channel Field "skip", since "postChannel" takes one.']);
+  assert.deepEqual(problems({ ...matched, skip: "fewChannels" }), ['Give pagedemo\'s channel Field "skip" max={3} or less, since "fewChannels" takes 3 at most.']);
+  // A setting the module doesn't have, and the staff roles of a module without staff: true.
+  assert.deepEqual(problems({ ...matched, once: "gone" }), ['Match pagedemo\'s channel Field "once" to one of pagedemo\'s settings in PICKER_FIELDS, since pagedemo has no setting "gone".']);
+  assert.deepEqual(problems(matched, { settings: PICKED, staff: false }), ['Match pagedemo\'s role Field "staff" to one of pagedemo\'s settings in PICKER_FIELDS, since "core.staffRoles" is only there with staff: true.']);
+  // An entry whose Field is gone.
+  assert.deepEqual(problems({ ...matched, channel: "postChannel" }), ['Take "channel" out of pagedemo\'s PICKER_FIELDS, since its page has no channel or role Field of that name.']);
+  // Kinds compared as strings: a Field that names threads offers them (page threads), and only a setting that names
+  // threads, or names no kinds (every kind), takes them.
+  const threads = fields.map(field => field.name === "post" ? { ...field, channelTypes: ["text", "thread"] } : field);
+  assert.deepEqual(pickerFieldProblems("pagedemo", threads, declared, { pagedemo: matched }), ['Write channelTypes={["text"]} or fewer on pagedemo\'s channel Field "post", since "postChannel" doesn\'t take thread.']);
+  const takesThreads = { ...PICKED, postChannel: { ...PICKED.postChannel, channelTypes: ["text", "thread"] } };
+  assert.deepEqual(pickerFieldProblems("pagedemo", threads, { settings: takesThreads, staff: true }, { pagedemo: matched }), []);
+  assert.deepEqual(pickerFieldProblems("pagedemo", threads, declared, { pagedemo: { ...matched, post: "anyChannel", once: "anyChannel" } }), []);
 });
 
 // The bundle budget (template-harness.ts): core whole, each module's own code (with every core helper kept on both sides,
@@ -61,10 +182,13 @@ async function withAllOfCore(ids: string[]): Promise<number> {
   return (await bundleSize({ ...files, "bot.ts": bot }, pool)).bytes;
 }
 
-/** A bot of catalog modules and a test module of its own (lib/probe/index.ts), composed last. */
-async function withProbe(ids: string[], probe: string): Promise<Record<string, string>> {
-  const { files, modules } = await assembleTemplate(ids);
-  return { ...files, "lib/probe/index.ts": probe, "bot.ts": botTs([...modules, "probe"]) };
+/**
+ * A bot of catalog modules (from `from`, a templates folder of its own, else the real one) and a test module of its own
+ * (lib/probe/index.ts), composed last. Its bot.ts exports `ui` when one of the modules has a page, as made.
+ */
+async function withProbe(ids: string[], probe: string, from: { dir: string; catalog: CatalogEntry[] } | undefined = undefined): Promise<Record<string, string>> {
+  const { files, modules } = await assembleTemplate(ids, from);
+  return { ...files, "lib/probe/index.ts": probe, "bot.ts": botTs([...modules, "probe"], Object.keys(files).some(path => path.startsWith("ui/"))) };
 }
 
 const sent = (run: Run) => run.calls.filter(call => call.method === "send");
@@ -123,7 +247,7 @@ test("/settings: a private panel per module; pickers start on their values; a to
     const typed = await rig.click("core:s:ask:leveling:cooldown", { messageId: id, modal: "core-value", fields: { value: "2m 30s" } });
     assert.match(textOf(lastMessage(typed)), /XP cooldown\*\*: 2m 30s/);
     const bad = await rig.click("core:s:ask:leveling:xpMax", { messageId: id, modal: "core-value", fields: { value: "lots" } });
-    assert.match(textOf(lastMessage(bad)), /Most XP a message: type a whole number from 1 to 1,000/);
+    assert.match(textOf(lastMessage(bad)), /Most XP a message takes a whole number from 1 to 1,000\./);
     const chosen = await rig.click("core:s:set:leveling:rewardMode", { messageId: id, values: ["replace"] });
     assert.match(textOf(lastMessage(chosen)), /Reward roles kept\*\*: Only the highest reward role/);
     assert.deepEqual(JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'leveling'", IDS.guildA)[0]!.value),
@@ -344,37 +468,49 @@ test("assembling: needs first, then by order; combos open; unknown ids and loops
   assert.ok(files["lib/core/README.md"] && files["lib/leveling/README.md"]);
 });
 
-test("adding a module: new files only, a changed file is a conflict left alone, bot.ts rewritten only while it is as generated", async () => {
-  const core = (await assembleTemplate([])).files;
-  const plain = await addModules(core, ["leveling"]);
+/**
+ * A templates folder of the real lib/core and test-only modules (tests/templates-pages-rig.ts): `plain` is a module
+ * without a page (with a command, plain hello), which any catalog module may stop being.
+ */
+function plainTemplates(t: TestContext) {
+  const from = pagedTemplates();
+  t.after(() => from.close());
+  return { dir: from.dir, catalog: from.catalog };
+}
+
+test("adding a module: new files only, a changed file is a conflict left alone, bot.ts rewritten only while it is as generated", async t => {
+  const from = plainTemplates(t);
+  const core = (await assembleTemplate([], from)).files;
+  const plain = await addModules(core, ["plain"], from);
   assert.deepEqual(plain.conflicts, []);
-  assert.deepEqual(plain.added, ["leveling"]);
-  assert.ok(plain.files["lib/leveling/index.ts"] && !plain.files["lib/core/index.ts"], "core is there already");
+  assert.deepEqual(plain.added, ["plain"]);
+  assert.ok(plain.files["lib/plain/index.ts"] && !plain.files["lib/core/index.ts"], "core is there already");
   assert.equal(plain.botTs.rewritten, true);
-  assert.equal(plain.files["bot.ts"], botTs(["leveling"]));
-  assert.match(plain.notes, /\*\*Leveling\*\*/);
+  assert.equal(plain.files["bot.ts"], botTs(["plain"]));
+  assert.match(plain.notes, /\*\*Plain\*\*/);
   const edited = { ...core, "bot.ts": core["bot.ts"]!.replace("compose([]", "compose([extras]"), "lib/core/text.ts": "// mine\n" };
-  const added = await addModules(edited, ["leveling"]);
+  const added = await addModules(edited, ["plain"], from);
   assert.equal(added.botTs.rewritten, false);
   assert.equal(added.files["bot.ts"], undefined);
-  assert.deepEqual(added.botTs.imports, ['import leveling from "./lib/leveling/index.ts";']);
-  assert.deepEqual(added.botTs.compose, ["leveling"]);
+  assert.deepEqual(added.botTs.imports, ['import plain from "./lib/plain/index.ts";']);
+  assert.deepEqual(added.botTs.compose, ["plain"]);
   assert.deepEqual(added.conflicts, ["lib/core/text.ts"]);
   assert.equal(added.files["lib/core/text.ts"], undefined);
   // Already there: nothing to add.
-  const again = await addModules({ ...core, ...plain.files }, ["leveling"]);
+  const again = await addModules({ ...core, ...plain.files }, ["plain"], from);
   assert.deepEqual([again.added, Object.keys(again.files), again.conflicts], [[], [], []]);
 });
 
-test("compose refuses at load (so check says so): one command in two modules (same group and name), naming both; staff checks need no roles flag", { skip, timeout: 60_000 }, async () => {
+test("compose refuses at load (so check says so): one command in two modules (same group and name), naming both; staff checks need no roles flag", { skip, timeout: 60_000 }, async t => {
+  const from = plainTemplates(t);
   const clash = `import { defineModule } from "../core/index.ts";
-    export default defineModule({ id: "probe", title: "Probe", manifest: { commands: [{ name: "rank", group: "level", description: "Mine" }] }, async command() {} });`;
-  const checked = await checkBot(await withProbe(["leveling"], clash), { pool });
+    export default defineModule({ id: "probe", title: "Probe", manifest: { commands: [{ name: "hello", group: "plain", description: "Mine" }] }, async command() {} });`;
+  const checked = await checkBot(await withProbe(["plain"], clash, from), { pool });
   assert.equal(checked.ok, false);
-  assert.match(checked.problems.join("\n"), /leveling and probe both have the command "level rank": rename one, or put it in the module's own group/);
-  // Its own group: fine, though leveling has a rank too.
-  const own = clash.replace('group: "level"', 'group: "probe"');
-  assert.deepEqual((await checkBot(await withProbe(["leveling"], own), { pool })).problems, []);
+  assert.match(checked.problems.join("\n"), /plain and probe both have the command "plain hello": rename one, or put it in the module's own group/);
+  // Its own group: fine, though plain has a hello too.
+  const own = clash.replace('group: "plain"', 'group: "probe"');
+  assert.deepEqual((await checkBot(await withProbe(["plain"], own, from), { pool })).problems, []);
   // fetchMember needs no flag, so a staff check asks servers for nothing.
   const staffless = `import { defineModule } from "../core/index.ts";
     export default defineModule({ id: "probe", title: "Probe", staff: true, async interaction() {} });`;

@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import { Auth } from "../src/api/auth.ts";
 import { Bots } from "../src/api/bots.ts";
 import { PageRoutes, pageKit } from "../src/api/page-routes.ts";
+import { compilePages } from "../src/api/pages.ts";
 import { ApiError } from "../src/api/http.ts";
 import { GuildAccess } from "../src/api/guild-access.ts";
 
@@ -243,11 +244,15 @@ function answeringRoutes() {
     data: { closed: { access: "member", input: { type: "object" } }, people: { access: "member", input: { type: "object" } } },
     methods: { gate: { access: "member", input: { type: "object" } } },
   } } as any;
+  // A method runs only as a page offers it: the draft's one page has the button that calls `gate`.
+  const compiled = compilePages({ "ui/index.tsx": 'import { Page, Button, bot } from "@camel/ui"; export default <Page title="Gate" access="member"><Button action={bot.method("gate")} label="Go" /></Page>;' }, manifest);
+  assert.deepEqual(compiled.problems, []);
+  const pages = compiled.pages;
   const next: { outcome: unknown } = { outcome: null };
   const events: any[] = [];
   const bots = {
     setPageAuthorizer() {}, owned: async () => {}, worked: async () => {},
-    pageBuild: async () => ({ version: 1, generation: 0, savedHash: null, manifest, pages: [], config: {}, guild: { id: "100000000000000001", name: "Test" } }),
+    pageBuild: async () => ({ version: 1, generation: 0, savedHash: null, manifest, pages, config: {}, guild: { id: "100000000000000001", name: "Test" } }),
     pageRevision: async () => ({ generation: 0, savedHash: null }),
     runPage: async (_bot: string, _user: string, _build: unknown, event: any) => { events.push(event); return next.outcome; },
     pageMember: async () => null,

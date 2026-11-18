@@ -16,17 +16,30 @@ export const BUILDER_V2_RUNTIME = "https://run.camelai.com/v2";
 export const BUILDER_V2_TOOLS_PATH = "/builder/mcp/v2";
 export const BUILDER_V2_CHAT_ORIGIN = "https://builder-v2.invalid";
 
-export function builderV2FromEnv(value: string | undefined): BuilderV2Config | undefined {
+export function builderV2FromEnv(value: string | undefined): BuilderV2Config[] | undefined {
   if (value === undefined) return undefined;
-  const config = JSON.parse(value) as Partial<BuilderV2Config> | null;
-  if (!config ||
-    typeof config.owner !== "string" || !/^\d{17,20}$/.test(config.owner) ||
-    typeof config.tenantId !== "string" || !config.tenantId ||
-    typeof config.agentId !== "string" || !config.agentId ||
-    typeof config.apiKey !== "string" || !config.apiKey) {
-    throw new Error("Invalid BUILDER_V2_CANARY configuration");
-  }
-  return { owner: config.owner, tenantId: config.tenantId, agentId: config.agentId, apiKey: config.apiKey };
+  const invalid = () => new Error("Invalid BUILDER_V2_CANARY configuration");
+  let parsed: (Partial<BuilderV2Config> & { additional?: unknown }) | null;
+  try { parsed = JSON.parse(value); } catch { throw invalid(); }
+  if (!parsed || (parsed.additional !== undefined && !Array.isArray(parsed.additional))) throw invalid();
+  const owners = new Set<string>();
+  const tenants = new Set<string>();
+  const agents = new Set<string>();
+  // Older tasks read the first builder and ignore additional entries during rollout.
+  return [parsed, ...(parsed.additional ?? [])].map((entry: Partial<BuilderV2Config> | null) => {
+    if (!entry ||
+      typeof entry.owner !== "string" || !/^\d{17,20}$/.test(entry.owner) || owners.has(entry.owner) ||
+      typeof entry.tenantId !== "string" || !entry.tenantId || tenants.has(entry.tenantId) ||
+      typeof entry.agentId !== "string" || !entry.agentId || agents.has(entry.agentId) ||
+      typeof entry.apiKey !== "string" || !entry.apiKey) {
+      throw invalid();
+    }
+    const { owner, tenantId, agentId, apiKey } = entry;
+    owners.add(owner);
+    tenants.add(tenantId);
+    agents.add(agentId);
+    return { owner, tenantId, agentId, apiKey };
+  });
 }
 
 /** The identity has already passed signature, issuer, audience and expiry verification. */

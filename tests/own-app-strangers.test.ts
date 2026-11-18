@@ -24,7 +24,7 @@ const ui: NonNullable<BotManifest["ui"]> = {
 };
 const files = {
   "ui/index.tsx": 'import { Page, Text, Button, bot } from "@camel/ui"; export default <Page title="Custom" access="member"><Text>{bot.data("rows")}</Text><Text>{bot.data("secret")}</Text><Button label="Join" action={bot.method("join")} /></Page>;',
-  "ui/admin.tsx": 'import { Page, Text } from "@camel/ui"; export default <Page title="Admin" access="guildAdmin"><Text>Custom admin page</Text></Page>;',
+  "ui/admin.tsx": 'import { Page, Text, Button, bot } from "@camel/ui"; export default <Page title="Admin" access="guildAdmin"><Text>Custom admin page</Text><Button label="Manage" action={bot.method("admin")} /></Page>;',
   "ui/owner.tsx": 'import { Page, Text } from "@camel/ui"; export default <Page title="Owner" access="owner"><Text>Private page</Text></Page>;',
 };
 
@@ -151,11 +151,13 @@ test("own-app pages in servers owned by other people", async t => {
     assert.deepEqual(pageIds(await f.list()), ["index", "admin"]);
     assert.equal((await f.data()).value[0].ok, true);
     assert.equal((await f.call()).status, 200);
+    // The admin page offers `admin`, so a manager's call runs, and a member's below is the access check's refusal.
+    assert.deepEqual(await f.call(f.stranger, "admin"), { status: 200, value: { ok: true, result: { guild: f.stranger, rights: "manager" } } });
     f.viewer(VIEWER, "0");
     assert.deepEqual(pageIds(await f.list()), ["index"]);
     assert.deepEqual((await f.call()).value, { ok: true, result: { guild: f.stranger, rights: "member" } });
     assert.equal((await f.data()).value[0].ok, true);
-    assert.equal((await f.call(f.stranger, "admin")).status, 403);
+    assert.deepEqual(await f.call(f.stranger, "admin"), { status: 403, value: forbidden });
   });
 
   await t.test("ownership is fresh: null and missing fail closed, an editor's server counts as the maker's", async () => {

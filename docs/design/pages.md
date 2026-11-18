@@ -267,6 +267,13 @@ viewer's rights is removed, along with any `Tab` or `Section` that ends up empty
 manager. The browser never learns the names of methods it cannot call. Each call is still authorized again on the
 server.
 
+**A method runs only as a page offers it.** A method that no page of the version names (no Button, Form, Switch or
+reorder in any of its trees: `tree.methods`) is refused as a missing one, 403 `page_forbidden` "You no longer have
+access", before anything runs. A bot can have one: an update never adds a module's page the bot never had, and an owner
+can delete a page. So every method that runs gets the Field checks of the pages that offer it (below). Which pages offer it is the bot's,
+not the caller's: who may call it is the access check's, and a Field the caller's own pages don't offer takes nothing
+from them. Data handlers only read, and stay callable without a page.
+
 **Reads cannot write.** A data handler runs with `beginEvent(…, { readOnly: true })`, as #677 does in
 `src/storage/bot-database.ts`. The host refuses these in reads:
 - mutating `ctx.discord` calls;

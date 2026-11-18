@@ -149,7 +149,8 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
     const refused = await removeMember(ctx, server, what.action, target, audit, { deleteSeconds: what.deleteSeconds ?? 0 });
     if (refused) {
       await takeBackRemoval(ctx, server, caseId, target.id, ban, sent);
-      return refuse("discord", refused.text);
+      // Camel's app's kicks and bans used for now is camel's cap, in core's words (the card, /mod and the page say them).
+      return refuse(refused.why === "camelApp" ? "limit" : "discord", refused.text);
     }
     // Its time's end lifts this ban only (banTimeUp): the timer carries its case.
     if (ban && what.banFor) {

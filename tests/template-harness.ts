@@ -10,8 +10,11 @@
 import { mkdtempSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { lintDraft } from "../src/api/draft-lint.ts";
+import { pagePickerFields, type PagePickerField } from "../src/api/page-fields.ts";
 import { compilePages } from "../src/api/pages.ts";
+import { CONFIG_CHANNEL_KINDS } from "../src/shared/bot-config.ts";
 import { pageEvent } from "../src/app/page-calls.ts";
 import { RecordingDiscordHost, type PreviewAction } from "../src/app/preview.ts";
 import { PAGE_LIMITS, uiWarnings, type PageRights } from "../src/shared/bot-ui.ts";
@@ -21,7 +24,7 @@ import { interactionPermissions } from "../src/discord/manage.ts";
 import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } from "../src/runtime/index.ts";
 import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
-import { assembleTemplate } from "../src/templates/assemble.ts";
+import { assembleTemplate, TEMPLATES } from "../src/templates/assemble.ts";
 import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, Feeds, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue, TwitchHost } from "../src/types.ts";
 
 export const BOT = "btemplatetest0001";
@@ -233,6 +236,110 @@ export async function checkBot(files: Record<string, string>, options: { pool: C
     ...(bundled ? { manifest: bundled.manifest, handlers: bundled.handlers, script: bundled.script, commands: commandBudget(bundled.manifest) } : {}),
     ...(compiled ? { pages: compiled.pages } : {}),
   };
+}
+
+/**
+ * Member methods (a page method with `needs: []`, which anyone in the server may call), acknowledged one by one: by
+ * module id and the method's own name, the test that proves it touches only the caller's rows and this server's
+ * ("tests/templates-events-page.test.ts: signup answers only for the caller"). The catalog check accepts uiWarnings'
+ * member-method warning for exactly these and no other.
+ */
+// Each batch adds its module's entries.
+export const MEMBER_METHODS: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
+
+/** uiWarnings' own warning for a member method, by the name compose gives it (`<module>_<method>`). */
+export const memberMethodWarning = (module: string, method: string): string =>
+  uiWarnings({ methods: { [`${module.replace(/-/g, "_")}_${method}`]: { access: "member" } } } as unknown as Parameters<typeof uiWarnings>[0])[0]!;
+
+/** A check's warnings, less the member-method warning of each method `acknowledged` lists (MEMBER_METHODS). */
+export function unacknowledged(warnings: readonly string[], acknowledged: Readonly<Record<string, Readonly<Record<string, string>>>> = MEMBER_METHODS): string[] {
+  const allowed = new Set(Object.entries(acknowledged).flatMap(([module, methods]) => Object.keys(methods).map(method => memberMethodWarning(module, method))));
+  return warnings.filter(warning => !allowed.has(warning));
+}
+
+/**
+ * Channel and role picker Fields on module pages (`<Field type="channel">` or `type="role"`), acknowledged one by one:
+ * by module id and the Field's name (a FieldList's cell as `rows[].channel`), the setting it saves. That is one of the
+ * module's own setting keys, "core.staffRoles" (the server's staff roles, saved with core.setGeneral), or null when the
+ * value isn't saved as a setting (a channel to post in once). A Field offers no more than its setting takes, so the
+ * picker never lists what the save would refuse. The method still saves every id with core.checkSettingIn: the page
+ * API checks a picker Field's value (pagePickerProblem in src/api/page-fields.ts) only for a method one of the bot's
+ * pages offers, and a bot can have a module's methods without its page. The catalog check holds every module's page
+ * to this list (pickerFieldProblems).
+ */
+// Each batch adds its module's entries. Moderation's page has no channel or role Field.
+export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {};
+
+/** A setting as pickerFieldProblems compares it: templates/lib/core/module.ts's Setting, its kinds as plain strings. */
+export type PickerSetting = { kind: string; channelTypes?: readonly string[]; max?: number };
+/** What a module declares that its picker Fields are held to: its settings, and `staff` (the server's staff roles). */
+export type PickerModule = { settings?: Readonly<Record<string, PickerSetting>>; staff?: boolean };
+/** The server's staff roles, core's General setting for a module with `staff: true` (templates/lib/core/compose.ts). */
+const STAFF_ROLES: PickerSetting = { kind: "roles" };
+
+/** A catalog module's settings and staff, from its default export, as src/templates/assemble.ts's moduleFacts reads it. */
+export async function pickerModule(id: string): Promise<PickerModule> {
+  return (await import(pathToFileURL(join(TEMPLATES, "lib", id, "index.ts")).href)).default as PickerModule;
+}
+
+/** Every channel and role picker Field on a module's page (ui/<id>.tsx), each as the page API checks it for its method. */
+export function pickerFieldsOf(pages: readonly PageTree[], module: string): PagePickerField[] {
+  const page = pages.filter(tree => tree.id === module);
+  return [...new Set(page.flatMap(tree => tree.methods))].flatMap(method => pagePickerFields(page, method))
+    .filter(field => field.type === "channel" || field.type === "role");
+}
+
+/**
+ * What is wrong between a module's picker Fields (pickerFieldsOf) and `listed` (PICKER_FIELDS): a Field it doesn't list,
+ * an entry whose Field is gone, and for an entry with a setting a Field that takes another kind of setting, one id where
+ * the setting takes a list or the other way, a bigger `max`, or a channel kind the setting doesn't take. A Field with no
+ * channelTypes offers every kind but threads; a setting with none takes every kind. Each problem is one sentence.
+ */
+export function pickerFieldProblems(module: string, fields: readonly PagePickerField[], declared: PickerModule, listed: Readonly<Record<string, Readonly<Record<string, string | null>>>> = PICKER_FIELDS): string[] {
+  const entries = listed[module] ?? {};
+  const settings: Record<string, PickerSetting> = { ...declared.settings, ...(declared.staff ? { "core.staffRoles": STAFF_ROLES } : {}) };
+  const problems = new Set<string>();
+  const quoted = (kinds: readonly string[]) => `[${kinds.map(kind => `"${kind}"`).join(", ")}]`;
+  const words = (kinds: readonly string[]) => kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} or ${kinds.at(-1)}` : kinds[0];
+  for (const field of fields) {
+    const what = `${module}'s ${field.type} Field "${field.name}"`;
+    if (!Object.hasOwn(entries, field.name)) {
+      problems.add(`List ${what} in PICKER_FIELDS (tests/template-harness.ts) with the setting it saves, or null if it saves none.`);
+      continue;
+    }
+    const key = entries[field.name];
+    if (key === null || key === undefined) continue;
+    const setting = Object.hasOwn(settings, key) ? settings[key] : undefined;
+    if (!setting) {
+      problems.add(`Match ${what} to one of ${module}'s settings in PICKER_FIELDS, since ${key === "core.staffRoles" ? `"core.staffRoles" is only there with staff: true` : `${module} has no setting "${key}"`}.`);
+      continue;
+    }
+    const channels = setting.kind === "channel" || setting.kind === "channels", roles = setting.kind === "role" || setting.kind === "roles";
+    if (field.type === "channel" ? !channels : !roles) {
+      problems.add(`Match ${what} to a ${field.type} setting, since "${key}" takes ${channels ? "channels" : roles ? "roles" : `a ${setting.kind}`}.`);
+      continue;
+    }
+    const many = setting.kind === "channels" || setting.kind === "roles";
+    if (field.multiple !== many) {
+      problems.add(many ? `Give ${what} multiple, since "${key}" takes a list.` : `Take multiple off ${what}, since "${key}" takes one.`);
+      continue;
+    }
+    const most = Math.min(setting.max ?? 25, 25);
+    if (many && field.max > most) problems.add(`Give ${what} max={${most}} or less, since "${key}" takes ${most} at most.`);
+    if (!channels) continue;
+    const offers: readonly string[] = field.channelTypes ?? CONFIG_CHANNEL_KINDS;
+    const takes = setting.channelTypes?.length ? setting.channelTypes : null;
+    const extra = takes ? offers.filter(kind => !takes.includes(kind)) : [];
+    if (takes && extra.length) {
+      const keep = offers.filter(kind => takes.includes(kind));
+      problems.add(`Write channelTypes={${quoted(keep.length ? keep : takes)}} or fewer on ${what}, since "${key}" doesn't take ${words(extra)}.`);
+    }
+  }
+  const found = new Set(fields.map(field => field.name));
+  for (const name of Object.keys(entries)) {
+    if (!found.has(name)) problems.add(`Take "${name}" out of ${module}'s PICKER_FIELDS, since its page has no channel or role Field of that name.`);
+  }
+  return [...problems];
 }
 
 /**

@@ -5,15 +5,16 @@
 // run each). Files and esbuild only: tests/templates-pages.test.ts runs the handlers themselves.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { currentRelease, releasedUiProblems, writeReleasedUi, writeReleases } from "../scripts/templates-released.ts";
 import { TEMPLATE } from "../src/api/bots.ts";
 import type { Db } from "../src/db.ts";
+import { builds } from "../src/runtime/build.ts";
 import { jsonValueProblem, type JsonSchema } from "../src/shared/bot-ui.ts";
 import {
-  addModules, assembleTemplate, botPath, botTs, coreVersion, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, readCatalog, resolveModules,
+  addModules, assembleTemplate, botPath, botTs, coreVersion, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, PAGES_CORE, pagePath, pagesProblem, readCatalog, resolveModules,
   sizeProblems, templateFiles, templateModule, TEMPLATES, templatesCoreVersion, templateSource, UI_EXPORT, type CatalogEntry,
 } from "../src/templates/assemble.ts";
 import { readChangelog } from "../src/templates/changelog.ts";
@@ -32,17 +33,27 @@ function fixture(t: TestContext): { dir: string; catalog: CatalogEntry[] } {
   return { dir: templates.dir, catalog: templates.catalog };
 }
 
+/**
+ * The fixture with a second test module without a page, `quiet` (plain under another id), for a bot of two modules
+ * without one. Test modules, not catalog ones: a catalog module may get a page in any release.
+ */
+function withQuiet(from: { dir: string; catalog: CatalogEntry[] }): { dir: string; catalog: CatalogEntry[] } {
+  mkdirSync(join(from.dir, "lib", "quiet"), { recursive: true });
+  writeFileSync(join(from.dir, "lib", "quiet", "index.ts"), PLAIN.replace(/plain/g, "quiet").replace(/Plain/g, "Quiet"));
+  return { dir: from.dir, catalog: [...from.catalog, { id: "quiet", title: "Quiet", summary: "Says hello too.", needs: [], kind: "module", order: 20, offered: false }] };
+}
+
 /** The last templates release before module pages. */
 const BEFORE_PAGES = 19;
 
-/** bot.ts for the dice module as every release up to BEFORE_PAGES made it, to the byte. */
-const DICE_BOT = `// This bot is put together from modules in lib/ (NOTES.md lists them; lib/core/README.md says how they work).
+/** bot.ts for a module without a page (the test-only plain), to the byte: as before pages, with server storage (#774). */
+const PLAIN_BOT = `// This bot is put together from modules in lib/ (NOTES.md lists them; lib/core/README.md says how they work).
 // The bot's own features go in a module of their own, last in the list (lib/core/README.md, "This bot's own code").
 import type { Bot, Manifest, Tools } from "camel-bots";
 import { compose } from "./lib/core/index.ts";
-import dice from "./lib/dice/index.ts";
+import plain from "./lib/plain/index.ts";
 
-const bot = compose([dice], { storage: "server" });
+const bot = compose([plain], { storage: "server" });
 
 export const manifest = bot.manifest satisfies Manifest;
 export default bot.handlers satisfies Bot;
@@ -119,33 +130,33 @@ test("a new bot with a module page gets the page and a bot.ts that exports ui", 
   assert.deepEqual(Object.keys(plain.files).filter(path => path.startsWith("ui/")), []);
 });
 
-test("a bot with no module page is made as before pages: the same bot.ts, no ui export, no page", async () => {
-  assert.equal(botTs(["dice"]), DICE_BOT);
-  assert.equal(botTs(["dice"], false), DICE_BOT);
-  assert.equal((await assembleTemplate(["dice"])).files["bot.ts"], DICE_BOT);
+test("a bot with no module page is made as before pages: the same bot.ts, no ui export, no page", async t => {
+  const from = withQuiet(fixture(t));
+  assert.equal(botTs(["plain"]), PLAIN_BOT);
+  assert.equal(botTs(["plain"], false), PLAIN_BOT);
+  assert.equal((await assembleTemplate(["plain"], from)).files["bot.ts"], PLAIN_BOT);
 
-  const catalog = readCatalog();
   const before = readReleased().versions[BEFORE_PAGES]!;
   const since = new Set(readChangelog().entries.filter(entry => entry.version > BEFORE_PAGES).flatMap(entry => entry.files));
-  let checked = 0;
-  for (const entry of catalog) {
-    const made = await assembleTemplate([entry.id], { catalog });
-    // A module that has a page by now is not this test's: tests/templates.test.ts builds every real module's bot.
-    if (made.modules.some(id => existsSync(join(TEMPLATES, "lib", id, PAGE_SOURCE)))) continue;
-    checked++;
-    assert.deepEqual(made.problems, [], entry.id);
-    assert.equal(made.files["bot.ts"], botTs(made.modules), entry.id);
-    assert.doesNotMatch(made.files["bot.ts"]!, /\bui\b|\bUi\b/, entry.id);
+  // Test modules without a page, alone and together, beside the real lib/core (a catalog module may get a page in any
+  // release; tests/templates.test.ts builds every real module's bot).
+  for (const ids of [["plain"], ["quiet"], ["plain", "quiet"]]) {
+    const made = await assembleTemplate(ids, from);
+    const at = ids.join(", ");
+    assert.deepEqual(made.problems, [], at);
+    assert.deepEqual(made.modules, ids, at);
+    assert.equal(made.files["bot.ts"], botTs(made.modules), at);
+    assert.doesNotMatch(made.files["bot.ts"]!, /\bui\b|\bUi\b/, at);
+    assert.deepEqual(Object.keys(made.files).filter(path => !path.startsWith("lib/core/")).sort(), ["NOTES.md", "bot.ts", ...ids.map(id => `lib/${id}/index.ts`)], at);
     for (const [path, content] of Object.entries(made.files)) {
       if (path === "bot.ts" || path === "NOTES.md") continue;
-      assert.ok(path.startsWith("lib/"), `${entry.id}: ${path} is no file a bot had before pages`);
-      assert.equal(content, readFileSync(join(TEMPLATES, path), "utf8"), `${entry.id}: ${path}`);
-      // Its files are the ones release 19 had, to the byte, but for what a later release says it changed (lib/core's
-      // own files, which every bot has).
-      if (!since.has(path)) assert.equal(fileHash(content), before[path], `${entry.id}: ${path} is not as release ${BEFORE_PAGES} had it, and no later release names it`);
+      assert.ok(path.startsWith("lib/"), `${at}: ${path} is no file a bot had before pages`);
+      assert.equal(content, readFileSync(join(from.dir, path), "utf8"), `${at}: ${path}`);
+      // lib/core's files, which every bot has, are the ones release 19 had, to the byte, but for what a later release
+      // says it changed.
+      if (path.startsWith("lib/core/") && !since.has(path)) assert.equal(fileHash(content), before[path], `${path} is not as release ${BEFORE_PAGES} had it, and no later release names it`);
     }
   }
-  assert.ok(checked > 0, "no catalog entry without a page was checked");
 });
 
 test("adding a module with a page writes the page and the ui export, and never over the bot's own files", async t => {
@@ -178,13 +189,13 @@ test("adding a module with a page writes the page and the ui export, and never o
   assert.equal(own.botTs.ui, true);
   assert.equal(own.files["bot.ts"], botTs(["plain", "pagedemo"], true));
 
-  // Two real modules without a page (pick two others if either gets one): nothing about ui anywhere.
-  const dice = (await assembleTemplate(["dice"])).files;
-  const real = await addModules(dice, ["counting"]);
-  assert.deepEqual([real.problems, real.conflicts, real.added], [[], [], ["counting"]]);
-  assert.equal("ui" in real.botTs, false);
-  assert.equal(real.files["bot.ts"], botTs(resolveModules(["dice", "counting"], readCatalog()).modules.map(entry => entry.id)));
-  assert.deepEqual(Object.keys(real.files).filter(path => path.startsWith("ui/")), []);
+  // Two modules without a page: nothing about ui anywhere.
+  const quiet = withQuiet(from);
+  const two = await addModules(plain, ["quiet"], quiet);
+  assert.deepEqual([two.problems, two.conflicts, two.added], [[], [], ["quiet"]]);
+  assert.equal("ui" in two.botTs, false);
+  assert.equal(two.files["bot.ts"], botTs(resolveModules(["plain", "quiet"], quiet.catalog).modules.map(entry => entry.id)));
+  assert.deepEqual(Object.keys(two.files).sort(), ["bot.ts", "lib/quiet/index.ts"]);
 });
 
 test("a module's page counts toward a bot's ten pages", async t => {
@@ -249,10 +260,10 @@ test("a bot from before pages is not given a module with a page: use_template sa
   const old = onRelease19((await assembleTemplate(["plain"], from)).files);
   assert.deepEqual(Object.keys(old).filter(path => path.startsWith("lib/core/")).sort(), recorded.map(([path]) => path));
   assert.equal(coreVersion(old["lib/core/version.ts"]), 3);
-  assert.equal(templatesCoreVersion(from.dir), 5, "the current core keeps module pages and isolated storage");
+  assert.equal(templatesCoreVersion(from.dir), 6, "the current core: module pages, isolated storage, and what pages call on core");
 
   // planTemplate is all use_template runs before it writes (src/api/builder.ts, useTemplate): a throw here writes nothing.
-  const behind = (modules: string, version = 3) => `This bot's ready-made parts are behind, so nothing is written. ${modules}, and the bot's lib/core is version ${version}, from before pages (they need version 4). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
+  const behind = (modules: string, version = 3) => `This bot's ready-made parts are behind, so nothing is written. ${modules}, and the bot's lib/core is version ${version}, older than pages need (version 6). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
   const BEHIND = behind("pagedemo comes with a dashboard page");
   assert.deepEqual((await addModules(old, ["pagedemo"], from)).problems, [BEHIND]);
   await assert.rejects(planTemplate(old, ["pagedemo"], options), { message: BEHIND });
@@ -280,13 +291,55 @@ test("a bot from before pages is not given a module with a page: use_template sa
   assert.deepEqual([again.added, again.already, again.writes], [[], ["plain"], {}], "asking for what it has is no refusal either");
   const starter = await planTemplate({ ...release19Core(), "bot.ts": TEMPLATE }, ["plain"], options);
   assert.deepEqual([starter.mode, starter.added], ["new", ["plain"]]);
-  // Two real modules without a page (pick two others if either gets one), on release 19's core.
-  const real = await addModules(onRelease19((await assembleTemplate(["dice"])).files), ["counting"]);
-  assert.deepEqual([real.problems, real.added, real.core], [[], ["counting"], { bot: 3, templates: templatesCoreVersion() }]);
+  // Two modules without a page, on release 19's core.
+  const quiet = withQuiet(from);
+  const two = await addModules(onRelease19((await assembleTemplate(["plain"], quiet)).files), ["quiet"], quiet);
+  assert.deepEqual([two.problems, two.added, two.core], [[], ["quiet"], { bot: 3, templates: templatesCoreVersion() }]);
+  assert.deepEqual(Object.keys(two.files).filter(path => path.startsWith("ui/")), []);
   // A bot on today's core, and a new bot, take the module with its page (the two tests above).
   const current = (await assembleTemplate(["plain"], from)).files;
   assert.deepEqual((await addModules(current, ["pagedemo"], from)).problems, []);
   assert.equal((await planTemplate(current, ["pagedemo"], options)).writes["ui/pagedemo.tsx"], PAGEDEMO_PAGE);
+});
+
+test("every catalog module without a page, added to a bot on release 19's lib/core, makes a draft that builds: it needs nothing core gained since", async () => {
+  // An add never writes over the lib/core a bot has, and a module without a page is added to any core (pagesProblem).
+  // So such a module may import only what release 19's core exports: a newer name builds in templates/ but breaks the
+  // older bot's next check ("No matching export").
+  const catalog = readCatalog();
+  const pageless = catalog.filter(entry => entry.kind === "module" && !Object.hasOwn(templateFiles(entry.id), pagePath(entry.id))).map(entry => entry.id);
+  assert.ok(pageless.includes("verification") && !pageless.includes("moderation"), pageless.join(", "));
+  const old = onRelease19((await assembleTemplate([])).files);
+  for (const id of pageless) {
+    const plan = await planTemplate(old, [id], { starter: TEMPLATE, catalog });
+    assert.deepEqual([plan.mode, plan.added, Object.keys(plan.writes).filter(path => path.startsWith("lib/core/"))], ["add", [id], []], id);
+    // As check bundles the draft (src/api/bots.ts, codeOf): notes and pages are not code.
+    const code = Object.fromEntries(Object.entries({ ...old, ...plan.writes }).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
+    await builds.bundle(code, "bot.ts").catch((error: Error) => assert.fail(`${id} on release 19's core: ${error.message}`));
+  }
+});
+
+test("pagesProblem with PAGES_CORE 6: a bot whose lib/core is 4 or 5 (pages, but before checkSetting and problems) updates first, as one from before pages does", async t => {
+  const from = fixture(t);
+  assert.equal(PAGES_CORE, 6);
+  assert.equal(templatesCoreVersion(), PAGES_CORE, "today's core holds today's pages");
+  const behind = (version: number) => `This bot's ready-made parts are behind, so nothing is written. pagedemo comes with a dashboard page, and the bot's lib/core is version ${version}, older than pages need (version 6). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
+  for (const version of [1, 3, 4, 5]) assert.equal(pagesProblem(version, ["pagedemo"]), behind(version), `version ${version}`);
+  for (const version of [6, 7, null]) assert.equal(pagesProblem(version, ["pagedemo"]), null, `version ${version}`);
+  assert.equal(pagesProblem(4, []), null, "a module without a page goes on any core");
+  assert.match(pagesProblem(5, ["pagedemo", "other"])!, /pagedemo, other each come with a dashboard page/);
+  // A bot on core 5 (release 21's version), as use_template meets it: nothing written, the same words.
+  const current = (await assembleTemplate(["plain"], from)).files;
+  const five = { ...current, "lib/core/version.ts": "export const CORE_VERSION = 5;" };
+  assert.deepEqual((await addModules(five, ["pagedemo"], from)).problems, [behind(5)]);
+  const options = { starter: TEMPLATE, dir: from.dir, catalog: from.catalog.map(({ offered: _, ...entry }): CatalogEntry => entry) };
+  await assert.rejects(planTemplate(five, ["pagedemo"], options), { message: behind(5) });
+  assert.deepEqual((await planTemplate(five, ["plain"], options)).already, ["plain"], "a module it has: nothing to add");
+  // A module without a page it doesn't have yet goes on core 5 as before, with its core left as it is.
+  const quiet = withQuiet(from);
+  const adding = await planTemplate(five, ["quiet"], { ...options, catalog: quiet.catalog.map(({ offered: _, ...entry }): CatalogEntry => entry) });
+  assert.deepEqual([adding.mode, adding.added, Object.keys(adding.writes).filter(path => !path.startsWith("lib/quiet/")).sort()], ["add", ["quiet"], ["NOTES.md", "bot.ts"]], "one without a page, as before");
+  assert.deepEqual((await addModules(current, ["pagedemo"], from)).problems, [], "core 6 takes it");
 });
 
 test("released.json, the changelog and updates name a page as a bot has it, and an edited page blocks nothing", async t => {

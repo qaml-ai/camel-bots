@@ -3,8 +3,8 @@
 import type { Scope } from "./scope.ts";
 import { callsLeft, timeLeft, requireGuild } from "./scope.ts";
 import type { AnyModule, Core } from "./module.ts";
-import { readSettings, writeSetting } from "./settings.ts";
-import { clearProblem, post, saveProblem } from "./post.ts";
+import { checkSetting, checkSettingIn, readSettings, writeSetting } from "./settings.ts";
+import { clearProblem, plainProblems, post, saveProblem } from "./post.ts";
 import { cancelTimer, setTimer } from "./timers.ts";
 import { addJobs, pendingJobs } from "./queue.ts";
 import { botMayActOn, cooldown, isStaff, mayActOn, member, serverZone, staffRoles } from "./people.ts";
@@ -20,16 +20,27 @@ export function coreFor(s: Scope, module: AnyModule): Core<any> {
   const guild = (value: string) => { requireGuild(s, value); return value; };
   // A blank timer/job guild means this database: old modules use it for sweep and queue work.
   const workGuild = (value: string) => guild(value || (s.serverStorage ? s.guild ?? "" : ""));
+  // Whose setting a key is for checkSetting and checkSettingIn: the module's own, else the server's General staff roles
+  // or time zone (core's own, which setGeneral saves) for a module with `staff: true` or `timezone: true`. A module's
+  // own key of the same name wins: tickets' staffRoles is its own (Ticket staff), not General's.
+  const settingOf = (key: string): AnyModule => {
+    if (Object.hasOwn(module.settings ?? {}, key)) return module;
+    const general = (key === "staffRoles" && module.staff) || (key === "timezone" && module.timezone);
+    return (general && s.modules.find(found => found.id === "core")) || module;
+  };
   const core: Core<any> = {
     id,
     storage: s.serverStorage ? "server" : "bot",
     settings: g => readSettings(s, module, guild(g)),
     setSetting: (g, key, value) => writeSetting(s, module, guild(g), key, value),
+    checkSetting: (key, value) => checkSetting(settingOf(key), key, value) as never,
+    checkSettingIn: (g, key, value) => checkSettingIn(s, settingOf(key), guild(g), key, value) as never,
     timezone: g => serverZone(s, guild(g)),
     staffRoles: g => staffRoles(s, guild(g)),
     setGeneral: (g, key, value) => setGeneral(s, module, guild(g), key, value),
     post: (to, message) => (guild(to.guild), post(s, id, to, message)),
     problem: (g, purpose, text) => (guild(g), text === null ? clearProblem(s, g, id, purpose) : saveProblem(s, g, id, purpose, { failures: 1, kind: "other", detail: text })),
+    problems: g => plainProblems(s, guild(g), id),
     timers: {
       set: timer => setTimer(s, id, { ...timer, guild: workGuild(timer.guild) }),
       cancel: timer => cancelTimer(s, id, { ...timer, guild: workGuild(timer.guild) }),
