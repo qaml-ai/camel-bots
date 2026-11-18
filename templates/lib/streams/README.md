@@ -159,28 +159,41 @@ reads started failing.
 `page.tsx` is a bot's `ui/streams.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`, asked of Discord fresh on each press; an Administrator has it). Members keep the Discord panel; there
 is no member page. From the top: four tiles (Following, Live now, Members' channels, Needs a look), a Needs a look
-list while something does (one line each, with the channel it is about, and Test alert when one is about posting, which
-a test can prove fixed), the channels live now, and four tabs.
+list while something does, the channels live now (each "Live for 2 hours"), and four tabs. Each Needs a look line says
+what's wrong, which streamers (channels whose last alert didn't post in one channel for one reason share a line: "The
+last alerts for Nova, Ari and 2 more didn't post."), and where to fix it in Discord ("open the channel's settings, then
+Permissions, and let the bot's role Send Messages and Embed Links"), with the channel under it and Test alert beside a
+line a test can prove fixed.
 
 - **Channels**: Add channels (the card's form: links one a line, Post their alerts in, Ping for these; greyed, with a
-  line saying so, while the server follows 25), and a table of the server's own channels (status, last alert, where
-  each posts, whom it pings, platform), what needs a look first, then who is live, then by name; paged, searched and
-  filtered. A row opens its window: what needs a look, where it posts and whom it pings, its own channel, ping role and
-  message with a live preview of the next alert, the last alert as Discord shows it, and Remove channel.
+  line saying so, while the server follows 25, and "There's room for 3 more." while fewer than a form's 10 fit), and a
+  table of the server's own channels (status, last alert, where each posts, whom it pings, platform), what needs a look
+  first, then who is live, then by name (Twitch and YouTube together); paged, searched and filtered. A row opens its
+  window: what needs a look, where it posts and whom it pings, its own channel, own ping role and message (the field
+  starts with the line its alerts use, the server's when it has none; saved unchanged, it keeps following the server's)
+  with a live preview of the next alert, the last alert as Discord shows it, and Remove channel in a fold at the end.
+  The kit pins a window's trailing Buttons as its footer (window.tsx) and never a Form's Save, so Remove sits in a
+  titled fold: pinned, it would be the window's one fixed action.
 - **Members**: how members link theirs (or that they can't, while Members link their own is off), and their linked
-  channels (posting, held back and why: "Held: off topic", blocked), held ones first. A row opens its window: why it was
-  held back and what to change in Settings, who it is, and Remove and block.
-- **History**: each go-live, end, video, held-back stream, failed post, rename and Twitch "can't find it", newest first,
-  from the log below.
+  channels (posting, held back and why: "Held back: not about the topic", blocked), held ones first. No Posts in: a
+  member's always post in the Members' alerts channel. A row opens its window: why it was held back and what to change
+  in Settings, the held stream's title (never one held as against the rules), who it is, and Remove and block. A
+  blocked one says when they can link it again (90 days after, `BLOCK_MS`, when the daily sweep deletes the row) and
+  that Add channels posts it sooner, as one of the server's.
+- **History**: each go-live, end, video, held-back stream (with its title and game, but a title held as against the
+  rules is never kept), failed post, rename and Twitch "can't find it", newest first, from the log below.
 - **Settings**: every server setting of the module (two forms: alerts, and members' channels with the four member
   settings shown only while Members link their own is on), a live preview of the Live message, Make a ping role and
-  Test alert. Bot-wide switches (config.ts) aren't here: the owner changes them through camel-builder.
+  Test alert. Who gets pinged is A role or No role (the Ping role picker shows for A role; `pingMode`, not a setting),
+  with a line saying how many channels have their own ping role, which it doesn't change. Bot-wide switches
+  (config.ts) aren't here: the owner changes them through camel-builder.
 
 Everything is read from the shared store (`ctx.shared`), filtered by the page's server: `streams_channels` holds every
 server's rows, so a handler never uses `rowsFor`, `anyFollow`, `followedKeys`, `staleLive` or `knownName`. A row id is
 `platform:key` (`twitch:sam_plays`, `youtube:UC…`); one that isn't this server's reads "That channel isn't on the list
 any more.", as one that never existed. Data handlers make no Discord call (`core.problems` gives each problem's channel
-as an id, which the page names). Names, titles and games are Twitch's and YouTube's words:
+as an id, which the page names; without an alerts channel no line offers Test alert, as only a read could name the
+system channel it posts in). Names, titles and games are Twitch's and YouTube's words:
 cleaned of control and bidi characters, Discord markup and long ids, and cut. Avatars aren't sent (a page shows only
 Discord's pictures).
 
@@ -189,52 +202,69 @@ nobody (alerts, the test and the panel are channel posts, and Notify me and Make
 
 **The log** (`history.ts`): one shared kv entry per thing that happened in a server, `streams:log:<guild>:<inverted
 time>:<kind>:<platform>:<key>`, so a list by prefix is newest first. Kinds: `live` (the alert posted), `ended` (with its
-length), `video`, `held` (a member's stream, and why), `failed` (a post refused, with core.post's problem, or `error`
-when the server's part threw), `gone` and `back` (the daily Twitch check), `renamed`. Written beside the code that does
-each, inside that server's transaction. The shared daily sweep (a one-database bot's only sweep; never each server's)
-keeps each server's newest 500 and nothing older than 30 days (two SQL statements on the kv table). A failed post's entry is also how a channel's own trouble is known: core keeps one
-problem per purpose, and a success anywhere clears it.
+length), `video`, `held` (a member's stream, why, its game, and its title unless held as against the rules), `failed` (a post
+refused, with core.post's problem; a server's part that threw logs nothing, as it may have thrown after the post, and
+its writes are undone: its core problem says it), `gone` and `back` (the daily Twitch check: one SQL statement writes
+every server's entry), `renamed`. Written beside the code that does each, inside that server's transaction. The shared
+daily sweep (a one-database bot's only sweep; never each server's) keeps each server's newest 500 and nothing older
+than 30 days (two SQL statements on the kv table), last in the sweep and in its own savepoint, so a failure there
+undoes only the cut. A failed post's entry is also how a channel's own trouble is known: core keeps one problem per
+purpose, and a success anywhere clears it. That trouble ends with the channel's next alert, when it no longer posts in
+the channel that refused (its own or the alerts channel was changed), or when a Test alert posted in that channel after
+it: `streams:tested:<guild>` (history.ts) keeps when a test last posted in each channel, written by runTest for the card
+and the page.
 
 Data (read-only; a field that doesn't apply is left out, never null):
 
 - `streams_overview`: no args. `own own_max own_hint members members_max members_hint live held`, `trouble` (how
   many things need a look), `own_trouble` (the server's own channels with one: the Channels tab's count),
-  `notices` (`id line channel_id?`: core's problems by purpose first, then each channel's own, six channels' at most
-  and then "And n more in Channels."),
-  `twitch_on member_adds can_make_role can_test full`, `role_line`, `panel_line`, `full_line`, `members_line`, `live_now` (`id name detail title? game?
-  started_at alert_channel? alert_id?`), and `settings` (each setting's value under its key; the forms' defaults).
+  `notices` (`id line channel_id? can_test?`: core's problems by purpose first, then the channels', six of those at
+  most and then "And n more in Channels."; `can_test` where a test posts in that line's channel and clears it),
+  `twitch_on member_adds can_make_role full`, `ping_mode` (role, none), `role_line`, `own_ping_line`, `panel_line` (while
+  members link their own), `room_line`, `members_line`, `live_now` (`id name detail title? game? started_at live_line
+  alert_channel? alert_id?`), and `settings` (each setting's value under its key; the forms' defaults).
 - `streams_channels`: `scope` (server, members), `q`, `show` (server: all, twitch, youtube, trouble; members: all,
   held, blocked), `page`, `limit` (50 at most). `rows` and `total`. Each row: `id key name platform platform_name
   handle_line status status_tone`, and as they apply `post_channel ping_role last_at trouble_line live alert_channel
-  alert_id title game last_title message_hint`; a member's also `member member_id held_line blocked_line
+  alert_id title game last_title message_hint`; a member's also `member member_id held_line held_title blocked_line
   blocked` (`member` is the id the table names with `format="user"`; `member_id` stays the id).
 - `streams_history`: `q`, `show` (all, lives, videos, held, problems), `page`, `limit`. Rows `id at kind tag tone name
   detail line title? channel_id? alert_channel? alert_id?`.
-- `streams_preview`: `id`, and the forms' fields. With `id`: `found`, the row's own `post_channel ping_role message`
-  (the window form's defaults), `message_hint trouble_line`, `preview` (the next alert, built by `liveAlert` or
-  `videoPost` with the form's values: a field the form left out is cleared), `last` (a Twitch row's alert as it stands)
-  and `last_line`. Without `id`: the Settings form's sample live alert. A foreign id is `{ found: false }`.
+- `streams_preview`: `id`, and the forms' fields. With `id`: `found`, the row's own `post_channel ping_role` and
+  `message` (its own, else the server's line: the window form's defaults), `message_hint trouble_line`, `preview` (the
+  next alert, built by `liveAlert` or `videoPost` with the form's values: the window's Form sends `form: true`, so with
+  it a field the form left out is cleared), `last` (a Twitch row's alert as it stands) and `last_line`. Without `id`:
+  the Settings form's sample live alert (`pingMode` none pings nobody). A foreign id is `{ found: false }`.
 
 Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`'s words):
 
 - `streams_add`: `links`, `streams_where`, `streams_ping`. The card's Add channels (`addMany` in setup.ts). Nothing
-  added is refused with each line's reason, as the card says them.
-- `streams_edit`: `id`, `streams_where`, `streams_ping`, `message`. New, with no card: one channel's own place, ping
-  role and message (300 characters; `{ping} {name} {platform} {title} {game}`, or for YouTube `{title} {url}`). A field
-  left out is cleared (the alerts channel, the server's ping role, the server's message). Not on a member's channel.
+  added is refused with each line's reason, as the card says them, except after a YouTube @name lookup: then it's the
+  done words, as a refusal would undo the server's wait. Each lookup spends the owner's YOUTUBE_KEY quota, so a
+  server's lookups wait 10 seconds after a form's (`COOLDOWN.handle`, card and page): "Wait a few seconds before adding
+  more channels by @name."
+- `streams_edit`: `id`, `form`, `streams_where`, `streams_ping`, `message`. New, with no card: one channel's own place,
+  ping role and message (300 characters; `{ping} {name} {platform} {title} {game}`, or for YouTube `{title} {url}`). A
+  field left out is cleared (the alerts channel, the server's ping role, the server's message), and a message that is
+  the server's line is saved as none. Not on a member's channel.
 - `streams_remove`: `id`. The card's Remove a channel: a member's channel stays blocked for them.
 - `streams_run`: `action` test (the card's Test alert, 10 seconds apart a person) or make_role (Make a ping role;
-  refused while the role it made is still in the server, which the card would make twice).
+  refused while the role it made is still in the server, which the card would make twice). A test that didn't post is
+  answered in done words (what failed, where to fix it), never refused: a refusal would undo the wait, core.post's
+  count of refusals and the test's problem, and what a good members' post cleared. Only the wait is refused. A good
+  test clears what it proved: the live problem (and the members', when they post in the alerts channel), when it's
+  about that channel or none, and each channel's trouble in it; its words count the Needs a look lines it cleared.
 - `streams_settings`: `part` (alerts, members) and that form's fields. What /settings does: each value checked as
   /settings checks it (`core.checkSetting`), `core.setSetting` for each one that changed, then `onSettingsChanged` (the
-  module's `settingsChanged`). An emptied text is its default, an emptied channel or role none. The members' four stay
-  as they are while Members link their own is off.
+  module's `settingsChanged`). An emptied text is its default, an emptied channel or role none. `pingMode` none saves
+  no ping role, and role without one is refused. The members' four stay as they are while Members link their own is off.
 
-Every channel and role a method takes is a picker Field's (each channel picker with its setting's `channelTypes`, text
-or announcement), and camel checks picker values on every call before the method runs: this server's, of those kinds.
-So the methods read nothing from Discord about them and refuse only a role that is @everyone (rulings, A). The tests'
-rig calls methods directly and doesn't run that check: another server's channel or role is refused by the platform,
-not the module.
+Every channel and role a method takes is checked by the method to be this server's (rulings, A as changed for
+character's security finding): the page API checks a picker's value only where the bot's page declares that Field, and
+a bot can have these methods without the page (an update never adds one; an owner can delete it). Settings use
+`core.checkSettingIn`; Add and Edit check `streams_where` against the Alerts channel setting and `streams_ping` against
+the Ping role (`core.checkSettingIn`: an id the setting holds, or the row already had, costs no read; a new one, one
+listing). So @everyone, a role a bot or app manages, and another server's channel or role are refused.
 
 Picker, duration and other checked field names start with `streams_` (one type per field name across a bot's pages).
 With `NOTIFY_ME` off the bot asks for no Manage Roles and the page still works (core 6 reads the presser's own
