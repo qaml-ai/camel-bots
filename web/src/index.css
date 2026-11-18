@@ -313,6 +313,26 @@
   @supports (word-break: auto-phrase) {
     html:lang(ja) { word-break: auto-phrase; }
   }
+  /* Round 5 (critic 2, item 8): a label's weight (500) has no Japanese face of its own in most Japanese fonts (Noto CJK
+     has 400 and 700), so its Japanese words fell back to the thin 400 beside the medium English. Labels read their
+     Japanese from "Dash JA" (below), whose 500 and up is the installed font's bold: only a font that has the weight
+     draws it, nothing is made bold by the browser, and with none installed the list goes on as before. */
+  html:lang(ja) :is(.dash-label, .dash-form-preview-title, .dash-flist-head, .dash-fact-label, .dash-table th) {
+    font-family: "Inter Variable", "Dash JA", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", ui-sans-serif, system-ui, sans-serif;
+  }
+}
+/* Japanese letters, kana, and full-width forms only: Latin goes on to Inter. */
+@font-face {
+  font-family: "Dash JA";
+  font-weight: 100 499;
+  src: local("Hiragino Sans W3"), local("HiraginoSans-W3"), local("Noto Sans CJK JP Regular"), local("Noto Sans CJK JP"), local("NotoSansCJKjp-Regular"), local("Noto Sans JP Regular"), local("NotoSansJP-Regular"), local("Yu Gothic UI Regular"), local("YuGothicUI-Regular"), local("Meiryo"), local("Meiryo-Regular");
+  unicode-range: U+3000-30FF, U+31F0-31FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
+}
+@font-face {
+  font-family: "Dash JA";
+  font-weight: 500 900;
+  src: local("Hiragino Sans W6"), local("HiraginoSans-W6"), local("Noto Sans CJK JP Bold"), local("NotoSansCJKjp-Bold"), local("Noto Sans JP Bold"), local("NotoSansJP-Bold"), local("Yu Gothic UI Semibold"), local("YuGothicUI-Semibold"), local("Meiryo Bold"), local("Meiryo-Bold");
+  unicode-range: U+3000-30FF, U+31F0-31FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FF00-FFEF;
 }
 
 /* Discord's loading dots (the private token field, while Discord checks a token). */
@@ -573,7 +593,13 @@
   .dash-made-side, .dash-viewer { display: none; }
 
   /* The page's room. It is the `dash` container, so everything inside lays out by this width. */
-  .dash-main { min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+  /* Round 5 (the probe): the page area and, under it, the dock of its unsaved changes bar (frame.tsx). The page scrolls
+     above the bar, so the bar never lies over what is on the page (a Form's own Save at the screen's bottom). */
+  .dash-main-box { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .dash-main { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+  .dash-content.dash-dock { flex: none; width: 100%; min-height: 0; }
+  .dash-content.dash-dock:has(> .dash-save-slot:empty) { display: none; }
+  .dash-save-slot.dash-page-dock { position: static; margin: 0; padding-top: 12px; }
   .dash-content { container: dash / inline-size; display: flex; flex-direction: column; min-height: 100%; margin: 0 auto; }
   .dash-note {
     display: flex;
@@ -706,7 +732,7 @@
       border-right: 1px solid var(--border);
       background: var(--dc-field);
     }
-    .dash-main { grid-column: 2; grid-row: 1 / -1; }
+    .dash-main-box { grid-column: 2; grid-row: 1 / -1; }
     .dash-content { max-width: 1040px; padding: 0 40px; }
     .dash-note { padding: 24px 0 0; }
     .dash-body { --dash-side: 0px; padding: 32px 0 48px; }
@@ -1302,8 +1328,10 @@
      sentence (94px, 54px while they share a line: nothing here can tell which), its 16 or 20px from the bottom and
      16px of air, and more when the bar carries a note. The room is asked for by the fields, not by what scrolls, so
      the bar's own buttons (always in view) never move the page. */
-  .dash-content:has(> .dash-save-slot > .dash-save) .dash-body, .dash-settings:has(> .dash-save) > .dash-settings-set { --dash-save-room: 130px; }
-  .dash-content:has(> .dash-save-slot .dash-save-alert) .dash-body, .dash-settings:has(> .dash-save .dash-save-alert) > .dash-settings-set { --dash-save-room: 190px; }
+  .dash-settings:has(> .dash-save) > .dash-settings-set { --dash-save-room: 130px; }
+  .dash-settings:has(> .dash-save .dash-save-alert) > .dash-settings-set { --dash-save-room: 190px; }
+  /* Round 5: the page's bar is docked under the page area, outside what scrolls: a field needs only a little air. */
+  .dash-main-box:has(> .dash-dock .dash-save) .dash-body { --dash-save-room: 8px; }
   :is(.dash-body, .dash-settings-set) :is(input, textarea, button, a, [tabindex]) { scroll-margin-bottom: var(--dash-save-room, 0px); }
   .dash-save-box {
     overflow: hidden;
@@ -1413,8 +1441,9 @@
   .dash-chart-key { flex: none; width: 8px; height: 8px; border-radius: 2px; }
 
   /* The confirm window, over the dimmed page, to the measure of Discord's own: one surface 400px wide with 24px
-     around its words inside its 1px edge (so each button is 171px wide), a cross at its top right, and under the
-     words two buttons of one width that fill the row, the one that acts on the right. It opens outside the page, so
+     around its words inside its 1px edge, a cross at its top right, and under the words its two buttons at their own
+     widths, packed right, the one that acts on the right (round 5, critic 2, item 9: as Discord's windows have them;
+     the page under it dimmed to 85% black). It opens outside the page, so
      its phone rules go by the screen's width. It is centred by its margins, not moved by half its size: a window of an
      odd height then still lies on whole pixels, so its edge and its lines stay one pixel sharp. */
   .dash-modal {
@@ -1439,9 +1468,9 @@
   .dash-modal-title { display: -webkit-box; padding-right: 28px; overflow: hidden; color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   /* A last line of one word takes another with it (the boards' `.m-win-text`). */
   .dash-modal-text { margin-top: 8px; color: var(--muted-foreground); font-size: 16px; line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; }
-  /* Two equal buttons. When the action's words need more than half the line, nothing shrinks: the two stack at full
-     width, the action on top (wrap-reverse; Cancel stays first for the keyboard). */
-  .dash-modal-foot { display: flex; flex-wrap: wrap-reverse; gap: 8px; margin-top: 24px; }
+  /* The buttons at their own widths, packed right. When the two don't fit one line, nothing shrinks: the action goes
+     over Cancel (wrap-reverse; Cancel stays first for the keyboard). */
+  .dash-modal-foot { display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 8px; margin-top: 24px; }
   /* Cancel is dark grey with a lighter edge. The one that acts is blurple, or red when it can't be taken back. A button
      is never narrower than its words (`fit-content`: as wide as them, the whole line at most), so a name too long for
      half the line stacks the two as the foot says; only one longer than the whole line wraps. While the action's call
@@ -1449,10 +1478,11 @@
   .dash-modal-btn {
     position: relative;
     display: inline-flex;
-    flex: 1 1 calc(50% - 4px);
+    flex: 0 0 auto;
     align-items: center;
     justify-content: center;
-    min-width: fit-content;
+    min-width: 96px;
+    max-width: 100%;
     min-height: 40px;
     padding: 9px 16px;
     border: 1px solid var(--secondary);
@@ -1492,7 +1522,7 @@
   @media (max-width: 559.98px) {
     /* A phone: the buttons stacked at full width, a thumb tall, the one that acts on top. */
     .dash-modal-foot { flex-direction: column-reverse; }
-    .dash-modal-btn { flex: none; min-height: 44px; padding-block: 11px; }
+    .dash-modal-btn { flex: none; width: 100%; min-height: 44px; padding-block: 11px; }
   }
 
   /* ==== Kit 2 (render.tsx, cells.tsx, message.tsx, controls.tsx, window.tsx), to the moderation boards. ==== */
@@ -2005,7 +2035,10 @@
     height: fit-content;
     max-height: 85dvh;
     margin: auto;
+    /* Round 5 (the probe): clipped, never a box a script can scroll: a part brought into view (a live preview, the
+       keyboard's focus) scrolls the body only, so the window's head and footer never move. */
     overflow: hidden;
+    overflow: clip;
     border: 1px solid var(--dc-window-border);
     border-radius: 12px;
     outline: none;
@@ -2054,7 +2087,7 @@
   /* A window opens outside the page, so the page's width says nothing in it: its body's buttons are 32px on a
      computer (40px on a phone, below), its footer's 40px. */
   .dash-window .dash-btn { min-height: 0; }
-  .dash-window-foot > .dash-btn { min-height: 40px; }
+  .dash-window-foot .dash-btn { min-height: 40px; }
   @media (pointer: coarse) {
     .dash-window .dash-btn { min-height: 40px; }
   }
@@ -2079,9 +2112,9 @@
     .dash-window-x { display: none; }
     .dash-window-head { padding: 16px 16px 15px; }
     .dash-window-body { padding: 0 16px 20px; }
-    .dash-window-foot { padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); }
-    .dash-window-foot > .dash-btn { flex: 1 1 0; min-width: max-content; min-height: 44px; padding-inline: 4px; }
-    .dash-window-foot.is-many > .dash-btn { flex: 1 1 30%; padding-inline: 2px; }
+    /* Round 5 (critic 2, item 3): compact, as Discord's phone windows are: 40px buttons, 8px apart. */
+    .dash-window-foot { flex-wrap: nowrap; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+    .dash-window-foot .dash-btn { flex: 1 1 0; min-width: max-content; min-height: 40px; padding-inline: 4px; }
     .dash-window-body .dash-btn { min-height: 40px; }
     /* A message in it: a 32px picture, 12px from the words. */
     .dash-window .dash-msg.is-block { grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; }
@@ -2115,6 +2148,9 @@
   .dash-table-wrap:where([data-room~="560"] *) { --dash-rank: 48px; }
   .dash-table .dash-rank + :is(td, th):where([data-room~="560"] *) { padding-left: 16px; }
   .dash-table .dash-num:where([data-room~="560"] *) { width: 124px; }
+  /* Round 5 (critic 2, item 7): a first column of numbers (a level) is as wide as they are, so the table starts at the
+     card's padding as every other card does, not 80px in. */
+  .dash-table .dash-num.dash-pin-end:where([data-room~="560"] *) { width: 1px; white-space: nowrap; }
   .dash-skel-rank:where([data-room~="560"] *) { margin-right: 36px; }
   .dash-skel-ends:where([data-room~="560"] *) { gap: 84px; }
 
@@ -2351,10 +2387,11 @@
   .dash-progress-cell { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; vertical-align: middle; }
   .dash-progress-track.is-small { flex: none; width: 96px; height: 6px; border-radius: 3px; }
   .dash-table td.dash-progress-col { white-space: nowrap; }
-  /* A method's done words go in the toast (actions.tsx); the button pressed shows a check for a moment in its place,
-     on Discord's green, as Discord's "Copied" does. The button keeps its size: the words stay under the check, unseen. */
-  .dash-btn-done > svg { width: 18px; height: 18px; stroke-width: 2.75; }
-  .dash-btn:has(> .dash-btn-done) { transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
+  /* A method's done words go in the toast (actions.tsx); the button pressed shows a check for a moment, on Discord's
+     green, as Discord's "Copied!" does. Round 5 (critic 2, item 2): the check comes before the button's words, which
+     stay: never a bare green box. */
+  .dash-btn > svg.dash-btn-done { flex: none; width: 16px; height: 16px; stroke-width: 2.75; }
+  .dash-btn:has(> .dash-btn-done) { gap: 6px; transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
   /* A page form's own button: the window's size (40px, 16px sides), Discord's for a form's main action. */
   .dash-form:not(.dash-form-flat) > .dash-form-send { min-height: 40px; padding-inline: 16px; }
   /* ---- Kit 3: charts, fold, icons, message (docs/design/pages.md, Kit 3). Surfaces inside a message are tints of
@@ -2698,7 +2735,10 @@
   .dash-stat.is-short .dash-stat-num:not(.is-short) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dash-stat.is-short > .dash-stat-value { position: relative; }
   .dash-stat.is-wrapped > .dash-stat-value { flex-wrap: wrap; }
-  .dash-stat.is-wrapped > .dash-stat-value > .dash-stat-num { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .dash-stat.is-wrapped > .dash-stat-value > .dash-stat-num { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
+  /* Round 5 (the probe): a tile's small line wraps to a second line before it is cut ("Open one and press Save and
+     post"); a value of words that wraps splits evenly ("Nov 18, 2026, / 9:35 PM", never a lone "PM"). */
+  .dash-stat > .dash-stat-hint { display: -webkit-box; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   @container dash (min-width: 720px) and (max-width: 799.98px) {
     .dash-stats.dash-stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .dash-stats.dash-stats-4 > :last-child:nth-child(odd):not(:first-child) { grid-column: 1 / -1; }
@@ -2997,6 +3037,9 @@
   /* A role or a channel in a cell (render.tsx, Discord's mention pill): one line cut with "…" at the cell's width, as
      other cell words end, never running over the next column (kit 5, round 3, the lead). */
   .dash-table td .dash-cell-text:has(> .dash-dcm-mention) { display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  /* Round 5 (critic 2, item 7): with a wider cell than 240px, the mention may have the cell's width (render.tsx,
+     `fitMentionCells`) before it is cut. */
+  .dash-table td .dash-cell-text[data-wide]:has(> .dash-dcm-mention) { max-width: var(--dash-cell-room); }
 
   /* Kit 4, probe re-run (welcome): an embed with a thumbnail and a big picture, as Discord lays it out. Its words on
      the left, the thumbnail at the top right in a column of its own fixed width, and the picture under both, at most
@@ -3026,6 +3069,11 @@
   :not(.dash-stats) > .dash-stat { grid-template-rows: none; }
   @container dash-win (min-width: 336px) {
     .dash-window-body :is(.dash-cols-2, .dash-cols-4):not(:has(.dash-table-wrap, .dash-list, .dash-listbox, .dash-chart, .dash-donut, .dash-form, .dash-dcm, .dash-switches)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  /* Round 5 (the probe): facts side by side in a window narrower than that stack, each a row of label and value, as
+     the facts around them are (two such rows side by side would be four cells across a phone). */
+  @container dash-win (max-width: 511.98px) {
+    .dash-window-body :is(.dash-cols-2, .dash-cols-4):has(> .dash-facts) { grid-template-columns: minmax(0, 1fr); }
   }
   @container dash-win (min-width: 512px) {
     .dash-window-body .dash-cols-3:not(:has(.dash-table-wrap, .dash-list, .dash-listbox, .dash-chart, .dash-donut, .dash-form, .dash-dcm, .dash-switches)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -3212,12 +3260,13 @@
   .dash-form:not(.dash-form-flat) > .dash-field-list { max-width: none; }
   .dash-flist { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .dash-flist-rows { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; list-style: none; }
-  .dash-flist-row { position: relative; z-index: 1; display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); }
+  .dash-flist-row { position: relative; z-index: 1; display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); }
   /* Dragged (row-drag.ts, the drag every list has): the row stays in its place at 40%, its see-through copy follows
      the pointer in the menu's fill with a shadow, and the line where it lands runs under the copy. */
   .dash-flist-row.dash-drag-copy { position: absolute; z-index: 3; margin: 0; border-color: var(--dash-pop-edge); background: var(--dash-pop); box-shadow: 0 8px 24px rgb(0 0 0 / 50%); }
   .dash-flist-rows > .dash-drop-line { list-style: none; }
-  .dash-flist-grip, .dash-flist-bin { display: grid; flex: none; place-items: center; width: 32px; height: 40px; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; }
+  /* Round 5 (critic 2): compact icon buttons, 24px wide as Discord's own, the fields' 40px tall. */
+  .dash-flist-grip, .dash-flist-bin { display: grid; flex: none; place-items: center; width: 24px; height: 40px; border-radius: 4px; color: var(--muted-foreground); cursor: pointer; }
   .dash-flist-grip { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   @media (hover: hover) {
     .dash-flist-grip:hover, .dash-flist-bin:hover { background: var(--accent); color: var(--dc-strong); }
@@ -3236,24 +3285,24 @@
   .dash-flist-cell input.dash-input { text-overflow: ellipsis; }
   /* Side by side: the labels' line over the rows, in the rows' columns (the row's 1px edge and 12px, the grip's 32px
      and 12px before the first). */
-  .dash-flist-head { display: flex; gap: 12px; min-width: 0; padding: 0 13px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
-  .dash-flist-head-end { flex: none; width: 32px; }
+  .dash-flist-head { display: flex; gap: 8px; min-width: 0; padding: 0 13px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
+  .dash-flist-head-end { flex: none; width: 24px; }
   .dash-flist-head-cells { display: flex; flex: 1 1 auto; gap: 12px; min-width: 0; }
   .dash-flist-head-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dash-flist-head-cell.is-required::after { content: " *"; color: var(--dc-red-text); }
   /* A switch's column is as narrow as the switch: its label may run on into the room over the bin. */
   .dash-flist-head-cell.is-switch { overflow: visible; text-overflow: clip; }
   .dash-flist-rows.is-across .dash-flist-cells { flex-wrap: nowrap; }
-  /* Stacked: a switch sits on its label's line, as wide as the two, level with the fields beside it. The grip and the
-     bin face the first line's fields. */
-  .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean { flex: 0 1 auto; align-self: flex-end; }
-  .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean > .dash-field-switch { gap: 12px; }
+  /* Stacked: a switch has a line of its own, its label at the start and the switch at the row's end, as kit 4 drew it
+     (round 5: one list keeps one row layout, whatever the fields before it). The grip and the bin face the first
+     line's fields. */
+  .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean { flex: 1 1 100%; }
   .dash-flist-rows.is-stacked:not(.is-compact) .dash-flist-row > :is(.dash-flist-grip, .dash-flist-bin) { margin-top: 20px; }
   /* Compact (a field with no room beside the grip and the bin): the grip at the left and the bin at the right of a
      line at the row's top, the fields under them at the row's whole width. */
   .dash-flist-rows.is-compact .dash-flist-row { display: grid; grid-template-areas: "grip . bin" "cells cells cells"; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 0; padding-top: 4px; }
-  .dash-flist-rows.is-compact .dash-flist-grip { grid-area: grip; margin-left: -6px; }
-  .dash-flist-rows.is-compact .dash-flist-bin { grid-area: bin; margin-right: -6px; }
+  .dash-flist-rows.is-compact .dash-flist-grip { grid-area: grip; margin-left: -4px; }
+  .dash-flist-rows.is-compact .dash-flist-bin { grid-area: bin; margin-right: -4px; }
   .dash-flist-rows.is-compact .dash-flist-cells { grid-area: cells; }
   /* Kit 5 (§5): a long text in a list sized by its fields' `max` starts one line tall and grows with its words. */
   .dash-flist-rows.is-sized .dash-flist-cell textarea.dash-input { min-height: 40px; }
@@ -3321,13 +3370,13 @@
 
   /* A number in a Form is a compact box (actions.tsx, `numberWidth`), never wider than its form. */
   .dash-field > input.dash-input[type="number"] { max-width: 100%; }
-  /* A Form's unsaved changes bar in a row's window (window.tsx): the last thing in its body, kept 12px over its bottom
-     (just over the footer) while the body scrolls; the long words and roomier buttons by the window's own width. A
-     field the keyboard brings into view stops above it. */
-  .dash-window-body > .dash-save-slot { bottom: 12px; padding: 0; }
-  .dash-window-body:has(> .dash-save-slot > .dash-save) { --dash-save-room: 100px; }
-  .dash-window-body:has(> .dash-save-slot .dash-save-alert) { --dash-save-room: 160px; }
-  .dash-window-body :is(input, textarea, button, a, [tabindex]) { scroll-margin-bottom: var(--dash-save-room, 0px); }
+  /* A Form's unsaved changes bar in a row's window (window.tsx): docked under its body, over its footer (round 5,
+     critic 2: the body scrolls above it, so it never lies over a field), 12px over the footer; the long words and
+     roomier buttons by the window's own width. */
+  .dash-save-slot.dash-window-dock { container: dash-win / inline-size; position: static; flex: none; margin: 0; padding: 0 24px 12px; }
+  @media (max-width: 559.98px) {
+    .dash-save-slot.dash-window-dock { padding: 0 16px 12px; }
+  }
   @container dash-win (min-width: 480px) {
     .dash-save-long { display: inline; }
     .dash-save-short { display: none; }
@@ -3357,11 +3406,19 @@
   /* A Form in a row's window lines up with the window's head, its other parts and its footer (24px in, 16px on a
      phone): no sides of its own, as a form lying flush in a card has. */
   .dash-window-body .dash-form:not(.dash-form-flat) { padding-inline: 0; }
-  .dash-window-form-acts { display: contents; }
-  .dash-window-form-acts > .dash-btn { min-height: 40px; }
-  .dash-window-form-acts > .dash-btn:first-of-type { margin-inline-start: auto; }
-  .dash-window-form-acts > .dash-form-problem { order: -1; flex: 0 0 100%; }
-  .dash-window-foot.is-form-only:has(> .dash-window-form-acts:empty) { display: none; }
+  /* Round 5 (the kit 4 regressions, critic 2): the footer's buttons are one row, packed right in the order written: the
+     window's own Buttons, the Form's Submits, the Form's own button last. Beside a Form's buttons, only a red Button
+     goes to the left (an Update stays with Save, never with Delete). The bot's no over them all. */
+  .dash-window-foot-row, .dash-window-form-acts, .dash-window-form-main { display: contents; }
+  .dash-window-foot .dash-form-problem { order: -2; flex: 0 0 100%; }
+  .dash-window-foot.has-form .dash-foot-btn.is-danger { order: -1; }
+  .dash-window-foot.has-form:not([data-stack]) .dash-foot-btn.is-danger:not(:has(~ .dash-foot-btn.is-danger)) { margin-inline-end: auto; }
+  .dash-window-foot.is-form-only:has(> .dash-window-form-main:empty) { display: none; }
+  /* Round 5 (the probe: five buttons): on a computer, a footer whose buttons don't fit one line (window.tsx,
+     `data-wrap`) breaks before the Form's, which keep a line of their own, packed right, its own button last. */
+  .dash-window-foot[data-wrap] { row-gap: 0; }
+  .dash-window-foot[data-wrap] .dash-window-form-acts::before { content: ""; flex: 0 0 100%; height: 8px; }
+  .dash-window-foot[data-wrap] .dash-form-problem { margin-bottom: 8px; }
   /* A window opened over another (spec 2): an arrow back to it before its title, in the cross's look (32px to press,
      grey, white when pointed at). Its ring has the head's room around it. On a phone the header's arrow is the one. */
   .dash-window-back {
@@ -3384,11 +3441,15 @@
      while the page's unsaved changes bar stays (a Submit that `keep`s) go over the bar, not on it. The toaster is the
      app's own (sonner): its place is only set here while a page's toast or such a bar asks for it. */
   [data-sonner-toaster][data-y-position="bottom"] { bottom: max(var(--offset-bottom), var(--dash-toast-clear, 0px)) !important; }
-  body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: max(calc(var(--offset-bottom) + 80px), var(--dash-toast-clear, 0px)) !important; }
+  body:has(.dash-save:not(.dash-window .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: max(calc(var(--offset-bottom) + 80px), var(--dash-toast-clear, 0px)) !important; }
+  /* Round 5 (critic 2, item 1): centred on the content column (the page's or the top window's), not the screen. */
+  @media (min-width: 601px) {
+    [data-sonner-toaster][data-x-position="center"] { left: var(--dash-toast-x, 50%) !important; }
+  }
   @media (max-width: 600px) {
     [data-sonner-toaster][data-y-position="bottom"] { bottom: max(var(--mobile-offset-bottom), var(--dash-toast-clear, 0px)) !important; }
     /* A phone's bar takes two lines in longer languages. */
-    body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: max(calc(var(--mobile-offset-bottom) + 112px), var(--dash-toast-clear, 0px)) !important; }
+    body:has(.dash-save:not(.dash-window .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: max(calc(var(--mobile-offset-bottom) + 112px), var(--dash-toast-clear, 0px)) !important; }
   }
   @media (min-width: 560px) {
     /* The window under it is not seen meanwhile, as under a confirm, and its dim is the only one. */
@@ -3396,13 +3457,17 @@
   }
   @media (max-width: 559.98px) {
     .dash-window-back { display: none; }
-    .dash-window-form-acts > .dash-btn { flex: 1 1 0; min-width: max-content; min-height: 44px; padding-inline: 4px; }
-    .dash-window-foot.is-many > .dash-window-form-acts > .dash-btn { flex: 1 1 30%; padding-inline: 2px; }
-    /* Kit 5, round 3 (critic 1, item 4): buttons that don't fit one line with Discord's 16px at their sides
-       (window.tsx, `data-stack`) stack, each the footer's width, the main one on top, the bot's no over them all. */
-    .dash-window-foot[data-stack] { flex-direction: column-reverse; flex-wrap: nowrap; align-items: stretch; }
-    .dash-window-foot[data-stack] > .dash-btn, .dash-window-foot[data-stack] > .dash-window-form-acts > .dash-btn { flex: none; width: 100%; min-width: 0; margin-inline-start: 0; padding-inline: 16px; }
-    .dash-window-foot[data-stack] > .dash-window-form-acts > .dash-form-problem { order: 99; }
+    /* Round 5 (critic 2, item 3; the kit 4 regressions): buttons that don't fit one line with Discord's 16px at their
+       sides (window.tsx, `data-stack`) leave it, compactly: the bot's no first, then the main button alone, the
+       footer's width, then every other button on one line, sharing it while they fit, else at their own widths
+       scrolling sideways; a red one last. Never a stack of full-width buttons. */
+    .dash-window-foot[data-stack] { flex-direction: column; align-items: stretch; }
+    .dash-window-foot[data-stack] .dash-form-problem { order: -2; }
+    .dash-window-foot[data-stack] > .dash-window-form-main > .dash-btn { order: -1; flex: none; width: 100%; min-width: 0; padding-inline: 16px; }
+    .dash-window-foot[data-stack] > .dash-window-foot-row { display: flex; gap: 8px; min-width: 0; margin: -4px; padding: 4px; overflow-x: auto; scrollbar-width: none; }
+    .dash-window-foot[data-stack] > .dash-window-foot-row .dash-btn { flex: 1 1 0; min-width: max-content; padding-inline: 16px; }
+    .dash-window-foot[data-stack] > .dash-window-foot-row .dash-foot-btn.is-danger { order: 1; }
+    .dash-window-foot[data-stack] > .dash-window-foot-row[data-more] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
   }
 
   /* ---- Kit 5, round 2 (spec §4 and §5, spec-commands.md's Modal, spec-pictures.md's field). */
@@ -3417,6 +3482,11 @@
   .dash-item.is-lit { background: color-mix(in srgb, var(--brand) 10%, transparent); box-shadow: inset 2px 0 0 var(--brand); }
   .dash-item.is-lit:hover { background: color-mix(in srgb, var(--brand) 14%, transparent); }
   .dash-cards > .dash-item.is-lit { border-color: color-mix(in srgb, var(--brand) 55%, transparent); box-shadow: none; }
+  /* Round 5 (critic 2, item 10): the lit row says it is yours in words too: a small blurple tag after its name, in the
+     look of Discord's app tag, in the sentence's own case. */
+  .dash-you { display: inline-block; flex: none; height: 16px; margin-inline-start: 8px; padding: 0 5px; border-radius: 4px; background: var(--brand); color: var(--brand-foreground); font-size: 11px; line-height: 16px; font-weight: 600; white-space: nowrap; vertical-align: middle; }
+  .dash-row-lead:has(> .dash-you) { display: flex; align-items: center; min-width: 0; }
+  .dash-msg-head > .dash-you { margin-inline-start: 0; }
   /* A Form's words between its fields (`<Text>`, `showIf`), and its live answers (`<Text live>`, `<Tag live>`): in the
      fields' column, Discord's settings measure, a Tag at its own width. */
   .dash-form:not(.dash-form-flat) > :is(.dash-form-text, .dash-form-live),
@@ -3491,8 +3561,16 @@
   .dash-window-body .dash-facts:not(.is-one, .dash-item *, .dash-msg-body *) > .dash-fact { display: contents; }
   .dash-window-body .dash-facts:not(.is-one, .dash-item *, .dash-msg-body *) > .dash-fact > .dash-fact-label { overflow: visible; font-size: 14px; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
   .dash-window-body .dash-facts:not(.is-one, .dash-item *, .dash-msg-body *) > .dash-fact > .dash-fact-value { margin: 0; }
+  /* Round 5 (critic 2, item 6): a window's table of two columns (a ticket's questions and answers) lines up with those
+     facts: its first column a third of the window and 24px to the second, which takes the rest, its words wrapping in
+     it. One value column per window. */
+  /* (A table cell's width can't mix % and px, so the 24px is the second column's own padding.) */
+  .dash-window-body .dash-table:not(:has(> thead > tr > th:nth-child(3))) > thead > tr > th:first-child:not(:last-child) { width: 33%; }
+  .dash-window-body .dash-table:not(:has(> thead > tr > th:nth-child(3))) > * > tr > :last-child:not(:first-child) { padding-left: 24px; }
+  .dash-window-body .dash-table:not(:has(> thead > tr > th:nth-child(3))) > tbody > tr > td .dash-cell-text { width: auto; max-width: none; }
   @media (max-width: 559.98px) {
     .dash-window-body .dash-facts:not(.is-one, .dash-item *, .dash-msg-body *) { column-gap: 16px; }
+    .dash-window-body .dash-table:not(:has(> thead > tr > th:nth-child(3))) > * > tr > :last-child:not(:first-child) { padding-left: 16px; }
   }
 
   /* A picture field (field-picture.tsx). Empty: a dashed drop area 120px tall at most the settings column's width,
@@ -3535,7 +3613,8 @@
   @media (prefers-reduced-motion: reduce) { .dash-picture-bar.is-checking > span { animation: none; } }
   .dash-picture-off { color: var(--muted-foreground); font-size: 14px; line-height: 20px; }
   /* The server's pictures: a popover of thumbnails four across (three on a phone), an upload's place first. */
-  .dash-picture-menu { width: min(392px, calc(100vw - 16px)); max-height: min(440px, var(--radix-popover-content-available-height)); }
+  /* Round 5 (critic 2, item 5): 16px from a phone's edges, as the page's own sides are. */
+  .dash-picture-menu { width: min(392px, calc(100vw - 32px)); max-height: min(440px, var(--radix-popover-content-available-height)); }
   .dash-picture-menu-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 14px 4px; }
   .dash-picture-menu-title { color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 600; }
   .dash-picture-count { flex: none; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
@@ -3549,8 +3628,9 @@
   .dash-picture-tile-btn:hover { border-color: color-mix(in srgb, var(--dc-subtle) 70%, transparent); }
   .dash-picture-tile.is-on > .dash-picture-tile-btn { border: 2px solid var(--brand); }
   /* Its bin at the top right: shown while the tile is pointed at or has the keyboard, always on a touch screen. */
-  .dash-picture-bin { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; background: rgb(0 0 0 / 70%); color: #fff; opacity: 0; cursor: pointer; }
-  .dash-picture-bin > svg { width: 16px; height: 16px; }
+  /* Round 5 (critic 2, item 5): small, in the tile's corner, so the tiles read as pictures to pick. */
+  .dash-picture-bin { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; background: rgb(0 0 0 / 70%); color: #fff; opacity: 0; cursor: pointer; }
+  .dash-picture-bin > svg { width: 14px; height: 14px; }
   .dash-picture-bin:hover { background: var(--destructive); }
   .dash-picture-tile:is(:hover, :focus-within) > .dash-picture-bin { opacity: 1; }
   @media (hover: none) { .dash-picture-bin { opacity: 1; } }

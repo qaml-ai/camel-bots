@@ -121,8 +121,9 @@ export function windowsOf(root: PageNode): Map<string, PageNode> {
 export interface WindowLayout {
   head?: PageNode; sub: PageNode[]; body: PageNode[]; foot: PageNode[];
   /**
-   * Kit 5 (spec 3): the window's one Form, when it ends the content (or its last Section with no title) before the
-   * footer's Buttons. Its buttons are drawn in the footer, on the right, its own last; the Buttons stay on the left.
+   * Kit 5 (spec 3): the window's one Form (not one in a list's rows). Its buttons are drawn in the footer, on the
+   * right, its own last, wherever it is in the content (round 5, the probe: a list or a Section after it doesn't send
+   * its Save back into the scroll). Of the footer's own Buttons only a red one goes to the left.
    */
   form?: PageNode;
 }
@@ -152,7 +153,7 @@ export function windowLayout(content: PageNode | undefined): WindowLayout {
       rest = [...rest.slice(0, -1), ...(start ? [{ ...last, c: inner.slice(0, start) }] : [])];
     }
   }
-  const form = footForm(content, rest);
+  const form = footForm(content);
   return { head, sub, body: rest, foot, ...(form ? { form } : {}) };
 }
 
@@ -163,13 +164,14 @@ function formsIn(node: PageNode | undefined, into: PageNode[] = []): PageNode[] 
   else for (const kid of kidsOf(node)) formsIn(kid, into);
   return into;
 }
-/** Spec 3: the content's only Form, when it is the body's last part, or the last part of its last Section with no title. */
-function footForm(content: PageNode | undefined, body: readonly PageNode[]): PageNode | undefined {
+/**
+ * Spec 3, round 5 (the probe critic): the content's only Form, wherever it is. A window decides its footer the same
+ * way however it ends: a list, a titled Section or a part after the Form no longer leaves its Save at the end of the
+ * scroll with a red Button alone in the footer. Two Forms, and neither is the footer's.
+ */
+function footForm(content: PageNode | undefined): PageNode | undefined {
   const forms = formsIn(content);
-  if (forms.length !== 1) return undefined;
-  const last = body.at(-1);
-  const end = last && bare(last) ? kidsOf(last).at(-1) : last;
-  return end === forms[0] ? end : undefined;
+  return forms.length === 1 ? forms[0] : undefined;
 }
 
 /** Where the focus can go as a window closes: the row it was opened from, the list it was in, and what names that list. */
@@ -272,8 +274,8 @@ export function liftToFit(box: Pick<HTMLElement, "dataset" | "style" | "offsetHe
 /** A phone's width: a window is the whole screen, its footer at the bottom (index.css). */
 const PHONE = "(max-width: 559.98px)";
 /**
- * A button's words (and mark) as wide as they are, whatever the button's own width: not its dots or check, which
- * lie over the whole button while it waits or is done (actions.tsx, `Words`).
+ * A button's words (and mark) as wide as they are, whatever the button's own width: not its dots, which lie over the
+ * whole button while it waits (actions.tsx, `Words`).
  */
 function wordsWidth(button: HTMLElement): number {
   const parts = [...button.childNodes].filter(node => !(node instanceof HTMLElement && getComputedStyle(node).position === "absolute"));
@@ -284,15 +286,17 @@ function wordsWidth(button: HTMLElement): number {
   return range.getBoundingClientRect().width;
 }
 /**
- * Kit 5, round 3 (critic 1, item 4): whether a phone's footer stacks its buttons, full width, the main one on top, as
- * Discord's phone windows do. A phone's footer shares a line in equal parts (three to a line from five buttons): they
- * stack when a part can't hold the longest words with Discord's 16px at their sides (8px between the parts).
- * Measured as it is drawn, as its buttons come (a Form's are drawn into it a moment later) and as it changes size.
+ * Kit 5, round 3 (critic 1, item 4), round 5 (critic 2, item 3): whether a phone's footer leaves its one line. On one
+ * line its buttons share the width in equal parts (8px between them); they leave it when a part can't hold the longest
+ * words with Discord's 16px at their sides. Off the line the footer stays compact, as Discord's phone windows are: the
+ * main button on its own line, the footer's width, and every other button on one line under it, sharing it, or at
+ * their own widths scrolling sideways when they don't fit; a red one last (index.css, `data-stack`). Never a stack of
+ * full-width buttons. Measured as it is drawn, as its buttons come (a Form's are drawn into it a moment later) and as
+ * it changes size.
  */
 export function stacks(words: readonly number[], room: number): boolean {
   if (words.length < 2) return false;
-  const perLine = words.length >= 5 ? 3 : words.length;
-  return Math.max(...words) + 2 * 16 + 2 > (room - (perLine - 1) * 8) / perLine;
+  return Math.max(...words) + 2 * 16 + 2 > (room - (words.length - 1) * 8) / words.length;
 }
 function useFootStack(foot: HTMLElement | null, count: number) {
   useLayoutEffect(() => {
@@ -301,15 +305,30 @@ function useFootStack(foot: HTMLElement | null, count: number) {
       const buttons = [...foot.querySelectorAll<HTMLElement>("button")].filter(button => button.getClientRects().length > 0);
       const style = getComputedStyle(foot);
       const room = foot.clientWidth - parseFloat(style.paddingLeft || "0") - parseFloat(style.paddingRight || "0");
-      const stack = window.matchMedia(PHONE).matches && stacks(buttons.map(wordsWidth), room);
+      const phone = window.matchMedia(PHONE).matches;
+      const stack = phone && stacks(buttons.map(wordsWidth), room);
       if (stack !== ("stack" in foot.dataset)) { if (stack) foot.dataset.stack = ""; else delete foot.dataset.stack; }
+      // Round 5 (the probe): on a computer, buttons that don't fit one line break before the Form's, which stay
+      // together on the second line, its own last (index.css, `data-wrap`): never the main button alone.
+      const wrap = !phone && buttons.reduce((sum, button) => sum + button.offsetWidth, 0) + 8 * (buttons.length - 1) > room + 0.5;
+      if (wrap !== ("wrap" in foot.dataset)) { if (wrap) foot.dataset.wrap = ""; else delete foot.dataset.wrap; }
+      more();
+    };
+    // On a phone, a line of buttons wider than the footer scrolls sideways and fades at its right edge while there is
+    // more to scroll to, as a table does (index.css).
+    const row = foot.querySelector<HTMLElement>(":scope > .dash-window-foot-row");
+    const more = () => {
+      if (!row) return;
+      const on = "stack" in foot.dataset && row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
+      if (on !== ("more" in row.dataset)) { if (on) row.dataset.more = ""; else delete row.dataset.more; }
     };
     check();
+    row?.addEventListener("scroll", more, { passive: true });
     const changes = typeof MutationObserver === "undefined" ? null : new MutationObserver(check);
     changes?.observe(foot, { childList: true, subtree: true, characterData: true });
     const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(check);
     sizes?.observe(foot);
-    return () => { changes?.disconnect(); sizes?.disconnect(); };
+    return () => { changes?.disconnect(); sizes?.disconnect(); row?.removeEventListener("scroll", more); };
   }, [foot, count]);
 }
 
@@ -325,10 +344,10 @@ function useFootStack(foot: HTMLElement | null, count: number) {
  * (`backTo`: the list's first row, or its title, when the row has left the list).
  * There is one dim behind it and any confirm over it: on a computer this window is hidden while a confirm is open.
  *
- * Kit 4 (probe critic, "the save trap"): while a Form in it has unsaved changes, the unsaved changes bar floats at the
- * bottom of its body, over its footer, and its other Buttons and Switches and its close (Escape, the cross, a press
- * outside, a phone's back arrow) are held back (unsaved-guard.tsx, `UnsavedHeld`): the bar turns red and shakes.
- * After Save or Reset everything works again.
+ * Kit 4 (probe critic, "the save trap"): while a Form in it has unsaved changes, the unsaved changes bar shows at the
+ * bottom of its body, over its footer (round 5: docked there, the body scrolling above it), and its other Buttons and
+ * Switches and its close (Escape, the cross, a press outside, a phone's back arrow) are held back (unsaved-guard.tsx,
+ * `UnsavedHeld`): the bar turns red and shakes. After Save or Reset everything works again.
  *
  * Kit 5: a window that ends in its one Form has that Form's buttons in its footer, on the right, its own last (spec
  * 3). A window opened over another (spec 2) has an arrow back to it before its title (on a phone, the header's arrow
@@ -376,8 +395,11 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, form, f
   // Where the focus can go back to, found as the window opens, while its row is still in its list.
   const home = useRef<Home>({ row: null, list: null, name: null });
   useLayoutEffect(() => { home.current = homeOf(from); }, [from]);
-  // Kit 5 (spec 3): the footer's place for its Form's buttons, on the right.
+  // Kit 5 (spec 3): the footer's places for its Form's buttons, on the right: its Submits, and its own button.
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [main, setMain] = useState<HTMLElement | null>(null);
+  // Round 5: where a Form's unsaved changes bar is docked, between the body and the footer.
+  const [dock, setDock] = useState<HTMLElement | null>(null);
   const shown = buttons + (form ? formButtons : 0);
   // Kit 5, round 3 (critic 1, item 4): on a phone, buttons that don't fit one line with their 16px sides stack.
   // The dialog draws its content a moment after this component, so the footer is followed from its own ref.
@@ -387,7 +409,7 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, form, f
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogPortal>
       {/* Over another window there is still one dim: on a computer the one under it is not seen (index.css). */}
-      <DialogOverlay className={cn("dash-dim bg-black/70", back !== undefined && "is-stacked")} />
+      <DialogOverlay className={cn("dash-dim bg-black/85", back !== undefined && "is-stacked")} />
       <DialogPrimitive.Content ref={held} aria-describedby={undefined} tabIndex={-1}
         className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled", firstLoad && "is-loading", under && "is-under")}
         onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus(); }}
@@ -416,21 +438,29 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, form, f
           {backWords ? <button type="button" className="dash-window-back dash-focus" aria-label={backWords} onClick={close}><ArrowLeft aria-hidden="true" /></button> : null}
           {head}
         </header>
-        <UnsavedGuarded guard={guard}><UnsavedHeld><WindowFootContext.Provider value={{ form, slot }}>
-          <div className="dash-window-body" onScroll={event => setScrolled(event.currentTarget.scrollTop > 0)}>
-            {/* The unsaved changes bar of a Form in it: last in the body, kept at its bottom while the body scrolls. */}
-            <UnsavedBarRoom>
+        <UnsavedGuarded guard={guard}><UnsavedHeld><WindowFootContext.Provider value={{ form, slot, main }}>
+          {/* The unsaved changes bar of a Form in it is docked under the body, over the footer (round 5, critic 2):
+              the body scrolls above it, so it never lies over a field. */}
+          <UnsavedBarRoom room={dock}>
+            <div className="dash-window-body" onScroll={event => setScrolled(event.currentTarget.scrollTop > 0)}>
               <WindowRowContext.Provider value={{ row }}>
                 <InWindowContext.Provider value={true}>{body}</InWindowContext.Provider>
               </WindowRowContext.Provider>
-            </UnsavedBarRoom>
-          </div>
-          {shown ? <footer ref={setFooter} className={cn("dash-window-foot", shown >= 5 && "is-many", form && "has-form", form && !buttons && "is-form-only")}>
-            <WindowRowContext.Provider value={{ row }}>
-              <InWindowContext.Provider value={true}>{foot}</InWindowContext.Provider>
-            </WindowRowContext.Provider>
-            {/* The Form's buttons (and its no, over them), drawn here by the Form (actions.tsx, FormBlock). */}
-            {form ? <div ref={setSlot} className="dash-window-form-acts" /> : null}
+            </div>
+          </UnsavedBarRoom>
+          <div ref={setDock} className="dash-save-slot dash-window-dock" />
+          {shown ? <footer ref={setFooter} className={cn("dash-window-foot", form && "has-form", form && !buttons && "is-form-only")}>
+            {/* The other buttons' line: the window's own Buttons, then the Form's Submits (on a phone with no room for
+                one line, under the main button, scrolling sideways when they don't fit; index.css). */}
+            <div className="dash-window-foot-row">
+              <WindowRowContext.Provider value={{ row }}>
+                <InWindowContext.Provider value={true}>{foot}</InWindowContext.Provider>
+              </WindowRowContext.Provider>
+              {/* The Form's Submits, drawn here by the Form (actions.tsx, FormBlock). */}
+              {form ? <div ref={setSlot} className="dash-window-form-acts" /> : null}
+            </div>
+            {/* The Form's own button, last, and the bot's no over the footer (actions.tsx, FormBlock). */}
+            {form ? <div ref={setMain} className="dash-window-form-main" /> : null}
           </footer> : null}
         </WindowFootContext.Provider></UnsavedHeld></UnsavedGuarded>
         <DialogPrimitive.Close className="dash-modal-close dash-focus dash-window-x" aria-label={t("Close window")}>

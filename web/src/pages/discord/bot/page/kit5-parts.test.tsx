@@ -248,10 +248,12 @@ describe("FieldList cells never cut their own words (kit 5, round 3: critic 1, i
     const question = cellSize(text(45), 226), answer = cellSize(select("Short", "Long"));
     // A row's window at 1440 (550px of list): side by side, the question growing.
     expect(rowLayout([question, answer], 550)).toEqual({ across: true, compact: false });
-    // A form's column at 1100 (388px): the grip and the bin stay beside the question; the answer goes under it.
-    expect(rowLayout([question, answer], 388)).toEqual({ across: false, compact: false });
-    // A roll of 15 characters on a phone (324px): beside the grip and the bin, on a line of its own.
-    expect(rowLayout([cellSize(text(24), 132), cellSize(text(40), 158)], 324)).toEqual({ across: false, compact: false });
+    // A form's column at 1100 (388px): round 5, under 480px the question takes the row's width, the grip and the bin
+    // over it (kit 4's narrow rows), the answer under it.
+    expect(rowLayout([question, answer], 388)).toEqual({ across: false, compact: true });
+    // A roll of 15 characters on a phone (324px): round 5, words would have under 270px beside the grip and the bin,
+    // so those go over the boxes, which get the row's width (kit 4's phone rows).
+    expect(rowLayout([cellSize(text(24), 132), cellSize(text(40), 158)], 324)).toEqual({ across: false, compact: true });
     // Words wider than the room beside them: the grip and the bin go on a line at the row's top.
     expect(rowLayout([cellSize(text(45), 250), answer], 324)).toEqual({ across: false, compact: true });
   });

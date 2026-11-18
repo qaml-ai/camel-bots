@@ -241,7 +241,7 @@ function ServerPictures({ open, value, list, busy, onPick, onUpload, onRemoved }
     }
   };
   return <Popover.Portal>
-    <Popover.Content className="dash-pick-menu dash-picture-menu" align="start" sideOffset={6} collisionPadding={8} aria-label={t("Pick a picture")}
+    <Popover.Content className="dash-pick-menu dash-picture-menu" align="start" sideOffset={6} collisionPadding={16} aria-label={t("Pick a picture")}
       onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); }}>
       <div className="dash-picture-menu-head">
         <span className="dash-picture-menu-title">{t("Pick a picture")}</span>
