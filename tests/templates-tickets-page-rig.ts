@@ -341,7 +341,7 @@ export async function seedBusyServer(rig: TemplateRig, options: { now?: number }
       assert.equal(row(rig, n).status, "closed");
     } else if (n === 12) {
       ok(await rig.command("ticket close", { reason: "Found my badge." }, { user, channel: ticket.channel_id }));
-    } else if (n === 8 || n === 10 || n === 11 || n === 15 || n === 16 || (n >= 23 && n <= 33)) {
+    } else if (n === 8 || n === 10 || n === 11 || n === 16 || (n >= 23 && n <= 33)) {
       ok(
         await card(rig, ticket, "sclose", {
           modal: "tickets-staff-close",
@@ -353,13 +353,29 @@ export async function seedBusyServer(rig: TemplateRig, options: { now?: number }
       if (n === 10 || n === 11) {
         const at = { user, channel: closed.channel_id, messageId: closed.closed_message_id };
         ok(await rig.click("tickets:rate:" + n + ":" + (n === 10 ? 5 : 1), at));
-        if (n === 10)
+        if (n === 10) {
           ok(await rig.click("tickets:rnote:10", { ...at, modal: "tickets-rating", fields: { comment: "Picked it up. Thank you!" } }));
+          // The AI's summary, as a server with the AI on gets one when a ticket closes.
+          rig.exec(
+            "update tickets_tickets set summary=? where guild_id=? and number=?",
+            "The parcel was waiting at the front desk. Staff confirmed the pickup and closed the ticket.",
+            G,
+            n,
+          );
+        }
         await minute(rig);
         assert.ok(row(rig, n).transcript_message_id);
       }
     }
-    if (n === 15) rig.exec("update tickets_tickets set extra=json_set(extra,'$.gone',json('true')) where guild_id=? and number=?", G, n);
+    // Its thread deleted by hand while open, as markGone records it: closed by nobody, with the deleted reason.
+    if (n === 15)
+      rig.exec(
+        "update tickets_tickets set status='closed', closed_at=?, close_reason=?, extra=json_set(extra,'$.gone',json('true')) where guild_id=? and number=?",
+        Date.now(),
+        TEXT.deletedReason,
+        G,
+        n,
+      );
 
     if (n === 17) rig.exec("update tickets_tickets set type='partner',type_name='Partnership' where guild_id=? and number=?", G, n);
   }
@@ -376,7 +392,8 @@ export async function seedBusyServer(rig: TemplateRig, options: { now?: number }
   channels[bus.channel_id] = "delivery-help";
   // Age the event-created rows so the lists, waiting labels and calendar have reproducible relative times.
   for (const t of rig.query<Stored>("select * from tickets_tickets where guild_id=?", G)) {
-    const age = t.status === "closed" && t.number >= 16 ? (t.number - 14) * 2 * DAY : (42 - t.number) * 12 * 60_000;
+    // #10, rated and with its transcript, closed last, so it's the Closed tab's first row (the window pictured).
+    const age = t.status === "closed" && t.number >= 16 ? (t.number - 14) * 2 * DAY : t.number === 10 ? 20 * 60_000 : (42 - t.number) * 12 * 60_000;
     // 01:00 UTC belongs to the previous Chicago date, regardless of when the remote run starts.
     const at = t.number === 30 ? Math.floor(anchor / DAY) * DAY - 2 * DAY + HOUR : anchor - age;
     rig.exec(
@@ -442,7 +459,7 @@ export async function checkStatsCards(rig: TemplateRig, stats: Record<string, an
     if (p.close_half !== undefined) includes(fillTemplate(TEXT.statsClose, { half: span(p.close_half) }));
     if (p.rating === PAGE.noRating) includes(TEXT.statsNoRating);
     else {
-      const rating = /^(\d+\.\d) ★ from (\d+)$/.exec(p.rating);
+      const rating = /^(\d+\.\d) ★ \((\d+)\)$/.exec(p.rating);
       assert.ok(rating, p.rating);
       includes(fillTemplate(TEXT.statsRating, { avg: rating[1]!, n: plural(Number(rating[2]), "rating") }));
     }

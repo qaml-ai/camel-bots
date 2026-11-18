@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, prunePage, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
-import { PAGE, FORMS, PANELS, PRIORITIES, TEXT, TICKET_TYPES, CLOSED_WINDOW } from "../templates/lib/tickets/config.ts";
+import { PAGE, FORMS, PANELS, PING_USERS, PRIORITIES, ROLE_PINGS, TEXT, TICKET_TYPES, CLOSED_WINDOW } from "../templates/lib/tickets/config.ts";
 import { span } from "../templates/lib/tickets/cards.ts";
 import { SETTINGS } from "../templates/lib/tickets/settings.ts";
 import { fitText, joinList } from "../templates/lib/core/text.ts";
@@ -103,19 +103,19 @@ test("the compiled tabs fetch in display order and both ticket tables open the t
   for (const { t } of nodes(page.root)) counts[t] = (counts[t] ?? 0) + 1;
   assert.deepEqual(counts, {
     Page: 1,
-    Section: 41,
-    Text: 60,
+    Section: 45,
+    Text: 65,
     Stat: 4,
     Tabs: 1,
     Tab: 4,
-    Table: 5,
-    Chart: 2,
+    Table: 6,
+    Chart: 1,
     List: 9,
     Switch: 3,
     Form: 6,
     Field: 22,
     Button: 14,
-    Tag: 4,
+    Tag: 3,
     DiscordLink: 3,
     Window: 1,
     Person: 3,
@@ -168,7 +168,8 @@ test("ticket controls use the same labels, choices and limits as the cards and s
     if (key.startsWith("team_")) continue;
     const name = ["channel", "role", "roles", "duration"].includes(setting.kind) ? "tickets_" + key : key;
     const props = field(name);
-    assert.equal(lit(props.label), setting.label);
+    // The AI choice sits under its own "AI" heading on the page, so its field says what it picks.
+    assert.equal(lit(props.label), key === "ai" ? "What the AI does" : setting.label);
     if (setting.kind === "duration") assert.deepEqual([lit(props.min), lit(props.max)], [setting.min, setting.max]);
     if (setting.kind === "choice")
       assert.deepEqual(
@@ -192,24 +193,52 @@ test("ticket controls use the same labels, choices and limits as the cards and s
 test("each read on a new bot gives its declared empty shape without calling Discord", options, async (t) => {
   const rig = await TemplateRig.start(["tickets"], pool());
   t.after(() => rig.close());
+  const HOUR = 3_600_000;
+  // A new server's page shows what the code does: every setting at its default, the types, the panel to post, and the
+  // next step on the Open, Closed and Stats tabs.
+  const settingsAtDefault = { where: "thread", maxOpen: 1, ai: "answer", remindStaff: HOUR, quietClose: 2 * DAY, deleteAfter: DAY, ratings: true, transcripts: true };
+  assert.deepEqual(
+    settingsAtDefault,
+    Object.fromEntries(Object.entries(SETTINGS).flatMap(([key, s]) => ("default" in s ? [[key, s.default]] : []))),
+  );
   const empty = {
     waiting: 0,
     unclaimed: 0,
-    mine: 0,
     closed_today: 0,
-    periods: [],
+    first_answer: PAGE.noAnswers,
+    start_line: PAGE.startLine,
+    periods: [
+      { id: "7d", label: PAGE.periods.week, opened: 0, closed: 0, rating: PAGE.noRating },
+      { id: "30d", label: PAGE.periods.month, opened: 0, closed: 0, rating: PAGE.noRating },
+      { id: "all", label: PAGE.periods.all, opened: 0, closed: 0, rating: PAGE.noRating },
+    ],
     days: [],
-    by_type: [],
+    by_type: TICKET_TYPES.map((type) => ({ id: type.id, type: type.name, open: 0, waiting: 0, unclaimed: 0 })),
     staff: [],
+    stats_line: PAGE.statsStart,
     problems: [],
-    types: [],
-    panels: [],
+    staffRoles: [],
+    ...settingsAtDefault,
+    role_pings: ROLE_PINGS,
+    faq_here: true,
+    can_ping: false,
+    pinged: false,
+    types: TICKET_TYPES.map((type) => ({
+      id: type.id,
+      type: type.emoji + " " + type.name,
+      form_line: PAGE.formLine(type.questions?.length ?? 0),
+      handled_by: PAGE.noRoles,
+      pinged: PING_USERS.length ? PING_USERS.map((id) => "<@" + id + ">").join(" ") : PAGE.ownerPinged,
+      team: [],
+    })),
+    panels: PANELS.map((p) => ({ id: p.id, title: p.title, offers_line: PAGE.offers(joinList(p.types.map((id) => TICKET_TYPES.find((type) => type.id === id)!.name))) })),
     posted: [],
   };
+  const typeChoices = [{ label: PAGE.everyType, value: "all" }, ...TICKET_TYPES.map((type) => ({ label: type.name, value: type.id }))];
   const noFlags = Object.fromEntries(flags.map((k) => [k, false]));
   for (const [name, args, expected] of [
     ...["top", "stats", "setup"].map((part) => ["overview", { part }, empty]),
-    ...["open", "closed", "member"].map((view) => ["tickets", { view, member: IDS.cy }, { rows: [], total: 0, type_choices: [] }]),
+    ...["open", "closed", "member"].map((view) => ["tickets", { view, member: IDS.cy }, { rows: [], total: 0, type_choices: typeChoices }]),
     ["ticket", { number: 1 }, noFlags],
     ["ticket", { number: 1, part: "messages" }, noFlags],
   ] as [string, Args, unknown][]) {
@@ -218,6 +247,15 @@ test("each read on a new bot gives its declared empty shape without calling Disc
     assert.deepEqual(run.outcome.result, expected);
     assert.equal(jsonValueProblem(rig.version.manifest.ui!.data["tickets_" + name]!.output!, expected), null);
     assert.deepEqual(run.calls, []);
+  }
+  // Once the module's tables are there, the handlers answer a new server as the empty answer does: only the viewer's
+  // own pings, the calendar's dates, the FAQ box and problem rows aren't known before.
+  ok(await rig.command("help"));
+  const viewerOnly = ["can_ping", "pinged", "ping_line", "no_ping_line", "days", "ai_line", "faq_text", "problems"];
+  for (const part of ["top", "stats", "setup"]) {
+    const got = answer(await data(rig, "overview", { part }));
+    for (const [key, value] of Object.entries(got))
+      if (!viewerOnly.includes(key)) assert.deepEqual(value, (empty as Record<string, unknown>)[key], part + " " + key);
   }
 });
 
@@ -317,7 +355,7 @@ test("the tiles count the matching open lists and the lists order, filter and id
       (t) => show === "all" || (show === "unclaimed" ? !t.claimed_by : show === "mine" ? t.claimed_by === ADA.id : show === standing(t)),
     );
     const total = await checkList({ view: "open", show }, expected);
-    const tiles: Record<string, string> = { staff: "waiting", mine: "mine", unclaimed: "unclaimed" };
+    const tiles: Record<string, string> = { staff: "waiting", unclaimed: "unclaimed" };
     const tile = tiles[show];
     if (tile) assert.equal(top[tile], total);
   }
@@ -341,9 +379,8 @@ test("the tiles count the matching open lists and the lists order, filter and id
       );
     }
   assert.equal(top.closed_today, closed.filter((t) => date(t.closed_at) === date(Date.now())).length);
-  assert.equal(top.first_half, 180000);
-  const queue = rig.version.manifest.commands!.find((c) => c.name === "queue")!;
-  assert.equal(top.intro_line, PAGE.intro("/" + [queue.group, queue.name].filter(Boolean).join(" ")));
+  // The tile says the median first answer in words, as the queue's own span() rounds it; a busy server needs no start line.
+  assert.deepEqual([top.first_answer, top.start_line, "mine" in top], ["3 minutes", undefined, false]);
   const member = people[0]!.id;
   await checkList(
     { view: "member", member, except: 1 },
@@ -385,9 +422,10 @@ test("the ticket window shows the state, people, form, staff notes and closing h
       "#" + t.number,
     );
     const wait = span(Date.now() - waitSince(t));
+    // A closed ticket's state is How it ended, so the window says it once.
     const stands =
       state === "closed"
-        ? PAGE.standsLine.closed(span(Date.now() - t.closed_at))
+        ? undefined
         : state === "closing"
           ? PAGE.standsLine.closing(span(t.close_asked_at + DAY - Date.now()))
           : state === "ai"
@@ -398,9 +436,9 @@ test("the ticket window shows the state, people, form, staff notes and closing h
     assert.deepEqual(
       [w.state, w.stands_line, w.first_line, w.channel_id, w.gone_line, w.missing_line],
       [
-        PAGE.state[state],
+        undefined,
         stands,
-        t.first_reply_at ? "3 minutes after staff were asked." : open ? PAGE.noFirstYet : PAGE.noFirst,
+        t.first_reply_at ? PAGE.firstAfter("3 minutes") : open ? PAGE.noFirstYet : PAGE.noFirst,
         gone ? undefined : t.channel_id,
         extra.gone ? PAGE.gone : gone ? PAGE.channelDeleted : undefined,
         !open && !extra.gone && !canReopen ? PAGE.closedForGood : undefined,
@@ -424,14 +462,15 @@ test("the ticket window shows the state, people, form, staff notes and closing h
       w.lines,
       (extra.lines ?? []).map((text: string, i: number) => ({ id: String(i), text })),
     );
-    assert.equal(w.state_tone, state === "staff" ? "warning" : state === "member" ? "default" : "muted");
+    assert.equal(w.state_tone, undefined);
     assert.deepEqual(
-      [w.priority, w.priority_tag, w.priority_tone, w.claimer_id],
+      [w.priority, w.priority_tag, w.priority_tone, w.claimer_id, w.has_line],
       [
         open ? t.priority : undefined,
         open ? PAGE.priority[t.priority] : undefined,
         open ? ["muted", "default", "warning", "danger"][t.priority] : undefined,
         (open && t.claimed_by) || undefined,
+        open && !t.claimed_by ? PAGE.nobodyYet : undefined,
       ],
     );
     const files = [extra.files?.length && PAGE.files(extra.files.length), extra.tooBig?.length && PAGE.tooBig(extra.tooBig.length)]
@@ -440,8 +479,8 @@ test("the ticket window shows the state, people, form, staff notes and closing h
     assert.equal(w.files_line, files || undefined);
     assert.equal(w.wrote, !!(w.answers.length || w.lines.length || extra.heading || files));
     assert.deepEqual(
-      [w.took, w.outcome, w.summary],
-      [open ? undefined : t.closed_at - t.opened_at, (!open && t.outcome) || undefined, (!open && t.summary) || undefined],
+      [w.took_line, w.outcome, w.summary],
+      [open ? undefined : span(t.closed_at - t.opened_at).replace(/^a/, "A"), (!open && t.outcome) || undefined, (!open && t.summary) || undefined],
     );
     assert.equal(w.heading, extra.heading);
     assert.deepEqual(
@@ -452,7 +491,7 @@ test("the ticket window shows the state, people, form, staff notes and closing h
       { label: PAGE.closeNow, value: "now" },
       { label: PAGE.closeAsk("a day"), value: "ask" },
     ]);
-    assert.equal(w.reopen_line, PAGE.reopenLine(3 - t.reopens));
+    assert.equal(w.reopen_line, PAGE.reopenLine(2 - t.reopens));
     assert.equal(w.close_line, PAGE.closeLine("a day", t.rating >= 0));
     assert.equal(w.take_line, PAGE.takeLine);
     const roles = new Map<string, string[]>();
@@ -578,14 +617,21 @@ test("the calendar counts local days and the three periods agree with the Stats 
     ],
   );
   const opened = tickets.filter((t) => t.status === "open");
+  // Every type of the bot in its own order, then a removed type that still has open tickets, with the queue's counts.
   assert.deepEqual(
     stats.by_type,
-    [...new Set(opened.map((t) => t.type))].sort().map((id) => ({
-      id,
-      type: TICKET_TYPES.find((t) => t.id === id)?.name ?? PAGE.typeRemoved("Partnership"),
-      open: opened.filter((t) => t.type === id).length,
-    })),
+    [...TICKET_TYPES.map((t) => t.id), ...[...new Set(opened.map((t) => t.type))].filter((id) => !TICKET_TYPES.some((t) => t.id === id))].map((id) => {
+      const ofType = opened.filter((t) => t.type === id);
+      return {
+        id,
+        type: TICKET_TYPES.find((t) => t.id === id)?.name ?? PAGE.typeRemoved("Partnership"),
+        open: ofType.length,
+        waiting: ofType.filter((t) => standing(t) === "staff").length,
+        unclaimed: ofType.filter((t) => !t.claimed_by).length,
+      };
+    }),
   );
+  assert.equal(stats.stats_line, undefined);
   assert.equal(stats.ai_line, PAGE.aiSolved("0", String(stats.periods[1].opened)));
   assert.equal(stats.cap_line, undefined);
   // /ticket queue's Stats count the types the viewer handles, so a ticket of a type taken out of the code counts on the
@@ -678,9 +724,8 @@ test("setup shows the saved settings, type teams, ping lists, FAQ and panel vers
       id: t.id,
       type: t.emoji + " " + t.name,
       form_line: PAGE.formLine(t.questions!.length),
-      handled_by: t.id === "report" ? "<@&" + REPORT + ">" : "<@&" + TEAM + "> " + PAGE.ticketStaff,
+      handled_by: t.id === "report" ? "<@&" + REPORT + ">" : PAGE.sameAsStaff,
       pinged: "<@" + ADA.id + "> <@" + BO.id + ">",
-      open: tickets.filter((x) => x.type === t.id && x.status === "open").length,
       team: t.id === "report" ? [REPORT] : [],
     })),
   );
