@@ -44,11 +44,11 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: Core) {
   const dates = new Set(Array.from({ length: 7 }, (_, k) => localDate(now - k * DAY, zone)));
   let week = 0, n20 = 0, n1 = 0;
   for (const date of dates) { const day = stats.days[date]; if (day) { week += day.r; n20 += day.n20; n1 += day.n1; } }
-  const month = today.slice(0, 7), monthIndex = Number(today.slice(5, 7)) - 1;
+  const month = today.slice(0, 7);
   const hasRolls = Object.entries(stats.days).some(([date, day]) => date.startsWith(`${month}-`) && day.r > 0);
   const days = hasRolls ? Array.from({ length: Number(today.slice(8)) }, (_, index) => {
     const id = `${month}-${String(index + 1).padStart(2, "0")}`, day = stats.days[id];
-    return { id, day: PAGE.day(monthIndex, index + 1), other: Math.max(0, (day?.r ?? 0) - (day?.n20 ?? 0) - (day?.n1 ?? 0)), n20: day?.n20 ?? 0, n1: day?.n1 ?? 0 };
+    return { id, day: PAGE.day(index + 1), other: Math.max(0, (day?.r ?? 0) - (day?.n20 ?? 0) - (day?.n1 ?? 0)), n20: day?.n20 ?? 0, n1: day?.n1 ?? 0 };
   }) : [];
   return { week, n20, n1, saved_count: saved.length, saved: saved.map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) })), days,
     help_line: PAGE.help(`/${core.command("roll", "fun")}`, `/${core.command("rolls", "fun")}`) };

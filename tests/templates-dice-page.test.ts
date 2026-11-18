@@ -90,7 +90,7 @@ test("the seeded server: exact week and month counts, saved order, history pages
     assert.equal(overview.help_line, HELP);
     const days = Array.from({ length: Number(today.slice(8)) }, (_, i) => {
       const id = `${month}-${String(i + 1).padStart(2, "0")}`, day = seed.days[id] ?? { r: 0, n20: 0, n1: 0, c: 0 };
-      return { id, day: PAGE.day(Number(today.slice(5, 7)) - 1, i + 1), other: day.r - day.n20 - day.n1, n20: day.n20, n1: day.n1 };
+      return { id, day: String(i + 1), other: day.r - day.n20 - day.n1, n20: day.n20, n1: day.n1 };
     });
     assert.deepEqual(overview.days, days);
     const kept = seed.entries.slice(-200).reverse();

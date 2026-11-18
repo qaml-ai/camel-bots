@@ -85,7 +85,7 @@ export function savedRolls(now: number): SavedRoll[] {
     ["initiative", "d20+2"], ["stealth", "d20+5", "Keep it quiet."], ["perception", "d20+3"], ["death-save", "d20"],
     ["stats", "4d6kh3", "Drop the lowest."], ["hit-die", "d10+2"], ["smite", "2d8", "Radiant damage."],
     ["crossbow", "d8+2"], ["dagger", "d4+3"], ["shortbow", "d6+3"], ["bless", "d4"], ["guidance", "d4"],
-    ["inspiration", "d6"], ["wild-magic", "d100", "Check the table."], ["chaos-bolt", "2d8+d6"], ["thunderwave", "2d8"],
+    ["inspiration", "d6"], ["wild-magic", "d100", "Roll on the Wild Magic Surge table first, then tell the table what happens before anything else."], ["chaos-bolt", "2d8+d6"], ["thunderwave", "2d8"],
     ["lucky", "adv", "Take the better d20."],
   ];
   return rows.map(([name, dice, note]) => ({ name: name!, dice: dice!, ...(note ? { note } : {}), by: IDS.ada, at: now - 30 * DAY }));
@@ -100,16 +100,25 @@ export interface SeedSummary {
   players: Record<string, Record<string, Player>>;
 }
 
-/** A month of tabletop play. Summary counts are built from the rolls, independently of the store's readers. */
-export async function seedDice(kv: Kv, guild: string, now = Date.now(), zone = "UTC"): Promise<SeedSummary> {
-  const random = seededRandom(), saved = savedRolls(now);
-  const names = ["Rowan", "Mira", "Theo the Bard", "kestrel", "Juniper", "Dax", "Sable", "Orin", "Pip", "Wren", "Bramble", "Nyx"];
+/** More players for a busier server (the recorded page's), after the first dozen and in this order. */
+const MORE_PLAYERS = ["Captain Elowen Thistlewood of the Western Reach", "Ash", "Corvin", "Lyra", "mossy", "Fenwick", "Isolde", "Tamsin",
+  "Quill", "Basil", "Marigold", "Rook", "Ember", "Hollis", "Saoirse", "Kip", "Vesper", "Arlo", "Briar", "Calla", "Dorian", "Esme",
+  "Gideon", "Hazel", "Indigo", "Jasper", "Kaia", "Lark"];
+
+/**
+ * A month of tabletop play. Summary counts are built from the rolls, independently of the store's readers. `size`: how
+ * many players (12 unless asked, 40 at most) and entries (220 unless asked).
+ */
+export async function seedDice(kv: Kv, guild: string, now = Date.now(), zone = "UTC", size: { players?: number; entries?: number } = {}): Promise<SeedSummary> {
+  const random = seededRandom(), saved = savedRolls(now), total = size.entries ?? 220;
+  const names = ["Rowan", "Mira", "Theo the Bard", "kestrel", "Juniper", "Dax", "Sable", "Orin", "Pip", "Wren", "Bramble", "Nyx", ...MORE_PLAYERS]
+    .slice(0, size.players ?? 12);
   const users = names.map((name, i) => ({ id: `300000000000000${100 + i}`, name,
     ...(i % 3 ? {} : { avatar: `https://cdn.discordapp.com/avatars/300000000000000${100 + i}/tabletop.png` }) }));
   const summary: SeedSummary = { now, zone, saved, entries: [], days: {}, players: {} };
   await writeSaved(kv, guild, saved);
-  for (let i = 0; i < 220; i++) {
-    const at = now - Math.round((219 - i) * 29 * DAY / 219), user = users[Math.floor(random() * users.length)]!;
+  for (let i = 0; i < total; i++) {
+    const at = now - Math.round((total - 1 - i) * 29 * DAY / (total - 1)), user = users[Math.floor(random() * users.length)]!;
     const date = localDate(at, zone), month = date.slice(0, 7);
     const day = summary.days[date] ??= { r: 0, n20: 0, n1: 0, c: 0 };
     let entry: Logged;
@@ -139,11 +148,11 @@ export async function seedDice(kv: Kv, guild: string, now = Date.now(), zone = "
   return summary;
 }
 
-export async function seedRig(rig: TemplateRig, guild: string = IDS.guildA, now = Date.now()): Promise<SeedSummary> {
+export async function seedRig(rig: TemplateRig, guild: string = IDS.guildA, now = Date.now(), size: { players?: number; entries?: number } = {}): Promise<SeedSummary> {
   // An ordinary event makes core's tables ready before read-only page calls. Picks keep no dice history.
   ok(await rig.command("fun pick", { options: "tea, coffee" }, { guild }));
   const map = new Map<string, unknown>();
-  const summary = await seedDice(memoryKv(map), guild, now);
+  const summary = await seedDice(memoryKv(map), guild, now, "UTC", size);
   putKv(rig, map, guild);
   return summary;
 }

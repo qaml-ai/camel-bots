@@ -51,8 +51,8 @@ export default (
       </Tab>
 
       <Tab title="This month">
-        <Chart of={bot.data("dice_overview").days} kind="bar" stacked x="day" y={["other", "n20", "n1"]}
-          names={{ other: "Other rolls", n20: "Natural 20s", n1: "Natural 1s" }} label="Rolls a day this month"
+        <Chart of={bot.data("dice_overview").days} kind="bar" stacked x="day" y={["other", "n1", "n20"]}
+          names={{ other: "Other rolls", n1: "Natural 1s", n20: "Natural 20s" }} label="Rolls a day this month"
           when={bot.data("dice_overview").days} />
         <Text tone="muted" when={!bot.data("dice_overview").days}>No rolls yet this month.</Text>
         <Table of={bot.data("dice_people").rows} paged limit={25} search="Search by name"

@@ -34,8 +34,6 @@ export const COPY = {
 
 // ── The dashboard ──
 
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
 export const PAGE = {
   /** Recent rolls, one row each: what was rolled and what came up. `roll` reads as the reply says it ("a d20", "2d6+3"). */
   rolled: (roll: string, total: number) => `Rolled ${roll} and got ${n(total)}.`,
@@ -47,8 +45,8 @@ export const PAGE = {
   someone: "Member",
   /** The Saved rolls tab's first line, with the commands as this bot has them. */
   help: (roll: string, list: string) => `Players roll a saved roll by typing its name, like ${roll} fireball, or by picking it from ${list}.`,
-  /** The chart's days: "Nov 12". */
-  day: (month: number, day: number) => `${MONTHS[month]!.slice(0, 3)} ${day}`,
+  /** The chart's days, under its "this month" title: "12" (a month's name too was cut short past the 9th). */
+  day: (day: number) => String(day),
 
   /** Saving the list. */
   saved: (count: number) => (count ? `Saved ${rolls(count)}.` : "Saved. There are no saved rolls now."),
