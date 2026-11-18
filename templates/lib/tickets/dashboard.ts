@@ -114,7 +114,7 @@ const panelRow = (panel: Panel) => ({ id: panel.id, title: words(panel.title, 20
  */
 const problemLine = (problem: { purpose: string; kind: string; text: string }) =>
   /^(not_added|no_permission|no_access|gone)$/.test(problem.kind) ? words(problem.text, 300)
-    : problem.kind === "invalid" ? PAGE.problemInvalid : PAGE.problem[problem.purpose] ?? PAGE.problemOther;
+    : problem.kind === "invalid" ? PAGE.problemInvalid : Object.hasOwn(PAGE.problem, problem.purpose) ? PAGE.problem[problem.purpose]! : PAGE.problemOther;
 /** Stats' "Open now, by type": every type of this bot, then any removed type that still has open tickets. */
 function openByType(read: Array<{ type: string; type_name: string; open: number; waiting: number; unclaimed: number }>) {
   const known = TICKET_TYPES.map(type => read.find(t => t.type === type.id) ?? { type: type.id, type_name: type.name, open: 0, waiting: 0, unclaimed: 0 });
