@@ -2623,16 +2623,23 @@
   .dash-dcm-sep.is-space { height: 0; background: none; }
   .dash-dcm-sep.is-space.is-large { height: 16px; margin: 0; }
   .dash-dcm-section { display: flex; align-items: flex-start; gap: 16px; min-width: 0; }
-  .dash-dcm-section.has-button { align-items: center; }
   /* Words break between words only, as Discord's do (kit 5, round 3: the streams critic's "strea / m / title"): a
      section's words keep at least their longest word's width (a link alone may break anywhere, so a long one never
-     holds the line open). Beside a button, the button has its whole width first and the words the rest; only when
-     the words are down to their longest word does the button give way, its words ending in "…". */
+     holds the line open). */
   .dash-dcm-section-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; }
   .dash-dcm-section-text .dash-dcm-link { overflow-wrap: anywhere; }
-  .dash-dcm-section.has-button { display: grid; grid-template-columns: minmax(min-content, 1fr) minmax(60px, max-content); }
   .dash-dcm-section-thumb { flex: none; width: 84px; height: 84px; border-radius: 8px; }
   .dash-dcm-section-act { flex: none; min-width: 0; }
+  /* Beside a button (kit 5, round 4: "Ari / After / Hours" beside "Watch on T…"): the button keeps its whole width
+     while the words keep 200px (or their longest word, if wider). With less room the button goes under the words, the
+     section's full width, as Discord's phone app puts a link button under what it belongs to. The line breaks by the
+     section's own width and this button's own, never the screen's: the words ask for 200px, the button for its width,
+     and the button wraps when both don't fit. The words grow a million times faster, so beside them the button stays
+     its own width; alone on its line it takes the whole line. Only a label wider than the section ends in "…". */
+  .dash-dcm-section.has-button { flex-wrap: wrap; align-items: center; row-gap: 8px; }
+  .dash-dcm-section.has-button > .dash-dcm-section-text { flex: 1000000 1 200px; }
+  .dash-dcm-section.has-button > .dash-dcm-section-act { display: flex; flex: 1 1 auto; max-width: 100%; }
+  .dash-dcm-section-act > .dash-dcm-btn { flex: 1 1 auto; }
   .dash-dcm-gallery { display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: 520px; overflow: hidden; border-radius: 8px; }
   .dash-dcm-gallery-row { display: grid; gap: 4px; }
   .dash-dcm-gallery-row.is-1 { grid-template-columns: minmax(0, 1fr); }

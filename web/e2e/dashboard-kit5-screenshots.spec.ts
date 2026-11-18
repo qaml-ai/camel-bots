@@ -22,6 +22,8 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
  * Round 3 (critic 1, the lead, the code review): toasts clear of what was pressed and of a window's footer, a phone's
  * footer stacked, a window's head following its list, a live Discord layout whose words never split, a role cut in its
  * cell, a shop's cards with whole tags. A phone's pictures are a touch screen's (`hasTouch`): no hover.
+ * Round 4 (the lead's): a Discord section's button goes under its words, the section's width, when the words would
+ * have under 200px beside it.
  * Run with `SHOTS=1 npx playwright test --project=screenshots e2e/dashboard-kit5-screenshots.spec.ts`.
  */
 
@@ -547,6 +549,15 @@ for (const lang of ["en", "fr", "ja"] as const) {
           return [at.getBoundingClientRect().width, most];
         });
         expect(longest).toBeLessThanOrEqual(text + 0.5);
+        // Round 4 (the lead's): beside its button the words keep 200px; with less room the button goes under them, as
+        // wide as the section. On a phone it is under them.
+        const placed = await alert.locator(".dash-form-preview .dash-dcm-section.has-button").first().evaluate(at => {
+          const section = at.getBoundingClientRect(), button = at.querySelector(".dash-dcm-btn")!.getBoundingClientRect();
+          const text = at.querySelector(".dash-dcm-section-text")!.getBoundingClientRect();
+          return { beside: button.top < text.bottom - 0.5, text: text.width, under: button.top >= text.bottom, full: Math.abs(button.width - section.width) <= 0.5 };
+        });
+        expect(placed.beside ? placed.text >= 199.5 : placed.under && placed.full).toBe(true);
+        if (phone) expect(placed.beside).toBe(false);
         await alert.locator(".dash-form-preview").scrollIntoViewIfNeeded();
         await shot("80-alert-preview");
 
