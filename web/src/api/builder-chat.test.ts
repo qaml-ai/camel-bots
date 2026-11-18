@@ -10,7 +10,7 @@ const turn = (index: number, text: string) => [
 ];
 
 function fakeRuntime(options: {
-  entries?: ReturnType<typeof turn>;
+  entries?: { index: number; message: unknown }[];
   older?: ReturnType<typeof turn>;
   requests?: { method: string; state: string; began: number }[];
   historyStatus?: number;
@@ -18,9 +18,11 @@ function fakeRuntime(options: {
   const reads: { path: string; authorization: string | null }[] = [];
   const json = (value: unknown, status = 200) => Response.json(value, { status });
   let release: (() => void) | undefined;
+  let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = new URL(String(input), "https://bots.test");
     if (url.pathname === endpoint) {
+      if (JSON.parse(String(init?.body)).action === "send") return json({});
       return json({ token: "t", expiresAt: Date.now() + 900_000, agentId: "agt_1", url: "https://run.test" });
     }
     const path = url.pathname.replace("/v1/agents/agt_1", "");
@@ -29,8 +31,9 @@ function fakeRuntime(options: {
       case "/inputs":
         return json([]);
       case "/events": {
-        const stream = new ReadableStream({
+        const body = new ReadableStream<Uint8Array>({
           start(controller) {
+            stream = controller;
             init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
             release = () => {
               const frames = 'event: ready\ndata: {}\n\nid: 7\ndata: {"type":"snapshot","cursor":7,"requestId":null,"turn":null}\n\n';
@@ -38,7 +41,7 @@ function fakeRuntime(options: {
             };
           },
         });
-        return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
       }
       case "/history":
         if (url.searchParams.get("before") === "40") return json({ entries: options.older, next: null });
@@ -51,6 +54,7 @@ function fakeRuntime(options: {
   };
   return {
     fetch, reads,
+    event(data: object) { stream!.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`)); },
     async release() {
       await vi.waitFor(() => expect(release).toBeDefined());
       release!();
@@ -153,4 +157,48 @@ test("an empty conversation is loaded once read", async () => {
   chat.subscribe(notify);
   await vi.waitFor(() => expect(chat.getSnapshot()).toMatchObject({ loaded: true, messages: [] }));
   expect(notify).toHaveBeenCalled();
+});
+
+test("an accepted v2 send stops showing as working if it fails before its history echo", async () => {
+  const runtime = fakeRuntime();
+  chat = builderChat({ endpoint, fetch: runtime.fetch });
+  await runtime.release();
+  await vi.waitFor(() => expect(chat.getSnapshot().status).toBe("ready"));
+  const failed = await chat.send("try this");
+  if (!failed) throw new Error("The chat did not send the message");
+  await vi.waitFor(() => expect(chat.getSnapshot().status).toBe("submitted"));
+  runtime.event({ type: "event", event: { type: "builder_run_failed", requestId: failed.id } });
+  runtime.event({ type: "response", id: failed.id });
+  await vi.waitFor(() => expect(chat.getSnapshot()).toMatchObject({ status: "ready", error: { code: "builder_run_failed" } }));
+  await chat.send("try another message");
+  await vi.waitFor(() => expect(chat.getSnapshot()).toMatchObject({ status: "submitted", error: null }));
+});
+
+test("a v2 turn shows text and its in-flight tool before the terminal response", async () => {
+  const input = { index: 1, message: { role: "user", content: "Check my bot", timestamp: 1 } };
+  const entries: { index: number; message: unknown }[] = [input];
+  const runtime = fakeRuntime({ entries });
+  chat = builderChat({ endpoint, fetch: runtime.fetch });
+  await runtime.release();
+  await vi.waitFor(() => expect(chat.getSnapshot().status).toBe("ready"));
+
+  const snapshot = { type: "snapshot", turn: { messages: [], partial: { role: "assistant", content: [], timestamp: 2 } } };
+  runtime.event(snapshot);
+  runtime.event({ type: "event", event: { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Checking your bot" } } });
+  await vi.waitFor(() => expect(chat.getSnapshot().messages.at(-1)).toMatchObject({
+    role: "assistant", streaming: true, parts: expect.arrayContaining([expect.objectContaining({ type: "text", text: "Checking your bot" })]),
+  }));
+
+  entries.push({ index: 2, message: { role: "assistant", stopReason: "toolUse", timestamp: 2, content: [
+    { type: "text", text: "Checking your bot" }, { type: "toolCall", id: "c1", name: "bot__list_bots", arguments: {} },
+  ] } });
+  runtime.event(snapshot);
+  await vi.waitFor(() => expect(chat.getSnapshot().messages.at(-1)).toMatchObject({
+    role: "assistant", streaming: true, parts: expect.arrayContaining([expect.objectContaining({ type: "tool", id: "c1", state: "running" })]),
+  }));
+  entries.push({ index: 3, message: { role: "toolResult", toolCallId: "c1", toolName: "bot__list_bots", content: [{ type: "text", text: "found it" }], timestamp: 3 } });
+  runtime.event(snapshot);
+  await vi.waitFor(() => expect(chat.getSnapshot().messages.at(-1)).toMatchObject({
+    role: "assistant", streaming: true, parts: expect.arrayContaining([expect.objectContaining({ type: "tool", id: "c1", state: "done" })]),
+  }));
 });

@@ -77,6 +77,7 @@ interface V2Event {
   runId: string | null;
   type: string;
   data: Record<string, unknown>;
+  createdAt: number;
 }
 
 interface V2Message {
@@ -136,6 +137,14 @@ function workspacePath(path: string) {
 
 function toolName(name: string) {
   return name.startsWith("bot__") ? name : name.replace(/^camel_bots__/, "bot__");
+}
+
+function streamingTurn(timestamp = Date.now()) {
+  return { messages: [], partial: { role: "assistant", content: [], provider: "camelRun", model: "v2", stopReason: "stop", timestamp } };
+}
+
+function failureFrame(requestId: string): EventFrame {
+  return { id: "", data: { type: "event", requestId, event: { type: "builder_run_failed", requestId } } };
 }
 
 function projectMessage(row: V2Message, requestId?: string): Message {
@@ -329,12 +338,13 @@ export class BuilderV2 {
         return [frame({ type: "input_resolved", id: event.data.id, state: event.data.status === "denied" ? "declined" : event.data.status })];
       case "run_started":
       case "run_resumed":
-        return [{ id, data: { type: "snapshot", requestId, turn: { messages: [] } } }];
+        return [{ id, data: { type: "snapshot", requestId, turn: streamingTurn(event.createdAt) } }];
       case "run_completed":
       case "run_failed":
       case "run_cancelled":
         return [
           { id: "", data: { type: "snapshot" } },
+          ...(event.type === "run_failed" ? [failureFrame(requestId)] : []),
           { id, data: {
             type: "response", id: requestId,
             ...(event.type === "run_failed" ? { outcome: { error: (event.data.error as { message?: string } | undefined)?.message } } : {}),
@@ -358,18 +368,25 @@ export class BuilderV2 {
         const events: EventFrame[] = [{
           id: next, data: {
             type: "snapshot", requestId: active?.id,
-            ...(active ? { turn: { messages: [] } } : {}),
+            ...(active ? { turn: streamingTurn(active.startedAt) } : {}),
           },
         }];
         if (last && !active && last.status !== "queued") {
           const result = record(last, this.remember(last));
+          if (last.status === "failed") events.push(failureFrame(result.id));
           events.push({ id: next, data: { type: "response", id: result.id, outcome: result.outcome } });
         }
         return { cursor: next, events };
       }
       if (page.events.length) {
         const events = [];
-        for (const event of page.events) events.push(...await this.eventFrames(event, signal));
+        const refresh = page.events.findLast(event => event.type === "tool_call_start" || event.type === "tool_call_end");
+        for (const event of page.events) {
+          // The v2 worker persists the tool call before execution and the result before it ends.
+          // Refresh once per page so the chat has the actual tool blocks during the turn.
+          if (event === refresh) events.push({ id: "", data: { type: "snapshot", turn: streamingTurn(event.createdAt) } });
+          events.push(...await this.eventFrames(event, signal));
+        }
         return { cursor: next, events };
       }
       if (Date.now() >= deadline) return { cursor: next, events: [] };

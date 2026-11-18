@@ -252,6 +252,9 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
     setPaywallRetry(() => void chat.retry(refused));
     return () => setPaywallRetry(null);
   }, [refused, chat]);
+  useEffect(() => {
+    if (snapshot.error?.code === "builder_run_failed") toast.error(snapshot.error.message);
+  }, [snapshot.error]);
   const working = snapshot.status === "submitted" || snapshot.status === "streaming";
   // The camel team's messages waiting for the next message (which takes them to camel-builder), at the end of the chat;
   // once one went with a message, it shows just before that message instead.
