@@ -314,7 +314,7 @@ export const PAGE = {
 
   /** Done words. */
   saved: "Saved.",
-  savedChannel: (name: string) => `Saved. ${name}'s next alert uses it.`,
+  savedChannel: (name: string) => `Saved. The next alert for ${name} uses it.`,
   notMentionable: (role: string) => `Bots can't ping @${role} yet. In Server Settings, Roles, ${role}, turn on Allow anyone to @mention this role.`,
   /** Test alert's done words: short, since the page cuts them at 200 characters (the notice box has the details). */
   tested: (members: boolean) => `Posted a test in the alerts channel${members ? " and the members' one" : ""}.`,
