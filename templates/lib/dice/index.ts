@@ -109,7 +109,8 @@ export default defineModule({
   title: "Dice",
   description: "Dice rolls with notation, coin flips and random picks.",
   manifest: { commands: COMMANDS },
-  timezone: true,
+  // No `timezone: true`: that would give a dice-only bot /settings for one field. core.timezone still answers the
+  // server's zone when another module shows it (trivia, in the games combo), and UTC otherwise.
   ui: dashboardUi,
 
   async command(event, ctx, core) {

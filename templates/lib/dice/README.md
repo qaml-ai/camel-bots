@@ -36,7 +36,10 @@ A roll is logged after its reply, in one `ctx.sql.transaction` (it covers `ctx.k
 and a failure there is only a warning in the logs: the roll was already answered. A logged roll reads 3 keys and
 writes 3 (its log key, the stats, its player's key), about 2 to 4 KB in all on a busy server
 (`tests/templates-dice-page-scale.test.ts` prints it). A bot's events run one at a time, so counts are exact. Days
-follow the server's time zone (`timezone: true`: /settings shows it on the General page).
+follow `core.timezone`: the server's time zone when another module in the bot shows it in /settings (trivia does, in
+the games combo), else UTC. Dice doesn't set `timezone: true`, so a bot of dice alone has no /settings.
+
+Dice sends no DMs and kicks or bans no one, so Camel's app rules (docs/operations/camel-app-rules.md) never refuse it.
 
 ## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
 
