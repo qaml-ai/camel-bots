@@ -1,6 +1,6 @@
 {
   "module": "trivia",
-  "recordedAt": 1795033138860,
+  "recordedAt": 1795033539349,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -2957,6 +2957,91 @@
       ]
     }
   },
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000041",
+        "name": "trivia-night",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000042",
+        "name": "movies",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000043",
+        "name": "staff-room",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000044",
+        "name": "off-topic",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000045",
+        "name": "game-room",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000046",
+        "name": "question-of-the-day",
+        "kind": "text",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      }
+    ],
+    "members": [
+      {
+        "id": "300000000000000001",
+        "name": "Ada",
+        "username": "ada",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000002",
+        "name": "Bo",
+        "username": "bo",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000004",
+        "name": "Dee",
+        "username": "dee",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000003",
+        "name": "Cy",
+        "username": "cy",
+        "avatar": null
+      }
+    ],
+    "emojis": []
+  },
   "access": {
     "data": {
       "trivia_admin": "guildAdmin",
@@ -3060,7 +3145,7 @@
         "notify_hint": "At most 40 people get mentioned.",
         "daily_on": true,
         "today_line": "Today's question is open. You haven't answered it yet.",
-        "today_closes_at": 1795108738561,
+        "today_closes_at": 1795109139053,
         "today_channel_id": "200000000000000046",
         "today_message_id": "800000000000000030",
         "days": [
@@ -3468,7 +3553,7 @@
             "progress_line": "Question 4 of 10.",
             "result_line": "Ada leads with 450 points. 5 players so far.",
             "started_line": "Started by Mika.",
-            "at": 1795033133561
+            "at": 1795033534053
           },
           {
             "id": "200000000000000041",
@@ -3479,7 +3564,7 @@
             "progress_line": "All 10 questions played.",
             "result_line": "kai won with 1,250 points. 6 played.",
             "started_line": "Started by Rowan.",
-            "at": 1795025938561
+            "at": 1795026339053
           },
           {
             "id": "200000000000000043",
@@ -3490,7 +3575,7 @@
             "progress_line": "All 5 questions played.",
             "result_line": "Bo won with 600 points. 2 played.",
             "started_line": "Started by Bo.",
-            "at": 1795015138561
+            "at": 1795015539053
           },
           {
             "id": "200000000000000042",
@@ -3501,7 +3586,7 @@
             "progress_line": "Ended after question 4 of 10.",
             "result_line": "Jun Park won with 300 points. 3 played.",
             "started_line": "Started by Jun Park.",
-            "at": 1794939538561
+            "at": 1794939939053
           },
           {
             "id": "200000000000000044",
@@ -3512,7 +3597,7 @@
             "progress_line": "All 5 questions played.",
             "result_line": "Theo played alone and scored 475 points.",
             "started_line": "Started by Theo.",
-            "at": 1794773938561
+            "at": 1794774339053
           }
         ],
         "total": 5,
