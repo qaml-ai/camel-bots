@@ -246,7 +246,7 @@ export const TEXT = {
     missedEmoji: (who: string, until: string) => `❌ ${who} missed the emoji 3 times. They can try again ${until}.`,
     denied: (staff: string, who: string, reason: string | null) => `🛑 ${staff} turned away ${who}.${reason ? ` They said ${quote(reason)}.` : ""}`,
     removed: (who: string, why: string) => `👢 ${who} was removed from the server. ${why}.`,
-    /** A removal Camel's app's limit stopped: `used` is core's words (kickBanLimit). */
+    /** A removal Camel's app's limit stopped: `used` is TEXT.kickLimit's words (kicks.ts, kickLimitWords). */
     notRemoved: (who: string, used: string) => `⚠️ ${who} wasn't removed from the server. ${used}`,
     noAi: "⚠️ The AI check was skipped because the bot's AI budget ran out. Answers get a simpler check for now.",
     raidMinute: (started: number, passed: number, waiting: number, missed: number) =>
@@ -256,6 +256,9 @@ export const TEXT = {
   auditPassed: "Verification: passed the check", auditSetup: "Verification: setup", auditTurnedAway: "Verification: turned away by staff",
   kickNoVerify: (after: string) => `Verification: didn't verify within ${after}`,
   kickMisses: "Verification: missed the check 6 times in a day",
+  /** Past Camel's app's limit on kicks and bans (kicks.ts, kickLimitWords), with camel's numbers when its refusal gave them. */
+  kickLimit: (numbers: { hour: string; day: string } | null) =>
+    `This bot has used its kicks and bans for now.${numbers ? ` Bots on Camel's app can do ${numbers.hour} an hour and ${numbers.day} a day.` : ""} Try again later.`,
 
   raidTitle: "🚨 Raid mode is on",
   raidWaiting: (count: number) => `${count} ${they(count)} waiting for staff.`,

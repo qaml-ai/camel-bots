@@ -11,9 +11,10 @@ import { pathToFileURL } from "node:url";
 import { currentRelease, releasedUiProblems, writeReleasedUi, writeReleases } from "../scripts/templates-released.ts";
 import { TEMPLATE } from "../src/api/bots.ts";
 import type { Db } from "../src/db.ts";
+import { builds } from "../src/runtime/build.ts";
 import { jsonValueProblem, type JsonSchema } from "../src/shared/bot-ui.ts";
 import {
-  addModules, assembleTemplate, botPath, botTs, coreVersion, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, PAGES_CORE, pagesProblem, readCatalog, resolveModules,
+  addModules, assembleTemplate, botPath, botTs, coreVersion, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, PAGES_CORE, pagePath, pagesProblem, readCatalog, resolveModules,
   sizeProblems, templateFiles, templateModule, TEMPLATES, templatesCoreVersion, templateSource, UI_EXPORT, type CatalogEntry,
 } from "../src/templates/assemble.ts";
 import { readChangelog } from "../src/templates/changelog.ts";
@@ -299,6 +300,23 @@ test("a bot from before pages is not given a module with a page: use_template sa
   const current = (await assembleTemplate(["plain"], from)).files;
   assert.deepEqual((await addModules(current, ["pagedemo"], from)).problems, []);
   assert.equal((await planTemplate(current, ["pagedemo"], options)).writes["ui/pagedemo.tsx"], PAGEDEMO_PAGE);
+});
+
+test("every catalog module without a page, added to a bot on release 19's lib/core, makes a draft that builds: it needs nothing core gained since", async () => {
+  // An add never writes over the lib/core a bot has, and a module without a page is added to any core (pagesProblem).
+  // So such a module may import only what release 19's core exports: a newer name builds in templates/ but breaks the
+  // older bot's next check ("No matching export").
+  const catalog = readCatalog();
+  const pageless = catalog.filter(entry => entry.kind === "module" && !Object.hasOwn(templateFiles(entry.id), pagePath(entry.id))).map(entry => entry.id);
+  assert.ok(pageless.includes("verification") && !pageless.includes("moderation"), pageless.join(", "));
+  const old = onRelease19((await assembleTemplate([])).files);
+  for (const id of pageless) {
+    const plan = await planTemplate(old, [id], { starter: TEMPLATE, catalog });
+    assert.deepEqual([plan.mode, plan.added, Object.keys(plan.writes).filter(path => path.startsWith("lib/core/"))], ["add", [id], []], id);
+    // As check bundles the draft (src/api/bots.ts, codeOf): notes and pages are not code.
+    const code = Object.fromEntries(Object.entries({ ...old, ...plan.writes }).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
+    await builds.bundle(code, "bot.ts").catch((error: Error) => assert.fail(`${id} on release 19's core: ${error.message}`));
+  }
 });
 
 test("pagesProblem with PAGES_CORE 6: a bot whose lib/core is 4 or 5 (pages, but before checkSetting and problems) updates first, as one from before pages does", async t => {

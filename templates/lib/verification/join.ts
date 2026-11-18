@@ -3,7 +3,7 @@
 // set), raid mode from joins, the safety check's count, and removal for people who never verify (KICKS). The
 // Unverified role fails open: a join the bot misses (or the bot being down) leaves that person without it.
 import type { Ctx, MemberEvent } from "camel-bots";
-import { kickBanLimit, userMention, type Job, type Timer } from "../core/index.ts";
+import { userMention, type Job, type Timer } from "../core/index.ts";
 import { KICK_WINDOW_MS, KICKS, KICKS_PER_WINDOW, RAID_NEW_ACCOUNT_MS, TEXT } from "./config.ts";
 import { isVerified } from "./check.ts";
 import { changeRoles, log } from "./gate.ts";
@@ -12,7 +12,7 @@ import { addEvent, countEvents, getMember, saveMember } from "./store.ts";
 import { madeAt, span } from "./views.ts";
 import { countJoin } from "./raid.ts";
 import { leftWhileWaiting } from "./review.ts";
-import { queueKick } from "./kicks.ts";
+import { kickLimitWords, queueKick } from "./kicks.ts";
 
 /** One insert, one count for raid mode, the Unverified role (now or queued), and a removal timer with KICKS. */
 export async function memberEvent(event: MemberEvent, ctx: Ctx, core: VerificationCore): Promise<void> {
@@ -62,7 +62,7 @@ export async function kickJob(job: Job, ctx: Ctx, core: VerificationCore): Promi
   try {
     await ctx.discord.kick(job.guild, user, { reason });
   } catch (error) {
-    const used = kickBanLimit(error);
+    const used = kickLimitWords(error);
     if (!used) throw error;
     return log(core, job.guild, settings, TEXT.log.notRemoved(userMention(user), used), false);
   }
