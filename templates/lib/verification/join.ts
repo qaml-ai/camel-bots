@@ -84,8 +84,8 @@ async function kickOnce(ctx: Ctx, core: VerificationCore, guild: string, setting
 
 /**
  * Deny's "Also remove them" (KICKS): now, so the presser hears when Camel's app's limit stops it ({ limit:
- * TEXT.kickLimit's words }). Someone who left, verified or is staff isn't removed ("none"). Past camel's line, or when the kick fails
- * any other way, it goes to the queue, which tries again ("queued").
+ * TEXT.kickLimit's words }). Someone who left, verified or is staff isn't removed ("none"). Past camel's line, or when
+ * the kick fails any other way, it goes to the queue, which tries again ("queued").
  */
 export async function removeNow(ctx: Ctx, core: VerificationCore, guild: string, user: string, reason: string): Promise<"removed" | "queued" | "none" | { limit: string }> {
   const settings = await core.settings(guild);

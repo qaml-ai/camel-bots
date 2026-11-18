@@ -9,7 +9,7 @@
 //   postPanelAgain (the page; setup's Post it again posts where setup runs)
 import type { Ctx } from "camel-bots";
 import { fitText, isBusy, timestamp, userMention } from "../core/index.ts";
-import { DAY, DENY_ALL_REASON, GAME, KICKS, PAGE, TEXT } from "./config.ts";
+import { DAY, DENY_ALL_CHUNK, DENY_ALL_MOST, GAME, KICKS, PAGE, TEXT, denyAllReason } from "./config.ts";
 import { changeRoles, grant, log } from "./gate.ts";
 import { alertCard, startRaid } from "./raid.ts";
 import { refreshCard, tellInVerify } from "./review.ts";
@@ -126,12 +126,13 @@ export async function deny(ctx: Ctx, core: VerificationCore, guild: string, acto
 export async function denyAll(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, before: number): Promise<Result<{ count: number }>> {
   const refused = await notStaff(ctx, core, guild, actor.id);
   if (refused) return refused;
-  const denied = await denyAllPending(ctx, guild, actor.id, DENY_ALL_REASON, before);
+  // What they're told follows raid mode at the press: a raid's words only while there is one.
+  const { denied, more } = await denyAllPending(ctx, guild, actor.id, denyAllReason(!!(await core.raid.get(guild))), before, DENY_ALL_CHUNK, DENY_ALL_MOST);
   // No pings: the cards change through the queue.
   const cards = denied.filter(row => row.review_message).map(row => ({ user: row.user_id }));
   if (cards.length) await core.queue.add(guild, "card", cards, "other");
-  const count = denied.length, left = (await pending(ctx, guild)).total;
-  return { ok: true, text: TEXT.deniedAll(count), page: PAGE.done.deniedAll(count, left), count };
+  const count = denied.length, left = (await pending(ctx, guild)).total - more;
+  return { ok: true, text: TEXT.deniedAll(count, more), page: PAGE.done.deniedAll(count, more, left), count };
 }
 
 export async function verifyNow(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, member: string): Promise<Result> {

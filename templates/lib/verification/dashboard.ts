@@ -3,8 +3,8 @@
 // Every handler needs Manage Server, so a manager's reads ask Discord nothing; each press asks Discord fresh.
 import type { Ctx, JsonSchema, SqlValue } from "camel-bots";
 import { fitText, isBusy, type ModuleUi, type PageCaller } from "../core/index.ts";
-import { CHANNELS, DAY, GAME, KICKS, PAGE, RAID_WINDOW_MS, TEXT } from "./config.ts";
-import { SETTINGS, hiddenKeys, type VerificationCore } from "./settings.ts";
+import { CHANNELS, DAY, GAME, KICKS, PAGE, RAID_WINDOW_MS, TEXT, denyAllReason } from "./config.ts";
+import { SETTINGS, hiddenKeys, type VerificationCore, type VerificationSettings } from "./settings.ts";
 import { isVerified } from "./check.ts";
 import { robloxApi, robloxLine } from "./roblox.ts";
 import { panelMode, roleProblem, settingsChanged } from "./setup.ts";
@@ -70,8 +70,13 @@ async function reasonsOf(ctx: Ctx, guild: string, texts: readonly string[]) {
   return (text: string) => plain(bare(text).replace(/<@!?(\d+)>/g, (_, id: string) => names.get(id) ?? PAGE.someone));
 }
 
-const signalsLine = (signals: string, clean: (text: string) => string) => parseList(signals).map(clean).filter(Boolean)
-  .map((signal, index) => index === 0 ? sentence(signal) : signal).join(". ");
+/** Each signal a sentence of its own: "Answered quickly. No profile picture." */
+const signalsLine = (signals: string, clean: (text: string) => string) => parseList(signals).map(clean).filter(Boolean).map(sentence).join(". ");
+
+/** An account's age: span's words, but months from 60 days to a year ("11 months", not "359 days"). */
+function age(ms: number): string {
+  return ms >= 60 * DAY && ms < 365 * DAY ? `${Math.floor(ms / (30 * DAY))} months` : span(ms);
+}
 
 /** A few staff names at most; a failed read uses the same words as a missing member. */
 function staffNames(core: VerificationCore, who: PageCaller, most = 5) {
@@ -122,7 +127,7 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
   const waiting = wait?.n ?? 0;
   const passed = (await countEvents(ctx, guild, "pass", now - DAY)).people;
   const missed = (await countEvents(ctx, guild, "miss", now - DAY)).people;
-  const [unfinished] = await ctx.sql.query<{ n: number }>("select count(*) as n from verification_members where guild_id = ? and status = 'started' and at > ?", guild, now - 7 * DAY);
+  const [unfinished] = await ctx.sql.query<{ n: number }>("select count(*) as n from verification_members where guild_id = ? and status = 'started' and at > ?", guild, now - DAY);
   const [never] = await ctx.sql.query<{ n: number }>(
     `select count(distinct e.user_id) as n from verification_events e where e.guild_id = ? and e.kind = 'join' and e.at > ?
       and not exists (select 1 from verification_members m where m.guild_id = ? and m.user_id = e.user_id)`, guild, now - 7 * DAY, guild);
@@ -135,15 +140,7 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
     const count = (kind: EventKind) => counts.find(row => row.day === day && row.kind === kind)?.n ?? 0;
     return { day: new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }), passed: count("pass"), waited: count("staff"), missed: count("miss") };
   });
-  const initial: Record<string, string | number | boolean | readonly string[]> = {};
-  const hidden = hiddenKeys(core);
-  for (const name of Object.values(SETTINGS_PARTS).flat()) {
-    if (name === "verification_staffRoles") { initial[name] = await core.staffRoles(guild); continue; }
-    const key = name.replace(/^verification_/, "") as keyof typeof SETTINGS;
-    if (hidden.includes(key)) continue;
-    const value = settings[key], kind = SETTINGS[key].kind;
-    if (value !== null) initial[name] = typeof value === "string" && kind !== "role" && kind !== "channel" ? words(value) : value;
-  }
+  const initial = fieldsOf(settings, await core.staffRoles(guild), hiddenKeys(core));
   const clean = raid ? await reasonsOf(ctx, guild, [raid.reason]) : plain;
   // The module's own problems, as /settings shows them, newest first: core's words name no channel ("the channel"), and
   // the row's channel id is shown beside them as Discord shows a channel.
@@ -153,20 +150,54 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
       ...(problem.channel ? { channel: problem.channel } : {}) })).filter(problem => problem.text);
   return {
     waiting, passed, missed, unfinished: unfinished?.n ?? 0, set_up: setUp, ...(!setUp ? { setup_line: PAGE.setup(core.command("setup")) } : {}),
-    ...(waiting ? { oldest_line: PAGE.oldest(span(now - wait!.oldest!)), newest_wait_at: wait!.newest!, deny_all_title: PAGE.denyAllTitle(waiting), deny_all_line: PAGE.denyAllLine } : {}),
+    ...(setUp ? { panel_channel: server!.panel_channel! } : {}),
+    ...(waiting ? { oldest_line: PAGE.oldest(span(now - wait!.oldest!)), newest_wait_at: wait!.newest!, deny_all_title: PAGE.denyAllTitle(waiting), deny_all_line: PAGE.denyAllLine(denyAllReason(!!raid)) } : {}),
     ...(waiting >= 2 && !raid && staff ? { deny_all_label: PAGE.denyAllLabel(waiting) } : {}),
     help_line: PAGE.help(core.command("pending"), core.command("lookup")), ...((never?.n ?? 0) > 0 ? { never_line: PAGE.never(never!.n) } : {}),
     ...(problems.length ? { problems } : {}),
     ...(raid ? { raid: { started_line: PAGE.raidStarted(span(now - raid.since), raidReason(clean(raid.reason))), mode_line: TEXT.raidChanges[settings.raidMode], ends_line: PAGE.raidEnds(span(raid.until - now)), can_deny_all: waiting > 0 && staff } }
-      : { quiet: { raid_at: settings.raidAt, young: (await countEvents(ctx, guild, "start", now - RAID_WINDOW_MS)).young,
-        ...(settings.raidAt > 0 ? { hint_line: PAGE.quietHint(settings.raidAt, (await countEvents(ctx, guild, "join", now - 7 * DAY)).people > 0) } : { manual_line: PAGE.quietManual }),
-        start_line: TEXT.raidChanges[settings.raidMode], can_start: staff } }),
-    days, settings: initial, welcome_on: !!core.module("welcome"), roblox_on: !!robloxApi(core), minecraft_on: GAME === "minecraft", kicks_on: KICKS, channels_on: CHANNELS,
+      : { quiet: quietOf(settings, (await countEvents(ctx, guild, "start", now - RAID_WINDOW_MS)).young, staff) }),
+    days, active: days.some(day => day.passed || day.waited || day.missed), settings: initial,
+    welcome_on: !!core.module("welcome"), roblox_on: !!robloxApi(core), minecraft_on: GAME === "minecraft", kicks_on: KICKS, channels_on: CHANNELS,
   };
 }
 
-type EventRow = { user_id: string; at: number; kind: EventKind; account_at: number; name: string | null; avatar: string | null };
+/** The calm-day box: new accounts verifying in the last 2 minutes against Raid mode at, and Turn on raid mode. */
+function quietOf(settings: VerificationSettings, young: number, staff: boolean) {
+  return { raid_at: settings.raidAt, young, ...(settings.raidAt > 0 ? { hint_line: PAGE.quietHint(settings.raidAt) } : { manual_line: PAGE.quietManual }),
+    start_line: TEXT.raidChanges[settings.raidMode], can_start: staff };
+}
+
+/** What the Settings tab's fields start on: each setting under its field's name (a picker's or a duration's prefixed). */
+function fieldsOf(settings: VerificationSettings, staffRoles: readonly string[], hidden: ReadonlyArray<keyof typeof SETTINGS>) {
+  const initial: Record<string, string | number | boolean | readonly string[]> = {};
+  for (const name of Object.values(SETTINGS_PARTS).flat()) {
+    if (name === "verification_staffRoles") { initial[name] = staffRoles; continue; }
+    const key = name.replace(/^verification_/, "") as keyof typeof SETTINGS;
+    if (hidden.includes(key)) continue;
+    const value = settings[key], kind = SETTINGS[key].kind;
+    if (value !== null) initial[name] = typeof value === "string" && kind !== "role" && kind !== "channel" ? words(value) : value;
+  }
+  return initial;
+}
+
+/** Didn't finish's Stopped at choices, and Activity's What choices. */
+const stepChoices = (roblox: boolean) => (["any", "emoji", "question", "agree", ...(roblox ? ["roblox" as const] : []), ...(GAME === "minecraft" ? ["minecraft" as const] : []), "break", "none"] as Array<keyof typeof PAGE.step>);
+const eventKinds = (): EventKind[] => ["pass", "staff", "miss", "start", "join", ...(KICKS ? ["kick" as const] : [])];
+const whatChoices = () => (["all" as const, ...eventKinds()]).map(value => ({ label: PAGE.what[value], value }));
+
+type EventRow = { user_id: string; at: number; kind: EventKind; account_at: number; young: number; name: string | null; avatar: string | null };
 const TONES: Record<EventKind, string> = { pass: "success", staff: "warning", miss: "danger", kick: "danger", join: "muted", start: "default" };
+
+/** Staff's decision on someone, as the first row of their last 30 days: turned away, verification removed, or let in. */
+async function decisionOf(ctx: Ctx, core: VerificationCore, who: PageCaller, user: string, since: number): Promise<Row | null> {
+  const row = await getMember(ctx, who.guild.id, user);
+  if (!row || !row.by || row.at <= since) return null;
+  const kind = row.status === "denied" ? "denied" : row.status === "removed" ? "removed" : row.status === "approved" || row.status === "verified" ? "letIn" : null;
+  if (!kind) return null;
+  return { ...rowOf(row), id: `decision:${row.status}:${row.at}`, what: PAGE.decision[kind], tone: kind === "denied" ? "danger" : kind === "removed" ? "muted" : "success",
+    line: PAGE.byWho(await staffNames(core, who, 1)(row.by)) };
+}
 
 /**
  * One list: `view` waiting, unfinished, turned, activity, or member (one person's last 30 days). Each view's SQL is
@@ -177,12 +208,15 @@ async function people(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
   const view = choiceArg(args.view, ["waiting", "unfinished", "turned", "activity", "member"], who);
   const access = viewer(who), roblox = robloxApi(core);
   if (view === "activity" || view === "member") {
-    const kinds: EventKind[] = ["pass", "staff", "miss", "start", "join", ...(KICKS ? ["kick" as const] : [])];
+    const kinds = eventKinds();
     const what = choiceArg(args.what, ["all", ...kinds], who, "all");
-    const when = choiceArg(args.when, ["day", "week", "month"], who, "day");
+    const when = choiceArg(args.when, ["day", "week", "month"], who, "month");
     const since = now - (view === "member" ? 30 : when === "day" ? 1 : when === "week" ? 7 : 30) * DAY;
     // kind in (…) reads one range of the (guild, kind, at, user) key per kind, Everything included.
     const member = view === "member" ? memberArg(args.member, who) : "";
+    // A member's last 30 days starts with staff's decision on them (their record's status, by and at): no event keeps it.
+    const decided = view === "member" ? await decisionOf(ctx, core, who, member, since) : null;
+    const first = decided ? 1 : 0, skip = Math.max(0, offset - first), take = offset === 0 ? limit - first : limit;
     const values: SqlValue[] = [guild, JSON.stringify(what === "all" ? kinds : [what]), since, member, member];
     const [count] = q
       ? await ctx.sql.query<{ n: number }>(
@@ -191,27 +225,32 @@ async function people(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
           and (? = '' or e.user_id = ? or m.name like ? escape '\\' collate nocase)`, ...values, ...match)
       : await ctx.sql.query<{ n: number }>(
         "select count(*) as n from verification_events e where e.guild_id = ? and e.kind in (select value from json_each(?)) and e.at > ? and (? = '' or e.user_id = ?)", ...values);
-    const total = count?.n ?? 0;
+    const events = count?.n ?? 0;
     let found: EventRow[] = [];
-    if (offset < total && q) {
+    if (skip < events && take > 0 && q) {
       found = await ctx.sql.query<EventRow>(
-        `select e.user_id, e.at, e.kind, e.account_at, m.name, m.avatar from verification_events e left join verification_members m on m.guild_id = e.guild_id and m.user_id = e.user_id
+        `select e.user_id, e.at, e.kind, e.account_at, e.young, m.name, m.avatar from verification_events e left join verification_members m on m.guild_id = e.guild_id and m.user_id = e.user_id
           where e.guild_id = ? and e.kind in (select value from json_each(?)) and e.at > ? and (? = '' or e.user_id = ?)
-          and (? = '' or e.user_id = ? or m.name like ? escape '\\' collate nocase) order by e.at desc, e.kind, e.user_id limit ? offset ?`, ...values, ...match, limit, offset);
-    } else if (offset < total) {
+          and (? = '' or e.user_id = ? or m.name like ? escape '\\' collate nocase) order by e.at desc, e.kind, e.user_id limit ? offset ?`, ...values, ...match, take, skip);
+    } else if (skip < events && take > 0) {
       // Without a search, names come after the page is cut: one lookup for its rows, not one per event.
-      const events = await ctx.sql.query<Omit<EventRow, "name" | "avatar">>(
-        `select e.user_id, e.at, e.kind, e.account_at from verification_events e where e.guild_id = ? and e.kind in (select value from json_each(?)) and e.at > ?
-          and (? = '' or e.user_id = ?) order by e.at desc, e.kind, e.user_id limit ? offset ?`, ...values, limit, offset);
+      const rows = await ctx.sql.query<Omit<EventRow, "name" | "avatar">>(
+        `select e.user_id, e.at, e.kind, e.account_at, e.young from verification_events e where e.guild_id = ? and e.kind in (select value from json_each(?)) and e.at > ?
+          and (? = '' or e.user_id = ?) order by e.at desc, e.kind, e.user_id limit ? offset ?`, ...values, take, skip);
       const named = await ctx.sql.query<{ user_id: string; name: string; avatar: string }>(
-        "select user_id, name, avatar from verification_members where guild_id = ? and user_id in (select value from json_each(?))", guild, JSON.stringify([...new Set(events.map(row => row.user_id))]));
+        "select user_id, name, avatar from verification_members where guild_id = ? and user_id in (select value from json_each(?))", guild, JSON.stringify([...new Set(rows.map(row => row.user_id))]));
       const names = new Map(named.map(row => [row.user_id, row]));
-      found = events.map(row => ({ ...row, name: names.get(row.user_id)?.name ?? null, avatar: names.get(row.user_id)?.avatar ?? null }));
+      found = rows.map(row => ({ ...row, name: names.get(row.user_id)?.name ?? null, avatar: names.get(row.user_id)?.avatar ?? null }));
     }
-    return { rows: found.map(row => ({ ...rowOf(row), id: `${row.kind}:${row.at}:${row.user_id}`, what: PAGE.what[row.kind], tone: TONES[row.kind], line: PAGE.accountAge(span(row.at - (row.account_at || madeAt(row.user_id)))) })),
-      total, ...(view === "activity" ? { whats: ["all" as const, ...kinds].map(value => ({ label: PAGE.what[value], value })) } : {}) };
+    // Activity's Details names only a new account (under 30 days when it happened, the raid rule's); a member's own
+    // history says nothing on each row (its window shows the account's age once).
+    const rows: Row[] = found.map(row => ({ ...rowOf(row), ...(row.kind === "join" && !row.name ? { name: PAGE.joined } : {}),
+      id: `${row.kind}:${row.at}:${row.user_id}`, what: PAGE.what[row.kind], tone: TONES[row.kind],
+      ...(view === "activity" && row.young ? { line: PAGE.youngAccount(span(row.at - (row.account_at || madeAt(row.user_id)))) } : {}) }));
+    return { rows: offset === 0 && decided ? [decided, ...rows] : rows, total: events + first,
+      ...(view === "activity" ? { whats: whatChoices() } : {}) };
   }
-  const steps: Array<keyof typeof PAGE.step> = ["any", "emoji", "question", "agree", ...(roblox ? ["roblox" as const] : []), ...(GAME === "minecraft" ? ["minecraft" as const] : []), "break", "none"];
+  const steps = stepChoices(!!roblox);
   let found: Array<Member & { step?: keyof typeof PAGE.step }> = [], total = 0;
   if (view === "waiting") {
     const age = choiceArg(args.age, ["any", "day", "week", "month", "older"], who, "any");
@@ -229,7 +268,7 @@ async function people(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
           or (? != 'older' and coalesce(nullif(m.account_at, 0), (cast(m.user_id as integer) >> 22) + 1420070400000) > ?))
         and (? = '' or m.user_id = ? or m.name like ? escape '\\' collate nocase) order by m.at, m.user_id limit ? offset ?`, ...values, limit, offset);
   } else if (view === "unfinished") {
-    const since = choiceArg(args.since, ["day", "week", "month", "quarter"], who, "week");
+    const since = choiceArg(args.since, ["day", "week", "month", "quarter"], who, "day");
     const step = choiceArg(args.step, steps, who, "any");
     // Where they stopped: their open step (a primary-key lookup), else on a break, else none.
     const values: SqlValue[] = [guild, now - (since === "day" ? 1 : since === "week" ? 7 : since === "month" ? 30 : 90) * DAY, step, now, step, ...match];
@@ -261,8 +300,8 @@ async function people(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
     const kick = KICKS && staff && found.some(row => row.user_id !== who.user.id) ? await access.may("kick") : false;
     for (const row of found) {
       const can = staff && row.user_id !== who.user.id, reason = clean(row.reason), signals = signalsLine(row.signals, clean);
-      rows.push({ ...rowOf(row), account_line: PAGE.account(span(now - (row.account_at || madeAt(row.user_id))), row.joined_at ? span(now - row.joined_at) : null),
-        ...(row.left_at ? { tag: PAGE.tag.left, tone: "muted" } : row.denials > 0 ? { tag: PAGE.tag.deniedBefore, tone: "warning" } : {}),
+      rows.push({ ...rowOf(row), account_line: PAGE.account(age(now - (row.account_at || madeAt(row.user_id))), row.joined_at ? span(now - row.joined_at) : null),
+        ...(row.left_at ? { tag: PAGE.tag.left, tone: "muted" } : {}), ...(row.denials > 0 ? { denied_line: PAGE.denialsBefore(row.denials) } : {}),
         ...(reason ? { why_line: PAGE.why(reason) } : {}), ...(row.answer ? { answer: fitText(plain(row.answer), 500) } : {}),
         ...(signals ? { signals_line: `${signals}.` } : {}), ...(names[row.user_id] ? { roblox_line: PAGE.roblox(plain(names[row.user_id]!), null) } : {}),
         can_approve: can, can_deny: can, can_kick: can && kick });
@@ -272,15 +311,22 @@ async function people(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
       `select user_id, count(distinct at) as n from verification_events where guild_id = ? and kind = 'miss' and at > ?
         and user_id in (select value from json_each(?)) group by user_id`, guild, now - DAY, JSON.stringify(found.map(row => row.user_id))) : [];
     const counts = new Map(misses.map(row => [row.user_id, row.n]));
-    for (const row of found) rows.push({ ...rowOf(row), step_name: PAGE.step[row.step ?? "none"] ?? PAGE.step.none, account_age: span(now - (row.account_at || madeAt(row.user_id))), misses: counts.get(row.user_id) ?? 0 });
+    for (const row of found) rows.push({ ...rowOf(row), step_name: stepName(row.step ?? "none", row.at, now), account_age: age(now - (row.account_at || madeAt(row.user_id))), misses: counts.get(row.user_id) ?? 0 });
   } else {
     const name = staffNames(core, who);
-    for (const row of found) rows.push({ ...rowOf(row), tag: row.status === "denied" ? PAGE.tag.denied : PAGE.tag.removed, tone: row.status === "denied" ? "danger" : "muted",
-      by_line: row.status === "denied" ? PAGE.by.denied(await name(row.by)) : PAGE.by.removed(await name(row.by)),
+    // No tag: the filter above shows one status at a time.
+    for (const row of found) rows.push({ ...rowOf(row),
+      by_line: row.status !== "denied" ? PAGE.by.removed(await name(row.by)) : row.deny_reason ? PAGE.by.deniedSeen(await name(row.by)) : PAGE.by.denied(await name(row.by)),
       ...(row.deny_reason ? { deny_reason: fitText(plain(row.deny_reason), 500) } : {}), ...(row.denials >= 2 ? { denials_line: PAGE.denials(row.denials) } : {}),
       can_reset: staff && row.user_id !== who.user.id });
   }
   return { rows, total, ...(view === "unfinished" ? { steps: steps.map(value => ({ label: PAGE.step[value], value })) } : {}) };
+}
+
+/** Where someone stopped, for Didn't finish's column: their step, else between steps, else no longer kept (a day). */
+function stepName(step: keyof typeof PAGE.step, at: number, now: number): string {
+  if (step !== "none") return PAGE.step[step] ?? PAGE.stepCell.none;
+  return at < now - DAY ? PAGE.stepCell.old : PAGE.stepCell.none;
 }
 
 /** One person's record, for the Member window, and which buttons it shows. */
@@ -292,11 +338,11 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
   const clean = await reasonsOf(ctx, guild, waiting && row ? [row.reason, ...parseList(row.signals)] : []);
   const reason = waiting && row ? clean(row.reason) : "", name = staffNames(core, who, 1);
   let status = !row ? verified ? PAGE.status.hasRole : PAGE.status.none
-    : row.status === "pending" ? PAGE.status.waiting(span(now - row.at), reason)
+    : row.status === "pending" ? PAGE.status.waiting(span(now - row.at))
     : row.status === "denied" ? PAGE.status.denied(await name(row.by), span(now - row.at))
     : row.status === "removed" ? PAGE.status.removed
     : row.status === "approved" ? PAGE.status.away(await name(row.by))
-    : row.status === "started" ? PAGE.status.started(span(now - row.at))
+    : row.status === "started" ? await startedLine(ctx, guild, row, now)
     : row.by ? PAGE.status.letIn(await name(row.by), span(now - row.at)) : PAGE.status.verified(span(now - row.at), TEXT.how[row.via] ?? "");
   if (!member) status += ` ${row?.left_at ? PAGE.status.left(span(now - row.left_at)) : PAGE.status.notIn}`;
   const misses = (await signalsOf(ctx, guild, user, 0)).today;
@@ -319,6 +365,7 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
   return {
     status_line: status, account_at: row?.account_at || madeAt(user), ...(member ? { joined_at: member.joinedAt } : {}), ...(row?.rules_at ? { rules_at: row.rules_at } : {}),
     ...(row?.answer ? { answer: plain(row.answer), question_line: PAGE.question(plain(settings.question)) } : {}),
+    ...(row?.status === "denied" && row.deny_reason ? { deny_reason: fitText(plain(row.deny_reason), 500) } : {}),
     ...(waiting && reason ? { why_line: PAGE.why(reason) } : {}), ...(signals ? { signals_line: `${signals}.` } : {}),
     ...(misses > 0 ? { misses_line: PAGE.misses(misses) } : {}), ...(row && row.break_until > now ? { break_line: PAGE.onBreak(span(row.break_until - now)) } : {}),
     ...(roblox ? { roblox_line: roblox } : {}), ...(link ? { minecraft_line: PAGE.minecraft(plain(link.account_name), plain(link.edition)) } : {}),
@@ -326,6 +373,15 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
     can_reset: can && !!row && (row.status === "denied" || row.break_until > now || misses > 0 || !!row.deny_reason), can_unlink: can && !!link,
     ...(missing ? { missing_line: missing } : {}),
   };
+}
+
+/** Didn't finish's window: where they stopped (their step, kept a day), or on a break after misses. */
+async function startedLine(ctx: Ctx, guild: string, row: Member, now: number): Promise<string> {
+  const ago = span(now - row.at);
+  const [step] = await ctx.sql.query<{ kind: string }>("select kind from verification_attempts where guild_id = ? and user_id = ?", guild, row.user_id);
+  if (step && PAGE.stoppedAt[step.kind]) return PAGE.status.stopped(ago, PAGE.stoppedAt[step.kind]!);
+  if (row.break_until > now) return PAGE.status.onBreak(ago);
+  return row.at < now - DAY ? PAGE.status.startedOld(ago) : PAGE.status.started(ago);
 }
 
 // ── Actions ──
@@ -402,7 +458,15 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
     // A picker left empty sends nothing: no channel or role. A switch, number or choice the form didn't send stays.
     const sent = args[name] ?? (setting.kind === "role" || setting.kind === "channel" ? null : setting.kind === "roles" ? [] : undefined);
     if (sent === undefined) continue;
-    // /settings' own checks, and a channel or role must be this server's (one read for a picker).
+    // A pass (or a join, for the Unverified role) gives these roles, so one that hands out staff powers, is a staff role
+    // or is an integration's is refused in verification's own words, with nothing saved: first, so they win over core's.
+    if ((key === "verifiedRole" || key === "alsoGive" || key === "unverifiedRole") && !sameValue(sent, current[key])) {
+      for (const role of (Array.isArray(sent) ? sent : [sent]).filter((id): id is string => typeof id === "string" && id !== "")) {
+        const problem = await roleProblem(ctx, core, guild, role);
+        if (problem) who.refuse(PAGE.refusal.role(problem.why, problem.name ? fitText(plain(problem.name), 40) : null));
+      }
+    }
+    // /settings' own checks, and a channel or role must be this server's (one read for a picker): core's backstop.
     const checked = await core.checkSettingIn(guild, key, sent);
     if (!checked.ok) who.refuse(fitText(plain(checked.words), 200));
     const was = current[key];
@@ -410,20 +474,14 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
     if (sameValue(checked.value, was) || (typeof was === "string" && checked.value === words(was))) continue;
     changed.set(key, checked.value);
   }
-  // A pass (or a join, for the Unverified role) gives these roles, so one that hands out staff powers is refused in
-  // words, with nothing saved; and no staff role may be one of them, or everyone who passes would be staff.
-  const one = (key: "verifiedRole" | "unverifiedRole") => changed.has(key) && changed.get(key) ? [changed.get(key) as string] : [];
-  const roles = [...one("verifiedRole"), ...(changed.has("alsoGive") ? changed.get("alsoGive") as string[] : []), ...one("unverifiedRole")];
-  for (const role of roles) {
-    const problem = await roleProblem(ctx, core, guild, role);
-    if (problem) who.refuse(PAGE.refusal.role(problem.why, problem.name ? fitText(plain(problem.name), 40) : null));
-  }
+  // No staff role may be one verification gives, or everyone who passes would be staff.
   if (staffRoles?.some(role => role === current.verifiedRole || role === current.unverifiedRole || current.alsoGive.includes(role))) who.refuse(PAGE.refusal.staffGiven);
-  for (const [key, value] of changed) await core.setSetting(guild, key, value as never);
+  // Staff roles first: core's no for them refuses the whole part before anything else is written.
   if (staffRoles) {
     try { await core.setGeneral(guild, "staffRoles", staffRoles); }
     catch (error) { if (isBusy(error)) throw error; who.refuse(PAGE.refusal.staffRoles); }
   }
+  for (const [key, value] of changed) await core.setSetting(guild, key, value as never);
   const keys: string[] = [...changed.keys(), ...(staffRoles ? ["core.staffRoles"] : [])];
   if (keys.length) await settingsChanged(guild, keys, ctx, core);
   const labels: string[] = [...changed.keys()].map(key => SETTINGS[key].label as string).concat(staffRoles ? [PAGE.staffRoles] : []);
@@ -460,10 +518,10 @@ const settingsOutput = object({
   ...fields(integer, "verification_newAccounts verification_staffYounger verification_raidLasts verification_removeAfter raidAt"),
   ...fields(boolean, "checkNames agreeRules beforeSetup robloxRequired minecraftRequired minecraftOnePer hideVerify removeMisses"),
 }, []);
-const flags = fields(boolean, "set_up welcome_on roblox_on minecraft_on kicks_on channels_on");
+const flags = fields(boolean, "set_up active welcome_on roblox_on minecraft_on kicks_on channels_on");
 const overviewOutput = object({
   ...fields(integer, "waiting passed unfinished missed"), newest_wait_at: number,
-  ...fields(string, "setup_line oldest_line help_line never_line deny_all_title deny_all_line deny_all_label"),
+  ...fields(string, "setup_line panel_channel oldest_line help_line never_line deny_all_title deny_all_line deny_all_label"),
   problems: list(object({ id: string, text: string, channel: string }, ["id", "text"])),
   ...flags, settings: settingsOutput, panel,
   raid: object({ ...fields(string, "started_line mode_line ends_line"), can_deny_all: boolean }),
@@ -472,7 +530,7 @@ const overviewOutput = object({
 }, []);
 
 const personRow = object({
-  ...fields(string, "id user_id name avatar tag tone account_line why_line answer signals_line roblox_line step_name account_age by_line deny_reason denials_line what line"),
+  ...fields(string, "id user_id name avatar tag tone account_line denied_line why_line answer signals_line roblox_line step_name account_age by_line deny_reason denials_line what line"),
   ...fields(number, "at"), misses: integer,
   ...fields(boolean, "can_approve can_deny can_kick can_reset"),
 }, ["id", "user_id", "name", "avatar", "at"]);
@@ -481,7 +539,7 @@ const peopleOutput = object({ rows: list(personRow), total: integer, steps: list
 const personFlags = fields(boolean, "can_approve can_deny can_kick can_verify can_remove can_reset can_unlink");
 const personOutput = object({
   ...personFlags, ...fields(number, "account_at joined_at rules_at"),
-  ...fields(string, "status_line answer question_line why_line signals_line misses_line break_line roblox_line minecraft_line missing_line"),
+  ...fields(string, "status_line answer question_line deny_reason why_line signals_line misses_line break_line roblox_line minecraft_line missing_line"),
 }, Object.keys(personFlags));
 
 const actInput = object({
@@ -517,15 +575,32 @@ const settingsInput = object({
 
 const done = object({ done: string });
 
+// ── A new server ──
+// Before the module's tables exist (no event since it was added), core serves these instead of running a read: the
+// page says it isn't set up and what to do, and Settings starts on the code's own defaults.
+
+/** Every setting at its default, as core.settings gives a server that changed nothing. */
+const DEFAULTS = Object.fromEntries(Object.entries(SETTINGS).map(([key, setting]) =>
+  [key, "default" in setting ? setting.default : setting.kind === "roles" ? [] : null])) as unknown as VerificationSettings;
+
+/** Roblox and welcome come with other modules, which a fixed answer can't see: their parts stay hidden until a read. */
+const NEW_SERVER = {
+  waiting: 0, passed: 0, unfinished: 0, missed: 0, set_up: false, setup_line: PAGE.setupNew, help_line: PAGE.helpNew,
+  quiet: quietOf(DEFAULTS, 0, false), days: [], active: false, settings: fieldsOf(DEFAULTS, [], []),
+  panel: panelCard(DEFAULTS, { name: PAGE.yourServer, icon: null }, GAME === "minecraft" ? "minecraft" : "plain", false),
+  welcome_on: false, roblox_on: false, minecraft_on: GAME === "minecraft", kicks_on: KICKS, channels_on: CHANNELS,
+};
+
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {
     overview: {
       needs, run: overview, output: overviewOutput,
       input: object({ part: oneOf("panel"), panelMessage: { type: "string", maxLength: 1000 } }, []),
-      empty: { waiting: 0, passed: 0, unfinished: 0, missed: 0, days: [], set_up: false, welcome_on: false, roblox_on: false, minecraft_on: false, kicks_on: false, channels_on: false },
+      empty: NEW_SERVER,
     },
     people: {
-      needs, run: people, output: peopleOutput, empty: { rows: [], total: 0 },
+      needs, run: people, output: peopleOutput,
+      empty: { rows: [], total: 0, steps: stepChoices(false).map(value => ({ label: PAGE.step[value], value })), whats: whatChoices() },
       input: object({
         ...paging, view: oneOf("waiting", "unfinished", "turned", "activity", "member"), member,
         ...fields(string, "age since step show what when"), // The view checks its filter choices with choiceArg.

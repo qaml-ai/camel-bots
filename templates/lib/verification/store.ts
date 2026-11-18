@@ -87,12 +87,25 @@ export async function pending(ctx: Ctx, guild: string, page = 0, size = 0): Prom
   return { rows, total: count?.n ?? 0 };
 }
 
-/** Turn away everyone waiting: who they were (their cards are changed after). */
-export async function denyAllPending(ctx: Ctx, guild: string, by: string, reason: string, before: number): Promise<Member[]> {
-  return ctx.sql.query<Member>(
-    "update verification_members set status = 'denied', by = ?, deny_reason = ?, at = ?, denials = denials + 1 where guild_id = ? and status = 'pending' and at <= ? returning *",
-    by, reason, Date.now(), guild, before,
-  );
+/**
+ * Turn away everyone who was waiting at `before`, oldest first, `chunk` at a time (a query returns 10,000 rows at
+ * most) and `most` in all: who they were and their review card (changed after), and how many of them still wait.
+ */
+export async function denyAllPending(ctx: Ctx, guild: string, by: string, reason: string, before: number, chunk: number, most: number): Promise<{ denied: Array<{ user_id: string; review_message: string | null }>; more: number }> {
+  const at = Date.now(), denied: Array<{ user_id: string; review_message: string | null }> = [];
+  while (denied.length < most) {
+    const size = Math.min(chunk, most - denied.length);
+    const rows = await ctx.sql.query<{ user_id: string; review_message: string | null }>(
+      `update verification_members set status = 'denied', by = ?, deny_reason = ?, at = ?, denials = denials + 1
+        where guild_id = ? and user_id in (select user_id from verification_members where guild_id = ? and status = 'pending' and at <= ? order by at, user_id limit ?)
+        returning user_id, review_message`,
+      by, reason, at, guild, guild, before, size,
+    );
+    denied.push(...rows);
+    if (rows.length < size) return { denied, more: 0 };
+  }
+  const [left] = await ctx.sql.query<{ n: number }>("select count(*) as n from verification_members where guild_id = ? and status = 'pending' and at <= ?", guild, before);
+  return { denied, more: left?.n ?? 0 };
 }
 
 export async function addEvent(ctx: Ctx, guild: string, kind: EventKind, user: string, accountAt = 0, young = false): Promise<void> {

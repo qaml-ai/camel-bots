@@ -118,7 +118,7 @@ export async function raidClick(event: InteractionEvent, ctx: Ctx, core: Verific
   const guild = event.guild!;
   if (action === "deny") {
     if (!(await staffOnly(event, ctx, core))) return;
-    await ctx.reply(await denyAllAsk(ctx, guild));
+    await ctx.reply(await denyAllAsk(ctx, core, guild));
     return;
   }
   const raid = await core.raid.get(guild);
