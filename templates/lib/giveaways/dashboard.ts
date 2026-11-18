@@ -9,7 +9,7 @@
 // member facts its rules need come from core's member read at the page's door, which core shares. Manage Server reads
 // `admin` and `preview` and runs `run` and `settings`.
 import type { Ctx, JsonSchema } from "camel-bots";
-import { errorText, fitText, isBusy, plural, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { errorText, fitText, plural, type ModuleUi, type PageCaller } from "../core/index.ts";
 import {
   ENTRIES_KEPT_MS, GIVEAWAYS_DM, LATE_NOTE_MS, LEVEL_RULE, MAX_ABOUT, MAX_DURATION, MAX_PRIZE, MAX_RUNNING, MAX_TRIES, MAX_WINNERS, MIN_DURATION,
   NEW_ACCOUNT_WARN_MS, NEW_MEMBER_WARN_MS, PAGE, ROLE_PINGS, TEXT,
@@ -586,7 +586,8 @@ async function run(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
  * The Settings form's fields, the settings they change, and each one's name in `was` (summary's `settings`, which the
  * form starts on). A picker, duration or multiple field carries the module's id, as two modules' fields in one bot
  * can't share a name with different types. A channel picker left empty sends nothing, which clears it (the form always
- * holds both); an empty Winner message is the default, as in /settings.
+ * holds both); an empty Winner message is the default, as in /settings. Every channel and role here is saved from a
+ * picker Field (Ping a role's too, added with ROLE_PINGS), whose channelTypes are its setting's own kinds or fewer.
  */
 const SETTING_FIELDS: ReadonlyArray<readonly [field: string, key: Key, was: string]> = [
   ["giveaways_channel", "channel", "channel"], ["giveaways_log_channel", "logChannel", "log_channel"], ["giveaways_ping_role", "pingRole", "ping_role"],
@@ -622,22 +623,12 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: Giveawa
     }
     const value = meant(key, args[field]);
     if (value === undefined || JSON.stringify(value) === JSON.stringify(meant(key, was[name]))) continue;
-    let checked = core.checkSetting(key, value);
+    // A channel or role comes from its picker Field, which the page checks on every call before this runs (this
+    // server's, of the Field's channelTypes, never @everyone or a managed role), so checkSetting is enough: no read.
+    const checked = core.checkSetting(key, value);
     if (!checked.ok) return who.refuse(checked.words);
     // Already so (another tab or /settings made the same change): nothing to save.
     if (JSON.stringify(checked.value) === JSON.stringify(now[key])) continue;
-    // A channel or role that changes must be this server's, of the setting's kinds, as /settings' pickers offer (one
-    // read of its channels or roles each; a setting left as it is costs none).
-    const kind = SETTINGS[key].kind;
-    if (kind === "channel" || kind === "role" || kind === "roles") {
-      try {
-        checked = await core.checkSettingIn(guild, key, value);
-      } catch (error) {
-        if (isBusy(error)) return who.refuse(PAGE.postProblem.busy!);
-        throw error;
-      }
-      if (!checked.ok) return who.refuse(checked.words);
-    }
     changes.push([key, checked.value]);
   }
   for (const [key, value] of changes) await core.setSetting(guild, key, value as never);

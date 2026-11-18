@@ -11,7 +11,7 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { PAGE } from "../templates/lib/giveaways/config.ts";
 import { SETTINGS } from "../templates/lib/giveaways/settings.ts";
 import type { Giveaway, Winner } from "../templates/lib/giveaways/store.ts";
-import { components, IDS, TemplateRig, textOf, type PageAs, type Run } from "./template-harness.ts";
+import { components, TemplateRig, textOf, type PageAs, type Run } from "./template-harness.ts";
 import { ADA, BO, CY, CHANNELS, DAY, GUILD, P, ROLES, fireUntil, seed, setSettings, type Person } from "./templates-giveaways-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -353,28 +353,32 @@ test("Settings refuses an invalid bonus or a hidden role without writing and res
   }
 });
 
-test("Settings saves a channel or role only when it is this server's, of the setting's kinds, and reads the server only for one that changes", options, async t => {
+test("Settings saves a changed channel or role from its picker with no read of the server, and refuses only what /settings refuses", options, async t => {
   const page = (await busyServer(t)).rig;
   const before = settings(page), { was } = await loadedForm(page);
   const kept = { giveaways_channel: CHANNELS.giveaways, giveaways_log_channel: CHANNELS.log, giveaways_blocked_roles: [ROLES.muted], giveaways_bonus_roles: [ROLES.booster] };
-  // The same channels and roles as saved: nothing to check, so no read of the server.
+  const serverReads = (run: Run) => run.calls.filter(call => ["listChannels", "listRoles", "getChannel", "getRole"].includes(call.method));
+  // The same channels and roles as saved: nothing to save.
   const same = await save(page, kept, was);
   done(same, "Nothing changed.");
-  assert.deepEqual(same.calls.filter(call => call.method === "listChannels" || call.method === "listRoles"), []);
-  // Another server's channel, a voice channel, and a role that isn't the server's: each refused with /settings' words.
+  assert.deepEqual(serverReads(same), []);
+  // Each is a picker Field, which the page checks before the method runs (another server's channel, a channel of
+  // another kind, a role not the server's: the page test's picker test). The rig sends args straight to the method,
+  // so here the method's own check shows: the setting's shape, in /settings' words.
   for (const [change, words] of [
-    [{ giveaways_channel: IDS.otherGeneral }, "Giveaway channel takes a channel of this server that the bot can see (text or announcement), or none."],
-    [{ giveaways_log_channel: IDS.lounge }, "Staff log takes a channel of this server that the bot can see (text), or none."],
-    [{ giveaways_bonus_roles: ["400000000000000099"] }, "Roles with extra entries takes up to 10 roles of this server."],
+    [{ giveaways_channel: "not-a-channel" }, "Giveaway channel takes a channel, or none."],
+    [{ giveaways_bonus_roles: [ROLES.booster, "@Booster"] }, "Roles with extra entries takes up to 10 roles."],
   ] as const) {
-    refused(await save(page, { ...kept, ...change }, was), words);
+    const run = await save(page, { ...kept, ...change }, was);
+    refused(run, words);
+    assert.deepEqual(serverReads(run), []);
     assert.deepEqual(settings(page), before);
   }
-  // A channel of this server that changes: one read of its channels, then saved.
-  const moved = await save(page, { ...kept, giveaways_channel: CHANNELS.events }, was);
-  done(moved, "Saved: Giveaway channel.");
-  assert.equal(moved.calls.filter(call => call.method === "listChannels").length, 1);
-  assert.deepEqual(settings(page), { ...before, channel: CHANNELS.events });
+  // A channel and a role list that change: saved, with no read of the server's channels or roles.
+  const moved = await save(page, { ...kept, giveaways_channel: CHANNELS.events, giveaways_bonus_roles: [ROLES.booster, ROLES.level] }, was);
+  done(moved, "Saved: Giveaway channel and Roles with extra entries.");
+  assert.deepEqual(serverReads(moved), []);
+  assert.deepEqual(settings(page), { ...before, channel: CHANNELS.events, bonusRoles: [ROLES.booster, ROLES.level] });
 });
 
 test("Settings from a tab opened before a /settings change saves only what that tab changed, and keeps the newer setting", options, async t => {

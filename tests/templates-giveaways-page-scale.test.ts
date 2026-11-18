@@ -24,7 +24,10 @@ const memberId = (seat: number) => `5${String(seat).padStart(17, "0")}`;
 const channelId = (i: number) => `2${String(i + 100).padStart(17, "0")}`;
 const runningChannel = (rank: number) => channelId((rank * 5 + 3) % 12);
 const running = sequence(RUNNING, LARGE).reverse(); // soonest end first, and the newest first
-/** A member's lists ask Discord about 2 channels a call, those of the newest giveaways first. Rows elsewhere are left out. */
+/**
+ * A member's lists ask Discord about 2 channels a call, those of the newest giveaways first. Rows elsewhere are left
+ * out. A manager's (the owner's: Manage Server in the first answer) ask about the first alone and show every channel's.
+ */
 const VIEW_CHANNELS = 2;
 const newestChannels = (channels: readonly string[]) => [...new Set(channels)].slice(0, VIEW_CHANNELS);
 const runningChannels = newestChannels(running.map((_, rank) => runningChannel(rank)));
@@ -137,9 +140,10 @@ function reader(rig: TemplateRig, caller: Caller, timings: Timing[]) {
     assert.ok(schema, handler);
     assert.equal(jsonValueProblem(schema, value, Infinity), null, handler);
     if (handler === "giveaways_board" && args.view !== "mine") {
-      // Running and Results: one read for each of the 2 channels they show, and none of anything else.
+      // Running and Results: one read for each of the 2 channels a member's show, the first alone for the owner (a
+      // manager), and none of anything else.
       const asked = run.calls.map(call => [call.method, call.args[2]]);
-      const shown = args.view === "ended" ? endedChannels : runningChannels;
+      const shown = (args.view === "ended" ? endedChannels : runningChannels).slice(0, caller === "owner" ? 1 : VIEW_CHANNELS);
       assert.deepEqual(asked, shown.map(channel => ["memberPermissions", channel]), `${caller} ${JSON.stringify(args)}`);
     }
     if (handler === "giveaways_board" && args.view === "mine") assert.deepEqual(run.calls, []);
@@ -157,17 +161,19 @@ async function page(read: Read, handler: Handler, args: Args, pageNumber: number
   return answer.rows;
 }
 
+/** `cy`: Cy, a member, who sees the 2 newest channels' giveaways; else the owner, a manager, who sees every channel's. */
 async function boardReads(read: Read, cy: boolean) {
   const board = "giveaways_board";
+  const shownRunning = cy ? visible : running, shownResults = cy ? shownEnded : ended;
   const home = await read<{ running_count: number; running: Row[]; mine: number; wins: number }>(board, { view: "home" });
-  assert.deepEqual(home.running.map(row => row.number), visible);
-  assert.equal(home.running_count, visible.length);
+  assert.deepEqual(home.running.map(row => row.number), shownRunning);
+  assert.equal(home.running_count, shownRunning.length);
   assert.deepEqual([home.mine, home.wins], cy ? [10, 100] : [0, 15]);
 
   const mine = cy ? [...running.slice(0, 10), ...ended.slice(0, 100)] : sequence(15, firstAdaWin).reverse();
   for (const n of [1, Math.ceil(mine.length / 10)]) await page(read, board, { view: "mine" }, n, 10, mine);
   for (const limit of [10, 25]) {
-    for (const n of [1, 2]) await page(read, board, { view: "ended" }, n, limit, shownEnded);
+    for (const n of [1, 2]) await page(read, board, { view: "ended" }, n, limit, shownResults);
   }
   const [found] = await page(read, board, { view: "ended", q: "anniversary" }, 1, 25, [DRAW]);
   assert.equal(found!.won_line, "Won by Cy.");

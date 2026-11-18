@@ -1,6 +1,6 @@
 // The giveaways seed's server (tests/templates-giveaways-page-seed.ts, seedServer) lasts only while a rig that uses it
 // is open. replay:record records every module's seed in one process, and the seeds after giveaways' need the test
-// server's own answers: a channel's view as the test server gives it, and its own channel list.
+// server's own answers: a channel's view as the test server gives it.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
@@ -18,16 +18,13 @@ function answered<T>(run: Run): T {
   return run.outcome.result as T;
 }
 
-/** A giveaway in the seed's #giveaways; what the owner's Running shows and asks; a Settings save of #events. */
+/** A giveaway in the seed's #giveaways, and what the owner's Running shows and asks. */
 async function tryServer(rig: TemplateRig) {
   answered(await rig.command("giveaway start", { prize: "Game key", duration: "1d", channel: CHANNELS.giveaways }));
   const read = await rig.pageAs("owner", "data", "giveaways_board", {});
-  const { settings: was } = answered<{ settings: Record<string, unknown> }>(await rig.pageAs("owner", "data", "giveaways_admin", {}));
-  const saved = await rig.pageAs("owner", "method", "giveaways_settings", { giveaways_channel: CHANNELS.events, was });
   return {
     asked: read.calls.map(call => [call.method, call.args[2]]),
     running: answered<{ running: Array<{ number: number }> }>(read).running.map(row => row.number),
-    saved: saved.outcome.ok ? (saved.outcome.result as { done: string }).done : saved.outcome.error,
   };
 }
 
@@ -35,17 +32,11 @@ test("the seed's channels are the server's while its rig is open, and the next r
   const seeded = await TemplateRig.start(["giveaways"], pool);
   try {
     seedServer(seeded);
-    assert.deepEqual(await tryServer(seeded), {
-      asked: [["memberPermissions", CHANNELS.giveaways]], running: [1], saved: "Saved: Giveaway channel.",
-    });
+    assert.deepEqual(await tryServer(seeded), { asked: [["memberPermissions", CHANNELS.giveaways]], running: [1] });
   } finally { seeded.close(); }
   const plain = await TemplateRig.start(["giveaways"], pool);
   try {
-    // The test server has no #giveaways or #events: the owner's view of #giveaways can't be read (so it isn't shown),
-    // and #events isn't one of its channels.
-    assert.deepEqual(await tryServer(plain), {
-      asked: [["memberPermissions", CHANNELS.giveaways]], running: [],
-      saved: "Giveaway channel takes a channel of this server that the bot can see (text or announcement), or none.",
-    });
+    // The test server has no #giveaways: the owner's view of it can't be read, so it isn't shown.
+    assert.deepEqual(await tryServer(plain), { asked: [["memberPermissions", CHANNELS.giveaways]], running: [] });
   } finally { plain.close(); }
 });

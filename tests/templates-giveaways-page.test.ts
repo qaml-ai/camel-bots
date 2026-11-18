@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { pagePickerFields, pagePickerProblem, serverPicker } from "../src/api/page-fields.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolveProp, type PageNode, type PageProp, type PageTree } from "../src/shared/pages/tree.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
@@ -11,7 +12,7 @@ import { BUTTONS } from "../templates/lib/giveaways/config.ts";
 import { SETTINGS } from "../templates/lib/giveaways/settings.ts";
 import type { Giveaway } from "../templates/lib/giveaways/store.ts";
 import { runningPost } from "../templates/lib/giveaways/views.ts";
-import { checkBotClean, components, pageBudgetProblems, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { checkBotClean, components, IDS, pageBudgetProblems, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { CHANNELS, CY, DAY, GUILD, P, ROLES, seed } from "./templates-giveaways-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -124,6 +125,36 @@ test("Settings and Cancel use the same labels as their Discord controls", option
     return args && "args" in args && lit(args.args.action) === "cancel";
   });
   assert.deepEqual(cancel.map(button => lit(button.p?.label)), [BUTTONS.cancel.label]);
+});
+
+test("Settings' channel and role pickers offer their settings' kinds or fewer, and the page refuses another server's channel or role before the method runs", options, async () => {
+  const { page } = await compiled();
+  const fields = new Map(pagePickerFields([page], "giveaways_settings").filter(serverPicker).map(field => [field.name, field]));
+  // Every channel and role the method saves comes from one of these (Ping a role's Field comes with ROLE_PINGS).
+  const saves = [["giveaways_channel", "channel"], ["giveaways_log_channel", "logChannel"], ["giveaways_blocked_roles", "blockedRoles"], ["giveaways_bonus_roles", "bonusRoles"]] as const;
+  assert.deepEqual([...fields.keys()].sort(), saves.map(([name]) => name).sort());
+  for (const [name, key] of saves) {
+    const field = fields.get(name)!, setting = SETTINGS[key];
+    assert.deepEqual([field.type, field.multiple], setting.kind === "channel" ? ["channel", false] : ["role", setting.kind === "roles"], name);
+    if (setting.kind !== "channel") continue;
+    assert.ok(field.channelTypes?.length, `${name} names its kinds`);
+    for (const kind of field.channelTypes ?? []) assert.ok((setting.channelTypes as readonly string[]).includes(kind), `${name} offers ${kind}, which ${key} doesn't take`);
+  }
+  // The server's lists, as the page reads them for a picker (the channels the bot can see; never @everyone or a managed role).
+  const news = "200000000000000059";
+  const targets = {
+    channels: [{ id: CHANNELS.giveaways, kind: "text" }, { id: CHANNELS.log, kind: "text" }, { id: news, kind: "announcement" }, { id: IDS.lounge, kind: "voice" }],
+    roles: [{ id: ROLES.booster }, { id: ROLES.muted }],
+  };
+  const problem = (name: string, value: unknown) => pagePickerProblem(fields.get(name)!, value, targets);
+  for (const [name, value] of [["giveaways_channel", news], ["giveaways_log_channel", CHANNELS.log], ["giveaways_bonus_roles", [ROLES.booster, ROLES.muted]], ["giveaways_blocked_roles", []]] as const) {
+    assert.equal(problem(name, value), null, `${name} ${JSON.stringify(value)}`);
+  }
+  const channel = "That channel isn't in this server. Pick another.", role = "That role isn't in this server. Pick another.";
+  for (const [name, value, words] of [
+    ["giveaways_channel", IDS.otherGeneral, channel], ["giveaways_channel", IDS.lounge, channel], ["giveaways_log_channel", news, channel],
+    ["giveaways_bonus_roles", [ROLES.booster, "400000000000000099"], role], ["giveaways_blocked_roles", [GUILD], role],
+  ] as const) assert.equal(problem(name, value), words, `${name} ${JSON.stringify(value)}`);
 });
 
 test("giveaways composes with moderation and leveling, keeping its picker names and three handlers of each kind", options, async () => {
@@ -239,14 +270,19 @@ function findRow(list: Answer[], number: number) {
 /** The channels a board read asked Discord about, in order. */
 const asked = (run: Run) => run.calls.map(call => [call.method, call.args[2]]);
 
-test("Running shows the giveaways in the two channels with the newest ones, by end time, with Cy's entries, chances and prize to claim", options, async () => {
+test("Running shows a member the giveaways in the two channels with the newest ones and a manager every channel's, by end time, with Cy's entries, chances and prize to claim", options, async () => {
   const rig = await board();
   // #17 (#events) and #16 (#staff-room) are the newest, so #13 and #15 in #giveaways are left out of members' lists.
+  const member = await rig.pageAs("member", "data", "giveaways_board", {});
+  assert.deepEqual(asked(member), [["memberPermissions", CHANNELS.events], ["memberPermissions", CHANNELS.staff]]);
+  const cy = await read(rig, "board", {}, "member");
+  assert.deepEqual([cy.running_count, numbers(cy, "running")], [3, [14, 16, 17]]);
+  // Ada owns the server: the first channel's answer holds Manage Server, so she sees every channel's, with no more reads.
   const run = await rig.pageAs("owner", "data", "giveaways_board", {});
-  assert.deepEqual(asked(run), [["memberPermissions", CHANNELS.events], ["memberPermissions", CHANNELS.staff]]);
+  assert.deepEqual(asked(run), [["memberPermissions", CHANNELS.events]]);
   const home = await read(rig, "board", {}, "owner");
-  assert.equal(home.running_count, 3);
-  assert.deepEqual(numbers(home, "running"), [14, 16, 17]);
+  assert.equal(home.running_count, 5);
+  assert.deepEqual(numbers(home, "running"), [15, 14, 16, 13, 17]);
   assert.equal(findRow(home.running, 14).entered_line, "4 people");
   assert.equal(home.account_line, "Discord accounts must be at least 7 days old to enter.");
   assert.deepEqual([home.blocked_line, home.blocked_roles], ["Members with these roles can't enter:", [{ id: ROLES.muted }]]);
@@ -258,7 +294,6 @@ test("Running shows the giveaways in the two channels with the newest ones, by e
     assert.equal(findRow((await read(rig, "board", {}, "owner")).running, 17).role_id, ROLES.level);
   } finally { rig.exec("update giveaways_giveaways set role_id = null where guild_id = ? and number = 17", GUILD); }
 
-  const cy = await read(rig, "board", {}, "member");
   assert.deepEqual([cy.to_claim, cy.claim_giveaway, cy.claim_label, cy.wins, cy.mine], [1, 18, "Claim prize", 3, 2]);
   assert.equal(cy.claim_line, "You won Mystery game key! Claim it before the time runs out.");
   const steam = findRow(cy.running, 14);
@@ -267,20 +302,26 @@ test("Running shows the giveaways in the two channels with the newest ones, by e
   assert.deepEqual([print.in, print.can_join, print.can_leave], [false, true, false]);
 });
 
-test("a giveaway staff start in a third channel shows at once, and the channel of the oldest ones drops out", options, async t => {
+test("a giveaway staff start in a third channel shows at once, and for a member the channel of the oldest ones drops out", options, async t => {
   const rig = await seeded();
   t.after(() => rig.close());
   const started = await rig.command("giveaway start", { prize: "Server t-shirt", duration: "2d", channel: CHANNELS.giveaways });
   assert.ok(started.outcome.ok, started.outcome.error);
-  for (const viewer of ["owner", "member"] as const) {
+  // Cy: #giveaways (#21) and #events (#17), so #16 in #staff-room drops out. Ada, a manager: #21's channel alone, and
+  // every channel's giveaways.
+  for (const [viewer, channels, shown] of [
+    ["member", [CHANNELS.giveaways, CHANNELS.events], [15, 14, 21, 13, 17]],
+    ["owner", [CHANNELS.giveaways], [15, 14, 16, 21, 13, 17]],
+  ] as const) {
     const run = await rig.pageAs(viewer, "data", "giveaways_board", {});
-    assert.deepEqual(asked(run), [["memberPermissions", CHANNELS.giveaways], ["memberPermissions", CHANNELS.events]], viewer);
+    assert.deepEqual(asked(run), channels.map(channel => ["memberPermissions", channel]), viewer);
     const home = await read(rig, "board", {}, viewer);
-    assert.deepEqual([numbers(home, "running"), home.running_count], [[15, 14, 21, 13, 17], 5], viewer);
+    assert.deepEqual([numbers(home, "running"), home.running_count], [shown, shown.length], viewer);
   }
-  // Results and Yours ask the same way, or not at all.
+  // Results and Yours ask the same way, or not at all: a manager's Results asks about #events (#19 ended last) alone.
   const ended = await rig.pageAs("member", "data", "giveaways_board", { view: "ended", ...firstPage });
   assert.deepEqual(asked(ended).map(([, channel]) => channel).sort(), [CHANNELS.giveaways, CHANNELS.events].sort());
+  assert.deepEqual(asked(await rig.pageAs("owner", "data", "giveaways_board", { view: "ended", ...firstPage })), [["memberPermissions", CHANNELS.events]]);
   assert.deepEqual((await rig.pageAs("member", "data", "giveaways_board", { view: "mine", ...firstPage })).calls, []);
 });
 

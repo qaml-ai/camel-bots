@@ -89,15 +89,19 @@ const numbers = (rows: Card[]) => rows.map(row => row.number).sort((a, b) => a -
 const allRunning = [13, 14, 15, 16, 17];
 /**
  * A member's lists ask Discord about 2 channels a call, those of the newest giveaways first: Running checks #events
- * (#17) and #staff-room (#16), so #13 and #15 in #giveaways are left out; Results checks #events and #giveaways, the
- * only channels with ended giveaways.
+ * (#17) and #staff-room (#16), so #13 and #15 in #giveaways are left out; Results checks #events (#19, which ended
+ * last) and #giveaways, the only channels with ended giveaways. A manager's lists ask about the first of those only,
+ * and show every channel's.
  */
 const shownRunning = [14, 16, 17];
 const allEnded = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 19];
 const cyMine = [4, 10, 13, 14, 18, 19];
 
-/** Check the rows, both totals, and that every channel read belongs to this caller and happens only once. */
-async function board(read: (args: Args) => Promise<Run>, who: PagePerson, running: number[], mine: number[], ended: number[]) {
+/**
+ * Check the rows, both totals, and that every channel read belongs to this caller and happens only once: 2 at most for
+ * a member, and for a manager (`manages`: Manage Server in Discord's first answer) one, the newest giveaway's channel.
+ */
+async function board(read: (args: Args) => Promise<Run>, who: PagePerson, running: number[], mine: number[], ended: number[], manages = false) {
   const { user, guild } = PAGE_PEOPLE[who];
   const homeRun = await read({ view: "home" }), mineRun = await read({ view: "mine" }), endedRun = await read({ view: "ended", limit: 25 });
   const home = answered<Home>(homeRun), yours = answered<List>(mineRun), results = answered<List>(endedRun);
@@ -106,16 +110,18 @@ async function board(read: (args: Args) => Promise<Run>, who: PagePerson, runnin
   assert.deepEqual([results.total, numbers(results.rows)], [ended.length, ended], who);
   assert.deepEqual(mineRun.calls, []);
   for (const run of [homeRun, endedRun]) {
-    assert.ok(run.calls.length <= 2, `${who} made ${run.calls.length} Discord reads`);
+    assert.ok(run.calls.length <= (manages ? 1 : 2), `${who} made ${run.calls.length} Discord reads`);
     const channels = run.calls.map(call => {
       assert.equal(call.method, "memberPermissions");
       assert.deepEqual(call.args.slice(0, 2), [guild, user.id]);
       return call.args[2];
     });
     assert.equal(channels.length, new Set(channels).size);
-    const expected = guild === B ? (run === homeRun ? [IDS.otherGeneral] : [])
-      : run === homeRun ? [CHANNELS.events, CHANNELS.staff] : [CHANNELS.giveaways, CHANNELS.events];
-    assert.deepEqual(channels.sort(), expected.sort());
+    // The channels a member's list asks about, newest first.
+    const asked = guild === B ? (run === homeRun ? [IDS.otherGeneral] : [])
+      : run === homeRun ? [CHANNELS.events, CHANNELS.staff] : [CHANNELS.events, CHANNELS.giveaways];
+    if (manages) assert.deepEqual(channels, asked.slice(0, 1), who);
+    else assert.deepEqual(channels.sort(), asked.sort(), who);
   }
   return home;
 }
@@ -129,24 +135,28 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
   const world = () => shared ??= seeded(storage);
   test.after(async () => { if (shared) (await shared).close(); });
 
-  test("Running and Results follow channel visibility, Yours follows the person, and Flo sees only Guild B", options, async () => {
+  test("Running and Results follow channel visibility, a manager sees every channel's, Yours follows the person, and Flo sees only Guild B", options, async () => {
     const rig = await world();
     const readAs = (who: PagePerson) => (args: Args) => rig.pageAs(who, "data", "giveaways_board", args);
-    await board(readAs("owner"), "owner", shownRunning, [], allEnded);
+    // Ada owns the server (every permission): one read a list, and #13 and #15 in #giveaways too.
+    await board(readAs("owner"), "owner", allRunning, [], allEnded, true);
     await board(readAs("editor"), "editor", [], [], []);
     for (const [who, yours] of [["manager", [2, 12, 13, 18]], ["staff", [16]], ["member", cyMine]] as const) {
       const { user, holds } = PAGE_PEOPLE[who], key = `${A}:${user.id}`;
+      // Bo holds Manage Server: every channel's giveaways after one read, whether or not that channel shows to him.
+      const manages = who === "manager";
       try {
         rig.inServer.set(key, holds);
-        await board(readAs(who), who, [], [...yours], []);
+        await board(readAs(who), who, manages ? allRunning : [], [...yours], manages ? allEnded : [], manages);
         rig.inServer.set(key, [...holds, "view", "send"]);
-        await board(readAs(who), who, shownRunning, [...yours], allEnded);
+        await board(readAs(who), who, manages ? allRunning : shownRunning, [...yours], allEnded, manages);
       } finally { rig.inServer.delete(key); }
     }
+    // Flo manages Guild B: its one channel's read, and nothing of Guild A's.
     const flo = PAGE_PEOPLE.otherServer, key = `${B}:${flo.user.id}`;
     try {
       rig.inServer.set(key, [...flo.holds, "view"]);
-      const home = await board(readAs("otherServer"), "otherServer", [1], [], []);
+      const home = await board(readAs("otherServer"), "otherServer", [1], [], [], true);
       assert.equal(home.running[0]!.prize, "Guild B prize");
     } finally { rig.inServer.delete(key); }
   });
