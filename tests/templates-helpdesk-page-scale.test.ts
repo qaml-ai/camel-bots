@@ -128,7 +128,6 @@ test("the overview and question lists fit, count and page stably for every filte
 test("a search on the waiting list pages only requests matching those words", options, async () => {
   const { rig, questions } = await board();
   const matching = questions.filter(q => q.handed_at && q.text.includes("ferry")).sort((a, b) => a.handed_at - b.handed_at || a.id - b.id);
-  // BRIEF: the waiting branch ignores q, and its List in page.tsx has no search box.
   await ends(rig, "questions", { view: "waiting", q: "ferry" }, matching);
 });
 

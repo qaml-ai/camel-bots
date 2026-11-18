@@ -182,7 +182,6 @@ test("a private request with no original message cannot post an answer to its ch
   const rig = await start(); t.after(() => rig.close());
   const [question] = writeRows(rig, guild, { questions: [{ text: "Please check my booking.", mode: "reply", message_id: "", status: "handed", handed_at: Date.now() }] }).questions;
   const { rows: [row] } = await read(rig, "questions", { view: "waiting" });
-  // BRIEF: the row's location uses the private-question predicate, but canAnswer only checks mode against "private".
   const run = await press(rig, "question", { action: "answer", question, answer });
   assert.deepEqual([row.can_answer, row.missing_line, run.outcome.ok, run.outcome.reason, run.outcome.error, posted(run)],
     [false, PAGE.answerPrivate("/ask"), false, "refused", PAGE.answerPrivate("/ask"), []]);
@@ -237,6 +236,9 @@ test("each settings form validates its own fields, persists changes and recogniz
   const rig = await start(); t.after(() => rig.close());
   ok(await rig.command("faq notes"));
   setSettings(rig, { staffChannel: STAFF });
+  // The server's channels, as Discord lists them: a picked channel must be one of them (core.checkSettingIn).
+  const listed = [HELP, FAQ, STAFF, RULES].map((id, position) => ({ id, guild, type: "text" as const, name: `channel-${position}`, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
+  t.mock.method(RecordingDiscordHost.prototype, "listChannels", async () => listed);
   requestProblem(rig);
   const down = () => rig.query("select staff_down from helpdesk_state where guild_id = ?", guild)[0]!.staff_down;
   const save = (part: string, fields: Args) => ({ action: "save", part, ...fields });
@@ -266,6 +268,9 @@ test("each settings form validates its own fields, persists changes and recogniz
   await no(rig, "settings", save("how", { ...parts[1]![1], dailyAnswers: -1 }), "Written answers a day: a whole number from 0 to 2,000.");
   await no(rig, "settings", save("requests", { ...parts[2]![1], helpdesk_pingRole: IDS.roleA }), PAGE.refusal.reload);
   await no(rig, "settings", save("how", { ...parts[1]![1], helpdesk_staffChannel: RULES }), PAGE.refusal.reload);
+  // A channel of another server, or one the bot can't see, isn't saved (core.checkSettingIn's words).
+  await no(rig, "settings", save("requests", { helpdesk_staffChannel: "200000000000000099", unknownToStaff: "each" }),
+    "Help requests channel: a channel of this server that the bot can see (text), or none.");
   rig.exec("update helpdesk_state set staff_down = ? where guild_id = ?", FAQ, guild);
   assert.ok(rig.query("select purpose from core_problems where guild = ? and module = 'helpdesk'", guild).length);
   await done(rig, "settings", { action: "recheck" }, PAGE.done.rechecked);

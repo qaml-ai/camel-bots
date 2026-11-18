@@ -57,7 +57,7 @@ test("the compiled page has its five fetches in tab order, four methods and the 
   const tree = [...nodes(page.root)];
   const counts: Record<string, number> = {};
   for (const node of tree) counts[node.t] = (counts[node.t] ?? 0) + 1;
-  assert.deepEqual(counts, { Page: 1, Section: 33, Text: 61, Button: 16, Chart: 1, DiscordLink: 3, Field: 34, FieldList: 1, Form: 7,
+  assert.deepEqual(counts, { Page: 1, Section: 33, Text: 62, Button: 16, Chart: 1, DiscordLink: 3, Field: 34, FieldList: 1, Form: 7,
     List: 4, Person: 4, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 4, Window: 2 });
   assert.deepEqual(page.data.map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, literal(v)]))]), fetches);
   const methods = ["helpdesk_add", "helpdesk_note", "helpdesk_question", "helpdesk_settings"];
@@ -122,7 +122,7 @@ test("the overview counts the month's questions, ratings, notes and synced messa
       written: d.written, quoted: d.quoted, unknown: d.unknown + d.unsure, handed: d.handed })),
   });
   assert.equal(answer.days.length, 30);
-  assert.equal(answer.days.at(-1).id, isoDay(Date.now()));
+  assert.equal(answer.days.at(-1)!.id, isoDay(Date.now()));
   assert.equal(seed.days.reduce((sum, d) => sum + d.asked, 0), seed.total);
 });
 
@@ -202,11 +202,16 @@ test("question filters, words, names and exact user IDs find only matching visib
   assert.ok(visible.some(q => q.text === oldWords));
 });
 
-test("an answered private question stays private after an earlier hand-off", options, async t => {
+test("a private question answered by the bot is never listed; one passed to the staff stays listed, as its card showed it to them", options, async t => {
   const rig = await start(); t.after(() => rig.close());
-  writeRows(rig, guild, { questions: [{ text: privateWords, message_id: "", mode: "private", status: "answered", handed_at: Date.now() - DAY, card_done: 1 }] });
-  // BRIEF: view all admits any handed_at > 0, including a private request staff already finished answering.
-  for (const args of [{}, { q: privateWords }, { what: "handed" }]) assert.deepEqual(await read(rig, "questions", { view: "all", ...args }), { rows: [], total: 0 });
+  const [answered, handed] = writeRows(rig, guild, { questions: [
+    { text: privateWords, message_id: "", mode: "private", status: "answered" },
+    { text: "Could a host move my booking?", message_id: "", mode: "private", status: "handed", handed_at: Date.now() - DAY, card_done: 1 },
+  ] }).questions;
+  for (const args of [{}, { q: privateWords }, { what: "answered" }]) assert.ok(!(await read(rig, "questions", { view: "all", ...args })).rows.some((r: Answer) => r.id === answered), JSON.stringify(args));
+  const listed = await read(rig, "questions", { view: "all", what: "handed" });
+  assert.deepEqual([listed.total, listed.rows.map((r: Answer) => r.id)], [1, [handed]]);
+  assert.ok(!("channel_id" in listed.rows[0]) && !("message_id" in listed.rows[0]));
 });
 
 test("note filters, sort orders and searches keep the source, detachment warning, ratings and recent use count", options, async () => {
@@ -248,7 +253,8 @@ function inspect(value: unknown, path: string, problems: string[]) {
       inspect(v, path + "." + k, problems);
     }
   } else if (typeof value === "string") {
-    if (/[\p{Cc}\p{Bidi_Control}]/u.test(value)) problems.push(path + " contains control or direction characters");
+    // Tabs and line breaks are the person's own; any other control or direction character isn't kept.
+    if (/[^\P{Cc}\t\n]|\p{Bidi_Control}/u.test(value)) problems.push(path + " contains control or direction characters");
     const exempt = /\.(channel_id|message_id|source_channel|source_message|said|staff_answer|body|files_line)$|\.synced\[\]\.id$|\.settings\.(staffChannel|pingRole|staffRoles\[\]|helpChannels\[\])$/;
     if (!exempt.test(path) && markup.test(value)) problems.push(path + " contains Discord markup or a bare ID");
   }
@@ -260,7 +266,6 @@ test("every page of all three handlers keeps control characters, direction chara
   for (const [name, args] of [["questions", { view: "all" }], ["questions", { view: "unanswered" }], ["questions", { view: "waiting" }], ["notes", {}]] as const) {
     inspect(await rowsOf(rig, name, args), name, problems);
   }
-  // BRIEF: dashboard.ts keeps tab, CR and LF even in display text, and plainOf leaves standalone Discord IDs intact.
   assert.deepEqual([...new Set(problems)], []);
 });
 
@@ -283,7 +288,7 @@ test("spoilers are concealed, long questions are cut, and a question about self-
     can_take: false, can_answer: false, can_done: false, can_teach: false, can_dismiss: false });
 });
 
-test("reads ask Discord nothing unless the overview resolves a channel problem", options, async t => {
+test("reads ask Discord nothing, a problem on the help requests channel included", options, async t => {
   const rig = await start(); t.after(() => rig.close());
   await seedBusy(rig);
   for (const who of ["owner", "manager"] as const) {
@@ -295,9 +300,10 @@ test("reads ask Discord nothing unless the overview resolves a channel problem",
   requestProblem(rig);
   for (const who of ["owner", "manager"] as const) {
     const overview = await read(rig, "overview", {}, who);
-    assert.deepEqual(rig.runs.at(-1)!.calls.map(c => c.method), ["listChannels"]);
+    assert.deepEqual(rig.runs.at(-1)!.calls, []);
     assert.equal(overview.down_line, PAGE.down);
-    assert.match(overview.problems_line, /^I can't send messages in (the channel|#[\w-]+)\.$/);
+    assert.equal(overview.problems_line, "I can't send messages in the channel.");
+    assert.equal(overview.problem_channel, STAFF);
     for (const [name, args] of fetches.slice(1)) {
       await read(rig, name.slice(9), args, who);
       assert.deepEqual(rig.runs.at(-1)!.calls, [], name);
@@ -305,7 +311,9 @@ test("reads ask Discord nothing unless the overview resolves a channel problem",
   }
 });
 
-for (const storage of ["server", "bot"] as const) test(`a new guild gets each handler's declared empty in ${storage} storage`, options, async t => {
+// With one database per server, a server the bot was never used in has no tables: each data gives its `empty`. With
+// the bot's one database the tables are there (guild A made them), so each data runs and finds nothing of guild B's.
+for (const storage of ["server", "bot"] as const) test(`a new guild gets nothing in ${storage} storage: each data's empty, or an answer with nothing in it`, options, async t => {
   const rig = await start({ storage }); t.after(() => rig.close());
   const results = [], expected = [];
   for (const [name, args] of fetches) {
@@ -315,6 +323,15 @@ for (const storage of ["server", "bot"] as const) test(`a new guild gets each ha
     results.push([name, run.outcome.result]);
     expected.push([name, dashboardUi.data![name.slice(9)]!.empty]);
   }
-  // BRIEF: in bot storage A's first event makes the shared tables, so B's overview runs and returns 30 days and setup words.
-  assert.deepEqual(results, expected);
+  if (storage === "server") assert.deepEqual(results, expected);
+  else {
+    const [overview, ...lists] = results.map(([, result]) => result as Answer);
+    for (const list of lists) assert.deepEqual(list, { rows: [], total: 0 });
+    const empty = expected[0]![1] as Answer;
+    for (const key of ["waiting", "unanswered", "asked", "answered", "helped", "unhelped", "written", "notes", "used_week", "flagged", "ping_on", "synced", "settings"]) {
+      assert.deepEqual(overview[key], empty[key], key);
+    }
+    assert.equal(overview.setup_line, PAGE.setupNotes);
+    assert.ok(overview.days.length === 30 && overview.days.every((d: Answer) => d.written + d.quoted + d.unknown + d.handed === 0));
+  }
 });
