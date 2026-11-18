@@ -690,7 +690,7 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
     for (const [status, code] of [[403, 50001], [404, 10004], [400, 50035]]) {
       rest.handler = req => {
         if (req.path.startsWith(`/applications/${app.id}/guilds/`)) { guildCalls++; return { status, body: { code, message: "Server commands refused" } }; }
-        return handler(req);
+        return baseHandler(req);
       };
       await pg!.db.query("delete from server_command_syncs where app_id = $1", [app.id]);
       await audit();
@@ -698,7 +698,7 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
       assert.deepEqual((await pg!.db.query("select guild_id from server_command_syncs where app_id = $1", [app.id])).rows, [{ guild_id: GUILD }]);
     }
     assert.equal(guildCalls, 0);
-  } finally { rest.handler = handler; }
+  } finally { rest.handler = baseHandler; }
 
   // A save of the portal's General Information page from a stale tab empties the endpoint: set again at the next check.
   app.endpoint = null;
