@@ -176,11 +176,12 @@ to the same channel (not added there, no permission, deleted) it stops trying th
 shows why in /settings. `problem: "busy"` is Discord or camel saying wait (a rate limit, or a backlog, where a
 background event's Discord calls fail fast): nothing is counted, and the module may try again later (a timer).
 `await core.problem(guild, purpose, text)` shows a problem of the module's own (`null` clears).
-`await core.problems(guild)` reads the module's own in that server for a page, as `{ purpose, kind, text, at }` rows,
-newest first, one per purpose, from the server's database and the shared one: never read core's tables by SQL. `text`
-is plain words, with no Discord markup: a channel by its name (one `listChannels` read, only when a problem names a
-channel) or "the channel". `kind` is post()'s (`not_added`, `no_permission`, `no_access`, `gone`, `invalid`, `other`);
-core.problem's is `other`.
+`await core.problems(guild)` reads the module's own in that server for a page, as `{ purpose, kind, text, at, channel }`
+rows, newest first, one per purpose, from the server's database and the shared one: never read core's tables by SQL.
+It makes no Discord call. `text` is plain words, with no Discord markup and no channel's name: a channel is "the
+channel", and `channel` is its id when the problem is about one (left out otherwise). Show it with `format="channel"`,
+which names it only to a viewer who may see it. `kind` is post()'s (`not_added`, `no_permission`, `no_access`, `gone`,
+`invalid`, `other`); core.problem's is `other`.
 
 **Recheck** on a problem clears post()'s stop for that purpose, then runs the module's `recheck(guild, purpose, ctx,
 core)`: resume what it paused (a post schedule). The text it returns is shown.

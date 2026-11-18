@@ -90,25 +90,22 @@ test("checkSetting: each kind of setting, clean and refused, as /settings checks
   }
 });
 
-test("plainText: a problem's words with no Discord markup, a channel by its name or as \"the channel\"", () => {
-  const none = new Map<string, string>();
-  const named = new Map([[B, "levels"]]);
-  assert.equal(plainText(`<#${B}> was deleted. Pick another channel.`, none), "The channel was deleted. Pick another channel.");
-  assert.equal(plainText(`<#${B}> was deleted. Pick another channel.`, named), "#levels was deleted. Pick another channel.");
-  assert.equal(plainText(`The bot can't see <#${B}>: its role needs View Channel there.`, named), "The bot can't see #levels: its role needs View Channel there.");
-  // The host's "channel <id>", with the name it gave, or the list's.
-  assert.equal(plainText(`Discord refused it in <#${A}>: this bot isn't added to channel ${C} (#spam): it can only use the channels it is added to`, named),
-    "Discord refused it in the channel: this bot isn't added to #spam: it can only use the channels it is added to");
-  assert.equal(plainText(`Channel ${B} is gone and channel ${D} too.`, named), "#levels is gone and the channel too.");
+test("plainText: a problem's words with no Discord markup, and a channel always \"the channel\", never its name", () => {
+  assert.equal(plainText(`<#${B}> was deleted. Pick another channel.`), "The channel was deleted. Pick another channel.");
+  assert.equal(plainText(`The bot can't see <#${B}>: its role needs View Channel there.`), "The bot can't see the channel: its role needs View Channel there.");
+  // The host's "channel <id>", even with the name it gave (which may be another server's channel).
+  assert.equal(plainText(`Discord refused it in <#${A}>: this bot isn't added to channel ${C} (#spam): it can only use the channels it is added to`),
+    "Discord refused it in the channel: this bot isn't added to the channel: it can only use the channels it is added to");
+  assert.equal(plainText(`Channel ${B} is gone and channel ${D} (#\u202eslevel) too.`), "The channel is gone and the channel too.");
   // Roles, people, commands, times, emoji, bare ids, bold, code, spoilers and escapes.
   assert.equal(
-    plainText(`Couldn't give <@&400000000000000001> to <@300000000000000002> or <@!300000000000000003> by <t:1700000000:R>: see </probs setup:900000000000000001> in <#${B}>, **now** \`ok\` ||hush||. Discord said 123456789012345678.`, none),
+    plainText(`Couldn't give <@&400000000000000001> to <@300000000000000002> or <@!300000000000000003> by <t:1700000000:R>: see </probs setup:900000000000000001> in <#${B}>, **now** \`ok\` ||hush||. Discord said 123456789012345678.`),
     "Couldn't give the role to someone or someone by 2023-11-14 22:13 UTC: see /probs setup in the channel, now ok hush. Discord said.",
   );
-  assert.equal(plainText("<@&400000000000000001> was deleted. <@300000000000000002> left.", none), "The role was deleted. Someone left.");
-  assert.equal(plainText("The role of \\*Gold\\* <:camel:123456789012345678> was deleted at <t:9999999999999>.", none), "The role of *Gold* :camel: was deleted at a time.");
-  assert.equal(plainText("Bad\u202ename\nhere\u0000 now", none), "Bad name here now");
-  assert.equal(plainText("Pick an Alerts channel on this page.", none), "Pick an Alerts channel on this page.");
+  assert.equal(plainText("<@&400000000000000001> was deleted. <@300000000000000002> left."), "The role was deleted. Someone left.");
+  assert.equal(plainText("The role of \\*Gold\\* <:camel:123456789012345678> was deleted at <t:9999999999999>."), "The role of *Gold* :camel: was deleted at a time.");
+  assert.equal(plainText("Bad\u202ename\nhere\u0000 now"), "Bad name here now");
+  assert.equal(plainText("Pick an Alerts channel on this page."), "Pick an Alerts channel on this page.");
 });
 
 /**
@@ -131,8 +128,7 @@ export default defineModule({
         needs: ["manageServer"],
         empty: { rows: [] },
         async run(_args, who, _ctx, core) {
-          const rows = await core.problems(who.guild.id);
-          return { rows: rows.map(row => ({ purpose: row.purpose, kind: row.kind, text: row.text, at: row.at })) };
+          return { rows: await core.problems(who.guild.id) };
         },
       },
     },
@@ -187,20 +183,22 @@ function ok<T = any>(run: Run): T {
   return run.outcome.result as T;
 }
 const discord = (run: Run) => run.calls.map(call => call.method);
-type Row = { purpose: string; kind: string; text: string; at: number };
+type Row = { purpose: string; kind: string; text: string; at: number; channel?: string };
 /** probs' problems as the owner reads them on its page, checked for markup and order. */
 async function problems(rig: TemplateRig): Promise<{ rows: Row[]; run: Run }> {
   const run = await rig.pageAs("owner", "data", "probs_problems");
   const { rows } = ok<{ rows: Row[] }>(run);
   for (const row of rows) {
-    assert.doesNotMatch(row.text, /<[@#:/t]|\d{15}/, row.text);
+    // No markup, no Discord id, and no channel's name ("#general" is the host's words for the channel).
+    assert.doesNotMatch(row.text, /<[@#:/t]|\d{15}|#\w/, row.text);
+    assert.ok(row.channel === undefined || /^\d{17,20}$/.test(row.channel), JSON.stringify(row));
     assert.ok(Number.isInteger(row.at) && row.at > 0, JSON.stringify(row));
   }
   assert.deepEqual(rows.map(row => row.at), [...rows.map(row => row.at)].sort((a, b) => b - a), "newest first");
   assert.equal(new Set(rows.map(row => row.purpose)).size, rows.length, "one per purpose");
   return { rows, run };
 }
-const byPurpose = (rows: Row[]) => Object.fromEntries(rows.map(row => [row.purpose, [row.kind, row.text]]));
+const byPurpose = (rows: Row[]) => Object.fromEntries(rows.map(row => [row.purpose, [row.kind, row.text, row.channel]]));
 
 /** What the host says when the bot isn't added to #general (src/discord/manage.ts, notAddedMessage). */
 const NOT_ADDED = `this bot isn't added to channel ${IDS.general} (#general): it can only use the channels it is added to (and the ones it made, and the event's own). Add it to that channel, or post in one of its own`;
@@ -231,9 +229,11 @@ for (const storage of ["server", "bot"] as const) {
         assert.deepEqual(stored(IDS.guildA), ["alerts", "live", "role"]);
       }
       let read = await problems(rig);
-      assert.deepEqual(byPurpose(read.rows), { alerts: ["not_added", NOT_ADDED_PLAIN], live: ["not_added", NOT_ADDED_PLAIN], role: ["other", MARKUP_PLAIN] });
-      // The texts name channels: the server's channel list is read once (the rig's lists none, so "the channel").
-      assert.deepEqual(discord(read.run), ["listChannels"]);
+      // Each row carries the id of its channel (the post's, or the first its text names) for the page to name.
+      assert.deepEqual(byPurpose(read.rows), {
+        alerts: ["not_added", NOT_ADDED_PLAIN, IDS.general], live: ["not_added", NOT_ADDED_PLAIN, IDS.general], role: ["other", MARKUP_PLAIN, IDS.levels],
+      });
+      assert.deepEqual(discord(read.run), [], "no Discord call, though the texts name channels");
 
       // The same purpose in the server's store too (a page's post): still one row, the newer.
       ok(await rig.pageAs("owner", "method", "probs_post", { purpose: "live" }));
@@ -241,12 +241,13 @@ for (const storage of ["server", "bot"] as const) {
       read = await problems(rig);
       assert.deepEqual(read.rows.map(row => row.purpose).sort(), ["alerts", "live", "role"]);
 
-      // A read of the channel list that fails says "the channel", and the read still answers.
-      rig.refusals.set("listChannels", "This server hasn't allowed Probs to make channels and threads. Its link is off, so nobody can allow it there for now.");
+      // The host's words kept as they are (as helpdesk's core.problem keeps them): its "channel <id> (#general)" is
+      // "the channel" too, and the row has the id.
+      ok(await rig.pageAs("owner", "method", "probs_note", { purpose: "words", text: `Discord refused it: ${NOT_ADDED}` }));
       read = await problems(rig);
-      assert.deepEqual(byPurpose(read.rows).role, ["other", MARKUP_PLAIN]);
-      assert.deepEqual(discord(read.run), ["listChannels"]);
-      rig.refusals.delete("listChannels");
+      assert.deepEqual(byPurpose(read.rows).words, ["other", "Discord refused it: this bot isn't added to the channel: it can only use the channels it is added to (and the ones it made, and the event's own). Add it to that channel, or post in one of its own", IDS.general]);
+      assert.deepEqual(discord(read.run), []);
+      ok(await rig.pageAs("owner", "method", "probs_note", { purpose: "words" }));
 
       // Cleared: core.problem's null, and a post that goes through (in both stores).
       ok(await rig.pageAs("owner", "method", "probs_note", { purpose: "role" }));
@@ -261,7 +262,8 @@ for (const storage of ["server", "bot"] as const) {
       // A problem that names no channel costs no Discord call either.
       ok(await rig.pageAs("owner", "method", "probs_note", { purpose: "plain", text: "Pick an **Alerts** channel on this page." }));
       read = await problems(rig);
-      assert.deepEqual(byPurpose(read.rows), { plain: ["other", "Pick an Alerts channel on this page."] });
+      assert.deepEqual(byPurpose(read.rows), { plain: ["other", "Pick an Alerts channel on this page.", undefined] });
+      assert.ok(!("channel" in read.rows[0]!), "no channel, no field");
       assert.deepEqual(discord(read.run), []);
       // Another module's problem was never among them, and is still there.
       assert.equal(rig.queryIn<{ n: number }>(IDS.guildA, "select count(*) as n from core_problems where module = 'other'")[0]!.n, 1);

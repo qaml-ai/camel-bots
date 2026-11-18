@@ -41,8 +41,12 @@ export type SettingValues<S extends Settings> = { -readonly [K in keyof S]: Sett
 /** A value checked as /settings checks it (core.checkSetting): clean, ready for setSetting, or why not in `words`. */
 export type SettingCheck<T = Json> = { ok: true; value: T } | { ok: false; words: string };
 
-/** One of a module's problems in a server (core.problems), in plain words for a web page. */
-export interface ModuleProblem { purpose: string; kind: string; text: string; at: number }
+/**
+ * One of a module's problems in a server (core.problems), in plain words for a web page. `channel`: the id of the
+ * channel it is about, when it is about one, for the page to show with format="channel" (the text says "the channel").
+ * `purpose` is the module's key, never words to show as it is.
+ */
+export interface ModuleProblem { purpose: string; kind: string; text: string; at: number; channel?: string }
 
 /** The General page's settings (core's), as settingsChanged names them to every module. */
 export type GeneralKey = "core.timezone" | "core.staffRoles";
@@ -115,9 +119,9 @@ export interface Core<S extends Settings = Settings> {
   problem(guild: string, purpose: string, text: string | null): Promise<void>;
   /**
    * The module's own problems in a server, as /settings shows them (post()'s refusals and core.problem's), newest
-   * first, one per purpose. `text` is plain words for a page, with no Discord markup: a channel by its name (one
-   * listChannels read, only when a problem names a channel), or "the channel". `kind` is post()'s (`not_added`,
-   * `no_permission`, `no_access`, `gone`, `invalid`, `other`); core.problem's is `other`. Reads only.
+   * first, one per purpose. `text` is plain words for a page, with no Discord markup: a channel is "the channel", and
+   * `channel` its id (show it with format="channel"). `kind` is post()'s (`not_added`, `no_permission`, `no_access`,
+   * `gone`, `invalid`, `other`); core.problem's is `other`. Reads only, with no Discord call.
    */
   problems(guild: string): Promise<ModuleProblem[]>;
   timers: {
