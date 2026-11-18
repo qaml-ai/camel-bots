@@ -155,10 +155,7 @@ channel and role ones may say what `empty` means.
   what it takes: "Daily limit takes a whole number from 1 to 10.", the same as /settings' form says). An unknown key
   is a no, never a throw. A string for a number, a time, a text or a time zone is read
   as the form reads what people type (empty is the default, "10m" is ten minutes). It checks the shape only (a
-  channel or a role is any id) and asks Discord nothing. A page method that saves a channel or role setting from a
-  picker Field (`<Field type="channel">` or `type="role"`) uses this, not `checkSettingIn`. The page API checks a
-  picker Field's value before the method runs: this server's, of the Field's `channelTypes`, never @everyone or a
-  managed role. So give the Field the setting's kinds or fewer, never more.
+  channel or a role is any id) and asks Discord nothing.
 - `await core.checkSettingIn(guild, key, value)` is `checkSetting`, and for a channel or role setting a read of the
   server: each id is that server's, a channel the bot can see and of the setting's `channelTypes` (Discord's pickers in
   /settings only offer those). Ids the setting holds already are taken without a read, so saving a list again costs
@@ -167,9 +164,11 @@ channel and role ones may say what `empty` means.
   `manageChannels`, so without either a new thread is refused), or `getRole` where listRoles is refused. Never
   @everyone, nor a bot's or an integration's own role (managed), as the role picker offers; getRole doesn't say
   managed, so those are refused only where listRoles works (a bot with `roles` or `moderation`). A page's settings
-  method (with `needs: ["manageServer"]`) uses it for an id that didn't come from a picker Field, once per save, never
-  in a data read. After either check, call `setSetting` for each key and the module's own
-  `settingsChanged(guild, keys, ctx, core)`, as /settings does.
+  method (with `needs: ["manageServer"]`) saves every channel or role id with it, from a picker Field or not, once
+  per save, never in a data read. The page API checks a picker Field's value only for a method one of the bot's pages
+  offers, and a bot can have a module's methods without its page. Give a picker Field (`<Field type="channel">` or
+  `type="role"`) the setting's kinds or fewer, never more. After either check, call `setSetting` for each key and the
+  module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
   Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing

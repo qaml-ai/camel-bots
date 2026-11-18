@@ -261,10 +261,11 @@ export function unacknowledged(warnings: readonly string[], acknowledged: Readon
  * Channel and role picker Fields on module pages (`<Field type="channel">` or `type="role"`), acknowledged one by one:
  * by module id and the Field's name (a FieldList's cell as `rows[].channel`), the setting it saves. That is one of the
  * module's own setting keys, "core.staffRoles" (the server's staff roles, saved with core.setGeneral), or null when the
- * value isn't saved as a setting (a channel to post in once). The page API checks a picker Field's value before the
- * method runs (pagePickerProblem in src/api/page-fields.ts: this server's, of the Field's channelTypes), and a method
- * saves it with core.checkSetting, which takes any id: so a Field offers no more than its setting takes. The catalog
- * check holds every module's page to this list (pickerFieldProblems).
+ * value isn't saved as a setting (a channel to post in once). A Field offers no more than its setting takes, so the
+ * picker never lists what the save would refuse. The method still saves every id with core.checkSettingIn: the page
+ * API checks a picker Field's value (pagePickerProblem in src/api/page-fields.ts) only for a method one of the bot's
+ * pages offers, and a bot can have a module's methods without its page. The catalog check holds every module's page
+ * to this list (pickerFieldProblems).
  */
 // Each batch adds its module's entries. Moderation's page has no channel or role Field.
 export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {};
