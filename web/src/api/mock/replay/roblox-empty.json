@@ -1,0 +1,2754 @@
+{
+  "module": "roblox",
+  "recordedAt": 1795033303032,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "roblox",
+    "title": {
+      "lit": "Roblox"
+    },
+    "order": 51,
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "roblox_overview",
+        "args": {}
+      },
+      {
+        "name": "roblox_members",
+        "args": {
+          "show": {
+            "lit": "all"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "roblox_binds",
+        "args": {}
+      },
+      {
+        "name": "roblox_ranks",
+        "args": {
+          "show": {
+            "lit": "all"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "roblox_members",
+        "args": {
+          "member": {
+            "row": [
+              "user_id"
+            ]
+          }
+        }
+      }
+    ],
+    "methods": [
+      "roblox_update_everyone",
+      "roblox_settings",
+      "roblox_update",
+      "roblox_let_in",
+      "roblox_rank"
+    ],
+    "configKeys": [],
+    "sourceHash": "6c4aa400541aa2c4",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Roblox"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 51
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Linked members"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "linked"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Held back"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "held"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Rank changes this week"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "ranked_week"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Ranking"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "ranking",
+                    "text"
+                  ]
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "ranking",
+                    "hint"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Not set up yet"
+            },
+            "tone": {
+              "lit": "warning"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "setup_line"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "setup_line"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Needs a fix"
+            },
+            "tone": {
+              "lit": "warning"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "problems"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "key"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "key"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "roles"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "roles"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "bind"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "bind"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "group"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "group"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "game"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "game"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "nick"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "nick"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Members"
+                },
+                "count": {
+                  "data": 0,
+                  "path": [
+                    "held"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "opens": {
+                      "lit": "member"
+                    },
+                    "search": {
+                      "lit": "Search by Roblox or Discord name"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "Everyone",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Held back",
+                              "value": "held"
+                            },
+                            {
+                              "label": "Let in by staff",
+                              "value": "allowed"
+                            },
+                            {
+                              "label": "Not in the group",
+                              "value": "notin"
+                            },
+                            {
+                              "label": "Unlinked, roles kept",
+                              "value": "kept"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "name",
+                          "label": "Member"
+                        },
+                        {
+                          "key": "status",
+                          "label": "Status",
+                          "tag": "tone"
+                        },
+                        {
+                          "key": "rank",
+                          "label": "Rank"
+                        },
+                        {
+                          "key": "roblox_name",
+                          "label": "Roblox"
+                        },
+                        {
+                          "key": "checked_at",
+                          "label": "Last checked",
+                          "format": "relative"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "Nobody to show. Members show here once they link Roblox with the verify panel."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Roles"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 2,
+                      "path": [
+                        "about_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Roles the bot can't give"
+                    },
+                    "tone": {
+                      "lit": "warning"
+                    },
+                    "when": {
+                      "data": 2,
+                      "path": [
+                        "problems"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "when": {
+                          "data": 2,
+                          "path": [
+                            "problems",
+                            "below"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 2,
+                          "path": [
+                            "problems",
+                            "below"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "when": {
+                          "data": 2,
+                          "path": [
+                            "problems",
+                            "deleted"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 2,
+                          "path": [
+                            "problems",
+                            "deleted"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "when": {
+                          "data": 2,
+                          "path": [
+                            "problems",
+                            "unread"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 2,
+                          "path": [
+                            "problems",
+                            "unread"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "when": {
+                          "data": 2,
+                          "path": [
+                            "problems",
+                            "fixed"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 2,
+                          "path": [
+                            "problems",
+                            "fixed"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 2,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "empty": {
+                      "data": 2,
+                      "path": [
+                        "empty_line"
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "what",
+                          "label": "What gives it"
+                        },
+                        {
+                          "key": "role_id",
+                          "label": "Role",
+                          "format": "role"
+                        },
+                        {
+                          "key": "problem",
+                          "label": "Problem",
+                          "tag": "tone"
+                        },
+                        {
+                          "key": "members",
+                          "label": "Members now",
+                          "format": "number",
+                          "align": "end"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Ranks with no role"
+                    },
+                    "when": {
+                      "data": 2,
+                      "path": [
+                        "unbound"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Members at these ranks get no rank role."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Table",
+                      "p": {
+                        "of": {
+                          "data": 2,
+                          "path": [
+                            "unbound"
+                          ]
+                        },
+                        "columns": {
+                          "lit": [
+                            {
+                              "key": "rank",
+                              "label": "Rank"
+                            },
+                            {
+                              "key": "members",
+                              "label": "Members",
+                              "format": "number",
+                              "align": "end"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 2,
+                          "path": [
+                            "unbound_more"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 2,
+                          "path": [
+                            "unbound_more"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Update everyone"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Checks every linked member now and fixes roles that don't fit. Use it after you change which ranks give which roles."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Progress",
+                      "p": {
+                        "label": {
+                          "lit": "Checked"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "everyone",
+                            "done"
+                          ]
+                        },
+                        "max": {
+                          "data": 0,
+                          "path": [
+                            "everyone",
+                            "total"
+                          ]
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "everyone"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "everyone_last"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "everyone_last"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "roblox_update_everyone"
+                        },
+                        "label": {
+                          "lit": "Update everyone"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "can_everyone"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "Roles that don't fit get fixed. The log channel gets a summary at the end."
+                        },
+                        "submit": {
+                          "lit": "Update everyone"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Update everyone?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "data": 0,
+                              "path": [
+                                "everyone_line"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "when": {
+                              "data": 0,
+                              "path": [
+                                "raid_line"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "data": 0,
+                              "path": [
+                                "raid_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Rank log"
+                }
+              },
+              "c": [
+                {
+                  "t": "List",
+                  "p": {
+                    "of": {
+                      "data": 3,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "search": {
+                      "lit": "Search by name or reason"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "Everything",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Promotions",
+                              "value": "up"
+                            },
+                            {
+                              "label": "Demotions",
+                              "value": "down"
+                            },
+                            {
+                              "label": "By staff",
+                              "value": "staff"
+                            },
+                            {
+                              "label": "From applications",
+                              "value": "apps"
+                            },
+                            {
+                              "label": "Made on Roblox",
+                              "value": "roblox"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No rank changes yet. Changes from Discord, from applications and seen on Roblox show here."
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Person",
+                        "p": {
+                          "name": {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          "detail": {
+                            "row": [
+                              "roblox_name"
+                            ]
+                          },
+                          "time": {
+                            "row": [
+                              "at"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "tag"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "tone"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "row": [
+                              "change"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "by"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "group"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "group"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "quote": {
+                            "lit": true
+                          },
+                          "when": {
+                            "row": [
+                              "reason"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "reason"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Game"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "game",
+                        "none_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "game",
+                        "none_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "data": 0,
+                      "path": [
+                        "game",
+                        "name"
+                      ]
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "game",
+                        "shown_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Section",
+                      "p": {
+                        "columns": {
+                          "lit": 4
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Stat",
+                          "p": {
+                            "label": {
+                              "lit": "Playing"
+                            },
+                            "value": {
+                              "data": 0,
+                              "path": [
+                                "game",
+                                "playing"
+                              ]
+                            },
+                            "format": {
+                              "lit": "number"
+                            }
+                          }
+                        },
+                        {
+                          "t": "Stat",
+                          "p": {
+                            "label": {
+                              "lit": "Visits"
+                            },
+                            "value": {
+                              "data": 0,
+                              "path": [
+                                "game",
+                                "visits"
+                              ]
+                            },
+                            "format": {
+                              "lit": "number"
+                            }
+                          }
+                        },
+                        {
+                          "t": "Stat",
+                          "p": {
+                            "label": {
+                              "lit": "Favorites"
+                            },
+                            "value": {
+                              "data": 0,
+                              "path": [
+                                "game",
+                                "favorites"
+                              ]
+                            },
+                            "format": {
+                              "lit": "number"
+                            }
+                          }
+                        },
+                        {
+                          "t": "Stat",
+                          "p": {
+                            "label": {
+                              "lit": "Today's peak"
+                            },
+                            "value": {
+                              "data": 0,
+                              "path": [
+                                "game",
+                                "peak"
+                              ]
+                            },
+                            "format": {
+                              "lit": "number"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "game",
+                            "shown_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "DiscordLink",
+                  "p": {
+                    "channel": {
+                      "data": 0,
+                      "path": [
+                        "game",
+                        "channel_id"
+                      ]
+                    },
+                    "message": {
+                      "data": 0,
+                      "path": [
+                        "game",
+                        "message_id"
+                      ]
+                    },
+                    "label": {
+                      "lit": "Open the status post"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "game",
+                        "message_id"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "game",
+                        "post_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "game",
+                        "post_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "roblox_settings"
+                    },
+                    "args": {
+                      "args": {
+                        "action": {
+                          "lit": "post_game"
+                        }
+                      }
+                    },
+                    "label": {
+                      "lit": "Post the game status"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "game",
+                        "can_post"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Form",
+                  "p": {
+                    "action": {
+                      "lit": "roblox_settings"
+                    },
+                    "args": {
+                      "args": {
+                        "action": {
+                          "lit": "game"
+                        }
+                      }
+                    },
+                    "submit": {
+                      "lit": "Save game"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "roblox_game"
+                        },
+                        "label": {
+                          "lit": "Game"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "max": {
+                          "lit": 120
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "settings",
+                            "game"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Paste your game's link from its Roblox page. Leave it empty for no status post."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "roblox_gameChannel"
+                        },
+                        "label": {
+                          "lit": "Game status channel"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text",
+                            "announcement"
+                          ]
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "settings",
+                            "game_channel"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Where the status post lives."
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Settings"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "group_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "settings",
+                        "linked_role_used"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "roblox_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "linked"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_linkedRole"
+                            },
+                            "label": {
+                              "lit": "Role for linked members"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "linked_role"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Everyone with a linked Roblox account gets it. Leave it empty for none."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Who gets roles"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "roblox_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "roles"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_minAge"
+                            },
+                            "label": {
+                              "lit": "Roblox account age, at least"
+                            },
+                            "type": {
+                              "lit": "duration"
+                            },
+                            "min": {
+                              "lit": 0
+                            },
+                            "max": {
+                              "lit": 31536000000
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "min_age"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Throwaway accounts are days old. Leave it empty for no limit."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_mustBeInGroup"
+                            },
+                            "label": {
+                              "lit": "Must be in our group"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "must_be_in_group"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Turn it off if recruits join the Discord before the group."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_oneAccount"
+                            },
+                            "label": {
+                              "lit": "One Roblox account per member"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "one_account"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "A second member linking the same account is held for staff. The strongest sign of an alt."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Keeping roles up to date"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "roblox_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "checks"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_checkEvery"
+                            },
+                            "label": {
+                              "lit": "Check ranks every"
+                            },
+                            "type": {
+                              "lit": "duration"
+                            },
+                            "min": {
+                              "lit": 3600000
+                            },
+                            "max": {
+                              "lit": 604800000
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "check_every"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Each member's rank is checked at least this often, and when they talk."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_takeRoles"
+                            },
+                            "label": {
+                              "lit": "Take roles that no longer fit"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "take_roles"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Turn it off to only give roles, never take them, such as when moving from another bot or giving roles by hand."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_onUnlink"
+                            },
+                            "label": {
+                              "lit": "When someone unlinks"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "on_unlink"
+                              ]
+                            },
+                            "choices": {
+                              "lit": [
+                                {
+                                  "label": "Take their Roblox roles",
+                                  "value": "take"
+                                },
+                                {
+                                  "label": "Keep their roles until staff update them",
+                                  "value": "keep"
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Logs"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "roblox_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "logs"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_logChannel"
+                            },
+                            "label": {
+                              "lit": "Log channel"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "log_channel"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Links, unlinks, held members and Update everyone."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_rankLog"
+                            },
+                            "label": {
+                              "lit": "Rank log channel"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "rank_log"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Every rank change."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_showRobloxChanges"
+                            },
+                            "label": {
+                              "lit": "Show rank changes made on Roblox"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "show_roblox_changes"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "A line in the rank log when a check sees a new rank."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Ranking"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "settings",
+                        "ranking"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "ranking",
+                            "line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "format": {
+                          "lit": "markdown"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "ranking",
+                            "steps_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "ranking",
+                            "steps_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "roblox_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "ranking"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_rankRoles"
+                            },
+                            "label": {
+                              "lit": "Can change ranks"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "multiple": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 25
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "rank_roles"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Roles that can change ranks besides staff, like trainers or HR. They can only give ranks below their own."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "roblox_rankFromApplications"
+                            },
+                            "label": {
+                              "lit": "Rank from accepted applications"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "rank_from_applications"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "When staff accept an application, the bot gives the Roblox rank that matches its role. Off at first, because it changes your Roblox group."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "member"
+            },
+            "title": {
+              "lit": "Member"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Person",
+                "p": {
+                  "name": {
+                    "row": [
+                      "name"
+                    ]
+                  },
+                  "detail": {
+                    "row": [
+                      "roblox_name"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "why_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "why_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Roblox account"
+                  },
+                  "fact": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "account"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Rank"
+                  },
+                  "fact": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "rank_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Linked"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "linked_at"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "date"
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "linked_at"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Last checked"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "checked_at"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "relative"
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "checked_at"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Roblox account made"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "made_at"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "date"
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "made_at"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "allowed_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "allowed_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "missing_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "missing_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "roblox_update"
+                  },
+                  "args": {
+                    "args": {
+                      "member": {
+                        "row": [
+                          "user_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Update roles"
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "can_update"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "roblox_let_in"
+                  },
+                  "args": {
+                    "args": {
+                      "member": {
+                        "row": [
+                          "user_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Let in anyway"
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "can_let_in"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "The bot gives them their Roblox roles now."
+                  },
+                  "submit": {
+                    "lit": "Let in anyway"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Let "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": " in anyway?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "let_in_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "roblox_rank"
+                  },
+                  "args": {
+                    "args": {
+                      "member": {
+                        "row": [
+                          "user_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Change rank"
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "can_rank"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "This changes their rank in the Roblox group."
+                  },
+                  "submit": {
+                    "lit": "Change rank"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Change "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": "'s rank?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "rank_now_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "rank"
+                      },
+                      "label": {
+                        "lit": "New rank"
+                      },
+                      "type": {
+                        "lit": "select"
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "choices": {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "rank_choices"
+                        ]
+                      },
+                      "default": {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "rank_default"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "reason"
+                      },
+                      "label": {
+                        "lit": "Reason"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "max": {
+                        "lit": 300
+                      },
+                      "hint": {
+                        "lit": "Shown in the rank log."
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "search": [
+    "River",
+    "zzzz"
+  ],
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000003",
+        "name": "spam",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000041",
+        "name": "roblox-log",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000042",
+        "name": "rank-log",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000043",
+        "name": "game-status",
+        "kind": "text",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      },
+      {
+        "id": "400000000000000011",
+        "name": "Verified",
+        "color": 5763719
+      },
+      {
+        "id": "400000000000000012",
+        "name": "Recruit",
+        "color": 9807270
+      },
+      {
+        "id": "400000000000000013",
+        "name": "Private",
+        "color": 3447003
+      },
+      {
+        "id": "400000000000000014",
+        "name": "Sergeant",
+        "color": 15105570
+      },
+      {
+        "id": "400000000000000015",
+        "name": "Staff Sergeant",
+        "color": 15158332
+      }
+    ],
+    "members": [
+      {
+        "id": "300000000000000001",
+        "name": "Ada",
+        "username": "ada",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000002",
+        "name": "Bo",
+        "username": "bo",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000004",
+        "name": "Dee",
+        "username": "dee",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000003",
+        "name": "Cy",
+        "username": "cy",
+        "avatar": null
+      }
+    ],
+    "emojis": []
+  },
+  "access": {
+    "data": {
+      "roblox_binds": "guildAdmin",
+      "roblox_members": "guildAdmin",
+      "roblox_overview": "guildAdmin",
+      "roblox_ranks": "guildAdmin"
+    },
+    "methods": {
+      "roblox_let_in": "guildAdmin",
+      "roblox_rank": "guildAdmin",
+      "roblox_settings": "guildAdmin",
+      "roblox_update": "guildAdmin",
+      "roblox_update_everyone": "guildAdmin"
+    }
+  },
+  "empty": {
+    "roblox_binds": {
+      "rows": []
+    },
+    "roblox_members": {
+      "rows": [],
+      "total": 0
+    },
+    "roblox_overview": {
+      "linked": 0,
+      "held": 0,
+      "ranked_week": 0
+    },
+    "roblox_ranks": {
+      "rows": [],
+      "total": 0
+    }
+  },
+  "answers": [
+    {
+      "name": "roblox_overview",
+      "args": {},
+      "value": {
+        "linked": 0,
+        "held": 0,
+        "ranked_week": 0,
+        "ranking": {
+          "state": "noGroup",
+          "text": "No group",
+          "hint": "Needs the group",
+          "line": "Ranking needs the server's Roblox group. Pick it with /setup in Discord."
+        },
+        "game": {
+          "can_post": false,
+          "none_line": "No game is set. Add your game's link below to post its players and visits in a channel."
+        },
+        "settings": {
+          "ranking": true,
+          "linked_role_used": true,
+          "must_be_in_group": false,
+          "one_account": true,
+          "check_every": 43200000,
+          "take_roles": true,
+          "on_unlink": "take",
+          "show_roblox_changes": true,
+          "rank_roles": [],
+          "rank_from_applications": false
+        },
+        "setup_line": "Roblox isn't set up in this server yet. Run /setup in Discord to pick your group and roles.",
+        "everyone_line": "This checks the 0 members who linked Roblox here, about 60 a minute, so it takes about 1 minute.",
+        "can_everyone": false,
+        "group_line": "No Roblox group is set. Pick one with /setup in Discord.",
+        "help_line": "Change the group and which ranks give which roles with /setup in Discord."
+      }
+    },
+    {
+      "name": "roblox_members",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_binds",
+      "args": {},
+      "value": {
+        "rows": [],
+        "about_line": "Each row is a role the bot gives and takes by Roblox rank. Change them on the Roles page of /setup.",
+        "empty_line": "No roles follow Roblox ranks yet. Add them on the Roles page of /setup in Discord."
+      }
+    },
+    {
+      "name": "roblox_ranks",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_members",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "held"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_members",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "allowed"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_members",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "notin"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_members",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "kept"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_ranks",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "up"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_ranks",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "down"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_ranks",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "staff"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_ranks",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "apps"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_ranks",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "roblox"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_members",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "River",
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_members",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_ranks",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "River",
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "roblox_ranks",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    }
+  ],
+  "done": []
+}
