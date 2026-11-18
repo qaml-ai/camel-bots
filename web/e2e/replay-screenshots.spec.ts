@@ -142,7 +142,19 @@ test.describe("pictures of a recorded page", () => {
           const file = `${NAME}${AS ? `-as-${AS}` : ""}-${name}-${width}-${locale}.png`;
           if (of) await of.screenshot({ path: `${DIR}/${file}`, animations: "disabled" });
           else await page.screenshot({ path: `${DIR}/${file}`, fullPage: false, animations: "disabled" });
-          taken.push([file, `${what}, ${where}`]);
+          taken.push([file, `${what}, ${where}${covered.splice(0).map(one => `; ${one}`).join("")}`]);
+        };
+        /** Clicks noted for the next picture's INDEX line: each one another element covered, so it was sent in the page. */
+        const covered: string[] = [];
+        /**
+         * A click with 5 seconds to land (Playwright's own retry on a covered element lasts about 10 minutes): else the
+         * click is dispatched in the page, and the next INDEX line says so.
+         */
+        const press = async (target: Locator, what: string) => {
+          try { await target.click({ timeout: 5_000 }); } catch {
+            await target.dispatchEvent("click");
+            covered.push(`${what} was covered by another element, so its click was sent in the page`);
+          }
         };
         /** The viewport grown until nothing in `scope` scrolls (a tall window shows whole), for `picture`, then back to normal. */
         const whole = async (scope: Locator, picture: () => Promise<void>) => {
@@ -166,7 +178,7 @@ test.describe("pictures of a recorded page", () => {
             await shot(`${name}-disabled`, `${what}, its button disabled (no window)`);
             return;
           }
-          await button.click();
+          await press(button, `the ${name} button`);
           const asks = page.getByRole("alertdialog");
           await expect(asks).toBeVisible();
           await still(asks);
@@ -180,7 +192,7 @@ test.describe("pictures of a recorded page", () => {
           let opened = 0;
           while (opened < 60 && (await closed.count())) {
             await closed.first().scrollIntoViewIfNeeded();
-            await closed.first().click();
+            await press(closed.first(), "a fold's header");
             opened++;
             await loaded(scope);
           }
@@ -190,13 +202,13 @@ test.describe("pictures of a recorded page", () => {
           const picture = () => shot(name, `${what}, every fold open`);
           await (inWindow ? whole(scope, picture) : picture());
           const open = scope.locator('.dash-fold-head[aria-expanded="true"]');
-          for (let n = 0; n < 60 && (await open.count()); n++) await open.last().click();
+          for (let n = 0; n < 60 && (await open.count()); n++) await press(open.last(), "a fold's header");
         };
         await avatars(page);
         await page.setViewportSize(normal(width));
         await page.goto(dashboard(NAME, MODULE, locale));
         await expect(page.locator("html")).toHaveAttribute("lang", locale);
-        await expect(page.getByRole("heading", { name: TITLE, level: 2 })).toBeVisible();
+        await expect(page.getByRole("heading", { name: TITLE, level: 2, exact: true })).toBeVisible();
         const pictured = new Set<string>();
         // Tabs the page hides (`unless`, as on a new server) leave none to click: the page itself is the one picture.
         let parts = [PAGE];
@@ -250,7 +262,7 @@ test.describe("pictures of a recorded page", () => {
             const window = list.opens ? WINDOWS.get(list.opens) : undefined;
             if (!window) continue;
             const title = text(window.p?.title) || list.opens;
-            await row.locator(".dash-open").first().click();
+            await press(row.locator(".dash-open").first(), `the first row (opening the ${title} window)`);
             const dialog = page.getByRole("dialog", { name: title });
             await expect(dialog).toBeVisible();
             await loaded(dialog);
