@@ -469,7 +469,8 @@ export const PAGE = {
   staffRole: { has: "has it", had: "had it", joined: "joined", helper: "wrote in it" },
   staffLine: (did: string) => `Staff. ${did}.`,
   // Their other tickets: how many, and each one's line
-  othersLine: (open: number, closed: number) => `${[open ? `${open} open` : "", closed ? `${closed} closed` : ""].filter(Boolean).join(" and ")}, newest first.`,
+  othersLine: (open: number, closed: number) =>
+    `${[open ? `${open} open` : "", closed ? `${closed} closed` : ""].filter(Boolean).join(" and ")}${open + closed > 1 ? ", newest first" : ""}.`,
   opened: (ago: string) => `Opened ${ago} ago`,
   closeNow: "Close it now",
   closeAsk: (wait: string) => `Ask them first. It closes by itself in ${wait} if nobody writes.`,

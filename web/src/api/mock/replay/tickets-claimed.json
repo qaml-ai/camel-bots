@@ -1,6 +1,6 @@
 {
   "module": "tickets",
-  "recordedAt": 1795044348509,
+  "recordedAt": 1795044495644,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -4268,247 +4268,247 @@
         "category": null
       },
       {
-        "id": "1572754704207414820",
+        "id": "1572755322097754112",
         "name": "support-1",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754705465859422",
+        "id": "1572755323394116853",
         "name": "report-2",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754706008857006",
+        "id": "1572755323915297393",
         "name": "appeal-3",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754706314221793",
+        "id": "1572755324212511353",
         "name": "support-4",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754706835560815",
+        "id": "1572755324809832312",
         "name": "report-5",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754707376407612",
+        "id": "1572755325420882273",
         "name": "appeal-6",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754707862027031",
+        "id": "1572755325889489084",
         "name": "support-7",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754708382250400",
+        "id": "1572755326403170887",
         "name": "report-8",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754709198248532",
+        "id": "1572755327236455881",
         "name": "appeal-9",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754709722823171",
+        "id": "1572755327737229880",
         "name": "support-10",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754711562669807",
+        "id": "1572755329351272108",
         "name": "report-11",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754712678032919",
+        "id": "1572755330431544800",
         "name": "appeal-12",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754713157702236",
+        "id": "1572755330953578043",
         "name": "support-13",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754714149690051",
+        "id": "1572755331975367515",
         "name": "report-14",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754714692322638",
+        "id": "1572755332460896638",
         "name": "appeal-15",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754714990987086",
+        "id": "1572755332704751656",
         "name": "support-16",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754715539951467",
+        "id": "1572755333172148576",
         "name": "report-17",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754715828880839",
+        "id": "1572755333430873670",
         "name": "appeal-18",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754716136019118",
+        "id": "1572755333722831704",
         "name": "support-19",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754716659724681",
+        "id": "1572755334206572145",
         "name": "report-20",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754716936354300",
+        "id": "1572755334453136260",
         "name": "appeal-21",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754717221386169",
+        "id": "1572755334735428307",
         "name": "support-22",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754717502732765",
+        "id": "1572755334986923296",
         "name": "report-23",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754718078343668",
+        "id": "1572755335460357296",
         "name": "appeal-24",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754718612734364",
+        "id": "1572755335936155721",
         "name": "support-25",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754719133753861",
+        "id": "1572755336414452061",
         "name": "report-26",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754719683366059",
+        "id": "1572755336957996176",
         "name": "appeal-27",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754720222564615",
+        "id": "1572755337473810188",
         "name": "support-28",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754720742875057",
+        "id": "1572755338026449024",
         "name": "report-29",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754721317903937",
+        "id": "1572755338523081609",
         "name": "appeal-30",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754721840675174",
+        "id": "1572755339023234722",
         "name": "support-31",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754722361401902",
+        "id": "1572755339526679878",
         "name": "report-32",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754722916951908",
+        "id": "1572755340091094194",
         "name": "appeal-33",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754723455862674",
+        "id": "1572755340603636370",
         "name": "support-34",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754723731484104",
+        "id": "1572755340882315301",
         "name": "report-35",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754724011735251",
+        "id": "1572755341184665595",
         "name": "appeal-36",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754724316120623",
+        "id": "1572755341462138747",
         "name": "support-37",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754724591670083",
+        "id": "1572755341783539181",
         "name": "report-38",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754724872917988",
+        "id": "1572755342043355485",
         "name": "appeal-39",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754725386637204",
+        "id": "1572755342500152854",
         "name": "support-40",
         "kind": "text",
         "category": null
       },
       {
-        "id": "1572754726018631610",
+        "id": "1572755343103246241",
         "name": "delivery-help",
         "kind": "text",
         "category": null
@@ -4755,7 +4755,7 @@
             "name": "Lea",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000016",
-            "opened_at": 1795026341618,
+            "opened_at": 1795026488931,
             "removed": true,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -4772,7 +4772,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795015541618,
+            "opened_at": 1795015688931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -4789,7 +4789,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795014821618,
+            "opened_at": 1795014968931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -4806,7 +4806,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795016261618,
+            "opened_at": 1795016408931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -4823,7 +4823,7 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1795017701618,
+            "opened_at": 1795017848931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -4840,7 +4840,7 @@
             "name": "Ren",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000007",
-            "opened_at": 1795019861618,
+            "opened_at": 1795020008931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -4857,7 +4857,7 @@
             "name": "Jo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000008",
-            "opened_at": 1795020581618,
+            "opened_at": 1795020728931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -4874,7 +4874,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795027061618,
+            "opened_at": 1795027208931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -4891,7 +4891,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795027781618,
+            "opened_at": 1795027928931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -4908,7 +4908,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795028501618,
+            "opened_at": 1795028648931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -4958,9 +4958,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1795032341618,
+            "opened_at": 1795032488931,
             "removed": false,
-            "closed_at": 1795043141618,
+            "closed_at": 1795043288931,
             "closed_by": "@Bo",
             "took": 10800000,
             "stars": "★★★★★"
@@ -4974,9 +4974,9 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1795021901618,
+            "opened_at": 1795022048931,
             "removed": false,
-            "closed_at": 1795024901618,
+            "closed_at": 1795025048931,
             "took": 3000000
           },
           {
@@ -4988,9 +4988,9 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1795022681618,
+            "opened_at": 1795022828931,
             "removed": false,
-            "closed_at": 1795024181618,
+            "closed_at": 1795024328931,
             "took": 1500000
           },
           {
@@ -5002,9 +5002,9 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1794831461618,
+            "opened_at": 1794831608931,
             "removed": false,
-            "closed_at": 1795023461618,
+            "closed_at": 1795023608931,
             "took": 192000000
           },
           {
@@ -5016,9 +5016,9 @@
             "name": "Ravi",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000011",
-            "opened_at": 1794932741618,
+            "opened_at": 1794932888931,
             "removed": false,
-            "closed_at": 1795022741618,
+            "closed_at": 1795022888931,
             "closed_by": "@Ravi",
             "took": 90000000
           },
@@ -5031,9 +5031,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1794997421618,
+            "opened_at": 1794997568931,
             "removed": false,
-            "closed_at": 1795022021618,
+            "closed_at": 1795022168931,
             "closed_by": "@Ada",
             "took": 24600000,
             "stars": "★☆☆☆☆"
@@ -5062,9 +5062,9 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1794693041618,
+            "opened_at": 1794693188931,
             "removed": false,
-            "closed_at": 1794698741618,
+            "closed_at": 1794698888931,
             "closed_by": "@Bo",
             "took": 5700000
           },
@@ -5077,9 +5077,9 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1793483441618,
+            "opened_at": 1793483588931,
             "removed": false,
-            "closed_at": 1793489141618,
+            "closed_at": 1793489288931,
             "closed_by": "@Ada",
             "took": 5700000
           },
@@ -5092,9 +5092,9 @@
             "name": "Sasha",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000005",
-            "opened_at": 1793305541618,
+            "opened_at": 1793305688931,
             "removed": false,
-            "closed_at": 1793316341618,
+            "closed_at": 1793316488931,
             "closed_by": "@Bo",
             "took": 10800000
           }
@@ -5449,19 +5449,19 @@
         ],
         "posted": [
           {
-            "id": "1572754703633069659",
-            "message_id": "1572754703633069659",
+            "id": "1572755321548521612",
+            "message_id": "1572755321548521612",
             "channel_id": "200000000000000001",
             "panel_title": "🎫 Need help?",
-            "posted_at": 1794007541618,
+            "posted_at": 1794007688931,
             "stale": false
           },
           {
-            "id": "1572754726316392778",
-            "message_id": "1572754726316392778",
+            "id": "1572755343368017369",
+            "message_id": "1572755343368017369",
             "channel_id": "200000000000000042",
             "panel_title": "🎫 Need help?",
-            "posted_at": 1792365941618,
+            "posted_at": 1792366088931,
             "stale": true
           }
         ]
@@ -5529,7 +5529,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795029221618,
+            "opened_at": 1795029368931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -5546,7 +5546,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795029941618,
+            "opened_at": 1795030088931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -5563,7 +5563,7 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1795038581618,
+            "opened_at": 1795038728931,
             "removed": false,
             "stands": "Waiting 2 hours",
             "stands_tone": "warning",
@@ -5580,7 +5580,7 @@
             "name": "Lea",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000016",
-            "opened_at": 1795039301618,
+            "opened_at": 1795039448931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "stands_tone": "warning",
@@ -5597,7 +5597,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795040021618,
+            "opened_at": 1795040168931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "stands_tone": "warning",
@@ -5614,7 +5614,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795040741618,
+            "opened_at": 1795040888931,
             "removed": false,
             "stands": "Waiting 55 minutes",
             "stands_tone": "warning",
@@ -5631,7 +5631,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795041461618,
+            "opened_at": 1795041608931,
             "removed": false,
             "stands": "Waiting 43 minutes",
             "stands_tone": "warning",
@@ -5648,7 +5648,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795042181618,
+            "opened_at": 1795042328931,
             "removed": false,
             "stands": "Waiting 31 minutes",
             "stands_tone": "warning",
@@ -5665,7 +5665,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795016981618,
+            "opened_at": 1795017128931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -5682,7 +5682,7 @@
             "name": "Sasha",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000005",
-            "opened_at": 1795018421618,
+            "opened_at": 1795018568931,
             "removed": false,
             "stands": "Answered 7 hours ago",
             "stands_tone": "default",
@@ -5731,7 +5731,7 @@
             "name": "Lea",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000016",
-            "opened_at": 1795026341618,
+            "opened_at": 1795026488931,
             "removed": true,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -5748,7 +5748,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795015541618,
+            "opened_at": 1795015688931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -5765,7 +5765,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795014821618,
+            "opened_at": 1795014968931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -5782,7 +5782,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795016261618,
+            "opened_at": 1795016408931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -5799,7 +5799,7 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1795017701618,
+            "opened_at": 1795017848931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -5816,7 +5816,7 @@
             "name": "Ren",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000007",
-            "opened_at": 1795019861618,
+            "opened_at": 1795020008931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -5833,7 +5833,7 @@
             "name": "Jo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000008",
-            "opened_at": 1795020581618,
+            "opened_at": 1795020728931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -5850,7 +5850,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795027061618,
+            "opened_at": 1795027208931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -5867,7 +5867,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795027781618,
+            "opened_at": 1795027928931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -5884,7 +5884,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795028501618,
+            "opened_at": 1795028648931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -5933,7 +5933,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795029221618,
+            "opened_at": 1795029368931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -5950,7 +5950,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795029941618,
+            "opened_at": 1795030088931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -5967,7 +5967,7 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1795038581618,
+            "opened_at": 1795038728931,
             "removed": false,
             "stands": "Waiting 2 hours",
             "stands_tone": "warning",
@@ -5984,7 +5984,7 @@
             "name": "Lea",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000016",
-            "opened_at": 1795039301618,
+            "opened_at": 1795039448931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "stands_tone": "warning",
@@ -6001,7 +6001,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795040021618,
+            "opened_at": 1795040168931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "stands_tone": "warning",
@@ -6018,7 +6018,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795040741618,
+            "opened_at": 1795040888931,
             "removed": false,
             "stands": "Waiting 55 minutes",
             "stands_tone": "warning",
@@ -6035,7 +6035,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795041461618,
+            "opened_at": 1795041608931,
             "removed": false,
             "stands": "Waiting 43 minutes",
             "stands_tone": "warning",
@@ -6052,7 +6052,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795042181618,
+            "opened_at": 1795042328931,
             "removed": false,
             "stands": "Waiting 31 minutes",
             "stands_tone": "warning",
@@ -6069,7 +6069,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795016981618,
+            "opened_at": 1795017128931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -6149,7 +6149,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795016261618,
+            "opened_at": 1795016408931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -6166,7 +6166,7 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1795017701618,
+            "opened_at": 1795017848931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -6183,7 +6183,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795027061618,
+            "opened_at": 1795027208931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -6200,7 +6200,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795029941618,
+            "opened_at": 1795030088931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -6217,7 +6217,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795040021618,
+            "opened_at": 1795040168931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "stands_tone": "warning",
@@ -6234,7 +6234,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795042181618,
+            "opened_at": 1795042328931,
             "removed": false,
             "stands": "Waiting 31 minutes",
             "stands_tone": "warning",
@@ -6251,7 +6251,7 @@
             "name": "Ellis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000006",
-            "opened_at": 1795019141618,
+            "opened_at": 1795019288931,
             "removed": false,
             "stands": "Closes in 17 hours",
             "stands_tone": "muted",
@@ -6300,7 +6300,7 @@
             "name": "Sasha",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000005",
-            "opened_at": 1795018421618,
+            "opened_at": 1795018568931,
             "removed": false,
             "stands": "Answered 7 hours ago",
             "stands_tone": "default",
@@ -6317,7 +6317,7 @@
             "name": "Cy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "opener_id": "300000000000000003",
-            "opened_at": 1795043621618,
+            "opened_at": 1795043768931,
             "removed": false,
             "stands": "Answered 7 minutes ago",
             "stands_tone": "default",
@@ -6366,7 +6366,7 @@
             "name": "Ellis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000006",
-            "opened_at": 1795019141618,
+            "opened_at": 1795019288931,
             "removed": false,
             "stands": "Closes in 17 hours",
             "stands_tone": "muted",
@@ -6416,7 +6416,7 @@
             "name": "Lea",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000016",
-            "opened_at": 1795026341618,
+            "opened_at": 1795026488931,
             "removed": true,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -6433,7 +6433,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795015541618,
+            "opened_at": 1795015688931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -6450,7 +6450,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795014821618,
+            "opened_at": 1795014968931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -6467,7 +6467,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795016261618,
+            "opened_at": 1795016408931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -6484,7 +6484,7 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1795017701618,
+            "opened_at": 1795017848931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -6501,7 +6501,7 @@
             "name": "Ren",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000007",
-            "opened_at": 1795019861618,
+            "opened_at": 1795020008931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -6518,7 +6518,7 @@
             "name": "Jo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000008",
-            "opened_at": 1795020581618,
+            "opened_at": 1795020728931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -6535,7 +6535,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795027061618,
+            "opened_at": 1795027208931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -6552,7 +6552,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795027781618,
+            "opened_at": 1795027928931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -6569,7 +6569,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795028501618,
+            "opened_at": 1795028648931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -6619,7 +6619,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795029221618,
+            "opened_at": 1795029368931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -6636,7 +6636,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795029941618,
+            "opened_at": 1795030088931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -6653,7 +6653,7 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1795038581618,
+            "opened_at": 1795038728931,
             "removed": false,
             "stands": "Waiting 2 hours",
             "stands_tone": "warning",
@@ -6670,7 +6670,7 @@
             "name": "Lea",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000016",
-            "opened_at": 1795039301618,
+            "opened_at": 1795039448931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "stands_tone": "warning",
@@ -6687,7 +6687,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795040021618,
+            "opened_at": 1795040168931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "stands_tone": "warning",
@@ -6704,7 +6704,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795040741618,
+            "opened_at": 1795040888931,
             "removed": false,
             "stands": "Waiting 55 minutes",
             "stands_tone": "warning",
@@ -6721,7 +6721,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795041461618,
+            "opened_at": 1795041608931,
             "removed": false,
             "stands": "Waiting 43 minutes",
             "stands_tone": "warning",
@@ -6738,7 +6738,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795042181618,
+            "opened_at": 1795042328931,
             "removed": false,
             "stands": "Waiting 31 minutes",
             "stands_tone": "warning",
@@ -6755,7 +6755,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795016981618,
+            "opened_at": 1795017128931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -6772,7 +6772,7 @@
             "name": "Sasha",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000005",
-            "opened_at": 1795018421618,
+            "opened_at": 1795018568931,
             "removed": false,
             "stands": "Answered 7 hours ago",
             "stands_tone": "default",
@@ -6822,7 +6822,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795014821618,
+            "opened_at": 1795014968931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -6839,7 +6839,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795027781618,
+            "opened_at": 1795027928931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -6856,7 +6856,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795029941618,
+            "opened_at": 1795030088931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -6873,7 +6873,7 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1795038581618,
+            "opened_at": 1795038728931,
             "removed": false,
             "stands": "Waiting 2 hours",
             "stands_tone": "warning",
@@ -6890,7 +6890,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795040741618,
+            "opened_at": 1795040888931,
             "removed": false,
             "stands": "Waiting 55 minutes",
             "stands_tone": "warning",
@@ -6907,7 +6907,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795016981618,
+            "opened_at": 1795017128931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -6924,7 +6924,7 @@
             "name": "Ellis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000006",
-            "opened_at": 1795019141618,
+            "opened_at": 1795019288931,
             "removed": false,
             "stands": "Closes in 17 hours",
             "stands_tone": "muted",
@@ -6941,7 +6941,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795042901618,
+            "opened_at": 1795043048931,
             "removed": false,
             "stands": "The AI is answering",
             "stands_tone": "muted",
@@ -6958,7 +6958,7 @@
             "name": "Cy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "opener_id": "300000000000000003",
-            "opened_at": 1795043621618,
+            "opened_at": 1795043768931,
             "removed": false,
             "stands": "Answered 7 minutes ago",
             "stands_tone": "default",
@@ -7008,7 +7008,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795015541618,
+            "opened_at": 1795015688931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -7025,7 +7025,7 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1795017701618,
+            "opened_at": 1795017848931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -7042,7 +7042,7 @@
             "name": "Ren",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000007",
-            "opened_at": 1795019861618,
+            "opened_at": 1795020008931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -7059,7 +7059,7 @@
             "name": "Jo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000008",
-            "opened_at": 1795020581618,
+            "opened_at": 1795020728931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "stands_tone": "warning",
@@ -7076,7 +7076,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795028501618,
+            "opened_at": 1795028648931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -7093,7 +7093,7 @@
             "name": "Lea",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000016",
-            "opened_at": 1795039301618,
+            "opened_at": 1795039448931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "stands_tone": "warning",
@@ -7110,7 +7110,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795041461618,
+            "opened_at": 1795041608931,
             "removed": false,
             "stands": "Waiting 43 minutes",
             "stands_tone": "warning",
@@ -7160,7 +7160,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795016261618,
+            "opened_at": 1795016408931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "stands_tone": "warning",
@@ -7177,7 +7177,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795027061618,
+            "opened_at": 1795027208931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "stands_tone": "warning",
@@ -7194,7 +7194,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795029221618,
+            "opened_at": 1795029368931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "stands_tone": "warning",
@@ -7211,7 +7211,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795040021618,
+            "opened_at": 1795040168931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "stands_tone": "warning",
@@ -7228,7 +7228,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795042181618,
+            "opened_at": 1795042328931,
             "removed": false,
             "stands": "Waiting 31 minutes",
             "stands_tone": "warning",
@@ -7245,7 +7245,7 @@
             "name": "Sasha",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000005",
-            "opened_at": 1795018421618,
+            "opened_at": 1795018568931,
             "removed": false,
             "stands": "Answered 7 hours ago",
             "stands_tone": "default",
@@ -7295,9 +7295,9 @@
             "name": "Ellis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000006",
-            "opened_at": 1793118941618,
+            "opened_at": 1793119088931,
             "removed": false,
-            "closed_at": 1793143541618,
+            "closed_at": 1793143688931,
             "closed_by": "@Ada",
             "took": 24600000
           },
@@ -7310,9 +7310,9 @@
             "name": "Ren",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000007",
-            "opened_at": 1792880741618,
+            "opened_at": 1792880888931,
             "removed": false,
-            "closed_at": 1792970741618,
+            "closed_at": 1792970888931,
             "closed_by": "@Bo",
             "took": 90000000
           },
@@ -7325,9 +7325,9 @@
             "name": "Jo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000008",
-            "opened_at": 1792605941618,
+            "opened_at": 1792606088931,
             "removed": false,
-            "closed_at": 1792797941618,
+            "closed_at": 1792798088931,
             "closed_by": "@Ada",
             "took": 192000000
           },
@@ -7340,9 +7340,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1792623641618,
+            "opened_at": 1792623788931,
             "removed": false,
-            "closed_at": 1792625141618,
+            "closed_at": 1792625288931,
             "closed_by": "@Bo",
             "took": 1500000
           },
@@ -7355,9 +7355,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1792449341618,
+            "opened_at": 1792449488931,
             "removed": false,
-            "closed_at": 1792452341618,
+            "closed_at": 1792452488931,
             "closed_by": "@Ada",
             "took": 3000000
           },
@@ -7370,9 +7370,9 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1792095941618,
+            "opened_at": 1792096088931,
             "removed": false,
-            "closed_at": 1792106741618,
+            "closed_at": 1792106888931,
             "closed_by": "@Ada",
             "took": 10800000
           },
@@ -7385,9 +7385,9 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1791909341618,
+            "opened_at": 1791909488931,
             "removed": false,
-            "closed_at": 1791933941618,
+            "closed_at": 1791934088931,
             "closed_by": "@Bo",
             "took": 24600000
           },
@@ -7400,9 +7400,9 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1791671141618,
+            "opened_at": 1791671288931,
             "removed": false,
-            "closed_at": 1791761141618,
+            "closed_at": 1791761288931,
             "closed_by": "@Ada",
             "took": 90000000
           }
@@ -7448,9 +7448,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1795032341618,
+            "opened_at": 1795032488931,
             "removed": false,
-            "closed_at": 1795043141618,
+            "closed_at": 1795043288931,
             "closed_by": "@Bo",
             "took": 10800000,
             "stars": "★★★★★"
@@ -7464,9 +7464,9 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1795021901618,
+            "opened_at": 1795022048931,
             "removed": false,
-            "closed_at": 1795024901618,
+            "closed_at": 1795025048931,
             "took": 3000000
           },
           {
@@ -7478,9 +7478,9 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1795022681618,
+            "opened_at": 1795022828931,
             "removed": false,
-            "closed_at": 1795024181618,
+            "closed_at": 1795024328931,
             "took": 1500000
           },
           {
@@ -7492,9 +7492,9 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1794831461618,
+            "opened_at": 1794831608931,
             "removed": false,
-            "closed_at": 1795023461618,
+            "closed_at": 1795023608931,
             "took": 192000000
           },
           {
@@ -7506,9 +7506,9 @@
             "name": "Ravi",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000011",
-            "opened_at": 1794932741618,
+            "opened_at": 1794932888931,
             "removed": false,
-            "closed_at": 1795022741618,
+            "closed_at": 1795022888931,
             "closed_by": "@Ravi",
             "took": 90000000
           },
@@ -7521,9 +7521,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1794997421618,
+            "opened_at": 1794997568931,
             "removed": false,
-            "closed_at": 1795022021618,
+            "closed_at": 1795022168931,
             "closed_by": "@Ada",
             "took": 24600000,
             "stars": "★☆☆☆☆"
@@ -7570,9 +7570,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1795032341618,
+            "opened_at": 1795032488931,
             "removed": false,
-            "closed_at": 1795043141618,
+            "closed_at": 1795043288931,
             "closed_by": "@Bo",
             "took": 10800000,
             "stars": "★★★★★"
@@ -7586,9 +7586,9 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1795021901618,
+            "opened_at": 1795022048931,
             "removed": false,
-            "closed_at": 1795024901618,
+            "closed_at": 1795025048931,
             "took": 3000000
           },
           {
@@ -7600,9 +7600,9 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1795022681618,
+            "opened_at": 1795022828931,
             "removed": false,
-            "closed_at": 1795024181618,
+            "closed_at": 1795024328931,
             "took": 1500000
           },
           {
@@ -7614,9 +7614,9 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1794831461618,
+            "opened_at": 1794831608931,
             "removed": false,
-            "closed_at": 1795023461618,
+            "closed_at": 1795023608931,
             "took": 192000000
           },
           {
@@ -7628,9 +7628,9 @@
             "name": "Ravi",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000011",
-            "opened_at": 1794932741618,
+            "opened_at": 1794932888931,
             "removed": false,
-            "closed_at": 1795022741618,
+            "closed_at": 1795022888931,
             "closed_by": "@Ravi",
             "took": 90000000
           },
@@ -7643,9 +7643,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1794997421618,
+            "opened_at": 1794997568931,
             "removed": false,
-            "closed_at": 1795022021618,
+            "closed_at": 1795022168931,
             "closed_by": "@Ada",
             "took": 24600000,
             "stars": "★☆☆☆☆"
@@ -7674,9 +7674,9 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1794693041618,
+            "opened_at": 1794693188931,
             "removed": false,
-            "closed_at": 1794698741618,
+            "closed_at": 1794698888931,
             "closed_by": "@Bo",
             "took": 5700000
           }
@@ -7722,9 +7722,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1795032341618,
+            "opened_at": 1795032488931,
             "removed": false,
-            "closed_at": 1795043141618,
+            "closed_at": 1795043288931,
             "closed_by": "@Bo",
             "took": 10800000,
             "stars": "★★★★★"
@@ -7738,9 +7738,9 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1795021901618,
+            "opened_at": 1795022048931,
             "removed": false,
-            "closed_at": 1795024901618,
+            "closed_at": 1795025048931,
             "took": 3000000
           },
           {
@@ -7752,9 +7752,9 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1795022681618,
+            "opened_at": 1795022828931,
             "removed": false,
-            "closed_at": 1795024181618,
+            "closed_at": 1795024328931,
             "took": 1500000
           },
           {
@@ -7766,9 +7766,9 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1794831461618,
+            "opened_at": 1794831608931,
             "removed": false,
-            "closed_at": 1795023461618,
+            "closed_at": 1795023608931,
             "took": 192000000
           },
           {
@@ -7780,9 +7780,9 @@
             "name": "Ravi",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000011",
-            "opened_at": 1794932741618,
+            "opened_at": 1794932888931,
             "removed": false,
-            "closed_at": 1795022741618,
+            "closed_at": 1795022888931,
             "closed_by": "@Ravi",
             "took": 90000000
           },
@@ -7795,9 +7795,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1794997421618,
+            "opened_at": 1794997568931,
             "removed": false,
-            "closed_at": 1795022021618,
+            "closed_at": 1795022168931,
             "closed_by": "@Ada",
             "took": 24600000,
             "stars": "★☆☆☆☆"
@@ -7826,9 +7826,9 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1794693041618,
+            "opened_at": 1794693188931,
             "removed": false,
-            "closed_at": 1794698741618,
+            "closed_at": 1794698888931,
             "closed_by": "@Bo",
             "took": 5700000
           },
@@ -7841,9 +7841,9 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1793483441618,
+            "opened_at": 1793483588931,
             "removed": false,
-            "closed_at": 1793489141618,
+            "closed_at": 1793489288931,
             "closed_by": "@Ada",
             "took": 5700000
           },
@@ -7856,9 +7856,9 @@
             "name": "Sasha",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000005",
-            "opened_at": 1793305541618,
+            "opened_at": 1793305688931,
             "removed": false,
-            "closed_at": 1793316341618,
+            "closed_at": 1793316488931,
             "closed_by": "@Bo",
             "took": 10800000
           }
@@ -7904,9 +7904,9 @@
             "name": "Ellis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000006",
-            "opened_at": 1793118941618,
+            "opened_at": 1793119088931,
             "removed": false,
-            "closed_at": 1793143541618,
+            "closed_at": 1793143688931,
             "closed_by": "@Ada",
             "took": 24600000
           },
@@ -7919,9 +7919,9 @@
             "name": "Ren",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000007",
-            "opened_at": 1792880741618,
+            "opened_at": 1792880888931,
             "removed": false,
-            "closed_at": 1792970741618,
+            "closed_at": 1792970888931,
             "closed_by": "@Bo",
             "took": 90000000
           },
@@ -7934,9 +7934,9 @@
             "name": "Jo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000008",
-            "opened_at": 1792605941618,
+            "opened_at": 1792606088931,
             "removed": false,
-            "closed_at": 1792797941618,
+            "closed_at": 1792798088931,
             "closed_by": "@Ada",
             "took": 192000000
           },
@@ -7949,9 +7949,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1792623641618,
+            "opened_at": 1792623788931,
             "removed": false,
-            "closed_at": 1792625141618,
+            "closed_at": 1792625288931,
             "closed_by": "@Bo",
             "took": 1500000
           }
@@ -7998,9 +7998,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1795032341618,
+            "opened_at": 1795032488931,
             "removed": false,
-            "closed_at": 1795043141618,
+            "closed_at": 1795043288931,
             "closed_by": "@Bo",
             "took": 10800000,
             "stars": "★★★★★"
@@ -8014,9 +8014,9 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1795021901618,
+            "opened_at": 1795022048931,
             "removed": false,
-            "closed_at": 1795024901618,
+            "closed_at": 1795025048931,
             "took": 3000000
           },
           {
@@ -8028,9 +8028,9 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1795022681618,
+            "opened_at": 1795022828931,
             "removed": false,
-            "closed_at": 1795024181618,
+            "closed_at": 1795024328931,
             "took": 1500000
           },
           {
@@ -8042,9 +8042,9 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1794831461618,
+            "opened_at": 1794831608931,
             "removed": false,
-            "closed_at": 1795023461618,
+            "closed_at": 1795023608931,
             "took": 192000000
           },
           {
@@ -8056,9 +8056,9 @@
             "name": "Ravi",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000011",
-            "opened_at": 1794932741618,
+            "opened_at": 1794932888931,
             "removed": false,
-            "closed_at": 1795022741618,
+            "closed_at": 1795022888931,
             "closed_by": "@Ravi",
             "took": 90000000
           },
@@ -8071,9 +8071,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1794997421618,
+            "opened_at": 1794997568931,
             "removed": false,
-            "closed_at": 1795022021618,
+            "closed_at": 1795022168931,
             "closed_by": "@Ada",
             "took": 24600000,
             "stars": "★☆☆☆☆"
@@ -8102,9 +8102,9 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1794693041618,
+            "opened_at": 1794693188931,
             "removed": false,
-            "closed_at": 1794698741618,
+            "closed_at": 1794698888931,
             "closed_by": "@Bo",
             "took": 5700000
           },
@@ -8117,9 +8117,9 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1793483441618,
+            "opened_at": 1793483588931,
             "removed": false,
-            "closed_at": 1793489141618,
+            "closed_at": 1793489288931,
             "closed_by": "@Ada",
             "took": 5700000
           },
@@ -8132,9 +8132,9 @@
             "name": "Sasha",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000005",
-            "opened_at": 1793305541618,
+            "opened_at": 1793305688931,
             "removed": false,
-            "closed_at": 1793316341618,
+            "closed_at": 1793316488931,
             "closed_by": "@Bo",
             "took": 10800000
           }
@@ -8181,9 +8181,9 @@
             "name": "Ellis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000006",
-            "opened_at": 1793118941618,
+            "opened_at": 1793119088931,
             "removed": false,
-            "closed_at": 1793143541618,
+            "closed_at": 1793143688931,
             "closed_by": "@Ada",
             "took": 24600000
           },
@@ -8196,9 +8196,9 @@
             "name": "Ren",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000007",
-            "opened_at": 1792880741618,
+            "opened_at": 1792880888931,
             "removed": false,
-            "closed_at": 1792970741618,
+            "closed_at": 1792970888931,
             "closed_by": "@Bo",
             "took": 90000000
           },
@@ -8211,9 +8211,9 @@
             "name": "Jo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000008",
-            "opened_at": 1792605941618,
+            "opened_at": 1792606088931,
             "removed": false,
-            "closed_at": 1792797941618,
+            "closed_at": 1792798088931,
             "closed_by": "@Ada",
             "took": 192000000
           },
@@ -8226,9 +8226,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1792623641618,
+            "opened_at": 1792623788931,
             "removed": false,
-            "closed_at": 1792625141618,
+            "closed_at": 1792625288931,
             "closed_by": "@Bo",
             "took": 1500000
           },
@@ -8241,9 +8241,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1792449341618,
+            "opened_at": 1792449488931,
             "removed": false,
-            "closed_at": 1792452341618,
+            "closed_at": 1792452488931,
             "closed_by": "@Ada",
             "took": 3000000
           },
@@ -8256,9 +8256,9 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1792095941618,
+            "opened_at": 1792096088931,
             "removed": false,
-            "closed_at": 1792106741618,
+            "closed_at": 1792106888931,
             "closed_by": "@Ada",
             "took": 10800000
           },
@@ -8271,9 +8271,9 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1791909341618,
+            "opened_at": 1791909488931,
             "removed": false,
-            "closed_at": 1791933941618,
+            "closed_at": 1791934088931,
             "closed_by": "@Bo",
             "took": 24600000
           },
@@ -8286,9 +8286,9 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1791671141618,
+            "opened_at": 1791671288931,
             "removed": false,
-            "closed_at": 1791761141618,
+            "closed_at": 1791761288931,
             "closed_by": "@Ada",
             "took": 90000000
           }
@@ -8335,9 +8335,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1795032341618,
+            "opened_at": 1795032488931,
             "removed": false,
-            "closed_at": 1795043141618,
+            "closed_at": 1795043288931,
             "closed_by": "@Bo",
             "took": 10800000,
             "stars": "★★★★★"
@@ -8351,9 +8351,9 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1794831461618,
+            "opened_at": 1794831608931,
             "removed": false,
-            "closed_at": 1795023461618,
+            "closed_at": 1795023608931,
             "took": 192000000
           },
           {
@@ -8365,9 +8365,9 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1794693041618,
+            "opened_at": 1794693188931,
             "removed": false,
-            "closed_at": 1794698741618,
+            "closed_at": 1794698888931,
             "closed_by": "@Bo",
             "took": 5700000
           },
@@ -8380,9 +8380,9 @@
             "name": "Ellis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000006",
-            "opened_at": 1793118941618,
+            "opened_at": 1793119088931,
             "removed": false,
-            "closed_at": 1793143541618,
+            "closed_at": 1793143688931,
             "closed_by": "@Ada",
             "took": 24600000
           },
@@ -8395,9 +8395,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1792623641618,
+            "opened_at": 1792623788931,
             "removed": false,
-            "closed_at": 1792625141618,
+            "closed_at": 1792625288931,
             "closed_by": "@Bo",
             "took": 1500000
           },
@@ -8410,9 +8410,9 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1792095941618,
+            "opened_at": 1792096088931,
             "removed": false,
-            "closed_at": 1792106741618,
+            "closed_at": 1792106888931,
             "closed_by": "@Ada",
             "took": 10800000
           }
@@ -8459,9 +8459,9 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1795022681618,
+            "opened_at": 1795022828931,
             "removed": false,
-            "closed_at": 1795024181618,
+            "closed_at": 1795024328931,
             "took": 1500000
           },
           {
@@ -8473,9 +8473,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1794997421618,
+            "opened_at": 1794997568931,
             "removed": false,
-            "closed_at": 1795022021618,
+            "closed_at": 1795022168931,
             "closed_by": "@Ada",
             "took": 24600000,
             "stars": "★☆☆☆☆"
@@ -8489,9 +8489,9 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1793483441618,
+            "opened_at": 1793483588931,
             "removed": false,
-            "closed_at": 1793489141618,
+            "closed_at": 1793489288931,
             "closed_by": "@Ada",
             "took": 5700000
           },
@@ -8504,9 +8504,9 @@
             "name": "Ren",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000007",
-            "opened_at": 1792880741618,
+            "opened_at": 1792880888931,
             "removed": false,
-            "closed_at": 1792970741618,
+            "closed_at": 1792970888931,
             "closed_by": "@Bo",
             "took": 90000000
           },
@@ -8519,9 +8519,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1792449341618,
+            "opened_at": 1792449488931,
             "removed": false,
-            "closed_at": 1792452341618,
+            "closed_at": 1792452488931,
             "closed_by": "@Ada",
             "took": 3000000
           },
@@ -8534,9 +8534,9 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1791909341618,
+            "opened_at": 1791909488931,
             "removed": false,
-            "closed_at": 1791933941618,
+            "closed_at": 1791934088931,
             "closed_by": "@Bo",
             "took": 24600000
           }
@@ -8583,9 +8583,9 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1795021901618,
+            "opened_at": 1795022048931,
             "removed": false,
-            "closed_at": 1795024901618,
+            "closed_at": 1795025048931,
             "took": 3000000
           },
           {
@@ -8597,9 +8597,9 @@
             "name": "Ravi",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000011",
-            "opened_at": 1794932741618,
+            "opened_at": 1794932888931,
             "removed": false,
-            "closed_at": 1795022741618,
+            "closed_at": 1795022888931,
             "closed_by": "@Ravi",
             "took": 90000000
           },
@@ -8627,9 +8627,9 @@
             "name": "Sasha",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000005",
-            "opened_at": 1793305541618,
+            "opened_at": 1793305688931,
             "removed": false,
-            "closed_at": 1793316341618,
+            "closed_at": 1793316488931,
             "closed_by": "@Bo",
             "took": 10800000
           },
@@ -8642,9 +8642,9 @@
             "name": "Jo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000008",
-            "opened_at": 1792605941618,
+            "opened_at": 1792606088931,
             "removed": false,
-            "closed_at": 1792797941618,
+            "closed_at": 1792798088931,
             "closed_by": "@Ada",
             "took": 192000000
           },
@@ -8657,9 +8657,9 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1791671141618,
+            "opened_at": 1791671288931,
             "removed": false,
-            "closed_at": 1791761141618,
+            "closed_at": 1791761288931,
             "closed_by": "@Ada",
             "took": 90000000
           }
@@ -8705,9 +8705,9 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1795032341618,
+            "opened_at": 1795032488931,
             "removed": false,
-            "closed_at": 1795043141618,
+            "closed_at": 1795043288931,
             "closed_by": "@Bo",
             "took": 10800000,
             "stars": "★★★★★"
@@ -8721,9 +8721,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1794997421618,
+            "opened_at": 1794997568931,
             "removed": false,
-            "closed_at": 1795022021618,
+            "closed_at": 1795022168931,
             "closed_by": "@Ada",
             "took": 24600000,
             "stars": "★☆☆☆☆"
@@ -8770,9 +8770,9 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1794997421618,
+            "opened_at": 1794997568931,
             "removed": false,
-            "closed_at": 1795022021618,
+            "closed_at": 1795022168931,
             "closed_by": "@Ada",
             "took": 24600000,
             "stars": "★☆☆☆☆"
@@ -8821,7 +8821,7 @@
         "priority_tone": "danger",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754715539951467",
+        "channel_id": "1572755333172148576",
         "answers": [
           {
             "id": "0",
@@ -8857,7 +8857,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 open, newest first.",
+        "others_line": "1 open.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -8928,7 +8928,7 @@
             "name": "Lea",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000016",
-            "opened_at": 1795039301618,
+            "opened_at": 1795039448931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "opened_line": "Opened 1 hour ago"
@@ -8977,7 +8977,7 @@
         "priority_tone": "warning",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754705465859422",
+        "channel_id": "1572755323394116853",
         "answers": [
           {
             "id": "0",
@@ -9080,7 +9080,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795041461618,
+            "opened_at": 1795041608931,
             "removed": false,
             "stands": "Waiting 43 minutes",
             "opened_line": "Opened 48 minutes ago"
@@ -9094,7 +9094,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795028501618,
+            "opened_at": 1795028648931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "opened_line": "Opened 4 hours ago"
@@ -9143,7 +9143,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754704207414820",
+        "channel_id": "1572755322097754112",
         "answers": [
           {
             "id": "0",
@@ -9158,14 +9158,14 @@
             "id": "0",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795044341977,
+            "at": 1795044489287,
             "text": "Checked the role history. The cleanup bot took the badge roles from about 40 people on Tuesday, Mika included. Asked Jun to confirm before we put them back."
           },
           {
             "id": "1",
             "name": "Ada",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795044342035,
+            "at": 1795044489357,
             "text": "Jun confirmed. Putting the roles back by hand until the cleanup bot is fixed."
           }
         ],
@@ -9247,7 +9247,7 @@
             "id": "900000000000000087",
             "name": "Ada",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795044338618,
+            "at": 1795044485931,
             "detail": "Staff",
             "text": "Thanks @Mika. See #channel 2024-11-03 00:30 America/Chicago /queue :parcel:"
           },
@@ -9255,7 +9255,7 @@
             "id": "900000000000000088",
             "name": "Concierge",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795044339618,
+            "at": 1795044486931,
             "detail": "Bot",
             "text": "(a card)"
           },
@@ -9263,7 +9263,7 @@
             "id": "900000000000000089",
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795044340618,
+            "at": 1795044487931,
             "detail": "Opened it",
             "text": "Pickup in #channel 2023-11-14 16:13 America/Chicago for someone. Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery receipt Delivery…",
             "files_line": "Sent 1 file."
@@ -9292,7 +9292,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795040741618,
+            "opened_at": 1795040888931,
             "removed": false,
             "stands": "Waiting 55 minutes",
             "opened_line": "Opened 1 hour ago"
@@ -9306,7 +9306,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795027781618,
+            "opened_at": 1795027928931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "opened_line": "Opened 5 hours ago"
@@ -9355,7 +9355,7 @@
         "priority_tone": "default",
         "claimer_id": "@Ada",
         "first_line": "None yet",
-        "channel_id": "1572754706008857006",
+        "channel_id": "1572755323915297393",
         "answers": [
           {
             "id": "0",
@@ -9458,7 +9458,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795042181618,
+            "opened_at": 1795042328931,
             "removed": false,
             "stands": "Waiting 31 minutes",
             "opened_line": "Opened 36 minutes ago"
@@ -9472,7 +9472,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795029221618,
+            "opened_at": 1795029368931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "opened_line": "Opened 4 hours ago"
@@ -9521,7 +9521,7 @@
         "priority_tone": "default",
         "claimer_id": "@Ada",
         "first_line": "None yet",
-        "channel_id": "1572754706835560815",
+        "channel_id": "1572755324809832312",
         "answers": [
           {
             "id": "0",
@@ -9557,7 +9557,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -9624,7 +9624,7 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1793483441618,
+            "opened_at": 1793483588931,
             "removed": false,
             "stands": "Closed 18 days ago",
             "opened_line": "Opened 18 days ago"
@@ -9673,7 +9673,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754708382250400",
+        "channel_id": "1572755326403170887",
         "answers": [
           {
             "id": "0",
@@ -9709,7 +9709,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -9776,7 +9776,7 @@
             "name": "Ren",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000007",
-            "opened_at": 1792880741618,
+            "opened_at": 1792880888931,
             "removed": false,
             "stands": "Closed 24 days ago",
             "opened_line": "Opened 25 days ago"
@@ -9825,7 +9825,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754709198248532",
+        "channel_id": "1572755327236455881",
         "answers": [
           {
             "id": "0",
@@ -9861,7 +9861,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -9928,7 +9928,7 @@
             "name": "Jo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000008",
-            "opened_at": 1792605941618,
+            "opened_at": 1792606088931,
             "removed": false,
             "stands": "Closed 26 days ago",
             "opened_line": "Opened 28 days ago"
@@ -9977,7 +9977,7 @@
         "priority_tone": "default",
         "claimer_id": "@Ada",
         "first_line": "None yet",
-        "channel_id": "1572754715828880839",
+        "channel_id": "1572755333430873670",
         "answers": [
           {
             "id": "0",
@@ -10013,7 +10013,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 open, newest first.",
+        "others_line": "1 open.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -10080,7 +10080,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795040021618,
+            "opened_at": 1795040168931,
             "removed": false,
             "stands": "Waiting 1 hour",
             "opened_line": "Opened 1 hour ago"
@@ -10129,7 +10129,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754716136019118",
+        "channel_id": "1572755333722831704",
         "answers": [
           {
             "id": "0",
@@ -10227,7 +10227,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795040741618,
+            "opened_at": 1795040888931,
             "removed": false,
             "stands": "Waiting 55 minutes",
             "opened_line": "Opened 1 hour ago"
@@ -10241,7 +10241,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795014821618,
+            "opened_at": 1795014968931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "opened_line": "Opened 8 hours ago"
@@ -10290,7 +10290,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754716659724681",
+        "channel_id": "1572755334206572145",
         "answers": [
           {
             "id": "0",
@@ -10393,7 +10393,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795041461618,
+            "opened_at": 1795041608931,
             "removed": false,
             "stands": "Waiting 43 minutes",
             "opened_line": "Opened 48 minutes ago"
@@ -10407,7 +10407,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795015541618,
+            "opened_at": 1795015688931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "opened_line": "Opened 8 hours ago"
@@ -10456,7 +10456,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754716936354300",
+        "channel_id": "1572755334453136260",
         "answers": [
           {
             "id": "0",
@@ -10559,7 +10559,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795042181618,
+            "opened_at": 1795042328931,
             "removed": false,
             "stands": "Waiting 31 minutes",
             "opened_line": "Opened 36 minutes ago"
@@ -10573,7 +10573,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795016261618,
+            "opened_at": 1795016408931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "opened_line": "Opened 8 hours ago"
@@ -10622,7 +10622,7 @@
         "priority_tone": "default",
         "claimer_id": "@Ada",
         "first_line": "None yet",
-        "channel_id": "1572754717221386169",
+        "channel_id": "1572755334735428307",
         "answers": [
           {
             "id": "0",
@@ -10720,7 +10720,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795042901618,
+            "opened_at": 1795043048931,
             "removed": false,
             "stands": "The AI is answering",
             "opened_line": "Opened 24 minutes ago"
@@ -10734,7 +10734,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795016981618,
+            "opened_at": 1795017128931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "opened_line": "Opened 8 hours ago"
@@ -10783,7 +10783,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754723455862674",
+        "channel_id": "1572755340603636370",
         "answers": [
           {
             "id": "0",
@@ -10814,7 +10814,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🚩 Report a member",
@@ -10881,7 +10881,7 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1794693041618,
+            "opened_at": 1794693188931,
             "removed": false,
             "stands": "Closed 4 days ago",
             "opened_line": "Opened 4 days ago"
@@ -10930,7 +10930,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754723731484104",
+        "channel_id": "1572755340882315301",
         "answers": [
           {
             "id": "0",
@@ -10966,7 +10966,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 open, newest first.",
+        "others_line": "1 open.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -11033,7 +11033,7 @@
             "name": "Lea",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000016",
-            "opened_at": 1795026341618,
+            "opened_at": 1795026488931,
             "removed": true,
             "stands": "Waiting 5 hours",
             "opened_line": "Opened 5 hours ago"
@@ -11082,7 +11082,7 @@
         "priority_tone": "default",
         "claimer_id": "@Ada",
         "first_line": "None yet",
-        "channel_id": "1572754724011735251",
+        "channel_id": "1572755341184665595",
         "answers": [
           {
             "id": "0",
@@ -11118,7 +11118,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 open, newest first.",
+        "others_line": "1 open.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -11185,7 +11185,7 @@
             "name": "Luna",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000017",
-            "opened_at": 1795027061618,
+            "opened_at": 1795027208931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "opened_line": "Opened 5 hours ago"
@@ -11234,7 +11234,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754724316120623",
+        "channel_id": "1572755341462138747",
         "answers": [
           {
             "id": "0",
@@ -11332,7 +11332,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795027781618,
+            "opened_at": 1795027928931,
             "removed": false,
             "stands": "Waiting 5 hours",
             "opened_line": "Opened 5 hours ago"
@@ -11346,7 +11346,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000000",
-            "opened_at": 1795014821618,
+            "opened_at": 1795014968931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "opened_line": "Opened 8 hours ago"
@@ -11395,7 +11395,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754724591670083",
+        "channel_id": "1572755341783539181",
         "answers": [
           {
             "id": "0",
@@ -11498,7 +11498,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795028501618,
+            "opened_at": 1795028648931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "opened_line": "Opened 4 hours ago"
@@ -11512,7 +11512,7 @@
             "name": "Noor ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000001",
-            "opened_at": 1795015541618,
+            "opened_at": 1795015688931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "opened_line": "Opened 8 hours ago"
@@ -11561,7 +11561,7 @@
         "priority_tone": "default",
         "claimer_id": "@Ada",
         "first_line": "None yet",
-        "channel_id": "1572754724872917988",
+        "channel_id": "1572755342043355485",
         "answers": [
           {
             "id": "0",
@@ -11664,7 +11664,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795029221618,
+            "opened_at": 1795029368931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "opened_line": "Opened 4 hours ago"
@@ -11678,7 +11678,7 @@
             "name": "Jun",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000002",
-            "opened_at": 1795016261618,
+            "opened_at": 1795016408931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "opened_line": "Opened 8 hours ago"
@@ -11727,7 +11727,7 @@
         "priority_tone": "muted",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754706314221793",
+        "channel_id": "1572755324212511353",
         "answers": [
           {
             "id": "0",
@@ -11825,7 +11825,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795042901618,
+            "opened_at": 1795043048931,
             "removed": false,
             "stands": "The AI is answering",
             "opened_line": "Opened 24 minutes ago"
@@ -11839,7 +11839,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795029941618,
+            "opened_at": 1795030088931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "opened_line": "Opened 4 hours ago"
@@ -11888,7 +11888,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "After 3 minutes",
-        "channel_id": "1572754707376407612",
+        "channel_id": "1572755325420882273",
         "answers": [
           {
             "id": "0",
@@ -11924,7 +11924,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -11972,7 +11972,7 @@
             "id": "900000000000000018",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795040741618,
+            "at": 1795040888931,
             "detail": "Staff",
             "text": "I checked with the front desk. Can you try again?"
           }
@@ -12000,7 +12000,7 @@
             "name": "Sasha",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000005",
-            "opened_at": 1793305541618,
+            "opened_at": 1793305688931,
             "removed": false,
             "stands": "Closed 20 days ago",
             "opened_line": "Opened 20 days ago"
@@ -12049,7 +12049,7 @@
         "priority_tone": "default",
         "claimer_id": "@Ada",
         "first_line": "None yet",
-        "channel_id": "1572754707862027031",
+        "channel_id": "1572755325889489084",
         "answers": [
           {
             "id": "0",
@@ -12080,7 +12080,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🚩 Report a member",
@@ -12147,7 +12147,7 @@
             "name": "Ellis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000006",
-            "opened_at": 1793118941618,
+            "opened_at": 1793119088931,
             "removed": false,
             "stands": "Closed 22 days ago",
             "opened_line": "Opened 22 days ago"
@@ -12196,7 +12196,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754726018631610",
+        "channel_id": "1572755343103246241",
         "heading": "Delivery question",
         "answers": [],
         "lines": [
@@ -12327,7 +12327,7 @@
         "priority_tone": "default",
         "claimer_id": "@Bo",
         "first_line": "None yet",
-        "channel_id": "1572754725386637204",
+        "channel_id": "1572755342500152854",
         "answers": [
           {
             "id": "0",
@@ -12425,7 +12425,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795029941618,
+            "opened_at": 1795030088931,
             "removed": false,
             "stands": "Waiting 4 hours",
             "opened_line": "Opened 4 hours ago"
@@ -12439,7 +12439,7 @@
             "name": "Amara",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000003",
-            "opened_at": 1795016981618,
+            "opened_at": 1795017128931,
             "removed": false,
             "stands": "Waiting 8 hours",
             "opened_line": "Opened 8 hours ago"
@@ -12483,7 +12483,7 @@
         "can_add": false,
         "can_reopen": true,
         "first_line": "After 3 minutes",
-        "channel_id": "1572754709722823171",
+        "channel_id": "1572755327737229880",
         "answers": [
           {
             "id": "0",
@@ -12498,7 +12498,7 @@
             "id": "0",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795044343230,
+            "at": 1795044490568,
             "text": "Front desk confirmed pickup."
           }
         ],
@@ -12531,7 +12531,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🚩 Report a member",
@@ -12555,14 +12555,14 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1795043141618,
+        "closed_at": 1795043288931,
         "closed_by": "@Bo",
         "took_line": "3 hours",
         "rating_line": "★★★★★, 5 of 5",
         "reason": "Confirmed with the front desk.",
         "rating_note": "Picked it up. Thank you!",
         "summary": "The parcel was waiting at the front desk. Staff confirmed the pickup and closed the ticket.",
-        "transcript_message": "1572754711325447600",
+        "transcript_message": "1572755329116286836",
         "transcript_channel": "200000000000000003"
       }
     },
@@ -12588,7 +12588,7 @@
             "id": "900000000000000030",
             "name": "Ada",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795040741618,
+            "at": 1795040888931,
             "detail": "Staff",
             "text": "I checked with the front desk. Can you try again?"
           }
@@ -12616,7 +12616,7 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1792623641618,
+            "opened_at": 1792623788931,
             "removed": false,
             "stands": "Closed 28 days ago",
             "opened_line": "Opened 28 days ago"
@@ -12687,7 +12687,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -12711,7 +12711,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1795024901618,
+        "closed_at": 1795025048931,
         "took_line": "50 minutes",
         "reason": "The ticket's thread was deleted.",
         "transcript_line": "No transcript yet."
@@ -12758,7 +12758,7 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1791671141618,
+            "opened_at": 1791671288931,
             "removed": false,
             "stands": "Closed 38 days ago",
             "opened_line": "Opened 39 days ago"
@@ -12802,7 +12802,7 @@
         "can_add": false,
         "can_reopen": true,
         "first_line": "Nobody answered",
-        "channel_id": "1572754714149690051",
+        "channel_id": "1572755331975367515",
         "answers": [
           {
             "id": "0",
@@ -12829,7 +12829,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -12853,7 +12853,7 @@
         "close_line": "They can reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1795024181618,
+        "closed_at": 1795024328931,
         "took_line": "25 minutes",
         "rating_line": "Not asked, because they left the server.",
         "reason": "Closed because Inez left the server.",
@@ -12901,7 +12901,7 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1791909341618,
+            "opened_at": 1791909488931,
             "removed": false,
             "stands": "Closed 36 days ago",
             "opened_line": "Opened 36 days ago"
@@ -12945,7 +12945,7 @@
         "can_add": false,
         "can_reopen": true,
         "first_line": "After 3 minutes",
-        "channel_id": "1572754713157702236",
+        "channel_id": "1572755330953578043",
         "answers": [
           {
             "id": "0",
@@ -12976,7 +12976,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🚩 Report a member",
@@ -13000,7 +13000,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1795023461618,
+        "closed_at": 1795023608931,
         "took_line": "2 days",
         "reason": "Closed because nobody wrote for 2 days.",
         "transcript_line": "No transcript yet."
@@ -13028,7 +13028,7 @@
             "id": "900000000000000043",
             "name": "Ada",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795040741618,
+            "at": 1795040888931,
             "detail": "Staff",
             "text": "I checked with the front desk. Can you try again?"
           }
@@ -13056,7 +13056,7 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1792095941618,
+            "opened_at": 1792096088931,
             "removed": false,
             "stands": "Closed 34 days ago",
             "opened_line": "Opened 34 days ago"
@@ -13100,7 +13100,7 @@
         "can_add": false,
         "can_reopen": true,
         "first_line": "Nobody answered",
-        "channel_id": "1572754712678032919",
+        "channel_id": "1572755330431544800",
         "answers": [
           {
             "id": "0",
@@ -13127,7 +13127,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -13151,7 +13151,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1795022741618,
+        "closed_at": 1795022888931,
         "closed_by": "@Ravi",
         "took_line": "A day",
         "reason": "Found my badge.",
@@ -13243,7 +13243,7 @@
         "can_add": false,
         "can_reopen": true,
         "first_line": "After 3 minutes",
-        "channel_id": "1572754711562669807",
+        "channel_id": "1572755329351272108",
         "answers": [
           {
             "id": "0",
@@ -13279,7 +13279,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -13303,12 +13303,12 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1795022021618,
+        "closed_at": 1795022168931,
         "closed_by": "@Ada",
         "took_line": "7 hours",
         "rating_line": "★☆☆☆☆, 1 of 5",
         "reason": "Confirmed with the front desk.",
-        "transcript_message": "1572754712442093705",
+        "transcript_message": "1572755330203423424",
         "transcript_channel": "200000000000000003"
       }
     },
@@ -13334,7 +13334,7 @@
             "id": "900000000000000036",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795040741618,
+            "at": 1795040888931,
             "detail": "Staff",
             "text": "I checked with the front desk. Can you try again?"
           }
@@ -13362,7 +13362,7 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1792449341618,
+            "opened_at": 1792449488931,
             "removed": false,
             "stands": "Closed 30 days ago",
             "opened_line": "Opened 30 days ago"
@@ -13406,7 +13406,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754721317903937",
+        "channel_id": "1572755338523081609",
         "answers": [
           {
             "id": "0",
@@ -13433,7 +13433,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -13506,7 +13506,7 @@
             "name": "Ravi",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000011",
-            "opened_at": 1794932741618,
+            "opened_at": 1794932888931,
             "removed": false,
             "stands": "Closed 6 hours ago",
             "opened_line": "Opened a day ago"
@@ -13572,7 +13572,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 open, newest first.",
+        "others_line": "1 open.",
         "move_choices": [
           {
             "label": "🚩 Report a member",
@@ -13596,7 +13596,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1794698741618,
+        "closed_at": 1794698888931,
         "closed_by": "@Bo",
         "took_line": "2 hours",
         "reason": "Confirmed with the front desk.",
@@ -13645,7 +13645,7 @@
             "name": "Nico",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000015",
-            "opened_at": 1795038581618,
+            "opened_at": 1795038728931,
             "removed": false,
             "stands": "Waiting 2 hours",
             "opened_line": "Opened 2 hours ago"
@@ -13689,7 +13689,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754717502732765",
+        "channel_id": "1572755334986923296",
         "answers": [
           {
             "id": "0",
@@ -13716,7 +13716,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 open, newest first.",
+        "others_line": "1 open.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -13740,7 +13740,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1793489141618,
+        "closed_at": 1793489288931,
         "closed_by": "@Ada",
         "took_line": "2 hours",
         "reason": "Confirmed with the front desk.",
@@ -13789,7 +13789,7 @@
             "name": "Pavel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000004",
-            "opened_at": 1795017701618,
+            "opened_at": 1795017848931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "opened_line": "Opened 7 hours ago"
@@ -13833,7 +13833,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754718078343668",
+        "channel_id": "1572755335460357296",
         "answers": [
           {
             "id": "0",
@@ -13860,7 +13860,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 open, newest first.",
+        "others_line": "1 open.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -13884,7 +13884,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1793316341618,
+        "closed_at": 1793316488931,
         "closed_by": "@Bo",
         "took_line": "3 hours",
         "reason": "Confirmed with the front desk.",
@@ -13933,7 +13933,7 @@
             "name": "Sasha",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000005",
-            "opened_at": 1795018421618,
+            "opened_at": 1795018568931,
             "removed": false,
             "stands": "Answered 7 hours ago",
             "opened_line": "Opened 7 hours ago"
@@ -13977,7 +13977,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754718612734364",
+        "channel_id": "1572755335936155721",
         "answers": [
           {
             "id": "0",
@@ -13999,7 +13999,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 open, newest first.",
+        "others_line": "1 open.",
         "move_choices": [
           {
             "label": "🚩 Report a member",
@@ -14023,7 +14023,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1793143541618,
+        "closed_at": 1793143688931,
         "closed_by": "@Ada",
         "took_line": "7 hours",
         "reason": "Confirmed with the front desk.",
@@ -14072,7 +14072,7 @@
             "name": "Ellis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000006",
-            "opened_at": 1795019141618,
+            "opened_at": 1795019288931,
             "removed": false,
             "stands": "Closes in 17 hours",
             "opened_line": "Opened 7 hours ago"
@@ -14116,7 +14116,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754719133753861",
+        "channel_id": "1572755336414452061",
         "answers": [
           {
             "id": "0",
@@ -14143,7 +14143,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 open, newest first.",
+        "others_line": "1 open.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -14167,7 +14167,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1792970741618,
+        "closed_at": 1792970888931,
         "closed_by": "@Bo",
         "took_line": "A day",
         "reason": "Confirmed with the front desk.",
@@ -14216,7 +14216,7 @@
             "name": "Ren",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000007",
-            "opened_at": 1795019861618,
+            "opened_at": 1795020008931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "opened_line": "Opened 7 hours ago"
@@ -14260,7 +14260,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754719683366059",
+        "channel_id": "1572755336957996176",
         "answers": [
           {
             "id": "0",
@@ -14287,7 +14287,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 open, newest first.",
+        "others_line": "1 open.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -14311,7 +14311,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1792797941618,
+        "closed_at": 1792798088931,
         "closed_by": "@Ada",
         "took_line": "2 days",
         "reason": "Confirmed with the front desk.",
@@ -14360,7 +14360,7 @@
             "name": "Jo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000008",
-            "opened_at": 1795020581618,
+            "opened_at": 1795020728931,
             "removed": false,
             "stands": "Waiting 7 hours",
             "opened_line": "Opened 7 hours ago"
@@ -14404,7 +14404,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754720222564615",
+        "channel_id": "1572755337473810188",
         "answers": [
           {
             "id": "0",
@@ -14426,7 +14426,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🚩 Report a member",
@@ -14450,7 +14450,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1792625141618,
+        "closed_at": 1792625288931,
         "closed_by": "@Bo",
         "took_line": "25 minutes",
         "reason": "Confirmed with the front desk.",
@@ -14499,7 +14499,7 @@
             "name": "Marisol",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000009",
-            "opened_at": 1795032341618,
+            "opened_at": 1795032488931,
             "removed": false,
             "stands": "Closed 20 minutes ago",
             "opened_line": "Opened 3 hours ago"
@@ -14543,7 +14543,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754720742875057",
+        "channel_id": "1572755338026449024",
         "answers": [
           {
             "id": "0",
@@ -14570,7 +14570,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -14594,7 +14594,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1792452341618,
+        "closed_at": 1792452488931,
         "closed_by": "@Ada",
         "took_line": "50 minutes",
         "reason": "Confirmed with the front desk.",
@@ -14643,7 +14643,7 @@
             "name": "Tess",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000010",
-            "opened_at": 1794997421618,
+            "opened_at": 1794997568931,
             "removed": false,
             "stands": "Closed 6 hours ago",
             "opened_line": "Opened 13 hours ago"
@@ -14687,7 +14687,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754721840675174",
+        "channel_id": "1572755339023234722",
         "answers": [
           {
             "id": "0",
@@ -14709,7 +14709,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🚩 Report a member",
@@ -14733,7 +14733,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1792106741618,
+        "closed_at": 1792106888931,
         "closed_by": "@Ada",
         "took_line": "3 hours",
         "reason": "Confirmed with the front desk.",
@@ -14782,7 +14782,7 @@
             "name": "Orla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000012",
-            "opened_at": 1794831461618,
+            "opened_at": 1794831608931,
             "removed": false,
             "stands": "Closed 6 hours ago",
             "opened_line": "Opened 2 days ago"
@@ -14826,7 +14826,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754722361401902",
+        "channel_id": "1572755339526679878",
         "answers": [
           {
             "id": "0",
@@ -14853,7 +14853,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -14877,7 +14877,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1791933941618,
+        "closed_at": 1791934088931,
         "closed_by": "@Bo",
         "took_line": "7 hours",
         "reason": "Confirmed with the front desk.",
@@ -14926,7 +14926,7 @@
             "name": "Inez",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000013",
-            "opened_at": 1795022681618,
+            "opened_at": 1795022828931,
             "removed": false,
             "stands": "Closed 6 hours ago",
             "opened_line": "Opened 6 hours ago"
@@ -14970,7 +14970,7 @@
         "can_add": false,
         "can_reopen": false,
         "first_line": "Nobody answered",
-        "channel_id": "1572754722916951908",
+        "channel_id": "1572755340091094194",
         "answers": [
           {
             "id": "0",
@@ -14997,7 +14997,7 @@
             "can_remove": false
           }
         ],
-        "others_line": "1 closed, newest first.",
+        "others_line": "1 closed.",
         "move_choices": [
           {
             "label": "🛟 Support",
@@ -15021,7 +15021,7 @@
         "close_line": "They can rate it, reopen it or get a copy for a day after.",
         "reopen_line": "After this, it can be reopened 2 more times.",
         "take_line": "Whoever has it now is told in the staff channel.",
-        "closed_at": 1791761141618,
+        "closed_at": 1791761288931,
         "closed_by": "@Ada",
         "took_line": "A day",
         "reason": "Confirmed with the front desk.",
@@ -15070,7 +15070,7 @@
             "name": "Max",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "opener_id": "510000000000000014",
-            "opened_at": 1795021901618,
+            "opened_at": 1795022048931,
             "removed": false,
             "stands": "Closed 5 hours ago",
             "opened_line": "Opened 6 hours ago"
