@@ -82,15 +82,15 @@ test("the streams bot and page check with no problems or warnings", options, asy
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page has 106 parts, seven fetches in order, five methods and order 50, within the page byte limits", options, async () => {
+test("the compiled page has 107 parts, seven fetches in order, five methods and order 50, within the page byte limits", options, async () => {
   const { page, files } = await compiled();
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
   const fetches = page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/streams.tsx"]!);
   console.log(JSON.stringify({ streamsPage: { parts, fetches, treeBytes, sourceBytes } }));
-  assert.deepEqual(parts, { Page: 1, Section: 19, Stat: 4, List: 3, Text: 28, Button: 6, Person: 4, Tag: 4, DiscordLink: 4, Tabs: 1, Tab: 4, Field: 18, Table: 2, Form: 3, Message: 3, Window: 2 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 106);
+  assert.deepEqual(parts, { Page: 1, Section: 19, Stat: 4, List: 3, Text: 29, Button: 6, Person: 4, Tag: 4, DiscordLink: 4, Tabs: 1, Tab: 4, Field: 18, Table: 2, Form: 3, Message: 3, Window: 2 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 107);
   assert.deepEqual([page.access, lit(page.title), page.order], ["guildAdmin", "Stream alerts", 50]);
   assert.deepEqual(fetches, [
     ["streams_overview", {}], ["streams_channels", { scope: "server", show: "all", page: 1, limit: 25 }],
@@ -172,7 +172,7 @@ test("the overview pins every tile, notice in row order, made role, panel instru
     own: 25, own_max: 25, members: 11, members_max: 25, live: 1, trouble: 4, own_trouble: 4, held: 1,
     own_hint: "of 25", members_hint: "of 25", twitch_on: true, member_adds: true, can_make_role: false,
     // Nova's last alert didn't post, which a test can prove fixed; the server follows 25, the most it can.
-    can_test: true, full: true, full_line: PAGE.full,
+    can_test: true, full: true, full_line: PAGE.full, members_line: PAGE.membersOn,
     notices: [{ id: `row:${ids.pixel}`, line: PAGE.feedQuiet("Pixel Workshop", 3) }, { id: "row:twitch:hazel_draws", line: PAGE.gone("Hazel Draws") },
       { id: `row:${ids.lee}`, line: PAGE.gone("Lee Builds") }, { id: `row:${ids.nova}`, line: PAGE.failed("Nova Speedruns", "no_permission"), channel_id: ALERTS }],
     role_line: PAGE.madeRole, panel_line: PAGE.panel("setup"),

@@ -340,8 +340,7 @@ export const PAGE = {
   checkLater: "Couldn't check that just now. Try again in a minute.",
   /** Add channels, while the server follows as many as it can. */
   full: "The list is full. Remove a channel to add another.",
-  /** A table with no rows yet (a search that finds nothing has the page's own words). */
-  noChannels: "No channels yet. Press Add channels to follow a Twitch or YouTube channel.",
-  noMembers: "No member has linked a channel. Members link theirs from the panel.",
+  /** The line over the Members table: how members link theirs, or that they can't. */
+  membersOn: "Members link their own Twitch channel from the panel in Discord.",
   membersOff: "Members can't link their own Twitch channels here. Turn it on in Settings.",
 };

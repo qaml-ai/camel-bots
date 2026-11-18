@@ -138,6 +138,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: StreamsCor
     own_hint: PAGE.of(LIMITS.server), members_hint: PAGE.of(LIMITS.members), twitch_on: TWITCH, member_adds: settings.memberAdds,
     can_make_role: NOTIFY_ME && (!settings.pingRole || settings.pingRole !== made), notices: shown, can_test: canTest,
     full: own.length >= LIMITS.server, ...(own.length >= LIMITS.server ? { full_line: PAGE.full } : {}),
+    ...(TWITCH ? { members_line: settings.memberAdds ? PAGE.membersOn : PAGE.membersOff } : {}),
     ...(NOTIFY_ME ? { role_line: !settings.pingRole ? PAGE.noPing : settings.pingRole === made ? PAGE.madeRole : PAGE.pickedRole } : {}),
     ...(TWITCH ? { panel_line: plain(PAGE.panel(core.command("setup"))) } : {}),
     live_now: live.sort((a, b) => (b.back_at ?? b.started_at ?? now) - (a.back_at ?? a.started_at ?? now)).slice(0, 50).map(row => bare({
@@ -169,8 +170,7 @@ async function channels(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
       || (show === "held" && row.state === "on" && row.skipped) || (show === "blocked" && row.state === "blocked")))
     // serverRows' order (by name) within each rank: a stable sort keeps it.
     .sort((a, b) => rank(a, state.trouble(a)) - rank(b, state.trouble(b)));
-  const empty_line = scope === "server" ? PAGE.noChannels : settings.memberAdds ? PAGE.noMembers : PAGE.membersOff;
-  return { total: rows.length, empty_line, rows: rows.slice(offset, offset + limit).map(row => {
+  return { total: rows.length, rows: rows.slice(offset, offset + limit).map(row => {
     const problem = state.trouble(row), member = row.source === "member";
     const result = bare({ id: rowId(row), key: row.key, name: outside(row.name || row.key, 60), platform: row.platform,
       platform_name: PAGE.platform[row.platform], handle_line: plain(PAGE.handle(row.platform, outside(row.key, 25))),
@@ -385,7 +385,7 @@ const defaultSettings: Record<string, string | number | boolean> = Object.fromEn
   .flatMap(([key, setting]) => "default" in setting ? [[key, setting.default]] : []));
 const overviewCounts = fields(integer, "own own_max members members_max live trouble own_trouble held");
 const overviewFlags = fields(boolean, "twitch_on member_adds can_make_role can_test full");
-const overviewOutput: JsonSchema = object({ ...overviewCounts, ...overviewFlags, ...fields(string, "own_hint members_hint role_line panel_line full_line"),
+const overviewOutput: JsonSchema = object({ ...overviewCounts, ...overviewFlags, ...fields(string, "own_hint members_hint role_line panel_line full_line members_line"),
   notices: array(noticeRow), live_now: array(liveRow), settings: settingsSchema }, [...Object.keys(overviewCounts), ...Object.keys(overviewFlags), "own_hint", "members_hint", "notices", "live_now", "settings"]);
 
 // Alert layouts have at most a container, its children, and a row's buttons. Gallery items have no type field.
@@ -408,7 +408,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       empty: { own: 0, own_max: LIMITS.server, members: 0, members_max: LIMITS.members, live: 0, trouble: 0, own_trouble: 0, held: 0,
         own_hint: PAGE.of(LIMITS.server), members_hint: PAGE.of(LIMITS.members), twitch_on: TWITCH, member_adds: MEMBERS_START_ON,
         can_make_role: NOTIFY_ME, can_test: false, full: false, notices: [], live_now: [], settings: defaultSettings, ...(NOTIFY_ME ? { role_line: PAGE.noPing } : {}) } },
-    channels: { needs, run: channels, empty: emptyList, output: object({ rows: array(channelRow), total: integer, empty_line: string }, ["rows", "total"]),
+    channels: { needs, run: channels, empty: emptyList, output: listOutput(channelRow),
       input: object({ scope: oneOf("server", "members"), ...paging, show: oneOf("all", "twitch", "youtube", "trouble", "held", "blocked") }, ["scope"]) },
     history: { needs, run: history, empty: emptyList, output: listOutput(historyRow),
       input: object({ ...paging, show: oneOf("all", "lives", "videos", "held", "problems") }, []) },

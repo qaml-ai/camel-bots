@@ -62,10 +62,11 @@ export default (
             { key: "ping_role", label: "Pings", format: "role" },
             { key: "platform_name", label: "Platform" },
           ]}
-          empty={bot.data("streams_channels", { scope: "server" }).empty_line} />
+          empty="No channels yet. Press Add channels to follow a Twitch or YouTube channel." />
       </Tab>
 
       <Tab title="Members" count={bot.data("streams_overview").held}>
+        <Text tone="muted" when={bot.data("streams_overview").members_line}>{bot.data("streams_overview").members_line}</Text>
         <Table of={bot.data("streams_channels", { scope: "members" }).rows} paged limit={25} opens="member" search="Search by name"
           filters={[{ name: "show", label: "Show", choices: [
             { label: "Everyone", value: "all" }, { label: "Held back", value: "held" }, { label: "Blocked", value: "blocked" }] }]}
@@ -76,7 +77,7 @@ export default (
             { key: "last_at", label: "Last alert", format: "relative" },
             { key: "post_channel", label: "Posts in", format: "channel" },
           ]}
-          empty={bot.data("streams_channels", { scope: "members" }).empty_line} />
+          empty="No member has linked a channel." />
       </Tab>
 
       <Tab title="History">
