@@ -268,7 +268,28 @@ export function unacknowledged(warnings: readonly string[], acknowledged: Readon
  * to this list (pickerFieldProblems).
  */
 // Each batch adds its module's entries. Moderation's page has no channel or role Field.
-export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {};
+export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {
+  tickets: {
+    tickets_staffRoles: "staffRoles", tickets_logChannel: "logChannel", tickets_transcriptChannel: "transcriptChannel",
+    tickets_team: null, tickets_channel: null, tickets_category: "category", tickets_blockedRole: "blockedRole",
+    tickets_pingRole: "pingRole", tickets_faqChannel: "faqChannel",
+  },
+  applications: {
+    applications_panelChannel: null, applications_reviewChannel: "reviewChannel", applications_reviewerRoles: "reviewerRoles",
+    applications_pingRole: "pingRole", applications_blockedRoles: "blockedRoles", applications_announceChannel: "announceChannel",
+    applications_gives: null, applications_takes: null, applications_needs: null, applications_reviewers: null, applications_reviewIn: null,
+  },
+  logs: {
+    logs_logChannel: "logChannel", logs_messagesChannel: "messagesChannel", logs_logSkip: "logSkip",
+    logs_joinsChannel: "joinsChannel", logs_rolesChannel: "rolesChannel", logs_serverChannel: "serverChannel",
+  },
+  verification: {
+    verification_rulesChannel: "rulesChannel", verification_staffChannel: "staffChannel", verification_logChannel: "logChannel",
+    verification_verifiedRole: "verifiedRole", verification_alsoGive: "alsoGive", verification_unverifiedRole: "unverifiedRole",
+    verification_sendTo: "sendTo",
+  },
+  helpdesk: { helpdesk_channel: null, helpdesk_helpChannels: "helpChannels", helpdesk_staffChannel: "staffChannel", helpdesk_pingRole: "pingRole" },
+};
 
 /** A setting as pickerFieldProblems compares it: templates/lib/core/module.ts's Setting, its kinds as plain strings. */
 export type PickerSetting = { kind: string; channelTypes?: readonly string[]; max?: number };
