@@ -14,13 +14,21 @@ const replay: ReplaySeed = {
   search: ["walk"],
   async seed(rig) {
     const seed = await seedBusy(rig);
-    // The newest question was answered from a note and rated helpful, so the Questions tab's first window shows
-    // "From the notes".
-    const wren = people.find(p => p.name === "wren")!;
+    // Members who rated the Refunds note down said what they asked, in their own words: its window shows them.
+    const by = (name: string) => people.find(p => p.name === name)!;
+    const refund = (name: string, text: string, age: number) => ({
+      text, user_id: by(name).id, user_name: name, asked_at: Date.now() - age, status: "answered", mode: "notes", rating: -1,
+      notes: JSON.stringify([seed.noteIds[1]]), answer: "Open a billing ticket with your receipt number. Refunds usually take three working days.",
+    });
+    writeRows(rig, IDS.guildA, { questions: [
+      refund("sable", "I opened a ticket but there's no billing option. Where do refunds go?", 3 * HOUR),
+      refund("dax", "My refund still hasn't come after a week. Who do I ask?", 26 * HOUR),
+    ] });
+    // The newest question was answered from a note, so the Questions tab's first window shows "From the notes".
     writeRows(rig, IDS.guildA, { questions: [{
-      text: "How do I verify on my phone?", user_id: wren.id, user_name: wren.name, asked_at: Date.now() - 0.1 * HOUR, status: "answered", mode: "notes",
-      notes: JSON.stringify([seed.noteIds[0]]), answer: "Tap the server name to open the channel browser, then Channels & Roles, and press the green Verify button.", rating: 1,
-      answered_at: Date.now() - 0.1 * HOUR + 100,
+      text: "How do I verify on my phone?", user_id: by("wren").id, user_name: "wren", asked_at: Date.now(), status: "answered", mode: "notes",
+      notes: JSON.stringify([seed.noteIds[0]]), answer: "Tap the server name to open the channel browser, then Channels & Roles, and press the green Verify button.",
+      answered_at: Date.now(),
     }] });
     const page = { page: 1, limit: 10 };
     return {

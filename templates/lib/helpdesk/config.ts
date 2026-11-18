@@ -275,10 +275,10 @@ const hash = (name: string) => (name ? `#${name}` : "that channel");
 export const PAGE = {
   // The tiles and the notices above the tabs.
   askedOf: (count: number) => `Of ${count} asked`,
-  /** Couldn't answer's tile: how many questions are behind its wordings. */
-  unansweredTimes: (count: number) => (count ? `Asked ${times(count)} in 30 days` : "In the last 30 days"),
-  /** Said it helped's tile: the week it counts, and the ones who said it didn't. */
-  helpedHint: (unhelped: number) => (unhelped ? `This week. ${unhelped} said it didn't.` : "This week"),
+  /** Couldn't answer's tile: how many questions are behind its wordings (short: a phone's tile cuts at about 22). */
+  unansweredTimes: (count: number) => (count ? `${times(count)} in 30 days` : "In the last 30 days"),
+  /** Said it helped's tile: the week it counts, and the ones who said it didn't (as short). */
+  helpedHint: (unhelped: number) => (unhelped ? `${unhelped} didn't, this week` : "This week"),
   writtenOff: "AI answers are off, so I reply with the closest note, word for word.",
   /** Under the AI answers bar while some are left today. */
   written: "After this, I reply with the closest note, word for word.",
