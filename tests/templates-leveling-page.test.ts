@@ -221,7 +221,7 @@ test("the viewer's card: Ada's level, rank among those on the board, XP and bar,
       };
     }),
   });
-  const veteran = card.rewards.find((row: Answer) => row.level === 20);
+  const veteran = card.rewards.find((row: Answer) => row.level === 20)!;
   assert.deepEqual([veteran.role_id, veteran.change_line], ["400000000000000014", "It gives <@&400000000000000014> now. 26 members have reached level 20."]);
   assert.ok(card.rewards.every((row: Answer, i: number) => i === 0 || row.reached <= card.rewards[i - 1].reached), "fewer reach each higher reward");
   assert.equal(card.rewards[0].reached, ON_BOARD - Number(rig.query<{ n: number }>("select count(*) as n from leveling_members where guild_id = ? and left_at = 0 and xp > 0 and xp < 100", GUILD)[0]!.n));

@@ -1451,6 +1451,66 @@ test("reset everyone clears balances, items and history, keeps the shop, and tak
   } finally { rig.close(); }
 });
 
+const TAKE_BACK_PROBLEM = `I can't take back <@&${IDS.roleA}>. My role must be above it, and I need Manage Roles.`;
+const refusedMark = (rig: TemplateRig, role: string) => rig.query<{ value: string }>("select value from kv where key = ?", `economy:refused:${A}:${role}`)[0]?.value;
+
+test("a reset's take-backs of a role Discord won't take ask Discord once: 50 shop roles of one refused role make one removeRole, mark it, and show the problem once", { skip }, async () => {
+  const rig = await start();
+  try {
+    const msg = await manage(rig);
+    const id = await addItem(rig, msg, { name: "VIP", price: "100" });
+    await itemClick(rig, msg, id, "role", [IDS.roleA]);
+    const people = Array.from({ length: 50 }, (_, i) => String(300000000000000200n + BigInt(i)));
+    for (const user of people) {
+      rig.exec("insert into economy_roles (guild_id, user_id, role_id, item_id, expires_at) values (?, ?, ?, ?, null)", A, user, IDS.roleA, id);
+      rig.roles.set(user, new Set([IDS.roleA]));
+    }
+    rig.refuseRoles.set(IDS.roleA, "Missing Permissions");
+    ok(await rig.click("economy:m:reset", { messageId: msg }));
+    assert.match(reply(ok(await rig.click("economy:reset:roles", { messageId: msg }))), /Taking back 50 shop roles over the next minutes\./);
+    const from = rig.runs.length;
+    for (let n = 0; n < 20 && Number(rig.query("select count(*) as n from core_queue")[0]!.n); n++) {
+      rig.exec("update core_queue set not_before = 0");
+      const run = await rig.alarm();
+      if (!run) break;
+      ok(run);
+    }
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 0, "every take-back ended, none waits for a retry");
+    assert.equal(rig.runs.slice(from).flatMap(run => called(run, "removeRole")).length, 1, "Discord is asked once");
+    assert.ok(refusedMark(rig, IDS.roleA), "the role is marked");
+    assert.deepEqual(rig.query("select detail from core_problems where purpose = 'shop-roles'").map(row => row.detail), [TAKE_BACK_PROBLEM]);
+    assert.ok(people.every(user => rig.roles.get(user)?.has(IDS.roleA)), "the role stays theirs");
+  } finally { rig.close(); }
+});
+
+test("a timed shop role Discord won't take back is asked for once, with no retries: its row stays, the role is marked, and the next end asks nothing", { skip }, async () => {
+  const rig = await start();
+  try {
+    const msg = await manage(rig);
+    const id = await addItem(rig, msg, { name: "VIP for a week", price: "1000" });
+    await itemClick(rig, msg, id, "role", [IDS.roleA]);
+    await itemClick(rig, msg, id, "len", [String(7 * DAY)]);
+    for (const who of [ada, bo]) {
+      await fund(rig, who.id, 1_000);
+      ok((await purchase(rig, id, who)).done);
+    }
+    rig.refuseRoles.set(IDS.roleA, "Missing Permissions");
+    rig.exec("update core_timers set due = 0 where module = 'economy' and kind = 'role'");
+    const from = rig.runs.length;
+    for (let n = 0; n < 10; n++) {
+      rig.exec("update core_queue set not_before = 0");
+      const run = await rig.alarm();
+      if (!run) break;
+      ok(run);
+    }
+    assert.equal(rig.runs.slice(from).flatMap(run => called(run, "removeRole")).length, 1, "one end asks, the other answers from the mark");
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 0, "nothing queued for a retry");
+    assert.equal(rig.query("select count(*) as n from economy_roles")[0]!.n, 2, "both rows stay for the sweep");
+    assert.ok(refusedMark(rig, IDS.roleA), "the role is marked");
+    assert.deepEqual(rig.query("select detail from core_problems where purpose = 'shop-roles'").map(row => row.detail), [TAKE_BACK_PROBLEM]);
+  } finally { rig.close(); }
+});
+
 // ——— Settings ———
 
 /** How each /settings control is worked, and the value it should store. */

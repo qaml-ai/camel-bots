@@ -13,7 +13,7 @@ export const WALK_MS = 60_000;
 export const WALK_START_MS = 1_000;
 export const MIN_CALLS_LEFT = 100;
 export const MIN_TIME_LEFT_MS = 16_000;
-/** How long a reward role Discord refused is skipped, never asked again (Check reward roles or a change of that reward asks sooner). */
+/** How long a reward role Discord refused is skipped, never asked again. Nothing clears it sooner: not Check reward roles, /settings' Recheck or a change of that reward. */
 export const REFUSED_MS = 10 * 60_000;
 /** The page's gap between one person's XP changes, Check reward roles or reward changes. */
 export const PRESS_GAP_MS = 3_000;
@@ -65,6 +65,8 @@ export const TEXT = {
   // Existing copy, kept here so changing the words needs only this file.
   recheckPost: "Cleared. The bot tries again next time.",
   recheckWalk: "Checking members now, about {rate} role changes a minute.",
+  // Added to recheckWalk while a reward role is marked (rewards.ts's roleRun): Recheck never clears a mark.
+  recheckMarked: "A role Discord refused in the last 10 minutes is tried again after that.",
   belowYoursOld: "That reward is a role above your own highest role, so you can't change it.",
   title: "Leveling", description: "XP for chatting, levels, role rewards and a leaderboard.",
   resetButton: "Reset everyone", thatMember: "That member", member: "member",

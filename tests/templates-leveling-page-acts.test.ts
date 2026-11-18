@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { ABSENT, act, BOTS, openedWith, plainWords, refused, rigWith, roleCalls, ROLES, save, skip, stateOf } from "./templates-leveling-page-rig.ts";
-import { PAGE, TEXT, WALK_ROLES_A_RUN, MAX_REWARDS } from "../templates/lib/leveling/config.ts";
+import { PAGE, REFUSED_MS, TEXT, WALK_ROLES_A_RUN, MAX_REWARDS } from "../templates/lib/leveling/config.ts";
 import { resetWords } from "../templates/lib/leveling/admin.ts";
 import { progress } from "../templates/lib/leveling/xp.ts";
 
@@ -179,7 +179,7 @@ test("a row's Change moves its reward to another level as /level-reward with no 
   assert.equal(stateOf(page), before, "nothing changed");
 });
 
-test("the page keeps a 3-second gap between one person's XP changes, reward changes and Check reward roles: a press inside it is refused in plain words and changes nothing, a refusal leaves no gap, and another person has their own", options, async () => {
+test("the page keeps a 3-second gap between one person's XP changes, reward changes (the reward-mode switch's too) and Check reward roles: a press inside it is refused in plain words and changes nothing, a refusal leaves no gap, and another person has their own", options, async () => {
   const page = await twin({ gap: true });
   const gapOver = () => page.exec("update core_cooldowns set until = 0 where guild = ? and module = 'leveling'", A);
   const give = { action: "give", target: IDS.bo, amount: 5 };
@@ -205,6 +205,62 @@ test("the page keeps a 3-second gap between one person's XP changes, reward chan
   refused(await page.pageAs("owner", "method", "leveling_settings", { what: "recheck" }), PAGE.oneAtATime);
   gapOver();
   await act(page, "settings", { what: "recheck" });
+  // The reward-mode switch restarts the walk, so it keeps the reward changes' gap: a flip back at once is refused.
+  gapOver();
+  await act(page, "settings", { what: "rewards", replace: true });
+  before = stateOf(page);
+  refused(await page.pageAs("owner", "method", "leveling_settings", { what: "rewards", replace: false }), PAGE.oneAtATime);
+  assert.equal(stateOf(page), before, "the second flip changed nothing");
+  refused(await page.pageAs("owner", "method", "leveling_reward", { action: "add", level: 8, leveling_role: ROLES.helper.id }), PAGE.oneAtATime);
+  gapOver();
+  await act(page, "settings", { what: "rewards", replace: false });
+});
+
+test("a role Discord refused stays marked for its 10 minutes: Check reward roles, a reward's move and the reward-mode switch each restart the walk, and none asks Discord for it; the walk asks once the mark runs out", options, async () => {
+  const page = await twin();
+  const marks = () => JSON.parse(page.query<{ value: string }>("select value from kv where key = ?", `leveling:refused:${A}`)[0]?.value ?? "{}") as Record<string, number>;
+  const walkTimers = () => count(page, "core_timers", "where module = 'leveling' and kind = 'walk'");
+  // Bo to level 3: Discord refuses Silver once, and it is marked.
+  page.refuseRoles.set(ROLES.silver.id, "Missing Permissions");
+  const first = await act(page, "xp", { action: "set", target: IDS.bo, amount: 500 });
+  assert.deepEqual(roleCalls(first.run), [`+${ROLES.silver.id} ${IDS.bo}`]);
+  const marked = marks()[ROLES.silver.id]!;
+  assert.ok(marked);
+  const start = page.runs.length;
+  // A move sets the walk twice in one event, so the alarm can come a few milliseconds before the timer (it would set
+  // itself again): each walk is made due now.
+  const walk = async (waits = true) => {
+    assert.equal(walkTimers(), 1, "a walk is set");
+    page.exec("update core_timers set due = 0 where module = 'leveling' and kind = 'walk'");
+    ok(await page.alarm());
+    assert.equal(walkTimers(), waits ? 1 : 0, waits ? "the walk waits for the mark, with its timer" : "the walk is done");
+  };
+  for (let i = 0; i < 2; i++) {
+    const { done } = await act(page, "settings", { what: "recheck" });
+    assert.equal(done, `${TEXT.recheckWalk.replace("{rate}", String(WALK_ROLES_A_RUN))} ${TEXT.recheckMarked}`);
+    plainWords(done, "Check reward roles with a role marked");
+    await walk();
+  }
+  // Silver to level 4 (Ada has it, Bo is level 3: nobody needs it) and back, then both reward modes.
+  await act(page, "reward", { what: "change", level: 3, new_level: 4, leveling_role: ROLES.silver.id });
+  await walk(false);
+  await act(page, "reward", { what: "change", level: 4, new_level: 3, leveling_role: ROLES.silver.id });
+  await walk();
+  for (const replace of [true, false]) {
+    await act(page, "settings", { what: "rewards", replace });
+    await walk();
+  }
+  const asked = page.runs.slice(start).flatMap(run => roleCalls(run)).filter(call => call.includes(ROLES.silver.id));
+  assert.deepEqual(asked, [], "nothing asks Discord for Silver");
+  assert.deepEqual(marks(), { [ROLES.silver.id]: marked }, "the first refusal's mark, kept");
+  // The walk waits for the mark to run out, then asks Discord once (it still refuses) and stops, with no timer.
+  assert.equal(walkTimers(), 1);
+  assert.ok(Number(page.query<{ due: number }>("select due from core_timers where module = 'leveling' and kind = 'walk'")[0]!.due) >= marked + REFUSED_MS);
+  page.exec("update kv set value = ? where key = ?", JSON.stringify({ [ROLES.silver.id]: marked - REFUSED_MS }), `leveling:refused:${A}`);
+  page.exec("update core_timers set due = 0 where module = 'leveling'");
+  const after = (await page.alarm())!; ok(after);
+  assert.deepEqual(roleCalls(after), [`+${ROLES.silver.id} ${IDS.bo}`]);
+  assert.equal(walkTimers(), 0);
 });
 
 test("a reward's refusals, each in the card's words with the role's name: the everyone role, one that is another level's, a bot's role, staff powers, a role that's gone, Discord busy, too many; and a row's reward removed since", options, async () => {

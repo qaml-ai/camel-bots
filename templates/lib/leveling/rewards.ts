@@ -22,22 +22,13 @@ export type RoleRun = { marks: Map<string, number>; problem?: string | null };
 /**
  * The reward roles Discord refused to give or take in this server in the last 10 minutes (REFUSED_MS), each with when:
  * kept in kv under `leveling:refused:<guild>` as `{ role: time }`. No give or take asks Discord for one of them again
- * until then, or until staff press Check reward roles (recheck) or change that reward (setLevelReward), so a role
- * Discord won't give is asked for once, not on every level-up, heal and walk step.
+ * until its mark runs out. Nothing clears a mark sooner: not Check reward roles, /settings' Recheck or a change of that
+ * reward, which a server's staff could press in a loop. So a role Discord won't give is asked for at most once in 10
+ * minutes, not on every level-up, heal, walk step or staff press.
  */
 export async function roleRun(ctx: Ctx, guild: string): Promise<RoleRun> {
   const marks = await ctx.kv.get<Record<string, number>>(refusedKey(guild)) ?? {}, now = Date.now();
   return { marks: new Map(Object.entries(marks).filter(([, at]) => typeof at === "number" && now - at < REFUSED_MS)) };
-}
-
-/** Ask Discord for refused roles again: every one (Check reward roles), or these (a changed reward's old and new role). */
-export async function forgetRefused(ctx: Ctx, guild: string, roles?: readonly string[]): Promise<void> {
-  if (!roles) return ctx.kv.delete(refusedKey(guild));
-  const { marks } = await roleRun(ctx, guild);
-  if (!roles.some(role => marks.has(role))) return;
-  for (const role of roles) marks.delete(role);
-  if (marks.size) await ctx.kv.set(refusedKey(guild), Object.fromEntries(marks));
-  else await ctx.kv.delete(refusedKey(guild));
 }
 
 export function rolesFor(rewards: readonly Reward[], level: number, mode: RewardMode): string[] {
@@ -96,12 +87,13 @@ async function changeRole(ctx: Ctx, core: LevelingCore, guild: string, user: str
 /**
  * Shared by the direct path and the walk. Give first; a refused or busy give leaves the old reward in place. A role
  * Discord refused lately (roleRun's marks; `run` when the caller read them already, as the walk does once a run)
- * counts as refused without asking Discord, so the other roles still go and the takes wait. A refusal now ends the
- * run as "refused", never "more": the role is marked, and neither a heal timer nor the walk asks for it again.
+ * counts as refused without asking Discord, so the other roles still go and the takes wait; `until` then says when
+ * the first of those marks runs out, so the walk can ask again then. A refusal now ends the run as "refused", never
+ * "more", and with no `until`: the role is marked, and neither a heal timer nor the walk asks for it again.
  */
 export async function applyRoles(ctx: Ctx, core: LevelingCore, guild: string, user: string, level: number, mode: RewardMode,
   rewards: Reward[], roles: readonly string[], alsoTake: readonly string[], limit: number, given?: RoleRun,
-): Promise<{ status: "done" | "busy" | "more" | "refused"; changed: number }> {
+): Promise<{ status: "done" | "busy" | "more" | "refused"; changed: number; until?: number }> {
   let held = [...roles], changed = 0, run = given;
   const refused = new Set<string>();
   while (true) {
@@ -111,7 +103,10 @@ export async function applyRoles(ctx: Ctx, core: LevelingCore, guild: string, us
     for (const role of [...planned.give, ...planned.take]) if (run!.marks.has(role)) refused.add(role);
     const give = planned.give.filter(role => !refused.has(role));
     const role = give[0] ?? (refused.size ? undefined : planned.take[0]);
-    if (!role) return { status: refused.size ? "refused" : "done", changed };
+    if (!role) {
+      if (!refused.size) return { status: "done", changed };
+      return { status: "refused", changed, until: Math.min(...[...refused].map(id => run!.marks.get(id)!)) + REFUSED_MS };
+    }
     if (changed >= limit || core.callsLeft() < MIN_CALLS_LEFT || core.timeLeft() < MIN_TIME_LEFT_MS) return { status: "more", changed };
     const add = give.length > 0;
     const result = await changeRole(ctx, core, guild, user, role, add, run!);

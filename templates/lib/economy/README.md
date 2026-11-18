@@ -169,12 +169,12 @@ Methods. Done answers `{ done }`, the words shown after the press; a refusal is 
   undo the gap, the problem and that count, so the next press would ask Discord again at once. A role Discord won't
   give is also marked in kv (`economy:refused:<guild>:<role>`, the time, in `buyItem`, so the card's confirm shares
   it): for 10 minutes (`REFUSED_MS`), a buy of an item with that role gets the same done words before the server's
-  roles are read and before any charge, so several members pressing Buy ask Discord once. Staff setting an item's role
-  again (the card's picker, or the page's item form) clears the mark. Every other no found once the server's roles
-  were read for a role item (a deleted role, staff powers, a staff role, a role above a buyer with staff powers, one
-  the buyer has, or a role the item is only for) is answered with done words too, nothing charged: "Not for sale right
-  now." for what only staff can fix (staff see why in the item's window and in /settings), the buyer's own reason for
-  the rest. The gap then holds the next press.
+  roles are read and before any charge, so several members pressing Buy ask Discord once. The mark only runs out:
+  nothing clears it sooner, not even staff setting an item's role again (the card's picker, or the page's item form).
+  Every other no found once the server's roles were read for a role item (a deleted role, staff powers, a staff role,
+  a role above a buyer with staff powers, one the buyer has, or a role the item is only for) is answered with done
+  words too, nothing charged: "Not for sale right now." for what only staff can fix (staff see why in the item's
+  window and in /settings), the buyer's own reason for the rest. The gap then holds the next press.
 - `economy_change` (Manage Server): `member`, `what` (give, take, set, reset, freeze, unfreeze, undo), `amount`,
   `reason`, `undo`. `/coins change` and its Undo, through `changeCoins` and `undoChange`: never a bot or the server's
   owner, only a member below the presser (`core.mayActOn`), their own coins only with Staff can change their own coins
@@ -254,6 +254,11 @@ the end of `MIGRATIONS` in `store.ts`.
 - Timers: a temporary shop role's end (`role`, key `<user>:<role>`, moved when bought again) and a boost's end
   (`boost`). Core's queue: a role Discord was too busy to give, and the roles a reset takes back. The hourly sweep
   settles roles whose timer never fired, then prunes rows, in batches while time and platform calls allow.
+- A take-back (a timed role's end, the sweep's, a reset's, in `takeBack` in `shop.ts`) is asked once. Discord saying
+  wait queues it again; any other refusal is final at once, marks the role as a refused grant does (the same
+  `economy:refused:<guild>:<role>` key, 10 minutes), and shows "I can't take back" in /settings. While the role is
+  marked, no take-back asks Discord: its row stays for the sweep, and the problem is written only if none shows. So
+  a reset of 50 shop roles Discord won't take asks Discord once.
 - Bots, DMs and other bots' messages earn nothing; a person's message addressed to another camel bot still does.
 - Nothing is stored about chat but a 32-bit hash of the last paid message. Notes on gifts and staff reasons are kept
   with their log lines (180 days).

@@ -279,7 +279,8 @@ async function admin(args: Args, who: PageCaller, ctx: Ctx, core: LevelingCore) 
 
 /**
  * The page's gap between one person's presses of a kind (core's cooldown, 3 seconds): a script looping XP changes,
- * reward changes or Check reward roles can't ask Discord for roles faster than a hand. Taken before any Discord read;
+ * reward changes (the reward-mode switch's too) or Check reward roles can't ask Discord for roles faster than a hand,
+ * and none of them clears a refused role's mark (rewards.ts's roleRun). Taken before any Discord read;
  * a refusal undoes it (who.refuse undoes the call's writes), and every press that changed something answers with done words.
  */
 async function gap(who: PageCaller, core: LevelingCore, name: "xp" | "reward" | "recheck"): Promise<void> {
@@ -420,8 +421,8 @@ function opened(core: LevelingCore, key: Key, value: unknown): unknown {
  * page's pickers check their ids too, but only where this bot's page offers the method, and a bot can have the method
  * without the page (an update never adds one), so a call can name another server's channel. The switches send the
  * one value they turn to, and no `was`: Level-up messages its
- * `announce`, the reward roles one `replace` (on keeps only the highest reward role). Or Check reward roles: /settings'
- * Recheck.
+ * `announce`, the reward roles one `replace` (on keeps only the highest reward role), which takes the reward changes'
+ * gap. Or Check reward roles: /settings' Recheck.
  */
 async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: LevelingCore) {
   const what = choice(args.what, ["earning", "messages", "announce", "rewards", "recheck"] as const, who), guild = who.guild.id;
@@ -437,6 +438,8 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: Levelin
   // Only this form's settings: another form's field is never taken.
   if (Object.keys(args).some(name => name !== "what" && !(form && name === "was") && !keys.some(key => sentAs(key) === name))) who.refuse(PAGE.reload);
   if (what === "rewards" && typeof args.replace !== "boolean") who.refuse(PAGE.reload);
+  // The reward-mode switch restarts the walk as a reward change does, so it keeps the reward changes' gap.
+  if (what === "rewards") await gap(who, core, "reward");
   const was = form ? openedWith(args.was, keys, who) : null;
   const now = await core.settings(guild) as Record<Key, unknown>;
   const values = new Map<Key, unknown>();

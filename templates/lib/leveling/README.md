@@ -47,15 +47,19 @@ A jump across a fifth level or a reward level qualifies for that announcement ch
 - A role Discord refuses to give or take is asked for once: the refusal ends that member's role work as "refused"
   (no heal timer, and the walk stops), and the role is marked for 10 minutes (`REFUSED_MS`) in
   `leveling:refused:<guild>` (`{ role: time }`). Until then no level-up, heal, staff XP change or walk asks Discord for
-  it: it counts as refused, the member's other roles still go and their takes wait. Check reward roles (or /settings'
-  Recheck) clears every mark; a change of a reward clears its old and new role's. So a server whose bot role slipped
-  below its rewards asks Discord at most once per reward role every 10 minutes, not on every message, heal and walk
-  step. A reward role at or above the bot's own role (`ctx.discord.botRole`, as economy's shop reads it) can't be picked.
+  it: it counts as refused, the member's other roles still go and their takes wait. A mark only runs out: nothing
+  clears it sooner, not Check reward roles, /settings' Recheck or a reward change, which staff could press in a loop.
+  So a server whose bot role slipped below its rewards asks Discord at most once per reward role every 10 minutes,
+  not on every message, heal, walk step or staff press. Check reward roles still clears the problem and walks, and its
+  words add "A role Discord refused in the last 10 minutes is tried again after that." while a reward role is marked.
+  A reward role at or above the bot's own role (`ctx.discord.botRole`, as economy's shop reads it) can't be picked.
 - A reward change, a rewardMode change, or Recheck starts a server walk. It reads members in pages, with no total
   cap. Each run makes at most 20 role changes or 150 member reads, with call and time budgets too, then waits a minute.
   It stops starting work 8 seconds into the event. A very large server's Recheck can take a day or two.
   Raids pause role work for 5 minutes. Busy retries the same member. A refusal ends the timer. Recheck or a later
-  success with that role restarts it. A deleted role is removed from rewards and explained in the panel.
+  success with that role restarts it. A member who needs a role refused before the walk reached them (still marked)
+  holds the walk, with its timer set for when that mark runs out; then the walk asks Discord for it once. A deleted
+  role is removed from rewards and explained in the panel.
   With verification, walks skip unverified members unless taking roles back during a reset.
 - Reset zeros 20,000 rows inline, then at most three such batches per timer event. Old levels stay until the walk
   finishes taking rewards back. Cleanup clears old levels and deletes zero-XP rows in the same batch sizes. A member
@@ -134,8 +138,9 @@ Data (read-only, `guild_id = ?` on every query, in both storage modes; a field t
 Methods (each asks Discord fresh on every press, owner and editors too; done answers `{ done }`; a refusal says why in
 plain words with names, never mentions):
 
-- Each press of `leveling_xp`, `leveling_reward` and Check reward roles takes a 3-second gap per person
-  (`core.cooldown`, `PRESS_GAP_MS`): "One at a time. Try again in a few seconds." A refusal undoes it.
+- Each press of `leveling_xp`, `leveling_reward`, the reward-mode switch (`leveling_settings` `rewards`, which shares
+  `leveling_reward`'s gap) and Check reward roles takes a 3-second gap per person (`core.cooldown`, `PRESS_GAP_MS`):
+  "One at a time. Try again in a few seconds." A refusal undoes it.
 - `leveling_xp` (Manage Server): `action` (give, take, set, reset, everyone) with the window's `target`, or the Change
   someone's XP window's `change` with its picked `leveling_member`; `amount` (10,000,000 at most). Reads the member once (in the
   server, not a bot), then `changeXp` in `admin.ts`, what `/xp` calls. `everyone` is `resetEveryone`, what the card's

@@ -3,7 +3,7 @@ import type { Ctx } from "camel-bots";
 import { MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, RAID_WAIT_MS, RESET_BATCH, RESET_BATCHES_A_RUN, TEXT, WALK_MS, WALK_READS_A_RUN, WALK_ROLES_A_RUN, WALK_START_MS, say } from "./config.ts";
 import type { LevelingCore } from "./settings.ts";
 import { cleanBatch, countXp, listRewards, setLeft, walkPage, zeroBatch } from "./store.ts";
-import { applyRoles, forgetRefused, leftGuild, roleRun, ROLE_PROBLEM, saysWait } from "./rewards.ts";
+import { applyRoles, leftGuild, roleRun, ROLE_PROBLEM, saysWait } from "./rewards.ts";
 
 export type Walk = { phase: "zero" | "walk" | "clean"; reset: boolean; from: number; take: string[]; after: string };
 const key = (guild: string) => `leveling:walk:${guild}`;
@@ -29,16 +29,22 @@ export async function settingsChanged(guild: string, changed: readonly string[],
   if (rewards.length) await startWalk(ctx, core, guild, { from: rewards[0]!.level, take: [] });
 }
 
-/** Recheck on the Reward roles problem (/settings', or the page's Check reward roles): ask for every role again, and walk everyone. */
+/**
+ * Recheck on the Reward roles problem (/settings', or the page's Check reward roles): clear the problem, and walk
+ * everyone. It clears no refused role's mark (rewards.ts's roleRun), so staff pressing it in a loop never ask Discord
+ * for a role it refused more than once in 10 minutes: the walk waits for that role's mark to run out, then asks again.
+ * The words say so while a reward role is marked.
+ */
 export async function recheck(guild: string, purpose: string, ctx: Ctx, core: LevelingCore): Promise<string> {
   if (purpose !== ROLE_PROBLEM && purpose !== "timer:walk") return TEXT.recheckPost;
   const rewards = await listRewards(ctx, guild);
   const stopped = await ctx.kv.get<Walk>(key(guild));
   await ctx.kv.delete(`leveling:role-problem:${guild}`);
-  await forgetRefused(ctx, guild);
   if (!rewards.length && !stopped) return TEXT.recheckPost;
   await startWalk(ctx, core, guild, { from: rewards[0]?.level ?? stopped!.from, take: [] });
-  return say(TEXT.recheckWalk, { rate: WALK_ROLES_A_RUN });
+  const { marks } = await roleRun(ctx, guild);
+  const marked = [...rewards.map(reward => reward.role_id), ...(stopped?.take ?? [])].some(role => marks.has(role));
+  return say(TEXT.recheckWalk, { rate: WALK_ROLES_A_RUN }) + (marked ? ` ${TEXT.recheckMarked}` : "");
 }
 
 async function save(ctx: Ctx, core: LevelingCore, guild: string, state: Walk, when = WALK_MS): Promise<void> {
@@ -72,7 +78,8 @@ export async function walk(ctx: Ctx, core: LevelingCore, guild: string): Promise
   const rewards = await listRewards(ctx, guild);
   const settings = await core.settings(guild);
   const verified = await core.module("verification")?.verifiedRole(guild);
-  // The roles Discord refused lately, read once for the run: a member who needs one holds the walk without asking again.
+  // The roles Discord refused lately, read once for the run: a member who needs one holds the walk without asking
+  // again until that role's mark runs out.
   const run = await roleRun(ctx, guild);
   let reads = 0, changes = 0;
   while (reads < WALK_READS_A_RUN && changes < WALK_ROLES_A_RUN && hasRoom(core)) {
@@ -98,7 +105,13 @@ export async function walk(ctx: Ctx, core: LevelingCore, guild: string): Promise
           const result = await applyRoles(ctx, core, guild, row.user_id, row.level, settings.rewardMode, rewards, member.roles, state.take, WALK_ROLES_A_RUN - changes, run);
           changes += result.changed;
           if (result.status === "refused") {
-            // Leave the state for Recheck, but no timer that would repeat the refusal.
+            // A role marked before this run (no request now): this member is read again once its mark runs out, and
+            // the walk asks Discord for it then, once.
+            if (result.until) {
+              await save(ctx, core, guild, state, Math.max(WALK_START_MS, result.until - Date.now() + WALK_START_MS));
+              return;
+            }
+            // Refused just now: leave the state for Recheck, but no timer that would repeat the refusal.
             await ctx.kv.set(key(guild), state);
             return;
           }

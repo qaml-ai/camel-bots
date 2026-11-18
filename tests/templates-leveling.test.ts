@@ -8,7 +8,7 @@ import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { GuildRole } from "../src/types.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { levelFor, progress, xpForLevel } from "../templates/lib/leveling/xp.ts";
-import { ROLES_FRESH_MS, TEXT, WALK_ROLES_A_RUN } from "../templates/lib/leveling/config.ts";
+import { REFUSED_MS, ROLES_FRESH_MS, TEXT, WALK_ROLES_A_RUN } from "../templates/lib/leveling/config.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -167,7 +167,7 @@ test("busy grants heal later without a problem or lost XP, including busy heal r
 });
 
 // 2, 11. B2, S8, S9.
-test("a refused give preserves the old reward; Recheck heals it and clears the warning without retry storms", { skip }, async () => {
+test("a refused give preserves the old reward; Recheck heals it once the role's 10 minutes are up, and clears the warning without retry storms", { skip }, async () => {
   const rig = await TemplateRig.start(["leveling"], pool);
   try {
     await rig.command("help");
@@ -180,7 +180,7 @@ test("a refused give preserves the old reward; Recheck heals it and clears the w
     assert.equal(count(rig, "core_timers"), 0);
     assert.match(String(rig.query("select detail from core_problems")[0]!.detail), /I couldn't give/);
     const panel = await rig.command("settings");
-    rig.refuseRoles.clear();
+    rig.refuseRoles.clear(); marksExpire(rig);
     ok(await rig.click("core:s:recheck:leveling:Reward roles", { messageId: rig.lastMessageId(panel) }));
     await finishWalk(rig);
     assert.deepEqual([...rig.roles.get(bo.id)!], [IDS.roleB]);
@@ -305,7 +305,7 @@ test("walk busy keeps its cursor, refusal stops it, deleted rewards are dropped,
     const refused = (await rig.alarm())!; ok(refused);
     assert.equal(roleCalls(refused).length, 1);
     assert.equal(count(rig, "core_timers", "where kind = 'walk'"), 0);
-    rig.refuseRoles.clear();
+    rig.refuseRoles.clear(); marksExpire(rig);
     await rig.click("core:s:recheck:leveling:Reward roles");
     await finishWalk(rig);
     assert.equal([...rig.roles.values()].filter(held => held.has(IDS.roleA)).length, 3);
@@ -1051,17 +1051,22 @@ test("a reward role Discord refuses is asked for once: six refused stacked rewar
     }
     assert.deepEqual(Object.keys(refusedMarks(rig)).sort(), [...refused].sort());
     assert.equal(count(rig, "core_timers", "where kind = 'heal'"), 0);
-    // Check reward roles asks again: its walk is refused once and holds, with no timer.
-    await rig.click("core:s:recheck:leveling:Reward roles");
-    assert.deepEqual(refusedMarks(rig), {});
-    rig.exec("update core_timers set due = 0 where module = 'leveling'");
+    // Check reward roles keeps the marks: its walk asks Discord nothing and waits for them to run out. Then it asks
+    // once, is refused, and holds, with no timer.
+    const marks = refusedMarks(rig);
+    assert.ok(reply((await rig.click("core:s:recheck:leveling:Reward roles"))!).includes(TEXT.recheckMarked));
+    assert.deepEqual(refusedMarks(rig), marks);
+    const waited = (await rig.alarm())!; ok(waited);
+    assert.equal(called(waited, "addRole").length, 0);
+    assert.equal(count(rig, "core_timers", "where kind = 'walk'"), 1, "the walk waits for the marks");
+    marksExpire(rig); rig.exec("update core_timers set due = 0 where module = 'leveling'");
     const walked = (await rig.alarm())!; ok(walked);
     assert.equal(called(walked, "addRole").length, 1);
     assert.equal(count(rig, "core_timers", "where kind = 'walk'"), 0);
   } finally { rig.close(); }
 });
 
-test("a walk that meets refused roles ends: 21 refused stacked rewards cost one addRole, no timer is left, and later alarms ask nothing; Check reward roles walks everyone once they work", { skip }, async () => {
+test("a walk that meets refused roles ends: 21 refused stacked rewards cost one addRole, no timer is left, and later alarms ask nothing; Check reward roles walks everyone once they work, the refused one once its 10 minutes are up", { skip }, async () => {
   const rig = await TemplateRig.start(["leveling"], pool);
   try {
     await rig.command("help"); seed(rig, 3, 30, xpForLevel(30));
@@ -1078,11 +1083,52 @@ test("a walk that meets refused roles ends: 21 refused stacked rewards cost one 
     assert.equal(asked, 1);
     assert.equal(count(rig, "core_timers", "where module = 'leveling'"), 0);
     assert.equal(walkState(rig).phase, "walk", "held for Check reward roles");
+    // The roles work again. Check reward roles gives the first member the 20 that weren't refused, and waits for the
+    // refused one's mark to run out before asking for it.
     rig.refuseRoles.clear();
+    const marked = refusedMarks(rig)[ids[0]!]!;
     await rig.click("core:s:recheck:leveling:Reward roles");
+    const first = (await rig.alarm())!; ok(first);
+    assert.equal(called(first, "addRole").length, 20);
+    assert.ok(!called(first, "addRole").some(call => call.args[2] === ids[0]), "the refused role isn't asked for");
+    assert.ok(Number(rig.query("select due from core_timers where module = 'leveling' and kind = 'walk'")[0]!.due) >= marked + REFUSED_MS);
+    marksExpire(rig);
     await finishWalk(rig);
     assert.equal(walkState(rig), null);
     for (let i = 0; i < 3; i++) assert.equal(rig.roles.get(String(500000000000000000n + BigInt(i)))?.size, 21);
+  } finally { rig.close(); }
+});
+
+test("a refused role's mark only runs out: /settings' Recheck and /level-reward changes, again and again, ask Discord for it nothing at all, and the walk asks once its 10 minutes are up", { skip }, async () => {
+  const rig = await TemplateRig.start(["leveling"], pool);
+  try {
+    await rig.command("help"); reward(rig, 1, IDS.roleA, "Bronze"); seed(rig, 3);
+    rig.refuseRoles.set(IDS.roleA, "Missing Permissions");
+    const first = await rig.command("xp", { action: "set", member: bo.id, amount: 500 }); ok(first);
+    assert.deepEqual(roleCalls(first).map(call => call.args[2]), [IDS.roleA], "refused once, and marked");
+    const marked = refusedMarks(rig)[IDS.roleA]!;
+    assert.ok(marked);
+    const start = rig.runs.length;
+    for (let i = 0; i < 3; i++) {
+      const recheck = await rig.click("core:s:recheck:leveling:Reward roles"); ok(recheck);
+      assert.ok(reply(recheck).includes(TEXT.recheckMarked), "the words say when it's tried again");
+      ok(await rig.alarm());
+    }
+    // Bronze moved to level 2 and back, then swapped for Silver and back: each change restarts the walk.
+    const changes: Array<Record<string, string | number>> = [{ level: 1 }, { level: 2, role: IDS.roleA }, { level: 2 }, { level: 1, role: IDS.roleA }, { level: 1, role: IDS.roleB }, { level: 1, role: IDS.roleA }];
+    for (const options of changes) {
+      ok(await rig.command("level-reward", options));
+      ok(await rig.alarm());
+    }
+    const asked = rig.runs.slice(start).flatMap(run => roleCalls(run)).filter(call => call.args[2] === IDS.roleA);
+    assert.deepEqual(asked, [], "nothing asks Discord for Bronze");
+    assert.deepEqual(refusedMarks(rig), { [IDS.roleA]: marked }, "the first refusal's mark, kept");
+    // The walk waits for the mark to run out. Then it asks Discord once (it still refuses) and stops, with no timer.
+    assert.ok(Number(rig.query("select due from core_timers where module = 'leveling' and kind = 'walk'")[0]!.due) >= marked + REFUSED_MS);
+    marksExpire(rig); rig.exec("update core_timers set due = 0 where module = 'leveling'");
+    const after = (await rig.alarm())!; ok(after);
+    assert.deepEqual(roleCalls(after).map(call => call.args[2]), [IDS.roleA]);
+    assert.equal(count(rig, "core_timers", "where module = 'leveling' and kind = 'walk'"), 0);
   } finally { rig.close(); }
 });
 

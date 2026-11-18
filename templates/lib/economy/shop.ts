@@ -220,18 +220,25 @@ export async function buyClick(h: Here, user: string, itemId: number): Promise<L
 /** A role Discord refused to give (permissions, role order): the purchase is undone. */
 class RoleRefused extends Error {}
 
-/** How long a role Discord refused to give is answered from its mark, without asking Discord again. */
+/** How long a role Discord refused to give or take back is answered from its mark, without asking Discord again. */
 export const REFUSED_MS = 10 * 60_000;
 const refusedKey = (guild: string, role: string) => `economy:refused:${guild}:${role}`;
 
 /**
- * Whether Discord refused to give `role` in this server in the last 10 minutes (buyItem's mark, in kv under
- * `economy:refused:<guild>:<role>`, the time it refused): a buy of an item with that role is then answered as that
- * refusal was, before any charge and without asking Discord, so several members pressing Buy ask Discord once.
+ * Whether Discord refused to give `role`, or to take it back, in this server in the last 10 minutes (the mark buyItem,
+ * roleJob and takeBack set, in kv under `economy:refused:<guild>:<role>`, the time it refused): a buy of an item with
+ * that role is then answered as that refusal was, before any charge and without asking Discord, so several members
+ * pressing Buy ask Discord once. The mark only runs out.
  */
 export async function refusedLately(h: Here, role: string): Promise<boolean> {
   const at = await h.ctx.kv.get<number>(refusedKey(h.guild, role));
   return typeof at === "number" && h.now - at < REFUSED_MS;
+}
+
+/** refusedLately for a timer, the queue or the sweep, which have no Here: the mark, judged by the clock now. */
+async function markedLately(ctx: Ctx, guild: string, role: string): Promise<boolean> {
+  const at = await ctx.kv.get<number>(refusedKey(guild, role));
+  return typeof at === "number" && Date.now() - at < REFUSED_MS;
 }
 
 /** What a purchase did: bought (the role's end, whether a queued grant still has to give it), or why not. */
@@ -244,8 +251,8 @@ export type Bought =
  * Buy `seen.item` for `user` at the price they saw: checked again as it is now, charged only that price, then the role.
  * The card's confirm and the page's Buy both buy through this. `p`: what the page already read of them for this item
  * (shopper), so nothing is read twice. A role Discord refuses undoes the charge, the stock and the item together, and
- * is marked (refusedLately): for 10 minutes, or until staff set the item's role again, a buy of an item with that role
- * gets the same answer before anything is read or charged.
+ * is marked (refusedLately): for 10 minutes, a buy of an item with that role gets the same answer before anything is
+ * read or charged. The mark only runs out: nothing clears it sooner, not even staff setting the item's role again.
  */
 export async function buyItem(h: Here, user: { id: string; name: string }, seen: { item: number; price: number }, p?: Shopper): Promise<Bought> {
   const item = await getItem(h.ctx, h.guild, seen.item);
@@ -341,14 +348,44 @@ async function giveShopRole(h: Here, user: string, item: Item, had: ShopRole | u
   }
 }
 
-/** Take a shop role now (its end came); if Discord says wait or no, the queue tries again (roleJob). */
-export async function takeShopRole(ctx: Ctx, core: EconomyCore, guild: string, user: string, role: string): Promise<void> {
+/**
+ * Staff are told a shop role can't be taken back: by the refusal itself, and while the role is marked only when
+ * /settings shows no shop-roles problem, so a reset's take-backs of one role write it once.
+ */
+async function cantTakeBack(core: EconomyCore, guild: string, role: string, refusedNow: boolean): Promise<void> {
+  if (!refusedNow && (await core.problems(guild)).some(problem => problem.purpose === "shop-roles")) return;
+  await core.problem(guild, "shop-roles", `I can't take back <@&${role}>. My role must be above it, and I need Manage Roles.`);
+}
+
+/**
+ * One take-back of a shop role, safe to run twice. Taken, or nothing to take (a member who left, a role that's gone):
+ * its row goes. Discord saying wait throws, for the caller to queue it or the queue to try again. Anything else Discord
+ * says is final at once, never retried: the role is marked as a refused grant marks it (the same key and time), staff
+ * see the problem, and the row stays (the sweep tries it again later). While the role is marked, Discord isn't asked:
+ * a reset's take-backs of one refused role ask Discord once.
+ */
+async function takeBack(ctx: Ctx, core: EconomyCore, guild: string, user: string, role: string): Promise<void> {
+  if (await markedLately(ctx, guild, role)) return cantTakeBack(core, guild, role, false);
   try {
     await ctx.discord.removeRole(guild, user, role, { reason: "Economy: shop role ended" });
   } catch (error) {
-    if (!gone(errorText(error))) return void (await core.queue.add(guild, "role", [{ user, role, add: false }], "moderation"));
+    if (isBusy(error)) throw error;
+    if (!gone(errorText(error))) {
+      await ctx.kv.set(refusedKey(guild, role), Date.now());
+      return cantTakeBack(core, guild, role, true);
+    }
   }
   await dropRole(ctx, guild, user, role);
+}
+
+/** Take a shop role now (its end came, or the sweep found it late): takeBack, and if Discord says wait, the queue's (roleJob). */
+export async function takeShopRole(ctx: Ctx, core: EconomyCore, guild: string, user: string, role: string): Promise<void> {
+  try {
+    await takeBack(ctx, core, guild, user, role);
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    await core.queue.add(guild, "role", [{ user, role, add: false }], "moderation");
+  }
 }
 
 /** A timed shop role's end: safe to run twice (a role already gone is done). */
@@ -382,33 +419,30 @@ async function undoGrant(h: Here, user: string, item: number, from: number): Pro
   await h.ctx.sql.exec("delete from economy_inventory where guild_id = ? and user_id = ? and item_id = ? and qty <= 0 and bought <= 0", h.guild, user, item);
 }
 
-/** A queued role change (a grant that hit the rate limit, a take-back). Three tries; a grant that never goes is given back. */
+/**
+ * A queued role change (a grant that hit the rate limit, a take-back). A take-back is takeBack: tried once, Discord's
+ * wait aside. A grant gets three tries, a marked role none; a grant that never goes is given back.
+ */
 export async function roleJob(job: Job, ctx: Ctx, core: EconomyCore): Promise<void> {
   const change = job.data as { user: string; role: string; add: boolean; item?: number; from?: number };
-  // A take-back that waited while they bought the role again: their row runs on, so it is left alone.
-  if (!change.add && (await stillHeld(ctx, job.guild, change.user, change.role))) return;
-  // A role Discord refused lately (buyItem's mark) isn't asked for again: the grant ends as refused, as below.
-  const marked = change.add ? await ctx.kv.get<number>(refusedKey(job.guild, change.role)) : undefined;
-  const refusedNow = typeof marked === "number" && Date.now() - marked < REFUSED_MS;
+  if (!change.add) {
+    // A take-back that waited while they bought the role again: their row runs on, so it is left alone.
+    if (await stillHeld(ctx, job.guild, change.user, change.role)) return;
+    // Busy throws, and the queue tries again without counting a try; any other answer is final.
+    return takeBack(ctx, core, job.guild, change.user, change.role);
+  }
+  // A role Discord refused lately (the mark) isn't asked for again: the grant ends as refused, as below.
+  const refusedNow = await markedLately(ctx, job.guild, change.role);
   try {
     if (refusedNow) throw new RoleRefused("refused lately");
-    if (change.add) await ctx.discord.addRole(job.guild, change.user, change.role, { reason: "Economy: bought in the shop" });
-    else {
-      await ctx.discord.removeRole(job.guild, change.user, change.role, { reason: "Economy: shop role ended" });
-      await dropRole(ctx, job.guild, change.user, change.role);
-    }
+    await ctx.discord.addRole(job.guild, change.user, change.role, { reason: "Economy: bought in the shop" });
   } catch (error) {
     const said = errorText(error), none = gone(said);
     // A refusal that isn't about the member marks the role, so the retry below and every buy for 10 minutes don't ask again.
-    if (change.add && !none && !refusedNow && !isBusy(error)) await ctx.kv.set(refusedKey(job.guild, change.role), Date.now());
+    if (!none && !refusedNow && !isBusy(error)) await ctx.kv.set(refusedKey(job.guild, change.role), Date.now());
     // Busy is retried by the queue without counting a try; anything else is tried, then given up on. A member who left,
     // or a role that is gone, or one refused lately, is nothing to wait for.
     if (!none && !refusedNow && (isBusy(error) || job.tries < 2)) throw error;
-    if (!change.add) {
-      // It stays theirs: the shop has no way to take it, and taking its row would refuse them a buy of it later.
-      await core.problem(job.guild, "shop-roles", `I can't take back <@&${change.role}>. My role must be above it, and I need Manage Roles.`);
-      return;
-    }
     // A grant that never went: every purchase of it comes back, and the report says why. A job from before the purchase
     // line was kept with it gives back its last purchase.
     if (change.item) await undoGrant(await here(ctx, core, job.guild), change.user, change.item, change.from || (await lastBought(ctx, job.guild, change.user, change.item)));

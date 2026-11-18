@@ -110,7 +110,11 @@ export const resetConfirm = (): LayoutMessage => box([
   buttons(button("export:1", "Export first"), button("reset:all", "Reset coins and items", "danger"), button("reset:roles", "Reset and take back shop roles", "danger")),
 ]);
 
-/** Reset everyone; with `roles`, the shop roles the bot gave are taken back through the queue (the moderation lane's 100 a minute). */
+/**
+ * Reset everyone; with `roles`, the shop roles the bot gave are taken back through the queue (the moderation lane's
+ * 100 a minute). Each is asked for once, and a role Discord refuses to take is marked, so its other take-backs ask
+ * nothing (shop.ts's takeBack).
+ */
 export async function resetAll(h: Here, event: InteractionEvent, roles: boolean): Promise<string> {
   const given = roles ? await h.ctx.sql.query<{ user_id: string; role_id: string }>("select user_id, role_id from economy_roles where guild_id = ? limit 10000", h.guild) : [];
   const count = await resetEveryone(h, event.user.id);

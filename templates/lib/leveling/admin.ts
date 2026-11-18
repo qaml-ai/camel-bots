@@ -5,7 +5,7 @@ import { COLORS, card, formatNumber, isBusy, plural, privately, roleMention, use
 import { MAX_REWARDS, MAX_XP, MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, POWERS, RESET_BATCH, TEXT, WALK_ROLES_A_RUN, say } from "./config.ts";
 import type { LevelingCore } from "./settings.ts";
 import { cleanBatch, countXp, getMember, listRewards, setReward, setXp, zeroBatch } from "./store.ts";
-import { forgetRefused, saysWait, syncMember } from "./rewards.ts";
+import { saysWait, syncMember } from "./rewards.ts";
 import { startWalk, type Walk } from "./walk.ts";
 import { levelFor } from "./xp.ts";
 
@@ -180,8 +180,8 @@ export async function setLevelReward(ctx: Ctx, core: LevelingCore, guild: string
   const old = before.find(reward => reward.level === level);
   const changed = (old?.role_id ?? null) !== role;
   if (changed) {
-    // A changed reward asks Discord for its roles again, even one it refused in the last 10 minutes.
-    await forgetRefused(ctx, guild, [role, old?.role_id].filter((id): id is string => Boolean(id)));
+    // A changed reward walks, but clears no refused role's mark (a change can be pressed in a loop): a role Discord
+    // refused in the last 10 minutes is asked for once that runs out.
     await startWalk(ctx, core, guild, { from: level, take: old ? [old.role_id] : [] });
   }
   return { ok: true, level, role, name, changed };
