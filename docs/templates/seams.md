@@ -39,7 +39,7 @@ character) must leave 512 KB of the 4 MB limit for the bot's own code.
 | 56 | `giveaways` | giveaways.md | 3 (120 KB) | | No message handler. |
 | 57 | `collecting` | collecting.md | 3 (120 KB) | | Drops count messages, after moderation. |
 | 60 | `tickets` | tickets.md | 1 (200 KB) | | |
-| 62 | `applications` | applications.md | 3 (120 KB) | | Reads messages in its own threads. |
+| 62 | `applications` | applications.md | 1 (200 KB) | | Reads messages in its own threads. |
 | 63 | `store` | store.md | 3 (120 KB) | `tickets` | After tickets. Reads its own order tickets' messages. |
 | 64 | `trivia` | games.md | 2 (160 KB) | | `STOP`s replies to its question card, before any chat module. |
 | 65 | `voice` | voice-character.md (file name kept) | 2 (160 KB) | | `firstAgent: true` (section 2). Answers only addressed messages. |

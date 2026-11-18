@@ -43,7 +43,8 @@ export async function postMissingCards(ctx: Ctx, core: AppsCore, guild: string):
   const positions = await listPositions(ctx, guild);
   let posted = 0;
   for (const app of await waitingApps(ctx, guild)) {
-    if (app.review_message_id || core.timeLeft() < 3_000 || core.callsLeft() < 20) break;
+    if (app.review_message_id) continue;
+    if (core.timeLeft() < 3_000 || core.callsLeft() < 20) break;
     if (await postCard(ctx, core, app, positions.find(position => position.id === app.position_id), settings)) posted++;
     else break;
   }

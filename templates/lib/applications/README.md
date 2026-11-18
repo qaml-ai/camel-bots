@@ -66,7 +66,9 @@ version of this position has changed" and one button, **Use the bot's new versio
 3. **The words** (or another language): `copy.ts`; the presets' questions in `positions.ts`; the panel's title and text
    in /settings.
 4. **Also DM them the result**: add `messages: true` to the manifest and `ctx.discord.dm(app.user_id, …)` in a try at
-   the end of `decide` in `decide.ts`. The thread stays the main place.
+   the end of `decide` in `decide.ts`. The thread stays the main place: on Camel's app a bot may DM only people who
+   used it in the last 7 days (docs/operations/camel-app-rules.md), so a decision a week after they applied isn't
+   sent.
 5. **A role while they wait, or "remove Trial on accept"**: takes away is in the builder (Who can apply). A role at Send
    is a new position field and a line in `sendClick` (`send.ts`).
 6. **"They must be level 10 / verified / here a month"**: required roles and time in the server are in Who can apply;
@@ -83,6 +85,99 @@ Limits and AI thresholds: `config.ts`. Founder calls there too: `MAKE_REVIEW_CHA
 
 "May not be their own words" is the flag likeliest to be unfair (translated answers read generic): read the answer
 before trusting it.
+
+## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
+
+`page.tsx` is a bot's `ui/applications.tsx`. `dashboard.ts` declares the handlers (inputs, closed outputs, `empty`);
+`dashboard-reads.ts` has the reads and `dashboard-actions.ts` the methods, which call the cards' own plain functions.
+Server managers open it (`access="guildAdmin"`, and every handler needs `manageServer`). From the top: four tiles (Waiting, Waiting longest, Accepted in 30 days, Time to decide), the help line
+(reviewers who can't open the page keep using the review cards and `/apply records`), the module's problems (a role it
+couldn't give, a thread it couldn't open, a channel that refused a card: `core.problems`), a notice when waiting
+applications have no review card (Post the review cards), and four tabs.
+
+Who sees what: everyone with Manage Server in the server reads every position's applications, answers included (a
+manager can make themselves a reviewer in settings, so reading is no escalation). So can the bot's owner and its
+editors, in servers the bot reached without a public link. Acting is the cards' rule, checked fresh on every press by
+`reviewerCheck` (`reviewers.ts`): in the server, not timed out, a reviewer of that application's position (`canReview`:
+the position's own reviewer roles, else Reviewer roles, else the General page's staff roles, else whoever posted the
+panel while they still hold Manage Server, else the server's owner), not their own application, and the application's
+state now. A manager who isn't a reviewer of that position reads and gets one `missing_line` saying why. Delete their
+records takes the staff roles or the owner, as on the cards.
+
+- **Waiting**: Ping me for new ones (a Switch), a By position table when there are two or more, and the waiting list
+  (filters Position, Show, Order; search by name, user ID or number). **History**: every sent application (filters
+  Outcome, Position, Sent). **Positions**: New position, Post the panel, and each position with an Open switch.
+  **Settings**: the 14 settings of /settings' Applications page in five forms, with live previews of the panel and the
+  welcome post. Staff roles and the time zone stay on /settings' General page.
+- **Application** window (a click on a row): its facts, AI notes, the whole answers (10 a page), votes and notes, the
+  decision, their other applications here, links to the thread and the card, and Accept, Deny, Interview, Join their
+  thread, Reopen, Give the role again, Delete their records. **Position** window: what it says, roles and reviewers,
+  the questions (Add, Change, Remove, Required, drag to reorder), Use the bot's version, Remove position.
+
+Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
+
+- `applications_overview`: no args. `waiting waiting_hint? oldest_ms? oldest_hint? accepted denied_hint? decide_ms?`,
+  `positions` (`id title waiting accepted oldest_ms? decide_ms?`), `many_positions`, `pinged`, `ping_hint`,
+  `no_cards`, `no_cards_line?`, `help_line`, `problems` (`id text at channel?`, from `core.problems`: the text says "the
+  channel", and the page shows `channel` by name). No Discord read.
+- `applications_list`: `view` (waiting, history), `page` (1,000 at most), `limit` (25 at most), `q`, `position`, `show`
+  (open, waiting, interview), `order` (oldest, newest), `outcome` (all, open, accepted, denied, withdrawn), `when` (all,
+  30d, 90d, year). `rows`, `total`, `positions` (the Position filter's choices). A row: `id number user_id name avatar
+  sent_at tag tone position`; waiting `votes_line ai_line? history_line?`; history `decided_line? reason?
+  deleted_line?`. No Discord read.
+- `applications_app`: `app` (the number), `part` (answers, notes), `page`, `limit`. With no part, the window: `number
+  user_id tag tone position sent_at account_at joined_at? before_line finished_line?`, `ai_line? ai_summary? ai_done`,
+  `has_answers deleted_line?`, `votes_line my_vote_line? voters vote_for_label vote_against_label`, `decided_line?
+  decided_by? reason? again_line? roles_line? problem_line?`, `others_line?`, `thread_id? review_channel?
+  review_message_id?`, the `can_*` flags (`accept deny interview vote note join reopen roles retry_ai forget`),
+  `missing_line?`, and the windows' lines (`accept_line deny_line interview_line reopen_line forget_line roles_label
+  again_choices again_default`). `part: "answers"`: one row a question (`question marks_line? answer? skipped?
+  files_line? thread_id? message_id?`). `part: "notes"`: newest first (`user_id text at`). Discord: the viewer's
+  member (and the server and their permissions on the panel poster's path), and one listRoles when it names roles.
+- `applications_setup`: no args, the Positions and Settings tabs (`positions` with `id name title open facts_line
+  who_line origin_line?`, `presets`, `full full_line?`, `settings` (every setting by key), `ping_line?`,
+  `general_line`); `position` for its window (`position` with the form's defaults and lines, and `questions`); `part:
+  "panel"` or `"welcome"` with the forms' values for the live previews. At most one listRoles.
+
+Methods (all `needs` Manage Server; each plain function checks the cards' rule again, fresh). Done answers `{ done }`,
+the words to show after the press:
+
+- `applications_decide`: `app`, `action` (accept, deny, interview, reopen, roles), `message`, `reason`, `again` (wait,
+  now, never). The card's Accept, Deny, Interview, Reopen and Give role again (`decideApp`, `interviewApp`,
+  `reopenApp`, `retryRoles` in `decide.ts`). Two reviewers at once stay safe: the write is guarded on the state it
+  read, and the second is told it was decided since.
+- `applications_review`: `app`, `action` (for, against, note, join, ai, pings, repost, forget), `note`, `on`. The card's
+  votes, Add a note, Join thread, Try AI notes again (the page queues it: the AI runs in a `notes` timer, as a page call
+  has 30 s), Ping me, `/apply records`' Post the cards again and Delete their records.
+- `applications_position`: `position`, `action` (new, words, rules, open, remove, undo, panel, q-add, q-edit,
+  q-required, q-remove), and the forms' fields. `apply positions`' builder (`changePosition`, `newPositionFrom` in
+  `builder.ts`) and `apply post-panel` (`postPanelIn` in `setup.ts`).
+- `applications_reorder`: `position`, `ids`. Only the questions list calls it (drag to reorder): the ids must be
+  exactly the position's questions.
+- `applications_settings`: `part` (reviewing, ai, applying, panel, welcome, keeping) and that part's keys (pickers
+  prefixed `applications_`). Each value is checked with `core.checkSettingIn` (/settings' checks, and a channel or role
+  must be this server's), saved with `core.setSetting`, then `settingsChanged` (`setup.ts`) runs, the same function
+  /settings calls.
+
+A page call is camel's record of who and where, but its args are whatever was sent: a channel or role id a form adds
+must be this server's (the panel's channel and a position's own review channel against one `listChannels`, its new
+roles against one `listRoles`), or cards would post into another server.
+
+Picker, emoji and multiple Fields are named `applications_…` (one type per name across a bot's pages); the methods map
+them back.
+
+Applications sends no DM and kicks or bans nobody: its words to applicants go in their private thread, and pings and
+the welcome post are channel posts, so Camel's app limits on DMs, kicks and bans don't reach it (item 4 above says
+what a DM would meet).
+
+Safe to change: the page's layout and its fixed words (keep each true for every application it shows on), which tabs
+show and their order, page sizes (`most` in `pageOf`), and the words in `PAGE`.
+
+Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only: new
+names, optional args and fields are free; `released-ui.json` and `tests/templates-pages-copy.test.ts` guard it);
+`needs` (only grows); the checks inside each method (`reviewerCheck` fresh, the application's state); `guild_id = ?` on
+every read; data stays read-only (no write, no send). A refusal goes through `who.refuse` with page words (`PAGE`),
+never a card's text, which holds mentions and timestamps.
 
 ## For other modules
 

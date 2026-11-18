@@ -90,6 +90,8 @@ export async function review(args: Args, who: PageCaller, ctx: Ctx, core: AppsCo
       return done(result.vote === null ? PAGE.done.unvoted : PAGE.done.voted(result.vote > 0));
     }
     case "forget": {
+      // Not one's own records from the page (the window offers no button there).
+      if (app.user_id === actor.id) who.refuse(PAGE.refusal.own);
       const result = await forgetRecords(ctx, core, guild, actor, app.user_id);
       if (!result.ok) return refused(result, action, app, who, ctx);
       return done(PAGE.done.forgot(clean(result.name) || PAGE.member));

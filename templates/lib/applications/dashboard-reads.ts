@@ -188,6 +188,17 @@ function marks(app: App, id: string) {
   return PAGE.marks(score === undefined ? "" : PAGE.fits[score] ?? "", flags);
 }
 
+/**
+ * Ten answers a page must fit the 64,000-character answer as JSON: one of 4,000 characters is about 4,000, but quotes,
+ * backslashes and line breaks count twice. Only such an answer is cut, to ANSWER_ROOM.
+ */
+const ANSWER_ROOM = 5_000;
+function fitJson(text: string, room: number): string {
+  let cut = text;
+  for (let size = JSON.stringify(cut).length; size > room; size = JSON.stringify(cut).length) cut = fitText(cut, Math.floor((cut.length * room) / size) - 1);
+  return cut;
+}
+
 async function answersPart(ctx: Ctx, guild: string, app: App, args: Args) {
   if (app.answers_deleted_at !== null || app.status === "withdrawn") return { rows: [], total: 0 };
   const { offset, limit } = pageOf(args, 10), answers = await listAnswers(ctx, guild, app.number);
@@ -196,7 +207,7 @@ async function answersPart(ctx: Ctx, guild: string, app: App, args: Args) {
     const row = { id: q.id, question: PAGE.question(offset + i + 1, cleanText(q.text)), ...(line ? { marks_line: line } : {}) };
     if (!a) return { ...row, skipped: true };
     const words = cleanText(a.text).slice(0, 4_000);
-    const answer = ["one", "many", "yesno"].includes(q.kind) ? words.split("\n").join(", ") : words.replace(/\n{3,}/g, "\n\n");
+    const answer = fitJson(["one", "many", "yesno"].includes(q.kind) ? words.split("\n").join(", ") : words.replace(/\n{3,}/g, "\n\n"), ANSWER_ROOM);
     return { ...row, ...(answer ? { answer } : {}), ...(a.files ? { files_line: PAGE.files(a.files.names.length), thread_id: app.thread_id, message_id: a.message_id } : {}) };
   });
   return { rows, total: app.questions.length };
@@ -224,7 +235,7 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
   const own = app.user_id === viewer, may = state === "ok" && !own, open = isOpen(app);
   const kept = app.answers_deleted_at === null && app.status !== "withdrawn";
   // A timed-out manager is refused at the page's door, so no button for them.
-  const canForget = state !== "timedOut" && await core.isStaff(guild, viewer) && (state !== "reviewer" || await canReviewAny(ctx, core, guild, viewer));
+  const canForget = !own && state !== "timedOut" && await core.isStaff(guild, viewer) && (state !== "reviewer" || await canReviewAny(ctx, core, guild, viewer));
   const flags = { can_accept: may && open, can_deny: may && open, can_interview: may && app.status === "waiting", can_vote: may && open,
     can_note: may && kept, can_join: may && kept && !!app.thread_id, can_reopen: may && kept && decided(app.status),
     can_roles: may && app.status === "accepted" && app.failed_roles.length > 0, can_retry_ai: may && open && app.ai?.state === "failed", can_forget: canForget };
@@ -302,7 +313,7 @@ function positionDetail(p: Position, waiting: number) {
   // window starts with no choices, which keeps them (an empty Choices field changes nothing).
   let room = CHOICES_ROOM;
   const questions = p.questions.map(q => {
-    const all = (q.choices ?? []).map(cleanText), size = all.join("").length;
+    const all = (q.choices ?? []).map(cleanText), size = JSON.stringify(all).length;
     const choices = size <= room ? all : [];
     room -= choices.length ? size : 0;
     return { id: q.id, position: p.id, text: cleanText(q.text), kind: q.kind, kind_name: PAGE.kindNames[q.kind]!, choices, required: !q.optional,
