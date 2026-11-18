@@ -24,7 +24,7 @@ export const lotsOf = (user: EndUser): EndUserLot[] => {
   return Array.isArray(lots) ? lots as EndUserLot[] : [];
 };
 
-export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch; builderV2?: BuilderV2 }
+export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch; builderV2?: ReadonlyMap<string, BuilderV2> }
 
 /** A camelRun answer that was not 2xx: its status, its code and message when it gave them, and its Retry-After. */
 /** A track of audio a voice session plays (camelRun's POST …/audio), and its queue. */
@@ -194,7 +194,8 @@ export class CamelRun {
     bucket?: string;
     files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
   }, signal?: AbortSignal) {
-    if (this.config.builderV2?.config.agentId === agentId) return this.config.builderV2.prompt(input, signal);
+    const builder = this.config.builderV2?.get(agentId);
+    if (builder) return builder.prompt(input, signal);
     const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
     return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}) }) as Promise<RequestRecord>;
   }
@@ -279,7 +280,8 @@ export class CamelRun {
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */
   request(agentId: string, requestId: string, wait = 0, signal?: AbortSignal) {
-    if (this.config.builderV2?.config.agentId === agentId) return this.config.builderV2.request(requestId, wait, signal);
+    const builder = this.config.builderV2?.get(agentId);
+    if (builder) return builder.request(requestId, wait, signal);
     return this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}${wait ? `?wait=${wait}` : ""}`, {
       ...(signal ? { signal } : {}),
     }) as Promise<RequestRecord>;
@@ -287,8 +289,9 @@ export class CamelRun {
 
   /** A request's record now, or null when camelRun has none of that id (a run that was never queued). */
   async requestOrNull(agentId: string, requestId: string, signal?: AbortSignal): Promise<RequestRecord | null> {
-    if (this.config.builderV2?.config.agentId === agentId) {
-      try { return await this.config.builderV2.request(requestId, 0, signal); }
+    const builder = this.config.builderV2?.get(agentId);
+    if (builder) {
+      try { return await builder.request(requestId, 0, signal); }
       catch (error) {
         if (error instanceof CamelRunError && error.status === 404 && error.code === "run_not_found") return null;
         throw error;
@@ -302,7 +305,8 @@ export class CamelRun {
    * with `subagents`, its sub-agents' too (subagent_start, subagent_end, ...).
    */
   async events(agentId: string, cursor: string | null, wait: number, signal?: AbortSignal, options: { subagents?: boolean } = {}): Promise<{ cursor: string | null; events: EventFrame[] }> {
-    if (this.config.builderV2?.config.agentId === agentId) return this.config.builderV2.events(cursor, wait, signal);
+    const builder = this.config.builderV2?.get(agentId);
+    if (builder) return builder.events(cursor, wait, signal);
     const answer = await this.call<{ cursor?: string | number | null; events?: Array<{ id?: string | number; data: unknown }> }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/events?poll=1&wait=${wait}${options.subagents ? "&subagents=1" : ""}`, {
       headers: cursor ? { "last-event-id": cursor } : {},
       ...(signal ? { signal } : {}),
@@ -405,7 +409,8 @@ export class CamelRun {
 
   /** Stop the agent's running turn and the ones queued behind it. */
   async abort(agentId: string) {
-    if (this.config.builderV2?.config.agentId === agentId) { await this.config.builderV2.abort(); return; }
+    const builder = this.config.builderV2?.get(agentId);
+    if (builder) { await builder.abort(); return; }
     await this.call("POST", `/v1/agents/${encodeURIComponent(agentId)}/abort`, { body: {}, ok404: true });
   }
 

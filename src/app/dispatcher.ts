@@ -963,9 +963,13 @@ export class Dispatcher {
       const started = performance.now();
       return working(call).finally(() => { aiFetchMs += performance.now() - started; });
     };
+    // ctx.addedByPublicLink: whether the event's server is one of the bot's other servers (bot_public_servers), read
+    // with the team-block check in its turn (below). A bot with no other servers, or an event with no server: false.
+    let addedByPublicLink = false;
     const host: BotHost = {
       config: () => new BotConfig(this.options.db).snapshot(event.bot, "live", version.manifest.config, event.guild, true),
       commandPrefix: () => discord.commandPrefix(),
+      addedByPublicLink: async () => addedByPublicLink,
       discord,
       ...(this.options.webhooks ? { webhooks: {
         create: name => working(this.options.webhooks!.create(event.bot, name)),
@@ -1014,14 +1018,21 @@ export class Dispatcher {
       throw error;
     }
     try {
-      // Events may have waited in the queue since the route check. A team block wins before their handler starts.
-      if ((metadata.hasOtherServers || metadata.publicBlocked) && (await this.options.db.query(`select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
-        and (exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2)
-          or exists (select 1 from bot_public_blocks s where s.bot = $1 and s.guild = $2 and s.blocked_by = 'team')
-          or ($2::text is null and $3::text is not null and not exists (select 1 from app_bots b where b.bot = $1 and b.owner = $3)
-            and not exists (select 1 from bot_collaborators c where c.bot = $1 and c.person = $3)))`, [event.bot, event.guild, "user" in event ? event.user?.id ?? null : null])).rowCount) {
-        if (!queue) database.abortEvent();
-        return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
+      // Events may have waited in the queue since the route check. A team block wins before their handler starts. The
+      // same statement says whether the event's server is one of the bot's other servers (ctx.addedByPublicLink).
+      if (metadata.hasOtherServers || metadata.publicBlocked) {
+        const { rows: [other] } = await this.options.db.query<{ added: boolean; blocked: boolean }>(`select
+          exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2) as added,
+          exists (select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
+            and (exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2)
+              or exists (select 1 from bot_public_blocks s where s.bot = $1 and s.guild = $2 and s.blocked_by = 'team')
+              or ($2::text is null and $3::text is not null and not exists (select 1 from app_bots b where b.bot = $1 and b.owner = $3)
+                and not exists (select 1 from bot_collaborators c where c.bot = $1 and c.person = $3)))) as blocked`, [event.bot, event.guild, "user" in event ? event.user?.id ?? null : null]);
+        if (other?.blocked) {
+          if (!queue) database.abortEvent();
+          return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
+        }
+        addedByPublicLink = other?.added === true;
       }
       if (queue) {
         const legacy = Promise.allSettled([...(this.legacyStorageTurns.get(event.bot) ?? [])]);

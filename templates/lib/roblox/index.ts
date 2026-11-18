@@ -9,14 +9,16 @@ import { SETTINGS, type RobloxCore } from "./settings.ts";
 import { MIGRATIONS, claimDue, countLinked, expiredPending, getServer, listBinds, markLeft, setUpServers, tidy } from "./store.ts";
 import { checkMember, queueCheck } from "./sync.ts";
 import { beforeSetupCard, DONE, linkCard, ME, memberCard } from "./views.ts";
-import { WHO, letIn, whoisCommand } from "./whois.ts";
+import { WHO, letInPress, whoisCommand } from "./whois.ts";
 import { RK, openCard, rankCommand, rankPress } from "./rankcard.ts";
 import { ALL, checkJob, everyoneClick, finishIfDone, scanTimer, staffAnswer, trickle, updateCommand } from "./everyone.ts";
 import { setupClick, setupCommand } from "./setup.ts";
 import { BIND_DELETE, BIND_KIND, BIND_ROLE, SETUP, bindClick } from "./pages.ts";
-import { GAME_TIMER, gameCommand, gameTimer, pickGame, postGame } from "./game.ts";
+import { GAME_TIMER, gameCommand, gameTimer, postGame } from "./game.ts";
 import { LISTENERS, robloxApi } from "./seams.ts";
-import { groupName, logLine, readGroup, staffPress } from "./reads.ts";
+import { groupName, logLine, noteKeys, staffPress } from "./reads.ts";
+import { settingsChanged } from "./changed.ts";
+import { dashboardUi } from "./dashboard.ts";
 // The seam other modules read (core.module("roblox")): core's Apis gets this shape when its registry has roblox.
 export type { RobloxAccount, RobloxApi, RobloxCheck } from "./api.ts";
 
@@ -72,7 +74,7 @@ async function whoClick(event: InteractionEvent, ctx: Ctx, core: RobloxCore): Pr
   if (action === "l") {
     const refused = await core.mayActOn(guild, event.user.id, user, "let in");
     if (refused) return void await ctx.reply(privately(refused));
-    return letIn(event, ctx, core, user);
+    return letInPress(event, ctx, core, user);
   }
   if (user !== event.user.id) {
     const refused = await core.mayActOn(guild, event.user.id, user, "update");
@@ -101,6 +103,7 @@ export default defineModule({
   description: "Roblox accounts linked on camel's page, roles from group ranks, ranking, and the game's status.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
+  ui: dashboardUi,
   // Staff buttons (whois, Update everyone) check core.isStaff; the game post's peak is in the server's time zone.
   staff: true,
   timezone: true,
@@ -159,15 +162,11 @@ export default defineModule({
       }
       for (const guild of guilds) await finishIfDone(ctx, core, guild);
     }
+    await noteKeys(ctx, core, guilds);
     await trickle(sweep, ctx, core, guilds);
   },
 
-  async settingsChanged(guild, changed, ctx, core) {
-    const settings = await core.settings(guild);
-    if (changed.includes("group")) await readGroup(ctx, core, guild, settings.group);
-    if (changed.includes("game") && settings.game) await pickGame(ctx, core, guild, settings.game);
-    if (changed.includes("game") || changed.includes("gameChannel")) await postGame(ctx, core, guild);
-  },
+  settingsChanged,
 
   async recheck(guild, purpose, ctx, core) {
     await core.problem(guild, purpose, null);

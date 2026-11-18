@@ -4,7 +4,7 @@
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage, Row, RobloxGroup, RobloxRole } from "camel-bots";
 import { card, channelMention, escapeMarkdown, idParts, privately, userMention } from "../core/index.ts";
 import { CARD_MS, TEXT } from "./config.ts";
-import type { RobloxCore } from "./settings.ts";
+import type { RobloxCore, Values } from "./settings.ts";
 import { getCard, getPerson, linkedTo, saveCard, type Card } from "./store.ts";
 import { givableRanks } from "./binds.ts";
 import { canRank, type RankTarget } from "./authority.ts";
@@ -79,6 +79,42 @@ async function rankCard(ctx: Ctx, guild: string, id: number, target: RankTarget,
   });
 }
 
+export type RankToResult =
+  | { ok: false; code: string; text: string; group?: RobloxGroup; rank?: { name: string; rank: number } }
+  | { ok: true; changed: boolean; from: RobloxRole; to: RobloxRole; group: RobloxGroup; actorRank: RobloxRole; target: RankTarget; rolesLater?: true };
+
+/** The card and page both read the live ranks, check authority, change the rank, then update Discord roles. */
+export async function rankTo(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, actor: { id: string; name: string },
+  who: { roblox: number; name: string; user: string | null }, pick: (ranks: RobloxRole[], current: number) => number | undefined, reason: string,
+  readName?: () => Promise<string>): Promise<RankToResult> {
+  const memberships = await ctx.roblox.groups(who.roblox);
+  const now = memberships.find(entry => entry.group.id === settings.group)?.role;
+  // A card resolves its saved target's name after memberships, as it did before sharing this function.
+  const target: RankTarget = { ...who, name: readName ? await readName() : who.name, rank: now?.rank ?? 0 };
+  const group = await ctx.roblox.group(settings.group);
+  if (!group) return { ok: false, code: "groupGone", text: TEXT.problemGroup(settings.group, core.command("setup")) };
+  const to = pick(givableRanks(group.roles), target.rank);
+  if (to === undefined || !Number.isInteger(to)) return { ok: false, code: "pick", text: TEXT.rankRefused(escapeMarkdown(group.name)), group };
+  const check = await canRank(ctx, core, guild, settings, actor.id, target, to);
+  if (!check.ok) return { ...check, group };
+  const done = await changeRank(ctx, core, guild, settings, {
+    roblox: target.roblox, name: target.name, user: target.user, group: group.id, groupName: escapeMarkdown(group.name),
+    from: { rank: target.rank, name: now?.name ?? "Guest" }, to, by: actor.id, byName: userMention(actor.id), byLabel: actor.name, reason, kind: "staff",
+  });
+  if (!done.ok) return { ...done, group };
+  // The rank is changed and recorded: Roblox busy for the roles check after it keeps all that, and the roles follow at
+  // their next check.
+  let rolesLater = false;
+  try {
+    const checked = target.user ? await checkMember(ctx, core, guild, target.user, "ranked") : null;
+    if (checked && (checked.kind === "busy" || checked.slowed)) rolesLater = true;
+  } catch (error) {
+    if (!isRobloxBusy(error)) throw error;
+    rolesLater = true;
+  }
+  return { ...done, group, actorRank: check.actorRank, target, ...(rolesLater ? { rolesLater: true as const } : {}) };
+}
+
 /** A press on a rank card: canRank again, the change, then the card with the new rank. */
 export async function rankPress(event: InteractionEvent, ctx: Ctx, core: RobloxCore): Promise<void> {
   const guild = event.guild!;
@@ -88,26 +124,14 @@ export async function rankPress(event: InteractionEvent, ctx: Ctx, core: RobloxC
   if (saved.actor !== event.user.id) return void await ctx.reply(privately(TEXT.notYours));
   const settings = await core.settings(guild);
   try {
-    const memberships = await ctx.roblox.groups(saved.target_roblox);
-    const now = memberships.find(entry => entry.group.id === settings.group)?.role;
-    const target: RankTarget = { roblox: saved.target_roblox, name: await nameOf(ctx, guild, saved), user: saved.target_user || null, rank: now?.rank ?? 0 };
-    const group = await ctx.roblox.group(settings.group);
-    if (!group) return void await ctx.reply(privately(TEXT.problemGroup(settings.group, core.command("setup"))));
-    const ranks = givableRanks(group.roles);
-    const to = action === "u" ? ranks.find(rank => rank.rank > target.rank)?.rank
-      : action === "d" ? [...ranks].reverse().find(rank => rank.rank < target.rank)?.rank
-      : Number(event.values?.[0]);
-    if (to === undefined || !Number.isInteger(to)) return void await ctx.reply(privately(TEXT.rankRefused(escapeMarkdown(group.name))));
-    const check = await canRank(ctx, core, guild, settings, event.user.id, target, to);
-    if (!check.ok) return void await ctx.reply(privately(check.text));
-    const done = await changeRank(ctx, core, guild, settings, {
-      roblox: target.roblox, name: target.name, user: target.user, group: group.id, groupName: escapeMarkdown(group.name),
-      from: { rank: target.rank, name: now?.name ?? "Guest" }, to, by: event.user.id, byName: userMention(event.user.id), byLabel: event.user.name, reason: saved.reason, kind: "staff",
-    });
+    const done = await rankTo(ctx, core, guild, settings, event.user,
+      { roblox: saved.target_roblox, name: "", user: saved.target_user || null },
+      (ranks, current) => action === "u" ? ranks.find(rank => rank.rank > current)?.rank
+        : action === "d" ? [...ranks].reverse().find(rank => rank.rank < current)?.rank : Number(event.values?.[0]), saved.reason, () => nameOf(ctx, guild, saved));
     if (!done.ok) return void await ctx.reply(privately(done.text));
-    if (target.user) await checkMember(ctx, core, guild, target.user, "ranked");
-    const headline = done.changed ? TEXT.rankDone(escapeMarkdown(target.name), escapeMarkdown(done.to.name), target.user !== null) : TEXT.rankUnchanged(escapeMarkdown(target.name), escapeMarkdown(done.to.name));
-    const after = await rankCard(ctx, guild, saved.id, { ...target, rank: done.to.rank }, group, check.actorRank, settings.rankLog, headline);
+    const { target, group, actorRank } = done;
+    const headline = done.changed ? TEXT.rankDone(escapeMarkdown(target.name), escapeMarkdown(done.to.name), target.user !== null && !done.rolesLater) : TEXT.rankUnchanged(escapeMarkdown(target.name), escapeMarkdown(done.to.name));
+    const after = await rankCard(ctx, guild, saved.id, { ...target, rank: done.to.rank }, group, actorRank, settings.rankLog, headline);
     await show(event, ctx, after);
   } catch (error) {
     if (!isRobloxBusy(error)) throw error;

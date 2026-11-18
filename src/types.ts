@@ -705,6 +705,11 @@ export interface BotHost {
   config?(): Promise<ConfigValues>;
   /** The bot's current command prefix: its name on the shared app, or "" on its own app. */
   commandPrefix?(): Promise<string>;
+  /**
+   * ctx.addedByPublicLink: whether the event's server is one someone else added the bot to with its public link (a
+   * bot_public_servers row). Omitted, false: previews, replays and events with no server.
+   */
+  addedByPublicLink?(): Promise<boolean>;
   webhooks?: WebhookHost;
   discord: {
     reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }>;
