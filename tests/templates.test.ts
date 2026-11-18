@@ -1,7 +1,7 @@
 // Templates (templates/README.md, src/templates/assemble.ts): every catalog entry assembles to a bot that passes
 // camel-builder's check with no problem and no warning, within the typecheck's limits; and lib/core and leveling do what
 // they say, run through the real runtime as a preview runs a bot (tests/template-harness.ts).
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
@@ -10,7 +10,7 @@ import {
   ALL_IN_ONE, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, MEMBER_METHODS, memberMethodWarning, TemplateRig, textOf,
   TYPECHECK_COLD_MS, TYPECHECK_WARM_MS, unacknowledged, type Run,
 } from "./template-harness.ts";
-import { pagedBot } from "./templates-pages-rig.ts";
+import { pagedBot, pagedTemplates } from "./templates-pages-rig.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -88,10 +88,13 @@ async function withAllOfCore(ids: string[]): Promise<number> {
   return (await bundleSize({ ...files, "bot.ts": bot }, pool)).bytes;
 }
 
-/** A bot of catalog modules and a test module of its own (lib/probe/index.ts), composed last. */
-async function withProbe(ids: string[], probe: string): Promise<Record<string, string>> {
-  const { files, modules } = await assembleTemplate(ids);
-  return { ...files, "lib/probe/index.ts": probe, "bot.ts": botTs([...modules, "probe"]) };
+/**
+ * A bot of catalog modules (from `from`, a templates folder of its own, else the real one) and a test module of its own
+ * (lib/probe/index.ts), composed last. Its bot.ts exports `ui` when one of the modules has a page, as made.
+ */
+async function withProbe(ids: string[], probe: string, from: { dir: string; catalog: CatalogEntry[] } | undefined = undefined): Promise<Record<string, string>> {
+  const { files, modules } = await assembleTemplate(ids, from);
+  return { ...files, "lib/probe/index.ts": probe, "bot.ts": botTs([...modules, "probe"], Object.keys(files).some(path => path.startsWith("ui/"))) };
 }
 
 const sent = (run: Run) => run.calls.filter(call => call.method === "send");
@@ -371,37 +374,49 @@ test("assembling: needs first, then by order; combos open; unknown ids and loops
   assert.ok(files["lib/core/README.md"] && files["lib/leveling/README.md"]);
 });
 
-test("adding a module: new files only, a changed file is a conflict left alone, bot.ts rewritten only while it is as generated", async () => {
-  const core = (await assembleTemplate([])).files;
-  const plain = await addModules(core, ["leveling"]);
+/**
+ * A templates folder of the real lib/core and test-only modules (tests/templates-pages-rig.ts): `plain` is a module
+ * without a page (with a command, plain hello), which any catalog module may stop being.
+ */
+function plainTemplates(t: TestContext) {
+  const from = pagedTemplates();
+  t.after(() => from.close());
+  return { dir: from.dir, catalog: from.catalog };
+}
+
+test("adding a module: new files only, a changed file is a conflict left alone, bot.ts rewritten only while it is as generated", async t => {
+  const from = plainTemplates(t);
+  const core = (await assembleTemplate([], from)).files;
+  const plain = await addModules(core, ["plain"], from);
   assert.deepEqual(plain.conflicts, []);
-  assert.deepEqual(plain.added, ["leveling"]);
-  assert.ok(plain.files["lib/leveling/index.ts"] && !plain.files["lib/core/index.ts"], "core is there already");
+  assert.deepEqual(plain.added, ["plain"]);
+  assert.ok(plain.files["lib/plain/index.ts"] && !plain.files["lib/core/index.ts"], "core is there already");
   assert.equal(plain.botTs.rewritten, true);
-  assert.equal(plain.files["bot.ts"], botTs(["leveling"]));
-  assert.match(plain.notes, /\*\*Leveling\*\*/);
+  assert.equal(plain.files["bot.ts"], botTs(["plain"]));
+  assert.match(plain.notes, /\*\*Plain\*\*/);
   const edited = { ...core, "bot.ts": core["bot.ts"]!.replace("compose([]", "compose([extras]"), "lib/core/text.ts": "// mine\n" };
-  const added = await addModules(edited, ["leveling"]);
+  const added = await addModules(edited, ["plain"], from);
   assert.equal(added.botTs.rewritten, false);
   assert.equal(added.files["bot.ts"], undefined);
-  assert.deepEqual(added.botTs.imports, ['import leveling from "./lib/leveling/index.ts";']);
-  assert.deepEqual(added.botTs.compose, ["leveling"]);
+  assert.deepEqual(added.botTs.imports, ['import plain from "./lib/plain/index.ts";']);
+  assert.deepEqual(added.botTs.compose, ["plain"]);
   assert.deepEqual(added.conflicts, ["lib/core/text.ts"]);
   assert.equal(added.files["lib/core/text.ts"], undefined);
   // Already there: nothing to add.
-  const again = await addModules({ ...core, ...plain.files }, ["leveling"]);
+  const again = await addModules({ ...core, ...plain.files }, ["plain"], from);
   assert.deepEqual([again.added, Object.keys(again.files), again.conflicts], [[], [], []]);
 });
 
-test("compose refuses at load (so check says so): one command in two modules (same group and name), naming both; staff checks need no roles flag", { skip, timeout: 60_000 }, async () => {
+test("compose refuses at load (so check says so): one command in two modules (same group and name), naming both; staff checks need no roles flag", { skip, timeout: 60_000 }, async t => {
+  const from = plainTemplates(t);
   const clash = `import { defineModule } from "../core/index.ts";
-    export default defineModule({ id: "probe", title: "Probe", manifest: { commands: [{ name: "rank", group: "level", description: "Mine" }] }, async command() {} });`;
-  const checked = await checkBot(await withProbe(["leveling"], clash), { pool });
+    export default defineModule({ id: "probe", title: "Probe", manifest: { commands: [{ name: "hello", group: "plain", description: "Mine" }] }, async command() {} });`;
+  const checked = await checkBot(await withProbe(["plain"], clash, from), { pool });
   assert.equal(checked.ok, false);
-  assert.match(checked.problems.join("\n"), /leveling and probe both have the command "level rank": rename one, or put it in the module's own group/);
-  // Its own group: fine, though leveling has a rank too.
-  const own = clash.replace('group: "level"', 'group: "probe"');
-  assert.deepEqual((await checkBot(await withProbe(["leveling"], own), { pool })).problems, []);
+  assert.match(checked.problems.join("\n"), /plain and probe both have the command "plain hello": rename one, or put it in the module's own group/);
+  // Its own group: fine, though plain has a hello too.
+  const own = clash.replace('group: "plain"', 'group: "probe"');
+  assert.deepEqual((await checkBot(await withProbe(["plain"], own, from), { pool })).problems, []);
   // fetchMember needs no flag, so a staff check asks servers for nothing.
   const staffless = `import { defineModule } from "../core/index.ts";
     export default defineModule({ id: "probe", title: "Probe", staff: true, async interaction() {} });`;
