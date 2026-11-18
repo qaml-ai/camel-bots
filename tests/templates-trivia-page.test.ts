@@ -25,7 +25,7 @@ type Period = typeof periods[number];
  * trivia_notify is a member method, so the check warns about it, as about every one. MEMBER_METHODS
  * (tests/template-harness.ts) will list it with its proof when the batch is integrated; until then this file names it.
  */
-const ACKNOWLEDGED = { ...MEMBER_METHODS, trivia: { notify: "tests/templates-trivia-page-who.test.ts: trivia_notify, the one method members may call, changes only the presser's own notify flag in this server" } };
+const ACKNOWLEDGED = MEMBER_METHODS;
 
 async function start(t: TestContext) {
   const rig = await TemplateRig.start(["trivia"], pool);

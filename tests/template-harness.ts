@@ -242,7 +242,9 @@ export async function checkBot(files: Record<string, string>, options: { pool: C
  * member-method warning for exactly these and no other.
  */
 // Each batch adds its module's entries.
-export const MEMBER_METHODS: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
+export const MEMBER_METHODS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  trivia: { notify: "tests/templates-trivia-page-who.test.ts: trivia_notify, the one method members may call, changes only the presser's own notify flag in this server" },
+};
 
 /** uiWarnings' own warning for a member method, by the name compose gives it (`<module>_<method>`). */
 export const memberMethodWarning = (module: string, method: string): string =>
