@@ -336,9 +336,14 @@ const LISTED = [[IDS.general, "text"], [IDS.levels, "announcement"], [VOICE, "vo
 const THREAD = "200000000000000031", ELSEWHERE = "200000000000000032", STORED = "200000000000000033";
 const THREADS: Record<string, string> = { [THREAD]: IDS.guildA, [ELSEWHERE]: "100000000000000099" };
 const MODERATOR = PREVIEW_ROLES[0]!.id, MEMBER = PREVIEW_ROLES[1]!.id, MISSING = "400000000000000099", MISSING2 = "400000000000000098";
+/** A bot's own role in the server (Discord marks it managed): listRoles lists it, and the role picker never offers it. */
+const BOTS = "100000000000000019";
 
 test("core.checkSettingIn on a page: a channel or role is saved only when it is the server's (a channel the bot can see, of the setting's types); what the setting holds is taken without a read, a new id one listing, and one not listed (a thread) is read alone, stopping at the first miss", options, async () => {
-  const { listChannels, getChannel } = RecordingDiscordHost.prototype;
+  const { listChannels, getChannel, listRoles } = RecordingDiscordHost.prototype;
+  RecordingDiscordHost.prototype.listRoles = async function (guild) {
+    return [...await listRoles.call(this, guild), { id: BOTS, name: "Other bot", color: 0, position: 3, hoist: false, mentionable: false, managed: true, permissions: [] }];
+  };
   RecordingDiscordHost.prototype.listChannels = async function (guild) {
     return LISTED.map(([id, type], position) => ({ id, guild: String(guild ?? IDS.guildA), name: `c${position}`, type, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
   };
@@ -406,8 +411,13 @@ test("core.checkSettingIn on a page: a channel or role is saved only when it is 
         await no("helpers", { ids: [MEMBER, MISSING] }, "Helper roles takes up to 2 roles of this server.", roleReads(1));
         await no("helpers", { ids: [MISSING, MISSING2] }, "Helper roles takes up to 2 roles of this server.", roleReads(1));
         await no("helpers", { ids: [MODERATOR, MEMBER, IDS.guildA] }, "Helper roles takes up to 2 roles.", []);
+        // Never @everyone (the server's id), with no read; nor a role Discord marks managed, which only listRoles says
+        // (getRole doesn't). The same words.
+        await no("helper", { id: IDS.guildA }, "Helper role takes a role of this server, or none.", []);
+        await no("helpers", { ids: [MODERATOR, IDS.guildA] }, "Helper roles takes up to 2 roles of this server.", []);
+        if (flags) await no("helper", { id: BOTS }, "Helper role takes a role of this server, or none.", ["listRoles"]);
         assert.deepEqual(row(), { alerts: null, rooms: [], helper: MODERATOR, helpers: [MODERATOR, MEMBER], chats: flags ? [STORED, THREAD] : [STORED] }, "only what passed was saved");
       } finally { rig.close(); }
     }
-  } finally { Object.assign(RecordingDiscordHost.prototype, { listChannels, getChannel }); }
+  } finally { Object.assign(RecordingDiscordHost.prototype, { listChannels, getChannel, listRoles }); }
 });

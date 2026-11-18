@@ -104,7 +104,9 @@ export function checkSetting(module: AnyModule, key: string, value: unknown): Se
  * server's: getChannel (a thread counts where the setting takes threads; it needs `channels` or `manageChannels`, so
  * without either a new thread is refused), or getRole where listRoles is refused (a module with neither roles nor
  * moderation, a public link's server that didn't allow them). listRoles lists every role, so one it lacks is no
- * role of the server's. A wait is thrown, as any.
+ * role of the server's. Never @everyone (the server's id), nor a role Discord marks managed (a bot's or an
+ * integration's own), as /settings' role picker offers; getRole doesn't say managed, so only listRoles refuses those.
+ * A wait is thrown, as any.
  */
 export async function checkSettingIn(scope: Scope, module: AnyModule, guild: string, key: string, value: unknown): Promise<SettingCheck> {
   const checked = checkSetting(module, key, value);
@@ -133,14 +135,17 @@ export async function checkSettingIn(scope: Scope, module: AnyModule, guild: str
     }
     return checked;
   }
+  // As /settings' role picker offers: never @everyone (the server's id), nor a bot's or an integration's own role.
+  if (ids.includes(guild)) return no;
   let listed: ReadonlySet<string> | null;
   try {
-    listed = new Set((await discord.listRoles(guild)).map(role => role.id));
+    listed = new Set((await discord.listRoles(guild)).filter(role => !role.managed).map(role => role.id));
   } catch (error) {
     if (isBusy(error)) throw error;
     listed = null;
   }
   for (const id of ids) {
+    // getRole doesn't say whether a role is managed: only listRoles can refuse those.
     const found = listed ? listed.has(id) : (await discord.getRole(guild, id)) !== null;
     if (!found) return no;
   }

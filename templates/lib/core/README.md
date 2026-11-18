@@ -158,9 +158,11 @@ channel and role ones may say what `empty` means.
   /settings only offer those). Ids the setting holds already are taken without a read, so saving a list again costs
   nothing. New ones are looked up in one `listChannels` or `listRoles`; one that isn't listed (a thread: listChannels
   has none) is read on its own, one at a time, stopping at the first miss: `getChannel` (which needs `channels` or
-  `manageChannels`, so without either a new thread is refused), or `getRole` where listRoles is refused. A page's
-  settings method (with `needs: ["manageServer"]`) saves with it, once per save, never in a data read. Then call
-  `setSetting` for each key and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
+  `manageChannels`, so without either a new thread is refused), or `getRole` where listRoles is refused. Never
+  @everyone, nor a bot's or an integration's own role (managed), as the role picker offers; getRole doesn't say
+  managed, so those are refused only where listRoles works (a bot with `roles` or `moderation`). A page's settings
+  method (with `needs: ["manageServer"]`) saves with it, once per save, never in a data read. Then call `setSetting`
+  for each key and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
   Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing
