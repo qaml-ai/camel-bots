@@ -593,7 +593,7 @@ test("invalid settings, hidden parts, and unsafe Verified, Also give and Unverif
     const before = state(r); refused(await settings(r, part, args), words); assert.deepEqual(state(r), before);
   }
   await no(rig, "retired_section", {}, reload);
-  await no(rig, "raid", { raidAt: -1, raidMode: "pause" }, "Raid mode at: a whole number from 0 to 100.");
+  await no(rig, "raid", { raidAt: -1, raidMode: "pause" }, "Raid mode at takes a whole number from 0 to 100.");
   await no(rig, "check", { challenge: "unknown" }, "Challenge: one of emoji, button, question.");
   await no(rig, "staff", { verification_staffRoles: ["gone"], review: "never" }, "Those staff roles couldn't be saved. Reload the page and pick them again.");
   const hidden = "This setting isn't used in this bot. Reload the page.";
