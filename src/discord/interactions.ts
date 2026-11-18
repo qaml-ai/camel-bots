@@ -14,14 +14,14 @@
  */
 
 import type { KeyObject } from "node:crypto";
-import type { BotModal, CommandEvent, InteractionEvent, Snowflake } from "../types.ts";
+import type { BotManifest, BotModal, CommandEvent, InteractionEvent, ServerCommand, Snowflake } from "../types.ts";
 import { InteractionType, MessageFlags, ResponseType, isSnowflake, person, snowflakeTime, type RawInteraction } from "./api.ts";
-import { deniedCommand, findCommand, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel } from "./commands.ts";
+import { deniedCommand, findCommand, mergeServerCommands, serverCommand, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel } from "./commands.ts";
 import { commandModal, modalResponse, readModalSubmit } from "./modals.ts";
 import { interactionPermissions } from "./manage.ts";
 import type { BotDirectory, BotProfile } from "./directory.ts";
 import type { DiscordRest } from "./rest.ts";
-import { ValidationError, formChoices, parseCustomId, parseFormCustomId, withChoices } from "./validate.ts";
+import { ValidationError, formChoices, parseCustomId, parseFormCustomId, revisionFormCustomId, withChoices } from "./validate.ts";
 import { interactionPublicKey, verifyInteraction } from "./verify.ts";
 
 export interface InteractionsOptions {
@@ -51,6 +51,7 @@ export const NOT_AVAILABLE = "This command isn't available here any more.";
 export const NOT_OURS = "This button doesn't belong to a camel bot.";
 export const TOO_SLOW = "That took too long to open. Try again.";
 export const FORM_GONE = "This form isn't available any more.";
+export const FORM_CHANGED = "This form changed while it was open. Open it again.";
 
 /**
  * Discord drops an interaction whose first response hasn't reached it within 3 s of its creation ("The application did
@@ -294,10 +295,13 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
     const read = readTopLevel(interaction.data?.name, interaction.data?.options, interaction.data?.resolved);
     const manifest = read && (await directory.manifest(bot.id));
-    const command = read && manifest?.commands?.find((c) => c.name === read.name && c.group === read.group);
+    const page = read && manifest && interaction.guild_id && !read.group
+      ? (await pageCommands(directory, bot.id, interaction.guild_id, manifest)).find(command => command.name === read.name) : undefined;
+    const command = interaction.data?.guild_id
+      ? interaction.data.guild_id === interaction.guild_id ? page : undefined
+      : read && manifest?.commands?.find((c) => c.name === read.name && c.group === read.group);
     if (!read || !manifest || !command) {
-      // A command Discord still shows that the release doesn't have: a guild command is never camel's (an own app's are
-      // global), so one there was registered by other code with the app's token, and stays beside camel's.
+      // Guild commands belong to this bot only when this server's saved page set names them.
       console.log(JSON.stringify({
         type: "app_command_unknown", bot: bot.id, command: interaction.data?.name ?? null, group: read?.group ?? null, released: !!manifest,
         registered: interaction.data?.guild_id ? "guild" : "global",
@@ -310,13 +314,13 @@ export async function routeApp(directory: BotDirectory, bot: BotProfile, interac
     if (!interaction.guild_id && command.dms !== true && command.userInstall !== true) return { ok: false, message: NOT_AVAILABLE };
     const denied = deniedCommand(command, interaction.member);
     if (denied) return { ok: false, message: denied };
-    if (command.modal) return opened(modalCustomId(bot.id, command.name, command.group), commandModal(manifest, command.modal));
+    if (command.modal) return openCommand(directory, bot.id, base.guild, manifest, command, command === page);
     const resolved = readResolved(interaction.data?.resolved, interaction.guild_id);
     return {
       ok: true,
       event: {
         kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command.ephemeral === true }, name: read.name, ...(read.group ? { group: read.group } : {}),
-        options: read.options, ...(resolved ? { resolved } : {}),
+        options: command === page ? {} : read.options, ...(command !== page && resolved ? { resolved } : {}),
       },
     };
   }
@@ -351,15 +355,18 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     const sub = readSubcommand(interaction.data.options, interaction.data.resolved);
     if (!bot || !sub) return { ok: false, message: NOT_AVAILABLE };
     const manifest = await directory.manifest(bot.id);
-    const command = manifest?.commands?.find((c) => c.name === sub.name && c.group === sub.group);
+    const page = manifest && !sub.group ? (await pageCommands(directory, bot.id, guild, manifest)).find(command => command.name === sub.name) : undefined;
+    const command = manifest?.commands?.find((c) => c.name === sub.name && c.group === sub.group) ?? page;
+    // A removed page command, or one saved only in another server, must not fall through to the bot's handler.
+    if (manifest && !command) return { ok: false, message: NOT_AVAILABLE };
     // A subcommand's `requires` is only ours to check: Discord hides the shared app's commands as a whole.
     const denied = command && deniedCommand(command, interaction.member);
     if (denied) return { ok: false, message: denied };
-    if (manifest && command?.modal) return opened(modalCustomId(bot.id, command.name, command.group), commandModal(manifest, command.modal));
+    if (manifest && command?.modal) return openCommand(directory, bot.id, guild, manifest, command, command === page);
     const resolved = readResolved(interaction.data.resolved, interaction.guild_id);
     const event: CommandEvent = {
       kind: "command", bot: bot.id, ...base, interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, name: sub.name, ...(sub.group ? { group: sub.group } : {}),
-      options: sub.options, ...(resolved ? { resolved } : {}),
+      options: command && command === page ? {} : sub.options, ...(command !== page && resolved ? { resolved } : {}),
     };
     return { ok: true, event };
   }
@@ -398,6 +405,39 @@ export function dmButtonEvent(interaction: RawInteraction, bot: string, customId
 
 type Base = NonNullable<ReturnType<typeof eventBase>>;
 
+async function pageCommands(directory: BotDirectory, bot: string, guild: string, manifest: BotManifest) {
+  const row = await directory.serverCommands?.read(bot, guild);
+  return mergeServerCommands(manifest, row?.commands ?? []).commands.map(serverCommand);
+}
+
+async function openCommand(directory: BotDirectory, bot: string, guild: string | null, manifest: BotManifest,
+  command: NonNullable<BotManifest["commands"]>[number], page: boolean): Promise<Routed> {
+  const row = guild ? await directory.serverCommands?.get(bot, guild) : null;
+  if (page) {
+    // The routing cache can predate this row. Bind the command, form and revision to the same fresh read.
+    const fresh = mergeServerCommands(manifest, row?.commands ?? []).commands.find(entry => entry.name === command.name);
+    if (!fresh?.form || !row) return { ok: false, message: NOT_AVAILABLE };
+    command = serverCommand(fresh);
+  }
+  if (typeof command.modal === "string" && row && (Object.hasOwn(row.forms, command.modal) || page)) {
+    const id = command.group ? `${command.group} ${command.name}` : command.name;
+    return openStored(bot, command.modal, row.revision, id, commandModal(manifest, command.modal, row.forms));
+  }
+  return opened(modalCustomId(bot, command.name, command.group), commandModal(manifest, command.modal));
+}
+
+function openStored(bot: string, name: string, revision: number, id: string, modal: BotModal | undefined, choices: string[] = []): Routed {
+  try {
+    const customId = revisionFormCustomId(bot, name, revision, id);
+    const withValues = choices.length ? withChoices(customId, choices) : customId;
+    if (!withValues) return { ok: false, message: "This form's button id and choices are too long. Shorten the button's customId or its values." };
+    return opened(withValues, modal);
+  } catch (error) {
+    if (error instanceof ValidationError) return { ok: false, message: "This form's command or button id is too long. Shorten its name or customId." };
+    throw error;
+  }
+}
+
 /** Open a form (the interaction's first answer); one its version no longer has is gone. */
 function opened(customId: string, modal: BotModal | undefined): Routed {
   if (!modal) return { ok: false, message: FORM_GONE };
@@ -414,14 +454,18 @@ function opened(customId: string, modal: BotModal | undefined): Routed {
  * A command's form, submitted: private when the command is; refused to whoever may no longer use it. Its event's
  * customId is the command's name, and `group` its group's.
  */
-async function commandSubmit(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction, name: string, group?: string): Promise<Routed> {
+async function commandSubmit(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction, name: string, group?: string, page?: ServerCommand[]): Promise<Routed> {
   // A form opened before its id had the group names the command by name alone.
-  const command = findCommand((await directory.manifest(bot))?.commands, name, group, true);
+  const manifest = await directory.manifest(bot);
+  const command = findCommand(manifest?.commands, name, group, true)
+    ?? (base.guild && manifest && !group ? (page ? mergeServerCommands(manifest, page).commands.map(serverCommand)
+      : await pageCommands(directory, bot, base.guild, manifest)).find(command => command.name === name) : undefined);
+  if (page && !command) return { ok: false, message: NOT_AVAILABLE };
   const denied = command && deniedCommand(command, interaction.member);
   if (denied) return { ok: false, message: denied };
   const values = readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved, interaction.guild_id);
   const permissions = base.guild ? interactionPermissions(interaction.member?.permissions) : undefined;
-  return { ok: true, event: { kind: "interaction", bot, ...base, ...(permissions !== undefined ? { permissions } : {}), interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...(command?.group ? { group: command.group } : {}), ...values } };
+  return { ok: true, event: { kind: "interaction", bot, ...base, ...(permissions !== undefined ? { permissions } : {}), interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...(command?.group ? { group: command.group } : {}), ...(typeof command?.modal === "string" ? { modal: command.modal } : {}), ...values } };
 }
 
 /**
@@ -432,13 +476,27 @@ async function commandSubmit(directory: BotDirectory, bot: string, base: Base, i
  */
 async function component(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction): Promise<Routed> {
   const customId = interaction.data?.custom_id ?? "";
-  const form = parseFormCustomId(customId);
   const submit = interaction.type === InteractionType.MODAL_SUBMIT;
+  const form = parseFormCustomId(customId, submit);
   if (form && !submit) {
     const chosen = interaction.data?.values?.map(String) ?? [];
+    const row = base.guild ? await directory.serverCommands?.get(bot, base.guild) : null;
+    if (row && Object.hasOwn(row.forms, form.modal)) return openStored(bot, form.modal, row.revision, form.id, row.forms[form.modal], chosen);
+    // Existing customIds may start with digits and a colon. Escape those on manifest forms so they stay plain ids.
+    if (/^(0|[1-9][0-9]*):/s.test(form.id)) return openStored(bot, form.modal, 0, form.id, (await directory.manifest(bot))?.modals?.[form.modal], chosen);
     const formId = chosen.length ? withChoices(customId, chosen) : customId;
     if (!formId) return { ok: false, message: FORM_GONE };
     return opened(formId, (await directory.manifest(bot))?.modals?.[form.modal]);
+  }
+  if (form?.revision !== undefined && submit) {
+    const row = base.guild ? await directory.serverCommands?.get(bot, base.guild) : null;
+    if (row?.revision !== form.revision) return { ok: false, message: FORM_CHANGED };
+    if (!interaction.message) {
+      const [first, second] = form.id.split(" ");
+      const routed = await commandSubmit(directory, bot, base, interaction, second ?? first!, second ? first : undefined, row.commands);
+      if (routed.ok && "event" in routed && routed.event.kind === "interaction") routed.event.modal = form.modal;
+      return routed;
+    }
   }
   const resolved = !submit ? readResolved(interaction.data?.resolved, interaction.guild_id) : undefined;
   const own = form ? formChoices(form.id) : null;

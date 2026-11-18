@@ -9,7 +9,8 @@
  * the payload while the row is written.
  */
 
-import type { Db } from "../db.ts";
+import { transaction, type Db } from "../db.ts";
+import { forgetServerCommands, invalidateServerCommands } from "./server-commands.ts";
 import type { Snowflake } from "../types.ts";
 import { isSnowflake } from "./api.ts";
 import type { BotDirectory } from "./directory.ts";
@@ -153,9 +154,13 @@ export async function placeUnplaced(db: Db, directory: Pick<BotDirectory, "bindJ
  * again places its bot again (`placed`).
  */
 export async function appGuildRemoved(db: Db, app: Snowflake, guild: Snowflake): Promise<void> {
-  await db.query(
-    `insert into app_guilds (app, guild, name, installed) values ($1, $2, '', false)
-     on conflict (app, guild) do update set installed = false, placed = false, updated_at = now()`,
-    [app, guild],
-  );
+  await transaction(db, async sql => {
+    await sql.query(
+      `insert into app_guilds (app, guild, name, installed) values ($1, $2, '', false)
+       on conflict (app, guild) do update set installed = false, placed = false, updated_at = now()`,
+      [app, guild],
+    );
+    await forgetServerCommands(sql, app, guild);
+  });
+  invalidateServerCommands(db, undefined, guild);
 }

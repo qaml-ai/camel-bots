@@ -11,6 +11,7 @@ import { PUBLIC_CAPABILITIES } from "./public-consent.ts";
  */
 
 import type { Db, Sql } from "../db.ts";
+import { ServerCommands, withServerCommandLock, queueBotServerCommands, queueServerCommandSync, forgetServerCommands, invalidateServerCommands } from "./server-commands.ts";
 import { invalidatePublicServers, lockPublicBot } from "./public-consent.ts";
 import { transaction } from "../db.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
@@ -98,16 +99,25 @@ export async function bindChannels(sql: Sql, bot: string, guild: Snowflake, chan
     [guild, bot, unique, all, all && options.auto === true, all && options.joined === true && options.auto !== true],
   );
   await queueGuilds(sql, [guild]);
+  await queueServerCommandSync(sql, rows[0].app, guild);
 }
 
 export class PgBotDirectory implements BotDirectory {
   readonly #db: Db;
+  readonly #read: Db | Sql;
+  readonly serverCommands: ServerCommands;
 
   readonly #leaveVoice?: (bot: string, guild: string) => Promise<unknown>;
 
-  constructor(db: Db, leaveVoice?: (bot: string, guild: string) => Promise<unknown>) {
+  constructor(db: Db, leaveVoice?: (bot: string, guild: string) => Promise<unknown>, read: Db | Sql = db) {
     this.#db = db;
+    this.#read = read;
+    this.serverCommands = new ServerCommands(db, undefined, read);
     this.#leaveVoice = leaveVoice;
+  }
+
+  withCommandLock<T>(app: string, guild: string, work: (directory: BotDirectory) => Promise<T>): Promise<T> {
+    return withServerCommandLock(this.#db, app, guild, sql => work(new PgBotDirectory(this.#db, this.#leaveVoice, sql)));
   }
 
   async upsertBot(p: BotProfile): Promise<void> {
@@ -126,6 +136,7 @@ export class PgBotDirectory implements BotDirectory {
       );
       // A server showing it by its name shows the new one.
       await queueBotGuilds(sql, p.id);
+      await queueBotServerCommands(sql, p.id);
     });
   }
 
@@ -148,6 +159,7 @@ export class PgBotDirectory implements BotDirectory {
       const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
       if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
       if (!app) await checkGuilds(sql, { ...profile(rows[0]), app: undefined });
+      const guilds = (await sql.query<{ guild: string }>("select guild from discord_bindings where bot = $1 order by guild", [bot])).rows.map(row => row.guild);
       try {
         await sql.query("update discord_bots set app = $2, updated_at = now() where bot = $1", [bot, app]);
         // An on code becomes the own-app address on attach, or a live Camel link on detach.
@@ -155,6 +167,9 @@ export class PgBotDirectory implements BotDirectory {
         if (app && !rows[0].app) await sql.query('update bot_public_links set ever_public = false where bot = $1 and "on" and ever_public', [bot]);
         if (!app) await sql.query('update bot_public_links set ever_public = true where bot = $1 and "on" and not ever_public', [bot]);
         await queueBotGuilds(sql, bot);
+        for (const scope of [...new Set([rows[0].app ?? "", app ?? ""])].sort()) {
+          for (const guild of guilds) await queueServerCommandSync(sql, scope || null, guild);
+        }
       } catch (error) {
         if ((error as { code?: string }).code === "23505") throw new BindingConflict("that Discord app already serves another bot");
         if ((error as { code?: string }).code === "23503") throw new BindingConflict("no such Discord app");
@@ -168,20 +183,25 @@ export class PgBotDirectory implements BotDirectory {
     const guilds = await transaction(this.#db, async (sql) => {
       await lockPublicBot(sql, bot);
       await lockBot(sql, bot);
+      await sql.query("select 1 from discord_bindings where bot = $1 order by guild for update", [bot]);
+      const app = (await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [bot])).rows[0]?.app;
       const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);
       if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
       await sql.query('update bot_public_links set ever_public = true where bot = $1 and "on" and not ever_public', [bot]);
       await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
+      await queueGuilds(sql, rows.map(row => row.guild));
+      if (app) for (const row of rows) await queueServerCommandSync(sql, app, row.guild);
       return rows.map((r) => r.guild);
     });
     invalidatePublicServers(this.#db, bot);
+    invalidateServerCommands(this.#db, bot);
     await Promise.all(guilds.map(guild => this.endVoice(bot, guild)));
     return guilds;
   }
 
   async appBot(app: Snowflake): Promise<AppBot | null> {
-    const { rows } = await this.#db.query<BotRow & { handlers: HandlerName[] | null; message_events: string | null }>(
+    const { rows } = await this.#read.query<BotRow & { handlers: HandlerName[] | null; message_events: string | null }>(
       `select ${BOT_COLUMNS}, v.handlers, b.manifest->>'messageEvents' as message_events from discord_bots b ${RELEASED} where b.app = $1`, [app]);
     return rows[0] ? {
       ...profile(rows[0]), ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}), ...(rows[0].message_events === "addressed" ? { messageEvents: "addressed" as const } : {}),
@@ -193,7 +213,7 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async binding(bot: string, guild: Snowflake): Promise<Binding | null> {
-    const { rows } = await this.#db.query<{ channels: string[]; all_channels: boolean; all_auto: boolean; all_joined: boolean }>(
+    const { rows } = await this.#read.query<{ channels: string[]; all_channels: boolean; all_auto: boolean; all_joined: boolean }>(
       "select channels, all_channels, all_auto, all_joined from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
     return rows[0] ? { channels: rows[0].channels, all: rows[0].all_channels, ...(rows[0].all_auto ? { auto: true } : {}), ...(rows[0].all_joined ? { joined: true } : {}) } : null;
   }
@@ -206,29 +226,36 @@ export class PgBotDirectory implements BotDirectory {
   async removeBot(bot: string): Promise<Snowflake[]> {
     const guilds = await transaction(this.#db, async (sql) => {
       await lockBot(sql, bot);
+      await sql.query("select 1 from discord_bindings where bot = $1 order by guild for update", [bot]);
+      const app = (await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [bot])).rows[0]?.app ?? null;
       await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
       await sql.query("delete from discord_bots where bot = $1", [bot]);
       await queueGuilds(sql, rows.map((r) => r.guild));
+      for (const row of rows) await queueServerCommandSync(sql, app, row.guild);
       return rows.map((r) => r.guild);
     });
     invalidatePublicServers(this.#db, bot);
+    invalidateServerCommands(this.#db, bot);
     await Promise.all(guilds.map(guild => this.endVoice(bot, guild)));
     return guilds;
   }
 
   async setManifest(bot: string, manifest: BotManifest | null): Promise<void> {
-    const { rowCount } = await this.#db.query("update discord_bots set manifest = $2, updated_at = now() where bot = $1", [bot, manifest === null ? null : JSON.stringify(manifest)]);
-    if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
+    await transaction(this.#db, async sql => {
+      const { rowCount } = await sql.query("update discord_bots set manifest = $2, updated_at = now() where bot = $1", [bot, manifest === null ? null : JSON.stringify(manifest)]);
+      if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
+      await queueBotServerCommands(sql, bot);
+    });
   }
 
   async bot(id: string): Promise<BotProfile | null> {
-    const { rows } = await this.#db.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [id]);
+    const { rows } = await this.#read.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [id]);
     return rows[0] ? profile(rows[0]) : null;
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
-    const { rows } = await this.#db.query<BotRow & { channels: string[]; all_channels: boolean; all_auto: boolean; capabilities: string[] | null; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
+    const { rows } = await this.#read.query<BotRow & { channels: string[]; all_channels: boolean; all_auto: boolean; capabilities: string[] | null; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
       `select ${BOT_COLUMNS}, g.channels, g.all_channels, g.all_auto, b.manifest, v.handlers, p.capabilities from discord_bindings g join discord_bots b using (bot) ${RELEASED} left join bot_public_servers p on p.bot = g.bot and p.guild = g.guild
        where g.guild = $1 and b.app is null
          and not (p.bot is not null and exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null)) order by b.bot`,
@@ -245,7 +272,7 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async botGuilds(bot: string): Promise<Snowflake[]> {
-    const { rows } = await this.#db.query<{ guild: string }>("select guild from discord_bindings where bot = $1 order by guild", [bot]);
+    const { rows } = await this.#read.query<{ guild: string }>("select guild from discord_bindings where bot = $1 order by guild", [bot]);
     return rows.map((r) => r.guild);
   }
 
@@ -264,7 +291,7 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async manifest(bot: string): Promise<BotManifest | null> {
-    const { rows } = await this.#db.query<{ manifest: BotManifest | null }>("select manifest from discord_bots where bot = $1", [bot]);
+    const { rows } = await this.#read.query<{ manifest: BotManifest | null }>("select manifest from discord_bots where bot = $1", [bot]);
     return rows[0]?.manifest ?? null;
   }
 
@@ -285,7 +312,7 @@ export class PgBotDirectory implements BotDirectory {
          on conflict (guild, bot) do nothing`,
         [guild, bot],
       );
-      if (rowCount) await queueGuilds(sql, [guild]);
+      if (rowCount) { await queueGuilds(sql, [guild]); await queueBotServerCommands(sql, bot); }
       return !!rowCount;
     });
   }
@@ -294,11 +321,15 @@ export class PgBotDirectory implements BotDirectory {
     await transaction(this.#db, async (sql) => {
       await lockPublicBot(sql, bot);
       await sql.query("delete from bot_public_adds where guild = $2 and code in (select code from bot_public_links where bot = $1)", [bot, guild]);
+      await sql.query("select 1 from discord_bindings where bot = $1 and guild = $2 for update", [bot, guild]);
+      const { rows: [profile] } = await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [bot]);
       const { rowCount } = await sql.query("delete from discord_bindings where guild = $1 and bot = $2", [guild, bot]);
       await sql.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
       if (rowCount) await queueGuilds(sql, [guild]);
+      if (profile) await queueServerCommandSync(sql, profile.app, guild);
     });
     invalidatePublicServers(this.#db, bot);
+    invalidateServerCommands(this.#db, bot, guild);
     await this.endVoice(bot, guild);
   }
 
@@ -496,12 +527,14 @@ export class PgBotDirectory implements BotDirectory {
     // A bot that has since moved to its own app keeps its rows: that app is still there. Pending adds are all
     // camelBot's (own apps never take the link's add flow), so they all go.
     if (left) await transaction(this.#db, async sql => {
+      await forgetServerCommands(sql, null, guild);
       await sql.query("delete from bot_public_adds where guild = $1", [guild]);
       await sql.query(`delete from discord_bindings where guild = $1 and bot in (select bot from bot_public_servers where guild = $1)
         and bot not in (select bot from discord_bots where app is not null)`, [guild]);
       await sql.query("delete from bot_public_servers where guild = $1 and bot not in (select bot from discord_bots where app is not null)", [guild]);
     });
     if (left) {
+      invalidateServerCommands(this.#db, undefined, guild);
       const { rows } = await this.#db.query("select v.bot from voice_calls v join discord_bots d on d.bot = v.bot where v.guild = $1 and d.app is null", [guild]);
       await Promise.all(rows.map(row => this.endVoice(row.bot, guild)));
     }

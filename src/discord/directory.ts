@@ -7,6 +7,7 @@
  */
 
 import { CAMEL_APP_RULES, countRefusal, type CamelRule } from "./camel-app-rules.ts";
+import type { ServerCommands } from "./server-commands.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { Limits, isSnowflake } from "./api.ts";
 import type { BreakerTrip } from "./breaker.ts";
@@ -124,6 +125,9 @@ export interface AppBot extends BotProfile {
 }
 
 export interface BotDirectory extends CreatedChannels, ModerationActions {
+  /** Production guild writers pin one connection and read the desired state inside this lock. */
+  withCommandLock?<T>(app: string, guild: string, work: (directory: BotDirectory) => Promise<T>): Promise<T>;
+  serverCommands?: ServerCommands;
   /**
    * Add or change a bot's profile (not its app: a new one starts on the shared app); a shared bot's new name or prefix
    * is checked against every guild it is in. A save racing a delete may add the bot again, but never under an app.

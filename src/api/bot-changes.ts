@@ -30,6 +30,7 @@ export type BotChangeKind =
   // A server's live settings (names only), its safety limits, secrets (names only), webhooks (names only, never their
   // URLs), the made-with line.
   | "settings" | "safety_limits" | "secret_set" | "secret_removed" | "webhook_added" | "webhook_rotated" | "webhook_removed" | "made_with"
+  | "server_commands" | "server_forms"
   // Where it runs.
   | "channel_added" | "channel_removed"
   | "public_link_on" | "public_link_off" | "public_link_code" | "public_server_removed" | "public_text"
@@ -259,6 +260,7 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
     });
     // `manager`: someone who manages that server changed it there (Server settings), not its owner or an editor.
     case "settings": return only({ ...where(), fields: strings(detail.fields).map(key => names.labels[key] ?? key), reset: on(detail.reset), manager: on(detail.rights === "manager") });
+    case "server_commands": case "server_forms": return { ...where(), names: strings(detail.names) };
     case "safety_limits": return only({ raised: typeof detail.raised === "string" ? detail.raised : undefined });
     // Secret names are the owner's alone, as in Settings.
     case "secret_set": case "secret_removed": return only({ secret: names.owner && typeof detail.name === "string" ? detail.name : undefined });

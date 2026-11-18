@@ -78,5 +78,6 @@ export class PreviewServer {
   /** A generation's, once reset away from. */
   async drop(bot: string, generation: number) {
     await this.db.query("delete from preview_server where bot = $1 and generation = $2", [bot, generation]);
+    await this.db.query("delete from preview_server_commands where bot_id = $1 and generation = $2", [bot, generation]);
   }
 }

@@ -10,7 +10,7 @@
  * guild).
  */
 
-import type { BotManifest, CommandEvent, CommandPermission, Resolved, Snowflake } from "../types.ts";
+import type { BotManifest, CommandEvent, CommandPermission, Resolved, ServerCommand, Snowflake } from "../types.ts";
 import {
   CHANNEL_KINDS, CommandType, Limits, OptionType, Permissions, avatarUrl, displayName,
   type RawApplicationCommand, type RawCommandOptionDef, type RawMember, type RawResolved,
@@ -369,10 +369,10 @@ const groupDescription = (group: string, members: ManifestCommand[]) => {
 };
 
 /** A bot's top-level command, or null when its manifest has no commands. Throws `ManifestError`. */
-export function botCommand(profile: BotProfile, manifest: BotManifest): CommandDef | null {
+export function botCommand(profile: BotProfile, manifest: BotManifest, page: readonly ServerCommand[] = []): CommandDef | null {
   const problems = manifestProblems(manifest);
   if (problems.length) throw new ManifestError(problems);
-  const commands = manifest.commands ?? [];
+  const commands = [...manifest.commands ?? [], ...mergeServerCommands(manifest, page).commands];
   if (commands.length === 0) return null;
   const def: CommandDef = {
     type: 1,
@@ -386,6 +386,23 @@ export function botCommand(profile: BotProfile, manifest: BotManifest): CommandD
   const total = characters(def);
   if (total > Limits.commandTotal) throw new ManifestError([`the commands' names, descriptions and choices add up to ${total} characters; Discord's limit is ${Limits.commandTotal}`]);
   return def;
+}
+
+/** Manifest entries always fit first. Remove clashes, then trim page entries from the end until the whole list fits. */
+export function mergeServerCommands(manifest: Pick<BotManifest, "commands">, page: readonly ServerCommand[]): { commands: ServerCommand[]; error: string | null } {
+  const fixed = manifest.commands ?? [];
+  const names = new Set(fixed.flatMap(command => [command.name, ...(command.group ? [command.group] : [])]));
+  const commands = page.filter(command => !names.has(command.name));
+  while (commands.length && (commandLayoutProblems([...fixed, ...commands]).length || commandSizeProblems([...fixed, ...commands]).length)) commands.pop();
+  const kept = new Set(commands.map(command => command.name));
+  const omitted = page.filter(command => !kept.has(command.name));
+  return { commands, error: omitted.length ? omitted.map(command => `/${command.name} didn't fit`).join("; ") : null };
+}
+
+/** Runtime shape of a page command (registration itself needs only its name and description). */
+export function serverCommand(command: ServerCommand): ManifestCommand {
+  const { form, ...rest } = command;
+  return { ...rest, ...(form ? { modal: form } : {}) };
 }
 
 /**
@@ -489,6 +506,31 @@ export interface SettledCommands {
 
 /** This process's settled overwrites, by app. Lost on a restart, which costs each such app one overwrite more. */
 const SETTLED = new Map<Snowflake, SettledCommands>();
+
+/** Guild memos never share the global app key; a page revision or manifest change invalidates the old settlement. */
+const GUILD_SETTLED = new Map<string, SettledCommands & { revision: string }>();
+
+/** Caller holds the app/server lock and has just read the desired state. Activity entry points stay out of this scope. */
+export async function syncAppGuildCommands(rest: DiscordRest, app: string, guild: string, commands: readonly ServerCommand[], revision: string,
+  charge: (names: string[]) => Promise<void> = async () => {}, settled = GUILD_SETTLED): Promise<{ changed: boolean }> {
+  const desired: CommandDef[] = commands.map(command => ({ type: 1, name: command.name, description: command.description, options: [], default_member_permissions: null }));
+  const path = `/applications/${app}/guilds/${guild}/commands`;
+  const key = JSON.stringify([app, guild]);
+  const before = settled.get(key);
+  if (before?.revision !== revision) settled.delete(key);
+  const existing = ((await rest.get<RawApplicationCommand[]>(path)) ?? []).filter(command => command.type !== CommandType.PRIMARY_ENTRY_POINT);
+  const want = commandsKey(desired), have = commandsKey(existing);
+  if (want === have) { settled.delete(key); return { changed: false }; }
+  const memo = settled.get(key);
+  if (memo?.sent === want && memo.kept === have) return { changed: false };
+  await charge(desired.filter(command => !existing.some(current => current.name === command.name && (current.type ?? 1) === 1)).map(command => command.name));
+  // No hidden HTTP retry: each attempted create must be charged, including the worker's next attempt.
+  const answer = await rest.put<RawApplicationCommand[] | null>(path, { body: desired, retries: 0 });
+  const kept = Array.isArray(answer) ? commandsKey(answer.filter(command => command.type !== CommandType.PRIMARY_ENTRY_POINT)) : null;
+  if (kept !== null && kept !== want) settled.set(key, { revision, sent: want, kept });
+  else settled.delete(key);
+  return { changed: true };
+}
 
 /** A set of commands, compared in any order. */
 function commandsKey(defs: Array<{ name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null; integration_types?: number[] | null; default_member_permissions?: string | null }>): string {
@@ -646,7 +688,9 @@ export class CommandRegistrar {
    * log). One sync per guild at a time.
    */
   syncGuild(guild: Snowflake, bot?: string): Promise<SyncResult> {
-    const run = (this.#locks.get(guild) ?? Promise.resolve()).catch(() => undefined).then(() => this.#sync(guild, bot));
+    const run = (this.#locks.get(guild) ?? Promise.resolve()).catch(() => undefined).then(() => this.#directory.withCommandLock
+      ? this.#directory.withCommandLock(this.#applicationId, guild, directory => this.#sync(guild, bot, directory))
+      : this.#sync(guild, bot, this.#directory));
     this.#locks.set(guild, run);
     void run.finally(() => {
       if (this.#locks.get(guild) === run) this.#locks.delete(guild);
@@ -654,51 +698,75 @@ export class CommandRegistrar {
     return run;
   }
 
-  async #sync(guild: Snowflake, bot?: string): Promise<SyncResult> {
+  async #sync(guild: Snowflake, bot: string | undefined, directory: BotDirectory): Promise<SyncResult> {
     const result: SyncResult = { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
     const desired = new Map<string, CommandDef>();
+    const revisions = new Map<string, string>();
     const keep = new Set<string>();
-    for (const { bot } of await this.#directory.guildBots(guild)) {
+    const pageResults: Array<{ bot: string; revision: number; error: string | null }> = [];
+    for (const { bot } of await directory.guildBots(guild)) {
       try {
-        const manifest = await this.#directory.manifest(bot.id);
-        const def = manifest && botCommand(bot, manifest);
-        if (def) desired.set(def.name, def);
+        const manifest = await directory.manifest(bot.id);
+        const page = await directory.serverCommands?.get(bot.id, guild);
+        const merged = mergeServerCommands(manifest ?? {}, page?.commands ?? []);
+        const def = manifest && botCommand(bot, manifest, merged.commands);
+        if (def) {
+          desired.set(def.name, def);
+          revisions.set(def.name, JSON.stringify([page?.revision, manifest]));
+        }
+        if (page) pageResults.push({ bot: bot.id, revision: page.revision, error: merged.error });
       } catch (error) {
         result.errors.push({ bot: bot.id, error: error instanceof Error ? error.message : String(error) });
         keep.add(bot.name);
       }
     }
-    const base = `/applications/${this.#applicationId}/guilds/${guild}/commands`;
-    let existing: RawApplicationCommand[];
     try {
-      existing = (await this.#rest.get<RawApplicationCommand[]>(base)) ?? [];
-    } catch (error) {
-      // The shared app is not in that guild (any more): Missing Access, or no such guild. There are no commands of its
-      // there to change; a bot under its own app can be bound in a guild the shared app has left, or never joined.
-      // TODO: show "camel isn't in this server" on a camel bot's such bindings: the API has it (a binding's camelInstalled).
-      if (!(error instanceof DiscordApiError) || !((error.status === 403 && error.code === 50001) || (error.status === 404 && error.code === 10004))) throw error;
-      console.log(JSON.stringify({ type: "guild_sync_skipped", guild, bot: bot ?? null, status: error.status, code: error.code }));
-      return { ...result, skipped: error.message };
-    }
-    const byName = new Map(existing.map((c) => [c.name, c]));
+      const base = `/applications/${this.#applicationId}/guilds/${guild}/commands`;
+      let existing: RawApplicationCommand[];
+      try {
+        existing = (await this.#rest.get<RawApplicationCommand[]>(base)) ?? [];
+      } catch (error) {
+        // The shared app is not in that guild (any more): Missing Access, or no such guild. There are no commands of its
+        // there to change; a bot under its own app can be bound in a guild the shared app has left, or never joined.
+        // TODO: show "camel isn't in this server" on a camel bot's such bindings: the API has it (a binding's camelInstalled).
+        if (!(error instanceof DiscordApiError) || !((error.status === 403 && error.code === 50001) || (error.status === 404 && error.code === 10004))) throw error;
+        console.log(JSON.stringify({ type: "guild_sync_skipped", guild, bot: bot ?? null, status: error.status, code: error.code }));
+        return { ...result, skipped: error.message };
+      }
+      const byName = new Map(existing.map((c) => [c.name, c]));
 
-    // Deletes first, so a full guild has room for the new ones.
-    for (const command of existing) {
-      if (desired.has(command.name) || keep.has(command.name)) continue;
-      await this.#rest.delete(`${base}/${command.id}`);
-      result.deleted.push(command.name);
+      // Deletes first, so a full guild has room for the new ones.
+      for (const command of existing) {
+        if (desired.has(command.name) || keep.has(command.name)) continue;
+        await this.#rest.delete(`${base}/${command.id}`);
+        GUILD_SETTLED.delete(JSON.stringify([this.#applicationId, guild, command.name]));
+        result.deleted.push(command.name);
+      }
+      for (const def of desired.values()) {
+        const current = byName.get(def.name);
+        const key = JSON.stringify([this.#applicationId, guild, def.name]);
+        const revision = revisions.get(def.name)!;
+        if (GUILD_SETTLED.get(key)?.revision !== revision) GUILD_SETTLED.delete(key);
+        const want = canonical(def), have = current && canonical(current);
+        const memo = GUILD_SETTLED.get(key);
+        const remember = (answer: RawApplicationCommand | null) => {
+          if (answer && canonical(answer) !== want) GUILD_SETTLED.set(key, { revision, sent: want, kept: canonical(answer) });
+          else GUILD_SETTLED.delete(key);
+        };
+        if (!current) {
+          remember(await this.#rest.post<RawApplicationCommand | null>(base, { body: def }));
+          result.created.push(def.name);
+        } else if ((current.type ?? 1) !== 1 || (have !== want && !(memo?.sent === want && memo.kept === have))) {
+          remember(await this.#rest.patch<RawApplicationCommand | null>(`${base}/${current.id}`, { body: def }));
+          result.updated.push(def.name);
+        } else result.unchanged.push(def.name);
+      }
+      for (const page of pageResults) await directory.serverCommands?.synced(page.bot, guild, page.revision, page.error);
+      return result;
+    } catch (error) {
+      for (const page of pageResults) await directory.serverCommands?.failed(page.bot, guild, page.revision, (error as Error).message);
+      throw error;
     }
-    for (const def of desired.values()) {
-      const current = byName.get(def.name);
-      if (!current) {
-        await this.#rest.post(base, { body: def });
-        result.created.push(def.name);
-      } else if (canonical(current) !== canonical(def) || (current.type ?? 1) !== 1) {
-        await this.#rest.patch(`${base}/${current.id}`, { body: def });
-        result.updated.push(def.name);
-      } else result.unchanged.push(def.name);
-    }
-    return result;
   }
 }
 

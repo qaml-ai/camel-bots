@@ -40,6 +40,8 @@ import { CANT_READ, withNameLine, withNameLineEdit } from "./dm-line.ts";
 import type { DmChat, DmSender } from "./dm-chat.ts";
 import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, splitContent, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
 import { limitHit } from "../ops/limit-hits.ts";
+import { serverCommandCaller, serverCommandPaths, type ServerCommands } from "./server-commands.ts";
+import type { BotModal, ServerCommand } from "../types.ts";
 
 class CamelRuleError extends HostError {
   constructor(rule: CamelRule) { super(camelRuleMessage[rule]); }
@@ -133,6 +135,8 @@ export class SendLimiter {
 }
 
 export interface DiscordHostOptions {
+  /** The live server-command store. Each call checks its trusted page event afresh. */
+  serverCommands?: ServerCommands;
   rest: DiscordRest;
   applicationId: Snowflake;
   /** The bot is on its own app (`applicationId` is its app's): its Chat in DMs buttons are plain ones (validate.ts). */
@@ -164,6 +168,8 @@ export interface DiscordHostOptions {
   publicLinkOn?: boolean;
   /** The names of the running version's modals, which its buttons may open (unknown: not checked before Discord). */
   modals?: string[];
+  /** Stored names from this event's server only. */
+  serverModalNames?: string[];
   /** The node's cap on the threads, channels and roles a bot makes (MANAGE_LIMITS.createsPerWindow by default). */
   createLimiter?: SendLimiter;
   /**
@@ -381,6 +387,7 @@ export function answeringOnly<T extends object>(host: T, also: readonly string[]
 }
 
 export class DiscordBotHost implements DiscordHost {
+  readonly #serverCommands: ServerCommands | undefined;
   readonly #rest: DiscordRest;
   readonly #app: Snowflake;
   readonly #ownApp: boolean;
@@ -395,6 +402,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #publicLinkOn: boolean;
   readonly #capabilities: Partial<Record<Capability, boolean>>;
   readonly #modals: ReadonlySet<string> | undefined;
+  #serverModals: ReadonlySet<string>;
   readonly #createLimiter: SendLimiter;
   #saidSplit = false;
   readonly #reportedRules = new Set<CamelRule>();
@@ -458,6 +466,7 @@ export class DiscordBotHost implements DiscordHost {
   };
 
   constructor(options: DiscordHostOptions) {
+    this.#serverCommands = options.serverCommands;
     // A wait on Discord's rate limits ends in time for the handler to answer: past that, the call fails, not the event.
     const deadline = options.deadline;
     const eventEnd = deadline === undefined ? null : typeof deadline === "function" ? deadline : () => deadline;
@@ -476,6 +485,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#publicConsent = options.publicConsent;
     this.#publicLinkOn = options.publicLinkOn === true;
     this.#modals = options.modals && new Set(options.modals);
+    this.#serverModals = new Set(options.serverModalNames);
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#deadline = eventEnd;
     this.#rateWaitMs = options.rateWaitMs ?? (() => Infinity);
@@ -875,7 +885,7 @@ export class DiscordBotHost implements DiscordHost {
   #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false) {
     try {
       return toDiscordMessage(message, {
-        bot: this.#bot, allowEphemeral, edit, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), ...(line ? { line } : {}),
+        bot: this.#bot, allowEphemeral, edit, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), serverModals: this.#serverModals, ...(line ? { line } : {}),
         ...(this.#ownApp ? { ownApp: true } : {}),
       });
     } catch (error) {
@@ -2614,6 +2624,22 @@ export class DiscordBotHost implements DiscordHost {
       if (error instanceof AuthorizationError) throw new HostError(`authorizeLink: ${error.message}`);
       throw error;
     }
+  }
+
+  /** A page's trusted caller selects the server; the store validates and queues the replacement. */
+  async setServerCommands(commands: ServerCommand[]): Promise<string[]> {
+    const { guild, user } = serverCommandCaller(this.#event, "setServerCommands");
+    if (!this.#serverCommands) throw new HostError("Server commands aren't available on this node. Try again later.");
+    const row = await this.#serverCommands.replace(this.#bot, guild, user, "commands", commands);
+    const profile = await this.#directory.bot(this.#bot);
+    return serverCommandPaths(row.commands, profile?.app ? "" : profile?.name ?? "");
+  }
+
+  async setServerForms(forms: Record<string, BotModal>): Promise<void> {
+    const { guild, user } = serverCommandCaller(this.#event, "setServerForms");
+    if (!this.#serverCommands) throw new HostError("Server forms aren't available on this node. Try again later.");
+    const row = await this.#serverCommands.replace(this.#bot, guild, user, "forms", forms);
+    this.#serverModals = new Set(Object.keys(row.forms));
   }
 
   /**

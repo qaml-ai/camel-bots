@@ -21,6 +21,9 @@ import type { PreviewServerState, PreviewServerWrites } from "./preview-server.t
 import { copyPermissions, type ServerCopy } from "./server-copy.ts";
 import { DOES, hierarchyRefusal } from "../discord/host.ts";
 import { COMMAND_PERMISSIONS } from "../types.ts";
+import type { BotModal, ServerCommand } from "../types.ts";
+import { serverCommandCaller, serverCommandPaths, type ServerCommandSet } from "../discord/server-commands.ts";
+import { previewCommandChange, type PreviewCommandWriter } from "./preview-server-commands.ts";
 
 /**
  * A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not
@@ -144,7 +147,7 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
 type DiscordHost = BotHost["discord"];
 /** What of the manifest a preview's host checks calls against. */
 type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "modals" | "members" | "presence" | "audit" | "invites" | "joinServers" | "moveMembers"
-  | "manageExpressions" | "pins" | "scheduledEvents" | "manageEvents">;
+  | "manageExpressions" | "pins" | "scheduledEvents" | "manageEvents" | "commands">;
 
 export class RecordingDiscordHost implements DiscordHost {
   readonly actions: PreviewAction[] = [];
@@ -190,6 +193,9 @@ export class RecordingDiscordHost implements DiscordHost {
   /** The name line its DMs start with live (a shared-app bot's), or null. */
   private readonly dmLine: string | null;
   private readonly ownApp: boolean;
+  private readonly commandPrefix: string;
+  private readonly writeServerCommands: PreviewCommandWriter;
+  private serverModals: ReadonlySet<string>;
   constructor(event: BotEvent, options: {
     manifest?: PreviewManifest; history?: PreviewHistory; labels?: Record<Snowflake, string>; people?: Array<{ id: Snowflake; name: string }>;
     /** The person whose preview it is: the test server's owner, in Alex's and Sam's events too. */
@@ -204,6 +210,9 @@ export class RecordingDiscordHost implements DiscordHost {
     dmLine?: string;
     /** An own app's bot: its Chat in DMs buttons are plain ones, as live (validate.ts). */
     ownApp?: boolean;
+    commandPrefix?: string;
+    serverCommands?: PreviewCommandWriter;
+    serverModalNames?: string[];
     /** What earlier runs of its test data made of the test server, and where this one's changes go. */
     server?: { state: PreviewServerState; writes: PreviewServerWrites };
   } = {}) {
@@ -215,6 +224,14 @@ export class RecordingDiscordHost implements DiscordHost {
     this.caught = options.caught;
     this.dmLine = options.dmLine ?? null;
     this.ownApp = options.ownApp === true;
+    this.commandPrefix = this.ownApp ? "" : options.commandPrefix ?? "";
+    this.serverModals = new Set(options.serverModalNames);
+    const sets = new Map<string, ServerCommandSet>();
+    this.writeServerCommands = options.serverCommands ?? (async (guild, kind, value) => {
+      const result = previewCommandChange(sets.get(guild) ?? { commands: [], forms: {} }, kind, value, this.manifest, this.event.bot);
+      sets.set(guild, { commands: result.commands, forms: result.forms });
+      return result;
+    });
     this.live = options.live ?? null;
     this.sentLayout = options.sentLayout ?? null;
     this.sent = options.sent ?? null;
@@ -264,7 +281,7 @@ export class RecordingDiscordHost implements DiscordHost {
   /** `line`: a DM's name line, as live: content past what it leaves is shortened (with a warning), a layout refused. */
   private message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null, edit = false): PreviewMessage {
     let payload;
-    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), ...(line ? { line } : {}), ...(this.ownApp ? { ownApp: true } : {}) }); }
+    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), serverModals: this.serverModals, ...(line ? { line } : {}), ...(this.ownApp ? { ownApp: true } : {}) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
     if (this.copy) {
@@ -977,6 +994,23 @@ export class RecordingDiscordHost implements DiscordHost {
     const type = this.channelType(to);
     if (type !== "voice" && type !== "stage") throw new HostError("ctx.discord.moveMember takes a voice or stage channel of that server (null disconnects them): the test server's are Lounge and Games");
     this.note(`Moved ${who} to ${this.place(to)}${this.why(checked)}`, { channel: to });
+  }
+
+  /** Recorded and kept in the preview generation, using the same rights and validation as live. */
+  async setServerCommands(commands: ServerCommand[]): Promise<string[]> {
+    const { guild } = serverCommandCaller(this.event, "setServerCommands");
+    const result = await this.writeServerCommands(guild, "commands", commands);
+    const paths = serverCommandPaths(result.commands, this.commandPrefix);
+    if (result.changed) this.note(paths.length ? `Set this server's commands: ${paths.join(", ")}` : "Removed this server's page commands");
+    return paths;
+  }
+
+  async setServerForms(forms: Record<string, BotModal>): Promise<void> {
+    const { guild } = serverCommandCaller(this.event, "setServerForms");
+    const result = await this.writeServerCommands(guild, "forms", forms);
+    const names = Object.keys(result.forms);
+    this.serverModals = new Set(names);
+    if (result.changed) this.note(names.length ? `Set this server's forms: ${names.join(", ")}` : "Removed this server's page forms");
   }
 
   /** Described, never done: live, its own app leaves the server, or on the camel app this bot alone is removed from it. */
