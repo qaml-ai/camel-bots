@@ -57,7 +57,7 @@ export interface ReplayServer {
 export function replayServer(set: string | null | undefined): ReplayServer | undefined {
   const replays = replaysOf(set);
   if (!replays.length) return undefined;
-  const merged = <K extends keyof ReplayServer>(key: K): ReplayServer[K] => [...new Map((replays.flatMap(replay => replay.server[key]) as Array<{ id: string }>).map(one => [one.id, one])).values()] as ReplayServer[K];
+  const merged = <K extends keyof ReplayServer>(key: K): ReplayServer[K] => [...new Map((replays.flatMap(replay => replay.server[key] as Array<{ id: string }>)).map(one => [one.id, one])).values()] as ReplayServer[K];
   return structuredClone({ channels: merged("channels"), roles: merged("roles"), members: merged("members"), emojis: merged("emojis") });
 }
 /** The member search of a recorded server (`?q=`): an id finds that one person; else names and usernames that start with the words, then those that have them. */
