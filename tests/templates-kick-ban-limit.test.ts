@@ -172,3 +172,36 @@ test("Ban the spam accounts past the limit: the raid card and the page's raid bl
     assert.equal(after.accounts, 0);
   } finally { rig.close(); }
 });
+
+test("Ban the spam accounts: once the limit stopped one, a later ban that goes keeps the card and the page saying how many are left, without the limit's words", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const joiners = Array.from({ length: 12 }, (_, i) => newAccount(1, `J${i}`));
+    for (const user of joiners) ok(await rig.member("join", { user }));
+    const raiders = joiners.slice(0, 3);
+    for (const user of raiders) ok(await message(rig, "join https://discord.gg/abcdefg", { user, channel: A }));
+    rig.exec("delete from core_queue");
+    const [{ raid_id: raid }] = rig.query<{ raid_id: number }>("select raid_id from moderation_raids where guild_id = ? and state = 'on'", GUILD) as [{ raid_id: number }];
+    ok(await method(rig, "raid", { raid: String(raid), what: "ban" }));
+    // camel stops the first; then the hour has room again, and the other two go.
+    rig.refusals.set(`ban:${raiders[0]!.id}`, REFUSED);
+    assert.equal(calls(all(await fireTimers(rig, "queue")), "ban").length, 3);
+    const card = edits(all(await fireTimers(rig, "raidcard"))).filter(sent => sent.embeds?.[0]?.title === "Possible raid").at(-1)!;
+    const left = "Banned 2 · 1 account left to ban";
+    assert.ok(field(card, "Done so far").endsWith(left), field(card, "Done so far"));
+    assert.ok(!field(card, "Done so far").includes(WORDS), "the limit has room again");
+    assert.ok(JSON.stringify(card.components).includes("Ban the 1 spam account"), "Ban is offered for the one left");
+    const block = (await read<{ raid: { done_line: string; accounts: number } }>(rig, "overview")).raid;
+    assert.ok(block.done_line.endsWith(left), block.done_line);
+    assert.equal(block.accounts, 1);
+
+    // The one left, banned: then the card counts the bans asked for again.
+    rig.refusals.clear();
+    ok(await method(rig, "raid", { raid: String(raid), what: "ban" }));
+    all(await fireTimers(rig, "queue"));
+    const after = (await read<{ raid: { done_line: string; accounts: number } }>(rig, "overview")).raid;
+    assert.ok(after.done_line.endsWith("Banned 3 of 3"), after.done_line);
+    assert.equal(after.accounts, 0);
+  } finally { rig.close(); }
+});
