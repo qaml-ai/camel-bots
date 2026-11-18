@@ -262,6 +262,41 @@ try {
 - **Size**: `bundleSize(ids, pool)` and `BUNDLE_BUDGET`; `checkBot(files, { pool })` is camel-builder's check, timed,
   with the bot's pages through the page compiler.
 
+### Pictures of a module's page
+
+The web mock shows a module's dashboard page answered by its real handlers, recorded on a seeded server:
+`?mockPages=replay-<module>` puts it on bot_mochi (`replay` puts every recorded page there). Nothing in it is written
+by hand (web/src/api/mock/pages-replay.ts reads web/src/api/mock/replay/<module>.json).
+
+- **The seed**: tests/page-replay-seeds/<module>.ts, one default export (`ReplaySeed`, tests/page-replay.ts), and its
+  line in tests/page-replay-seeds/index.ts. It makes a busy server on the rig, with events where they are cheap and
+  `rig.exec` for bulk: about a page and a half of each list keeps the file to a few hundred KB. It can return `extra`
+  fetches (a search word) and `press`es, run after every read, whose `{ done }` words the mock answers with (any other
+  press says "Done."; nothing changes after one). tests/page-replay-seeds/moderation.ts is one.
+- **Record it** on the pool (it needs v8-exec), and bring the file back:
+
+  ```sh
+  scripts/sprite-test --dirty --artifacts=web/src/api/mock/replay --output=/tmp/replay HEAD npm run replay:record -- <module> && cp /tmp/replay/shard-1/<module>.json web/src/api/mock/replay/
+  ```
+
+  It asks every fetch the page makes of the module's handlers, as camel calls them for the bot's owner: the page as it
+  opens, each filter's choices at pages one and two, and each Window's fetches for every row of every list that opens
+  it. Names the server adds (`format="user"`, mentions) come from the rig's people and the test server's roles, and
+  the seed's `names`.
+- **The pictures**: every Tab, each list's first-row Window, and the confirm window of each Button the first rows and
+  the Windows show, at 1920, 1440, 1100 and 390 wide, in English, French and Japanese, into
+  web/test-results/replay/<module>/ (or `SHOTS_DIR`) with an INDEX.md:
+
+  ```sh
+  scripts/sprite-test --dirty --artifacts=web/test-results/replay --output=/tmp/shots HEAD bash -lc 'cd web && npm ci && npx playwright install chromium && SHOTS=1 REPLAY=<module> npx playwright test --project=screenshots e2e/replay-screenshots.spec.ts'
+  ```
+
+  They come back in /tmp/shots/shard-1/<module>/.
+- **When it goes stale**: tests/page-replay.test.ts fails, saying the record command, when the page's compiled tree
+  changed, an answer no longer fits its handler's `output` or its args the `input` (a press likewise), who may call a
+  handler or an `empty` answer changed, or a fetch the page makes as it opens (or a Window's, for a recorded row) has
+  no answer. After changing the page or a handler, record it again.
+
 ## What a composed bot costs
 
 Measured on this machine (tests/templates.test.ts prints them): typecheck in a worker, cold (new worker) and warm.
