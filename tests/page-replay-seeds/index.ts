@@ -1,9 +1,19 @@
-// The seeds of the recorded pages (tests/page-replay.ts), one file each, by module id. A module's line loads its seed
-// only when it is recorded, so a check that lists the seeds doesn't start their rigs. Add a file and a line here, then
-// record it (templates/README.md, "Pictures of a module's page").
+// The seeds of the recorded pages (tests/page-replay.ts), by the recording's name: a module's id, or `<module>-<variant>`
+// for another recording of it (web/src/api/mock/replay/<name>.json, `?mockPages=replay-<name>`). A line loads its seed
+// only when it is recorded, so a check that lists the seeds doesn't start their rigs. Add a line (and its seed file),
+// then record it (templates/README.md, "Pictures of a module's page").
 import type { ReplaySeed } from "../page-replay.ts";
 
-export const SEEDS: Record<string, () => Promise<{ default: ReplaySeed }>> = {
-  moderation: () => import("./moderation.ts"),
-  roblox: () => import("./roblox.ts"),
+export const SEEDS: Record<string, () => Promise<ReplaySeed>> = {
+  moderation: async () => (await import("./moderation.ts")).default,
+  "moderation-empty": async () => (await import("./moderation.ts")).empty,
+  roblox: async () => (await import("./roblox.ts")).default,
+  "roblox-empty": async () => (await import("./roblox.ts")).empty,
+  "roblox-no-key": async () => (await import("./roblox.ts")).VARIANTS["no-key"]!,
+  "roblox-not-checked": async () => (await import("./roblox.ts")).VARIANTS["not-checked"]!,
+  "roblox-key-refused": async () => (await import("./roblox.ts")).VARIANTS["key-refused"]!,
+  "roblox-paused": async () => (await import("./roblox.ts")).VARIANTS.paused!,
+  "roblox-running": async () => (await import("./roblox.ts")).VARIANTS.running!,
+  "roblox-not-set-up": async () => (await import("./roblox.ts")).VARIANTS["not-set-up"]!,
+  "roblox-no-game": async () => (await import("./roblox.ts")).VARIANTS["no-game"]!,
 };

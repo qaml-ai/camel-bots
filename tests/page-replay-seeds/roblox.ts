@@ -6,12 +6,12 @@
 // found by the hourly sweep, and Staff Sergeant above the bot's role (mochi), so a rank change on Roblox that gives it is
 // refused and the page has the problem to show, in its notice and on the Roles tab.
 //
-// VARIANTS are the key's other states and the page's other moments, each the same server with one thing changed, for
-// the replay mock's variants (replay/roblox-<variant>.json) once it records them.
+// VARIANTS are the key's other states and the page's other moments, each the same server with one thing changed
+// (replay/roblox-<variant>.json); `empty` is a new server where nothing has happened yet.
 import type { ReplaySeed, SeedResult } from "../page-replay.ts";
 import { IDS, type TemplateRig } from "../template-harness.ts";
 import { GROUP, LOG, RANKS, ROLE, ok, specRoblox, type FakeRoblox } from "../templates-roblox-rig.ts";
-import { GAME_CHANNEL, SEED_AT, installPageDiscord, seedRobloxServer, type RobloxSeed } from "../templates-roblox-page-seed.ts";
+import { CHANNEL_NAMES, SEED_AT, installPageDiscord, seedRobloxServer, type RobloxSeed } from "../templates-roblox-page-seed.ts";
 
 const ADA = { id: IDS.ada, name: "Ada" };
 const NAMES = {
@@ -20,8 +20,10 @@ const NAMES = {
     [ROLE.private]: { name: "Private", color: 0x3498db }, [ROLE.sergeant]: { name: "Sergeant", color: 0xe67e22 },
     [ROLE.staffSergeant]: { name: "Staff Sergeant", color: 0xe74c3c },
   },
-  channels: { [LOG]: "roblox-log", [RANKS]: "rank-log", [GAME_CHANNEL]: "game-status" },
+  channels: { ...CHANNEL_NAMES },
 };
+/** One word that finds rows in both searchable lists (a member, and their rank changes), one that finds nothing. */
+const SEARCH = ["River", "zzzz"];
 
 type World = { rig: TemplateRig; roblox: FakeRoblox; board: RobloxSeed };
 type Key = "ready" | "missing" | "unchecked";
@@ -58,10 +60,6 @@ async function refusedRank(w: World, said: string): Promise<void> {
 }
 
 const result = (w: World): SeedResult => ({
-  extra: [
-    { name: "roblox_members", args: { show: "all", page: 1, limit: 25, q: "River" } },
-    { name: "roblox_ranks", args: { show: "all", page: 1, limit: 25, q: "Patrol" } },
-  ],
   press: [
     { method: "roblox_update", args: { member: w.board.notIn.id } },
     { method: "roblox_let_in", args: { member: w.board.young.id } },
@@ -71,25 +69,35 @@ const result = (w: World): SeedResult => ({
   ],
 });
 
-/** A variant: the same server, then `change`; presses that would be refused there are left out. */
-const variant = (key: Key, change: (w: World) => Promise<void> | void, presses = false): ReplaySeed => ({
+/** A variant: the same server, then `change`. Its presses are the default's (left out: some would be refused there). */
+const variant = (key: Key, change: (w: World) => Promise<void> | void): ReplaySeed => ({
   module: "roblox", names: NAMES,
   async seed(rig) {
-    const w = await server(rig, key);
-    await change(w);
-    const made = result(w);
-    return presses ? made : { extra: made.extra };
+    await change(await server(rig, key));
   },
 });
 
 const seed: ReplaySeed = {
   module: "roblox",
   names: NAMES,
+  search: SEARCH,
   async seed(rig) {
     return result(await server(rig, "ready"));
   },
 };
 export default seed;
+
+/** A new server: the bot was added and nothing has happened yet (the first event makes the tables, nothing else). */
+export const empty: ReplaySeed = {
+  module: "roblox",
+  names: NAMES,
+  search: SEARCH,
+  async seed(rig) {
+    installPageDiscord();
+    rig.roblox = specRoblox();
+    ok(await rig.schedule("core:sweep"));
+  },
+};
 
 export const VARIANTS: Readonly<Record<string, ReplaySeed>> = {
   /** No key saved: the sweep found none. */

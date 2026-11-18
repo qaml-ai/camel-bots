@@ -10,7 +10,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { currentUi } from "../src/templates/released-ui.ts";
 import { SEEDS } from "./page-replay-seeds/index.ts";
-import { compiledPage, readReplay, recordCommand, REPLAY_DIR, replayFile, replayJson, replayProblems } from "./page-replay.ts";
+import { compiledPage, readReplay, recordCommand, REPLAY_DIR, replayFile, replayJson, replayProblems, serverProblems } from "./page-replay.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: 0 });
@@ -34,23 +34,41 @@ for (const id of recorded) {
     const text = readFileSync(replayFile(id), "utf8");
     const replay = readReplay(id);
     const again = `Record it again: ${recordCommand(id)}`;
-    assert.equal(replay.module, id, `${replayFile(id)} is ${replay.module}'s recording`);
+    assert.ok(id === replay.module || id.startsWith(`${replay.module}-`), `${replayFile(id)} is ${replay.module}'s recording, so it is named ${replay.module} or ${replay.module}-<variant>`);
     assert.equal(text, replayJson(replay), `${id}.json is as the recorder writes it. ${again}`);
     assert.ok(Buffer.byteLength(text) <= MOST_BYTES, `${id}.json is ${Math.round(Buffer.byteLength(text) / 1024)} KB: make its seed smaller (about a page and a half of each list), then ${again}`);
-    const problems = await replayProblems(replay, await compiled(id, replay.modules ?? []), await currentUi());
+    const problems = await replayProblems(replay, await compiled(replay.module, replay.modules ?? []), await currentUi());
     assert.deepEqual(problems, [], `${id}'s recording no longer fits the module. ${again}`);
   });
 }
 
 test("a stale recording says what no longer fits: a changed tree, an answer out of its handler's shape, args it doesn't take, a fetch the page makes with none", { skip, timeout: 300_000 }, async () => {
-  const id = recorded[0]!, replay = readReplay(id);
+  const id = recorded.find(name => name === readReplay(name).module)!, replay = readReplay(id);
   const stale = structuredClone(replay);
   const [opening, ...rest] = stale.answers;
   stale.tree = { ...stale.tree, sourceHash: "changed" };
   stale.answers = [{ ...rest[0]!, value: "not its shape" }, { ...rest[1]!, args: { ...rest[1]!.args, nonsense: true } }, ...rest.slice(2)];
   const problems = await replayProblems(stale, await compiled(id, replay.modules ?? []), await currentUi());
   assert.ok(problems.some(problem => problem.startsWith("the page's compiled tree changed")), problems.join("\n"));
+  assert.ok(!problems.some(problem => problem.includes("server")), problems.join("\n"));
   assert.ok(problems.some(problem => problem.startsWith(`${rest[0]!.name} `) && problem.includes("its answer doesn't fit the handler's output now")), problems.join("\n"));
   assert.ok(problems.some(problem => problem.includes('"nonsense":true') && problem.includes("its args don't fit the handler's input now")), problems.join("\n"));
   assert.ok(problems.includes(`no answer recorded for ${opening!.name} ${JSON.stringify(opening!.args)}, a fetch of the page as it opens`), problems.join("\n"));
+});
+
+test("a recording's server lists (channels with their kinds, roles with their colours, people) hold every channel and role its answers name, and a stale one says so", () => {
+  for (const id of recorded) {
+    const replay = readReplay(id);
+    assert.deepEqual(serverProblems(replay), [], `${id}.json's server lists. Record it again: ${recordCommand(id)}`);
+    assert.ok(replay.server.channels.length > 0 && replay.server.roles.every(role => typeof role.color === "number") && replay.server.members.length > 0, `${id}'s server has channels, roles with colours and people`);
+  }
+  const base = readReplay(recorded.find(name => name === readReplay(name).module)!);
+  const stale = structuredClone(base);
+  stale.server.channels = stale.server.channels.slice(1);
+  stale.server.roles = stale.server.roles.map(role => ({ ...role, color: role.color + 1 }));
+  stale.answers[0] = { ...stale.answers[0]!, mentions: { channels: { [base.server.channels[0]!.id]: base.server.channels[0]!.name }, roles: { [base.server.roles[0]!.id]: { name: base.server.roles[0]!.name, color: base.server.roles[0]!.color } } } };
+  const problems = serverProblems(stale);
+  assert.ok(problems.some(problem => problem.includes("which the server's channels don't hold")), problems.join("\n"));
+  assert.ok(problems.some(problem => problem.includes("which the server's roles don't hold")), problems.join("\n"));
+  assert.ok(serverProblems({ ...base, server: undefined as never }).length > 0);
 });
