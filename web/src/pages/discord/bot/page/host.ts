@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { isPageNode, resolveValue, type PageDataFetch, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "@shared/pages";
-import type { PageError, PageMentions } from "@/api/pages";
+import type { PageError, PageMentions, PagePicture, PagePictureLinks, PagePictureList } from "@/api/pages";
 import type { ConfigChannel, ConfigRole, ServerEmoji, ServerMember } from "@/api/types";
 
 export const isVersionChanged = (error: PageError) => error.code === "version_changed" || (error.status === 409 && error.code !== "config_conflict");
@@ -49,7 +49,7 @@ export type DataState =
    * `stale`: an earlier answer, kept on screen while a newer one loads (a list with a search, filters or pages).
    * `mentions` (kit 3): the names the server sent for the ids in it, for a Message's mentions (mentions.tsx).
    */
-  | { status: "ready"; value: unknown; stale?: boolean; mentions?: PageMentions };
+  | { status: "ready"; value: unknown; stale?: boolean; mentions?: PageMentions; pictures?: PagePictureLinks };
 
 /** How a set of fetches is asked for, besides their compiled args. */
 export interface FetchOptions {
@@ -103,6 +103,13 @@ export function listStore(): ListStore {
 
 export interface PageHost {
   imageHost?: string;
+  /** Kit 5: the host a picture's signed link loads from (pictures.tsx), and the only one. */
+  pictureHost?: string;
+  /**
+   * Kit 5: the server's pictures, for a picture field (field-picture.tsx). Not there (a public dashboard, a test):
+   * the field says upload isn't on.
+   */
+  pictures?: PictureSource;
   tree: PageTree;
   /** The settings the tree reads (`config.KEY`). */
   config: Readonly<Record<string, unknown>>;
@@ -159,6 +166,20 @@ export interface PageHost {
    */
   useServerEmojis?: (wanted: boolean) => ServerEmojiList;
 }
+
+/**
+ * Kit 5 (spec-pictures.md, "The route"): a page's pictures, in its server or the owner's test server. `on` false:
+ * the server keeps uploads off (`pictures: false`), and a picture field has no button.
+ */
+export interface PictureSource {
+  on: boolean;
+  /** A hook: the server's pictures, asked for once `wanted` (a list opens, or a field holds one it has no link for). */
+  useList: (wanted: boolean) => PictureList;
+  /** Sends one picture (already shrunk), saying how much has gone; the server's answer, or its refusal thrown. */
+  upload: (picture: Blob, onProgress: (fraction: number) => void) => Promise<PagePicture>;
+  remove: (id: string) => Promise<void>;
+}
+export interface PictureList { list?: PagePictureList; loading: boolean; error: unknown; retry: () => void }
 
 /** Kit 4: a server's emojis as an emoji field lists them, or why there are none yet. */
 export interface ServerEmojiList { emojis?: ServerEmoji[]; loading: boolean; error: unknown }

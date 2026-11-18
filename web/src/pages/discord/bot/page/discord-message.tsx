@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { imageUrl, initialOf, pageDate, tintOf } from "./format";
 import { usePageHost } from "./host";
 import { chatTime, colorOf, CustomEmoji, InlineMarkdown, Markdown, useRevealFocus } from "./markdown-view";
+import { usePictureSrc } from "./pictures";
 
 /**
  * `<Message of={…}>` (docs/design/pages.md, Kit 3; spec 6): what a bot passes to `ctx.discord.send`, drawn the way
@@ -174,7 +175,9 @@ function SpoilerCover({ children, className }: { children: ReactNode; className?
 function Media({ url, alt, spoiler, className }: { url: unknown; alt?: string; spoiler?: boolean; className?: string }) {
   const { imageHost, t } = usePageHost();
   const [broken, setBroken] = useState(false);
-  const src = imageUrl(url, imageHost);
+  // Kit 5: one of the server's pictures (a picture field's id) loads from its signed link, else the image proxy's way.
+  const signed = usePictureSrc();
+  const src = signed(url) ?? imageUrl(url, imageHost);
   const picture = src && !broken
     ? <img src={src} alt={alt ?? ""} loading="lazy" decoding="async" referrerPolicy="no-referrer" draggable={false} onError={() => setBroken(true)} />
     : <span role="img" aria-label={alt || t("Image")} className="dash-dcm-ph"><ImageIcon aria-hidden="true" /></span>;
@@ -255,7 +258,8 @@ function EmbedTime({ value }: { value: unknown }) {
 function EmbedIcon({ url, className }: { url: unknown; className: string }) {
   const { imageHost } = usePageHost();
   const [broken, setBroken] = useState(false);
-  const src = imageUrl(url, imageHost);
+  const signed = usePictureSrc();
+  const src = signed(url) ?? imageUrl(url, imageHost);
   return src && !broken ? <img src={src} alt="" aria-hidden="true" loading="lazy" referrerPolicy="no-referrer" className={className} onError={() => setBroken(true)} /> : null;
 }
 

@@ -1,11 +1,11 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { Hash, Lock } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { chatTime, clockOf, dateFormat, imageUrl, relativeFormat } from "./format";
 import { usePageHost } from "./host";
 import { flatInline, parseInline, parseMarkdown, parsePageMarkdown, plainText, type MdBlock, type MdInline, type MdTimeStyle } from "./markdown";
-import { useMentions } from "./mentions";
+import { NamelessContext, useMentions } from "./mentions";
 import { Tip, TIP } from "./tip";
 
 /**
@@ -134,6 +134,10 @@ const bare = (name: unknown) => (typeof name === "string" && name ? name.replace
 function Mention({ node }: { node: Extract<MdInline, { k: "user" | "role" | "channel" | "everyone" | "here" | "command" }> }) {
   const { t } = usePageHost();
   const mentions = useMentions();
+  // Kit 5: a Modal's text names no one: a plain pill of the mention's kind.
+  const nameless = useContext(NamelessContext);
+  if (nameless && (node.k === "user" || node.k === "role")) return <span className="dash-dcm-mention">@<bdi>{node.k === "user" ? t("member") : t("role")}</bdi></span>;
+  if (nameless && node.k === "channel") return <span className="dash-dcm-mention"><Hash aria-hidden="true" className="dash-dcm-mention-icon" /><bdi>{t("channel")}</bdi></span>;
   switch (node.k) {
     case "user": {
       const name = bare(mentions.users?.[node.id]);

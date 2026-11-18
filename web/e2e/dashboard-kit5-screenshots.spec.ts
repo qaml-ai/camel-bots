@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { deflateSync } from "node:zlib";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 /**
@@ -9,6 +10,15 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
  * window over it (the stack on a computer and a phone, the back arrow by the keyboard, Escape closing the top one only,
  * the focus back on the row, the panel's edits kept). Dark at 1920, 1440, 1100 and 390, in English, French and
  * Japanese. Into SHOTS_DIR as k5-<shot>-<lang>-<width>.png.
+ *
+ * Round 2 (the kit 5 spec's §4 and §5, the Modal, the picture field): a welcome card whose banner is a picture field
+ * and whose live preview has a thumbnail and the banner together; a picture field empty, its server's pictures open,
+ * a picture removed (asked first), uploading, filled, refused, and with uploads off; a server board (tiles with long
+ * labels, a leaderboard with the viewer's row lit, times on the server's clock named after the column's label, a log
+ * with a filter and a Switch column pinned at the right, number boxes sized by their `max`, a ticket's window of facts
+ * and a short table); a test form's live Tag and Text after typing; a dice roller's rolls (a FieldList sized by its
+ * fields' `max`); Discord forms on the page, live in a form, and in a window. SHOTS_TAG=before names a run's pictures
+ * k5-before-…, for the §5 fixes' before and after.
  * Run with `SHOTS=1 npx playwright test --project=screenshots e2e/dashboard-kit5-screenshots.spec.ts`.
  */
 
@@ -22,12 +32,72 @@ const say = (lang: Lang, key: string, values: Record<string, string> = {}) =>
   Object.entries(values).reduce((done, [name, value]) => done.split(`{${name}}`).join(value), lang === "en" ? key : CATALOGS[lang]?.[key] ?? key);
 
 const dashboard = (page: string, lang: Lang) => `/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=kit5&page=${page}&lang=${lang}`;
+const TAG = process.env.SHOTS_TAG ? `${process.env.SHOTS_TAG}-` : "";
 function shooter(page: Page, lang: Lang, width: number) {
   return async (name: string) => {
     await page.waitForTimeout(150);
-    await page.screenshot({ path: `${DIR}/k5-${name}-${lang}-${width}.png`, fullPage: false, animations: "disabled" });
+    await page.screenshot({ path: `${DIR}/k5-${TAG}${name}-${lang}-${width}.png`, fullPage: false, animations: "disabled" });
   };
 }
+
+/** A PNG of `width` by `height`: a two-colour gradient with a soft band, drawn here (the mock's pictures have no files). */
+function art(width: number, height: number, hue: number): Buffer {
+  const rows = Buffer.alloc(height * (width * 3 + 1));
+  const [r1, g1, b1] = hslToRgb(hue, 0.65, 0.45), [r2, g2, b2] = hslToRgb((hue + 50) % 360, 0.7, 0.62);
+  for (let y = 0; y < height; y++) {
+    rows[y * (width * 3 + 1)] = 0;
+    for (let x = 0; x < width; x++) {
+      const along = (x / width) * 0.7 + (y / height) * 0.3;
+      const band = Math.max(0, 1 - Math.abs(y / height - 0.62 - 0.12 * Math.sin((x / width) * Math.PI * 2)) * 6) * 0.35;
+      const at = y * (width * 3 + 1) + 1 + x * 3;
+      rows[at] = Math.min(255, Math.round(r1 + (r2 - r1) * along + 255 * band * 0.5));
+      rows[at + 1] = Math.min(255, Math.round(g1 + (g2 - g1) * along + 255 * band * 0.5));
+      rows[at + 2] = Math.min(255, Math.round(b1 + (b2 - b1) * along + 255 * band * 0.5));
+    }
+  }
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head[8] = 8; head[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+function hslToRgb(hue: number, sat: number, light: number): [number, number, number] {
+  const k = (n: number) => (n + hue / 30) % 12, a = sat * Math.min(light, 1 - light);
+  const f = (n: number) => Math.round(255 * (light - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+  return [f(0), f(8), f(4)];
+}
+const CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+function chunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4), crc = Buffer.alloc(4), named = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  length.writeUInt32BE(data.length);
+  let c = 0xffffffff;
+  for (const byte of named) c = CRC[(c ^ byte) & 0xff]! ^ (c >>> 8);
+  crc.writeUInt32BE((c ^ 0xffffffff) >>> 0);
+  return Buffer.concat([length, named, crc]);
+}
+/** The mock's pictures' sizes, by the id's first digits (pages-kit5.ts SEEDED); an uploaded one is the banner sent. */
+const SEEDED_SIZES = [[1200, 400], [1024, 1024], [1600, 900], [800, 1200], [1200, 400], [640, 640], [1920, 1080], [1200, 480], [512, 512], [1280, 720], [900, 300]];
+const ART = new Map<string, Buffer>();
+const BANNER = art(960, 320, 265);
+// Pictures from the mock's picture host, and Discord's default avatars through the image proxy: drawn here.
+test.beforeEach(async ({ page }) => {
+  await page.route("https://pictures.mock.camelai.test/**", async route => {
+    const id = /\/p\/(pic_[a-z2-7]+)\.png/.exec(route.request().url())?.[1] ?? "";
+    const seeded = /^pic_seed([a-k])/.exec(id);
+    const at = seeded ? "abcdefghijk".indexOf(seeded[1]!) : -1;
+    if (!ART.has(id)) {
+      const [w, h] = SEEDED_SIZES[at] ?? [0, 0];
+      ART.set(id, at >= 0 ? art(Math.round(w! / 4), Math.round(h! / 4), (at * 37 + 190) % 360) : BANNER);
+    }
+    await route.fulfill({ status: 200, contentType: "image/png", body: ART.get(id)! });
+  });
+  await page.route("**/api/pages/img?*", async route => {
+    const target = new URL(route.request().url()).searchParams.get("u") ?? "";
+    const avatar = /\/embed\/avatars\/(\d)\.png/.exec(target);
+    if (!avatar) return route.fulfill({ status: 404 });
+    await route.fulfill({ status: 200, contentType: "image/png", body: art(64, 64, Number(avatar[1]) * 60 + 20) });
+  });
+});
+/** The mock's steering of uploads (pages-kit5.ts, `window.mockPictures`). */
+const pictures = (page: Page, call: "hold" | "release" | "refuseNext") => page.evaluate(name => (window as unknown as { mockPictures: Record<string, () => void> }).mockPictures[name]!(), call);
 /** Its opening zoom done, so it is where it stays. */
 const still = (of: Locator) => of.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(one => one.finished.catch(() => null)))).then(() => undefined);
 /** No toast left from before, so each picture shows its own. The pointer leaves first: a toast under it waits. */
@@ -37,9 +107,9 @@ const toastsGone = async (page: Page) => {
 };
 const done = (page: Page, words: string) => expect(page.locator('[data-sonner-toast][data-type="success"]', { hasText: words })).toBeVisible();
 
-async function open(page: Page, id: string, lang: Lang, width: number, ready: string) {
+async function open(page: Page, id: string, lang: Lang, width: number, ready: string, extra = "") {
   await page.setViewportSize({ width, height: width < 600 ? 844 : 960 });
-  await page.goto(dashboard(id, lang));
+  await page.goto(dashboard(id, lang) + extra);
   await expect(page.locator(ready).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
 }
@@ -241,6 +311,181 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await windows.nth(1).getByRole("button", { name: back }).click();
       await expect(windows).toHaveCount(1);
       await expect(rowButton(outer, "Billing")).toBeFocused();
+    });
+
+    test(`kit 5 r2 welcome card: picture fields and the card's preview, ${lang} ${width}`, async ({ page }) => {
+      test.setTimeout(240_000);
+      const shot = shooter(page, lang, width);
+      await open(page, "k5-card", lang, width, ".dash-form-preview");
+      const card = page.locator(".dash-form").first();
+      // The banner, filled from what is saved; the preview's card with the thumbnail and the banner together (§5).
+      await expect(card.locator(".dash-picture-img img")).toBeVisible();
+      await expect(card.locator(".dash-dcm-embed.has-thumb .dash-dcm-embed-image img")).toBeVisible();
+      await expect(card.locator(".dash-form-preview-note")).toHaveCount(0);
+      await card.locator(".dash-dcm-embed").scrollIntoViewIfNeeded();
+      await shot("30-card");
+      await card.locator(".dash-picture").scrollIntoViewIfNeeded();
+      await shot("31-card-picture");
+
+      // The goodbye card's banner is empty: the drop area, and the link to the server's pictures.
+      const bye = page.locator(".dash-form").nth(1);
+      const drop = bye.locator(".dash-picture-drop");
+      await expect(drop).toBeVisible();
+      await drop.scrollIntoViewIfNeeded();
+      await shot("32-picture-empty");
+      await bye.getByRole("button", { name: say(lang, "or pick one this server has") }).click();
+      const menu = page.locator(".dash-picture-menu");
+      await expect(menu.locator(".dash-picture-count")).toHaveText(say(lang, "{used} of {max}", { used: "11", max: "50" }));
+      await expect(menu.locator(".dash-picture-tile img").first()).toBeVisible();
+      await still(menu);
+      await shot("33-picture-list");
+      // A picture's bin asks first, in the list itself.
+      await menu.locator(".dash-picture-tile").nth(2).hover();
+      await menu.getByRole("button", { name: say(lang, "Remove picture {number}", { number: "2" }) }).click();
+      await expect(menu.getByText(say(lang, "Remove this picture? Messages already posted keep it."))).toBeVisible();
+      await shot("34-picture-remove-ask");
+      await menu.getByRole("button", { name: say(lang, "Cancel") }).click();
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+
+      // Uploading: held part way, the faded picture over its bar; then filled with Change and Remove.
+      await pictures(page, "hold");
+      await bye.locator('input[type="file"]').setInputFiles({ name: "goodbye.png", mimeType: "image/png", buffer: BANNER });
+      await expect(bye.locator('.dash-picture-bar[role="progressbar"]')).toBeVisible();
+      await bye.locator(".dash-picture").scrollIntoViewIfNeeded();
+      await shot("35-picture-uploading");
+      await pictures(page, "release");
+      await expect(bye.getByRole("button", { name: say(lang, "Change") })).toBeVisible();
+      await expect(bye.locator(".dash-picture-img img")).toBeVisible();
+      await shot("36-picture-filled");
+      // Change: the server's pictures, the new one first and picked, "12 of 50".
+      await bye.getByRole("button", { name: say(lang, "Change") }).click();
+      await expect(menu.locator(".dash-picture-count")).toHaveText(say(lang, "{used} of {max}", { used: "12", max: "50" }));
+      await expect(menu.locator(".dash-picture-tile.is-on")).toHaveCount(1);
+      await expect(menu.locator(".dash-picture-tile img").first()).toBeVisible();
+      await still(menu);
+      await shot("36b-picture-change");
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+
+      // Refused by the server: its words under the field, the field as it was.
+      await bye.getByRole("button", { name: say(lang, "Remove") }).click();
+      await expect(bye.locator(".dash-picture-drop")).toBeVisible();
+      await pictures(page, "refuseNext");
+      await bye.locator('input[type="file"]').setInputFiles({ name: "nope.png", mimeType: "image/png", buffer: BANNER });
+      await expect(bye.locator(".dash-picture .dash-error")).toHaveText("This picture can't be used here.");
+      await expect(bye.locator(".dash-picture-drop")).toBeVisible();
+      await shot("37-picture-refused");
+    });
+
+    test(`kit 5 r2 picture upload off, ${lang} ${width}`, async ({ page }) => {
+      const shot = shooter(page, lang, width);
+      await open(page, "k5-card", lang, width, ".dash-picture-off", "&mockPictures=off");
+      await expect(page.locator(".dash-picture-off").first()).toHaveText(say(lang, "Picture upload isn't on yet."));
+      await expect(page.locator(".dash-picture-drop, .dash-picture-btn")).toHaveCount(0);
+      await page.locator(".dash-picture-off").first().scrollIntoViewIfNeeded();
+      await shot("38-picture-off");
+    });
+
+    test(`kit 5 r2 server board: lit row, zones, pinned switches, number boxes, ${lang} ${width}`, async ({ page }) => {
+      test.setTimeout(180_000);
+      const shot = shooter(page, lang, width);
+      await open(page, "k5-board", lang, width, ".dash-table");
+      await shot("40-board");
+      const lit = page.locator("tr.is-lit");
+      await expect(lit).toHaveCount(1);
+      await expect(lit).toHaveAttribute("aria-current", "true");
+      await lit.scrollIntoViewIfNeeded();
+      await shot("41-leaderboard");
+      // Times on the server's clock, named after the column's label.
+      const posts = page.locator(".dash-table").nth(1);
+      await expect(posts.locator("th").nth(1)).toContainText("·");
+      await posts.scrollIntoViewIfNeeded();
+      await shot("42-zones");
+      // A row whose channel is gone: its switch faded, and pressing it does nothing.
+      await expect(posts.locator('tbody tr').nth(2).getByRole("switch")).toBeDisabled();
+      const log = page.locator(".dash-listbox").first();
+      await log.scrollIntoViewIfNeeded();
+      await shot("43-log");
+      const xp = page.locator(".dash-form").filter({ has: page.locator('input[type="number"]') });
+      await xp.scrollIntoViewIfNeeded();
+      const box = await xp.locator('input[type="number"]').first().boundingBox();
+      expect(box!.width).toBeLessThanOrEqual(121);
+      await shot("44-xp");
+      await page.getByRole("button", { name: /ticket-0412/ }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.locator(".dash-table")).toBeVisible();
+      await still(dialog);
+      await shot("45-ticket-window");
+    });
+
+    test(`kit 5 r2 test form: a live Tag and Text after typing, ${lang} ${width}`, async ({ page }) => {
+      test.setTimeout(180_000);
+      const shot = shooter(page, lang, width);
+      await open(page, "k5-test", lang, width, ".dash-form-live");
+      const tryIt = page.locator(".dash-form").first();
+      await expect(tryIt.locator(".dash-form-live .dash-tag")).toContainText("Type a message");
+      await tryIt.scrollIntoViewIfNeeded();
+      await shot("50-test");
+      await tryIt.getByLabel("Message", { exact: true }).fill("what's the server ip?");
+      await expect(tryIt.locator(".dash-form-live .dash-tag")).toContainText('"ip" answers', { timeout: 5000 });
+      await expect(tryIt.locator(".dash-form-preview .dash-dcm")).toContainText("play.dicegoblins.gg");
+      // It tries something: nothing in it is unsaved.
+      await expect(tryIt.locator(".dash-form-preview-note")).toHaveCount(0);
+      await expect(page.locator(".dash-save-box")).toHaveCount(0);
+      await shot("51-test-answer");
+      await tryIt.getByText("Explain why", { exact: true }).click();
+      await expect(tryIt.locator(".dash-form-text")).toBeVisible();
+      await shot("52-test-why");
+
+      // Kit 4's quirk, fixed: right after Add, a typed space goes to the new row, never to Add a second time.
+      const rolls = page.locator(".dash-flist").first();
+      const rows = rolls.locator(".dash-flist-row");
+      const count = await rows.count();
+      await rolls.getByRole("button", { name: "Add a roll" }).focus();
+      await page.keyboard.press("Enter");
+      await page.keyboard.type(" Fire");
+      await expect(rows).toHaveCount(count + 1);
+      await expect(rows.last().locator("input").first()).toHaveValue(" Fire");
+    });
+
+    test(`kit 5 r2 Discord forms: on the page, live in a form, in a window, ${lang} ${width}`, async ({ page }) => {
+      test.setTimeout(180_000);
+      const shot = shooter(page, lang, width);
+      await open(page, "k5-forms", lang, width, ".dash-dmo");
+      await expect(page.locator(".dash-dmo").first()).toContainText("Bug report");
+      await shot("60-modal-page");
+      const edit = page.locator(".dash-form").first();
+      await edit.locator(".dash-form-preview").scrollIntoViewIfNeeded();
+      await shot("61-modal-live");
+      await edit.getByLabel("Form title", { exact: true }).fill("Report a bug");
+      await expect(edit.locator(".dash-form-preview .dash-dmo-title")).toHaveText("Report a bug", { timeout: 5000 });
+      await expect(edit.locator(".dash-form-preview-note")).toHaveText(say(lang, "Not saved yet"));
+      await shot("62-modal-live-typed");
+      await page.getByRole("button", { name: /Staff application/ }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.locator(".dash-dmo")).toBeVisible();
+      await still(dialog);
+      await shot("63-modal-window");
+    });
+
+    // The §5 fixes the lead added last (with SHOTS_TAG=before on the build before them, for the before pictures).
+    test(`kit 5 r2 §5: rolls sized by max, a filter's choice, a window's facts, ${lang} ${width}`, async ({ page }) => {
+      test.setTimeout(180_000);
+      const shot = shooter(page, lang, width);
+      await open(page, "k5-test", lang, width, ".dash-flist");
+      const rolls = page.locator(".dash-flist").first();
+      await rolls.scrollIntoViewIfNeeded();
+      await shot("70-rolls");
+      await open(page, "k5-board", lang, width, ".dash-table");
+      const log = page.locator(".dash-listbox").first();
+      await log.scrollIntoViewIfNeeded();
+      await shot("71-filter");
+      await page.getByRole("button", { name: /ticket-0412/ }).click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.locator(".dash-table")).toBeVisible();
+      await still(dialog);
+      await shot("72-facts");
     });
   }
 }

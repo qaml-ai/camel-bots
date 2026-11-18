@@ -1683,7 +1683,7 @@
   .dash-bar.is-stacked > .dash-search { flex: 1 1 100%; min-width: 0; max-width: none; }
   .dash-bar.is-stacked > .dash-picks { flex: 1 1 100%; margin: -4px -16px; padding: 4px 16px; overflow-x: auto; scrollbar-width: none; }
   .dash-bar.is-stacked > .dash-picks::-webkit-scrollbar { display: none; }
-  /* A filter of three or more: a quiet box with its label, and its pick once it is not the first choice. */
+  /* A filter of three or more: a quiet box with its label and its pick (kit 5: the first choice too). */
   .dash-filter {
     position: relative;
     display: inline-flex;
@@ -2919,11 +2919,13 @@
   /* Kit 4, critic 1: with 480px of room, a Table's last column holding only Switches or Buttons (render.tsx,
      `has-pin-right`) is pinned to the right edge as the first is to the left, so a row's control never scrolls away.
      While more is under it, a hairline and a soft shadow mark its edge, in place of the fade. */
-  .dash-table :is(td, th).dash-pin-right:where([data-room~="480"] *) { position: sticky; right: 0; z-index: 1; background: var(--dash-pin-bg); }
-  .dash-table tbody tr:hover td.dash-pin-right:where([data-room~="480"] *) { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); }
-  .dash-table-wrap[data-more] .dash-pin-right:where([data-room~="480"] *) { box-shadow: inset 1px 0 0 var(--border); }
-  .dash-table-wrap[data-more] .dash-pin-right:where([data-room~="480"] *)::before { content: ""; position: absolute; top: 0; right: 100%; bottom: 0; width: 16px; background: linear-gradient(to left, rgb(0 0 0 / 36%), transparent); pointer-events: none; }
-  .dash-table-wrap.has-pin-right[data-more]:where([data-room~="480"] *) { -webkit-mask-image: none; mask-image: none; }
+  /* Kit 5 (§5): on a phone too, while the column takes a third of the table at most (render.tsx `markScrolled` marks
+     the table `data-pin-right` then, and always with 480px of room). */
+  .dash-table :is(td, th).dash-pin-right:where(.dash-table-wrap[data-pin-right] *) { position: sticky; right: 0; z-index: 1; background: var(--dash-pin-bg); }
+  .dash-table tbody tr:hover td.dash-pin-right:where(.dash-table-wrap[data-pin-right] *) { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); }
+  .dash-table-wrap[data-more][data-pin-right] .dash-pin-right { box-shadow: inset 1px 0 0 var(--border); }
+  .dash-table-wrap[data-more][data-pin-right] .dash-pin-right::before { content: ""; position: absolute; top: 0; right: 100%; bottom: 0; width: 16px; background: linear-gradient(to left, rgb(0 0 0 / 36%), transparent); pointer-events: none; }
+  .dash-table-wrap.has-pin-right[data-more][data-pin-right] { -webkit-mask-image: none; mask-image: none; }
   :is(.dash-table tr.is-held, .dash-table.dash-drag-copy tr) > td.dash-pin-right { background: var(--popover); }
 
   /* Kit 4, probe re-run R1: a table too wide for its box first uses its width (render.tsx, `fitMarkdownColumns`):
@@ -2943,6 +2945,10 @@
   .dash-table td.dash-pin-end .dash-cell-text { display: -webkit-inline-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .dash-table-wrap[data-tight] td.dash-pin-end .dash-cell-text:where([data-room~="480"] *) { min-width: var(--dash-pin-least, 0px); }
   .dash-table td.dash-pin-end .dash-cell-text:not(:where([data-room~="560"] *)) { max-width: 128px; white-space: normal; }
+  /* Kit 5 (§5): a short table with a phone's room (render.tsx, `data-tight="narrow"`): its words wrap in their
+     column's share of the width, so a ticket's answer reads whole rather than running off the window's edge. */
+  .dash-table-wrap[data-tight="narrow"] td.dash-text-col:not(.dash-pin-end) .dash-cell-text { width: auto; max-width: none; }
+  .dash-table-wrap[data-tight="narrow"] td.dash-text-col { white-space: normal; }
 
   /* Kit 4, probe re-run (welcome): an embed with a thumbnail and a big picture, as Discord lays it out. Its words on
      the left, the thumbnail at the top right in a column of its own fixed width, and the picture under both, at most
@@ -3195,6 +3201,15 @@
   .dash-flist-rows.is-compact .dash-flist-grip { grid-area: grip; margin-left: -6px; }
   .dash-flist-rows.is-compact .dash-flist-bin { grid-area: bin; margin-right: -6px; }
   .dash-flist-rows.is-compact .dash-flist-cells { grid-area: cells; grid-template-columns: minmax(0, 1fr); }
+  /* Kit 5 (§5): a list sized by its fields' `max` on a phone: the grip and the bin in a column at the row's end, the
+     grip facing the first field and the bin the last, so the short fields share the row's width. A long text in any
+     sized list starts one line tall and grows with its words. */
+  .dash-flist-rows.is-side .dash-flist-row { display: grid; grid-template-areas: "cells grip" "cells bin"; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto 1fr; gap: 0 8px; padding-right: 10px; }
+  .dash-flist-rows.is-side .dash-flist-cells { grid-area: cells; column-gap: 8px; }
+  .dash-flist-rows.is-side .dash-flist-grip { grid-area: grip; margin-top: 20px; }
+  .dash-flist-rows.is-side .dash-flist-bin { grid-area: bin; align-self: end; }
+  .dash-flist-rows.is-side .dash-flist-row > :is(.dash-flist-grip, .dash-flist-bin) { margin-right: -6px; }
+  .dash-flist-rows.is-sized .dash-flist-cell textarea.dash-input { min-height: 40px; }
   .dash-field.is-cell > .dash-label { margin-bottom: 4px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
   .dash-field.is-cell > .dash-label.has-help { margin-bottom: 0; }
   .dash-field.is-cell > .dash-field-help { margin-bottom: 4px; font-size: 12px; line-height: 16px; }
@@ -3332,6 +3347,162 @@
     .dash-window-back { display: none; }
     .dash-window-form-acts > .dash-btn { flex: 1 1 0; min-width: max-content; min-height: 44px; padding-inline: 4px; }
     .dash-window-foot.is-many > .dash-window-form-acts > .dash-btn { flex: 1 1 30%; padding-inline: 2px; }
+  }
+
+  /* ---- Kit 5, round 2 (spec §4 and §5, spec-commands.md's Modal, spec-pictures.md's field). */
+  /* A time column's zone after its label, quieter than it: "Last post · New York time". */
+  .dash-th-zone { font-weight: 400; }
+  /* The viewer's own row (`highlight`): a soft blurple wash and a 2px blurple edge at its start, as Discord marks a
+     message that mentions you, in its own colour. The words keep theirs. A pinned cell mixes it into its own fill. */
+  .dash-table tbody tr.is-lit > td { background: color-mix(in srgb, var(--brand) 10%, var(--dash-pin-bg)); }
+  .dash-table tbody tr.is-lit:hover > td { background: color-mix(in srgb, var(--brand) 14%, var(--dash-pin-bg)); }
+  .dash-table tbody tr.is-lit > td:first-child { box-shadow: inset 2px 0 0 var(--brand); }
+  .dash-table-wrap[data-scrolled] tbody tr.is-lit > td.dash-pin-end:first-child { box-shadow: inset 2px 0 0 var(--brand), inset -1px 0 0 var(--border); }
+  .dash-item.is-lit { background: color-mix(in srgb, var(--brand) 10%, transparent); box-shadow: inset 2px 0 0 var(--brand); }
+  .dash-item.is-lit:hover { background: color-mix(in srgb, var(--brand) 14%, transparent); }
+  .dash-cards > .dash-item.is-lit { border-color: color-mix(in srgb, var(--brand) 55%, transparent); box-shadow: none; }
+  /* A Form's words between its fields (`<Text>`, `showIf`), and its live answers (`<Text live>`, `<Tag live>`): in the
+     fields' column, Discord's settings measure, a Tag at its own width. */
+  .dash-form:not(.dash-form-flat) > :is(.dash-form-text, .dash-form-live),
+  .dash-form-fields > :is(.dash-form-text, .dash-form-live) { max-width: 660px; min-width: 0; }
+  .dash-form-text > p, .dash-form-live > p { color: var(--dc-subtle); }
+  .dash-form-live { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+  .dash-form-live + .dash-form-live { margin-top: -12px; }
+
+  /* A Discord form (modal.tsx), as Discord draws one: its window's surface and edge, its title 20/24 with the cross at
+     its right, fields 16px apart each under its label (a red star on a must) and the words under that, boxes in
+     the field's fill, and Cancel and Submit at the right of its foot. 440px at most, as Discord's are. Inert. */
+  .dash-dmo { display: flex; flex-direction: column; width: 100%; max-width: 440px; min-width: 0; border: 1px solid var(--dc-window-border); border-radius: 12px; background: var(--dc-window); box-shadow: 0 8px 24px rgb(0 0 0 / 35%); color: var(--dc-text); text-align: start; user-select: none; }
+  .dash-dmo-head { display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 0; }
+  .dash-dmo-title { flex: 1 1 auto; min-width: 0; color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
+  .dash-dmo-close { flex: none; width: 16px; height: 16px; margin-top: 4px; color: var(--muted-foreground); }
+  .dash-dmo-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 16px 20px 20px; }
+  .dash-dmo-label-box { display: flex; flex-direction: column; min-width: 0; }
+  .dash-dmo-label { color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
+  .dash-dmo-label.is-required::after { content: " *"; color: var(--dc-red-text); }
+  .dash-dmo-desc { margin-top: 2px; color: var(--muted-foreground); font-size: 14px; line-height: 18px; overflow-wrap: anywhere; }
+  .dash-dmo-label-box > :is(.dash-dmo-box, .dash-dmo-file, .dash-dmo-choices, .dash-dmo-skel-box) { margin-top: 8px; }
+  .dash-dmo-box { display: flex; align-items: center; min-width: 0; min-height: 40px; padding: 9px 12px; border: 1px solid var(--input); border-radius: 8px; background: var(--dc-field); color: var(--dc-text); font-size: 16px; line-height: 20px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .dash-dmo-box.is-long { align-items: flex-start; min-height: 88px; }
+  .dash-dmo-box.is-empty { color: var(--dc-faint); }
+  .dash-dmo-select { justify-content: space-between; gap: 8px; padding-right: 8px; white-space: nowrap; }
+  .dash-dmo-select-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dash-dmo-chev { flex: none; width: 20px; height: 20px; color: var(--dc-subtle); }
+  .dash-dmo-file { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 88px; padding: 12px; border: 1px dashed color-mix(in srgb, var(--dc-subtle) 45%, transparent); border-radius: 8px; color: var(--dc-subtle); font-size: 14px; line-height: 18px; font-weight: 500; text-align: center; }
+  .dash-dmo-file > svg { width: 24px; height: 24px; }
+  .dash-dmo-choices { display: flex; flex-direction: column; gap: 4px; }
+  .dash-dmo-choice { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--dc-field); }
+  .dash-dmo-choice-words { display: flex; flex-direction: column; min-width: 0; }
+  .dash-dmo-choice-label { color: var(--dc-text); font-size: 16px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+  .dash-dmo-choice-desc { color: var(--muted-foreground); font-size: 14px; line-height: 18px; overflow-wrap: anywhere; }
+  .dash-dmo-mark { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border: 2px solid var(--dc-subtle); background: transparent; color: #fff; }
+  .dash-dmo-mark.is-round { border-radius: 50%; }
+  .dash-dmo-mark.is-square { border-radius: 6px; }
+  .dash-dmo-mark > svg { width: 14px; height: 14px; stroke-width: 3; }
+  .dash-dmo-choice.is-on .dash-dmo-mark.is-round { border: 6px solid var(--brand); background: #fff; }
+  :is(.dash-dmo-choice.is-on, .dash-dmo-check) .dash-dmo-mark.is-square:has(> svg) { border-color: var(--brand); background: var(--brand); }
+  .dash-dmo-check { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+  .dash-dmo-check > .dash-dmo-mark { margin-top: 0; }
+  .dash-dmo-text { min-width: 0; color: var(--dc-text); }
+  .dash-dmo-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 16px 20px; border-top: 1px solid var(--dc-window-border); }
+  .dash-dmo-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 96px; min-height: 40px; padding: 0 16px; border-radius: 8px; font-size: 14px; line-height: 16px; font-weight: 500; white-space: nowrap; }
+  .dash-dmo-btn.is-cancel { color: var(--dc-strong); }
+  .dash-dmo-btn.is-submit { border: 1px solid rgb(255 255 255 / 8%); background: var(--brand); color: #fff; }
+  .dash-dmo-skel-box { display: block; height: 40px; border-radius: 8px; }
+  .dash-dmo.is-loading .dash-dmo-body { padding-bottom: 24px; }
+  /* In a card or a window it lies on the surface it is in, without its own shadow. In the live preview's box, the
+     channel's black behind it, it is centred as a form opens over a channel. */
+  :is(.dash-card, .dash-window) .dash-dmo { box-shadow: none; }
+  .dash-form-preview-box.is-modal { display: flex; justify-content: center; padding: 24px 16px; }
+  .dash-form-preview-box + .dash-form-preview-box { margin-top: 8px; }
+  @container dash (max-width: 419.98px) {
+    .dash-dmo-head { padding: 16px 16px 0; }
+    .dash-dmo-body { padding: 16px; }
+    .dash-dmo-foot { padding: 12px 16px; }
+    .dash-dmo-btn { flex: 1 1 0; min-width: max-content; min-height: 44px; }
+    .dash-form-preview-box.is-modal { padding: 12px 8px; }
+  }
+
+  /* §5: facts that follow each other in a row's window line up as rows, their labels in one column, their values in
+     another, so none drifts from the one above it (a page keeps them side by side). The label column is a third of
+     the window, 96px at least; a long label wraps in it, and so does a long value, on a phone too. A one-across
+     Section's facts (sentences) keep their label over the value. */
+  .dash-window-body .dash-facts:not(.is-one, .dash-item *, .dash-msg-body *) { display: grid; grid-template-columns: minmax(96px, 33%) minmax(0, 1fr); align-items: baseline; gap: 10px 24px; }
+  .dash-window-body .dash-facts:not(.is-one, .dash-item *, .dash-msg-body *) > .dash-fact { display: contents; }
+  .dash-window-body .dash-facts:not(.is-one, .dash-item *, .dash-msg-body *) > .dash-fact > .dash-fact-label { overflow: visible; font-size: 14px; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+  .dash-window-body .dash-facts:not(.is-one, .dash-item *, .dash-msg-body *) > .dash-fact > .dash-fact-value { margin: 0; }
+  @media (max-width: 559.98px) {
+    .dash-window-body .dash-facts:not(.is-one, .dash-item *, .dash-msg-body *) { column-gap: 16px; }
+  }
+
+  /* A picture field (field-picture.tsx). Empty: a dashed drop area 120px tall at most the settings column's width,
+     its words in the middle; pressed anywhere it picks a file. Dropped on or pasted into, it lights blurple. */
+  .dash-picture { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; }
+  .dash-picture-drop { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; align-self: stretch; min-height: 120px; padding: 16px; border: 1px dashed color-mix(in srgb, var(--dc-subtle) 45%, transparent); border-radius: 8px; background: var(--dc-field); text-align: center; }
+  .dash-picture-drop:hover { border-color: color-mix(in srgb, var(--dc-subtle) 70%, transparent); }
+  .dash-picture-drop.is-over { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, var(--dc-field)); }
+  .dash-picture-drop.is-invalid { border-color: var(--dc-red-soft); }
+  .dash-picture-drop:has(.dash-picture-upload:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .dash-picture-drop-icon { width: 24px; height: 24px; margin-bottom: 6px; color: var(--dc-subtle); }
+  .dash-picture-upload { color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 500; outline: none; cursor: pointer; }
+  /* The whole area is the upload button's to press; the link to the server's pictures sits over it. */
+  .dash-picture-upload::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+  .dash-picture-kinds { color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+  .dash-picture-link { position: relative; z-index: 1; margin-top: 8px; padding: 2px 6px; border-radius: 4px; color: var(--dc-link); font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; }
+  .dash-picture-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .dash-picture-upload[aria-disabled="true"], .dash-picture-link[aria-disabled="true"] { pointer-events: none; }
+  /* Filled: the picture at most 320 by 180 in its own shape, a hairline round it; Change and Remove under it. */
+  .dash-picture-img { position: relative; display: grid; place-items: center; max-width: 100%; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--dc-field); }
+  .dash-picture-img > img { width: 100%; height: 100%; object-fit: contain; }
+  .dash-picture-img.is-natural > img { width: auto; height: auto; max-width: min(320px, 100%); max-height: 180px; }
+  .dash-picture-img.is-ph { color: var(--dc-faint); }
+  .dash-picture-img.is-ph > svg { width: 28px; height: 28px; }
+  .dash-picture-img.is-faded > img { opacity: 0.5; }
+  .dash-picture-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .dash-picture-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 16px; border: 1px solid var(--secondary); border-radius: 8px; background: var(--dc-tile); color: var(--dc-strong); font-size: 14px; line-height: 16px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+  .dash-picture-btn:hover { background: var(--secondary); }
+  .dash-picture-btn.is-quiet { color: var(--dc-red-soft); }
+  .dash-picture-btn.is-danger { border-color: rgb(255 255 255 / 8%); background: var(--destructive); color: #fff; }
+  .dash-picture-btn.is-danger:hover { background: var(--dc-red-hover); }
+  .dash-picture-btn[aria-disabled="true"] { pointer-events: none; }
+  /* Uploading: how much has gone, a 6px blurple bar under the faded picture; then the server checks it (a full bar). */
+  .dash-picture-progress { display: flex; flex-direction: column; gap: 6px; width: min(320px, 100%); }
+  .dash-picture-progress-words { color: var(--dc-subtle); font-size: 14px; line-height: 18px; }
+  .dash-picture-bar { display: block; height: 6px; overflow: hidden; border-radius: 3px; background: var(--secondary); }
+  .dash-picture-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--brand); transition: width 0.15s linear; }
+  .dash-picture-bar.is-checking > span { animation: dash-picture-check 1.2s ease-in-out infinite alternate; }
+  @keyframes dash-picture-check { from { opacity: 1; } to { opacity: 0.45; } }
+  @media (prefers-reduced-motion: reduce) { .dash-picture-bar.is-checking > span { animation: none; } }
+  .dash-picture-off { color: var(--muted-foreground); font-size: 14px; line-height: 20px; }
+  /* The server's pictures: a popover of thumbnails four across (three on a phone), an upload's place first. */
+  .dash-picture-menu { width: min(392px, calc(100vw - 16px)); max-height: min(440px, var(--radix-popover-content-available-height)); }
+  .dash-picture-menu-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 14px 4px; }
+  .dash-picture-menu-title { color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 600; }
+  .dash-picture-count { flex: none; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+  .dash-picture-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; min-height: 0; padding: 8px 14px 14px; overflow-y: auto; }
+  .dash-picture-tile { position: relative; aspect-ratio: 1; min-width: 0; }
+  .dash-picture-tile-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; height: 100%; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--dc-field); color: var(--dc-subtle); font-size: 12px; line-height: 14px; font-weight: 500; text-align: center; cursor: pointer; }
+  .dash-picture-tile-btn > img { width: 100%; height: 100%; object-fit: cover; }
+  .dash-picture-tile-btn > svg { flex: none; width: 20px; height: 20px; }
+  .dash-picture-tile-btn > span { padding: 0 4px; overflow-wrap: anywhere; }
+  .dash-picture-tile.is-upload > .dash-picture-tile-btn { border-style: dashed; border-color: color-mix(in srgb, var(--dc-subtle) 45%, transparent); }
+  .dash-picture-tile-btn:hover { border-color: color-mix(in srgb, var(--dc-subtle) 70%, transparent); }
+  .dash-picture-tile.is-on > .dash-picture-tile-btn { border: 2px solid var(--brand); }
+  /* Its bin at the top right: shown while the tile is pointed at or has the keyboard, always on a touch screen. */
+  .dash-picture-bin { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; background: rgb(0 0 0 / 70%); color: #fff; opacity: 0; cursor: pointer; }
+  .dash-picture-bin > svg { width: 16px; height: 16px; }
+  .dash-picture-bin:hover { background: var(--destructive); }
+  .dash-picture-tile:is(:hover, :focus-within) > .dash-picture-bin { opacity: 1; }
+  @media (hover: none) { .dash-picture-bin { opacity: 1; } }
+  .dash-picture-ask { display: flex; flex-direction: column; gap: 12px; padding: 8px 14px 14px; }
+  .dash-picture-ask-top { display: flex; align-items: flex-start; gap: 12px; }
+  .dash-picture-ask-img { flex: none; width: 64px; height: 64px; border-radius: 6px; object-fit: cover; }
+  .dash-picture-ask-words { color: var(--dc-text); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+  .dash-picture-ask-acts { display: flex; justify-content: flex-end; gap: 8px; }
+  @media (max-width: 559.98px) {
+    .dash-picture-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dash-picture-btn { min-height: 40px; }
+    .dash-picture-ask-acts > .dash-picture-btn { flex: 1 1 0; }
   }
 }
 /* ==== end bot dashboards ==== */

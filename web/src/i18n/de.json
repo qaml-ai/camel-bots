@@ -3670,5 +3670,22 @@
   "Kicks and bans": "Kicks und Banns",
   "Up to {perHour} an hour and {perDay} a day": "Bis zu {perHour} pro Stunde und {perDay} pro Tag",
   "No extra limit": "Kein zusätzliches Limit",
-  "Back to {title}": "Zurück zu {title}"
+  "Back to {title}": "Zurück zu {title}",
+  "Wait for the picture to upload.": "Warte, bis das Bild hochgeladen ist.",
+  "The picture didn't upload. Try again.": "Das Bild wurde nicht hochgeladen. Versuch es erneut.",
+  "Picture upload isn't on yet.": "Bilder hochladen ist noch nicht verfügbar.",
+  "Checking the picture…": "Bild wird geprüft…",
+  "Uploading…": "Wird hochgeladen…",
+  "PNG, JPG, WebP or GIF": "PNG, JPG, WebP oder GIF",
+  "or pick one this server has": "oder eins von diesem Server auswählen",
+  "{used} of {max}": "{used} von {max}",
+  "Pick a picture": "Bild auswählen",
+  "Remove this picture? Messages already posted keep it.": "Dieses Bild entfernen? Bereits gesendete Nachrichten behalten es.",
+  "Couldn't remove it. Try again.": "Konnte nicht entfernt werden. Versuch es erneut.",
+  "Picture {number}": "Bild {number}",
+  "Remove picture {number}": "Bild {number} entfernen",
+  "Couldn't load the pictures.": "Die Bilder konnten nicht geladen werden.",
+  "member": "Mitglied",
+  "role": "Rolle",
+  "Upload a file": "Datei hochladen"
 }

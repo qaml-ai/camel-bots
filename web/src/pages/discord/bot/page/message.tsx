@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
 import { cn } from "@/lib/utils";
 import { Avatar, DiscordLinkView, PersonTime } from "./cells";
-import { formatPageValue, plain } from "./format";
+import { formatPageValue, knownZone, plain } from "./format";
 import { dataIndexes, useFetchRow, usePageHost } from "./host";
 import { ChannelMentions, MarkdownLine, RoleMentions, Spoiler } from "./markdown-view";
 import { isCut, Tip } from "./tip";
@@ -144,11 +144,13 @@ function useWords(node: PageNode, scope: { row?: unknown }): { ready: boolean; a
 
 /** A Text's format, from its resolved props. */
 const formatOf = (p: Record<string, unknown>) => (typeof p.format === "string" ? p.format as PageFormat : undefined);
+/** Kit 5: the clock a Text's times are shown on (`zone`), from its resolved props: one the browser knows, else the viewer's. */
+export const zoneOf = (p: Record<string, unknown>) => knownZone(p.zone);
 
-/** A Text's words, as it shows them: each child through its format. */
+/** A Text's words, as it shows them: each child through its format (kit 5: on its `zone`'s clock). */
 export function textOf(node: PageNode, at: PageResolver, locale: string): string {
-  const format = formatOf(resolveProps(node, at));
-  return (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
+  const p = resolveProps(node, at), format = formatOf(p), zone = zoneOf(p);
+  return (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale, undefined, zone))).join("");
 }
 
 /**
@@ -157,7 +159,7 @@ export function textOf(node: PageNode, at: PageResolver, locale: string): string
  * direction, so a direction character in it (U+202E) cannot reorder the words around it. A quote does not use it: its
  * words take their direction as a whole (`dir="auto"`), which a `<bdi>` inside would hide from it.
  */
-export function textParts(children: PageNode["c"], at: PageResolver, format: PageFormat | undefined, locale: string): ReactNode[] {
+export function textParts(children: PageNode["c"], at: PageResolver, format: PageFormat | undefined, locale: string, zone?: string): ReactNode[] {
   // Kit 4: Discord's markdown, read from the Text's words together (a mark may open in one part and close in another),
   // on one line here; a page's Text draws its blocks (render.tsx).
   if (format === "markdown") {
@@ -167,7 +169,7 @@ export function textParts(children: PageNode["c"], at: PageResolver, format: Pag
   return (children ?? []).map((child, index) => {
     if (isPageNode(child)) return null;
     const value = resolveValue(child, at);
-    const words = formatPageValue(value, format, locale);
+    const words = formatPageValue(value, format, locale, undefined, zone);
     // Kit 4: a role id, or a channel id, drawn as Discord's mention of it, named by the server.
     if (format === "role" && !("lit" in child)) return <bdi key={index}><RoleMentions value={value} fallback={words} /></bdi>;
     if (format === "channel" && !("lit" in child)) return <bdi key={index}><ChannelMentions value={value} fallback={words} /></bdi>;
@@ -193,7 +195,7 @@ function MetaItem({ node, row }: { node: PageNode; row?: unknown }) {
   }
   if (!textOf(node, at, locale)) return null;
   const p = resolveProps(node, at);
-  const words = textParts(node.c, at, formatOf(p), locale);
+  const words = textParts(node.c, at, formatOf(p), locale, zoneOf(p));
   return <span className={cn("dash-meta-i", p.tone === "success" && "is-success", p.tone === "warning" && "is-warning", p.tone === "danger" && "is-danger")}><span>{isSpoiler(node) ? <Spoiler>{words}</Spoiler> : words}</span></span>;
 }
 
@@ -345,7 +347,7 @@ function OpenLead({ node, row }: { node: PageNode; row?: unknown }) {
   const { locale } = usePageHost();
   const { ready, at } = useWords(node, { row });
   const p = ready ? resolveProps(node, at) : {};
-  return <button type="button" className={cn("dash-open dash-open-lead", p.size === "sm" && "is-sm", p.tone === "muted" && "is-muted")}>{ready ? textParts(node.c, at, formatOf(p), locale) : "…"}</button>;
+  return <button type="button" className={cn("dash-open dash-open-lead", p.size === "sm" && "is-sm", p.tone === "muted" && "is-muted")}>{ready ? textParts(node.c, at, formatOf(p), locale, zoneOf(p)) : "…"}</button>;
 }
 /** For a row whose first part cannot be a button (a link, a tile, a titled Section): a button for the keyboard only. */
 export function OpenHidden() {
