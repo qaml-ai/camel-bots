@@ -12,7 +12,9 @@ import type { ConfigChannel, ConfigRole, ServerEmoji, ServerMember } from "../ty
  *
  * - Data: the answer recorded for that name and those args (keys in any order). Without one, page 1's answer of the
  *   same fetch without its search (a search, a page nobody recorded), else the handler's empty answer; each miss says
- *   so once in the console (`replay: no recording for …`), so a seed can add it.
+ *   so once in the console (`replay: no recording for …`), so a seed can add it. Between the two: the answer of that
+ *   name whose args are a subset of the asked ones, the most specific (a live Message in a Form asks with the form's
+ *   current values merged over its own args, which were recorded at the defaults).
  * - Times: every number between 1.5e12 and 2.5e12 in an answer is moved on by how long ago it was recorded (fixed when
  *   the mock first answers), so "5 minutes ago" stays 5 minutes ago; words in answers (`…_line`) stay as recorded.
  *   Args the page sends with such a time in them are moved back before they are looked up.
@@ -117,6 +119,18 @@ function indexOf(replay: Recorded): Index {
   }
   return index;
 }
+/** The recorded answer of `name` whose args are all among `asked` (equal values), the one with the most keys. */
+function subsetOf(replay: Recorded, name: string, asked: Record<string, unknown>): Recorded["answers"][number] | undefined {
+  const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+  let best: Recorded["answers"][number] | undefined;
+  for (const answer of replay.answers) {
+    if (answer.name !== name) continue;
+    const keys = Object.keys(answer.args);
+    if (!keys.every(key => Object.hasOwn(asked, key) && same(answer.args[key], asked[key]))) continue;
+    if (!best || keys.length > Object.keys(best.args).length) best = answer;
+  }
+  return best;
+}
 /** How far the recording's times move: from when it was recorded to when the mock first answered from it. */
 function shiftOf(replay: Recorded): number {
   let shift = shifts.get(replay.name);
@@ -141,11 +155,11 @@ export function replayData(set: string | null | undefined, name: string, args: R
   const shift = shiftOf(replay), asked = moved(args, -shift), index = indexOf(replay);
   const found = index.exact.get(keyOf(name, asked));
   if (found) return { value: moved(found.value, shift), ...(found.mentions ? { mentions: structuredClone(found.mentions) } : {}) };
-  const near = index.first.get(keyOf(name, without(asked, "page", "q")));
+  const near = index.first.get(keyOf(name, without(asked, "page", "q"))) ?? subsetOf(replay, name, asked);
   const key = keyOf(name, args);
   if (!warned.has(key)) {
     warned.add(key);
-    console.warn(`replay: no recording for ${key} in ${replay.name}.json: ${near ? "page 1's answer without a search instead" : "its empty answer instead"}`);
+    console.warn(`replay: no recording for ${key} in ${replay.name}.json: ${near ? "page 1's answer, or the most specific recorded subset of its args, instead" : "its empty answer instead"}`);
   }
   if (near) return { value: moved(near.value, shift), ...(near.mentions ? { mentions: structuredClone(near.mentions) } : {}) };
   return { value: structuredClone(replay.empty[name] ?? null) };

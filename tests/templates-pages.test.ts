@@ -313,6 +313,36 @@ test("in a read, who.can(\"manageServer\") for someone camel calls a manager is 
   } finally { rig.close(); }
 });
 
+// The other way: camel's member is the same reading of the person in the server, with no Manage Server found, so a
+// read that anyone may make (a list whose staff flags need Manage Server) asks nothing for it either.
+const reads = probe("reads", `{
+  data: {
+    staff: { needs: [], empty: { staff: false }, async run(_args, who) { return { staff: await who.can("manageServer") }; } },
+    bans: { needs: [], empty: { bans: false }, async run(_args, who) { return { bans: await who.can("manageServer", "ban") }; } },
+    here: { needs: [], empty: { here: false }, async run(_args, who) { return { here: await who.can() }; } },
+  },
+  methods: { staff: { needs: [], async run(_args, who) { return { staff: await who.can("manageServer") }; } } },
+}`);
+
+test("in a read, who.can(\"manageServer\") for someone camel calls a member is no with no call to Discord; asking more, asking whether they're in the server, an action and an owner's read still ask", options, async () => {
+  const rig = await TemplateRig.start(await probeBot({ reads }), pool);
+  try {
+    ok(await rig.command("help"));
+    const answer = async (who: PagePerson, op: "data" | "method", name: string) => { const run = await rig.pageAs(who, op, `reads_${name}`); return [ok(run), discord(run)]; };
+    assert.deepEqual(await answer("member", "data", "staff"), [{ staff: false }, NONE]);
+    assert.deepEqual(await answer("staff", "data", "staff"), [{ staff: false }, NONE], "kick, ban and time out aren't Manage Server");
+    assert.deepEqual(await answer("member", "data", "bans"), [{ bans: false }, P], "Ban Members is asked of Discord");
+    assert.deepEqual(await answer("member", "data", "here"), [{ here: true }, M], "whether they're in the server is asked");
+    assert.deepEqual(await answer("member", "method", "staff"), [{ staff: false }, [...M, ...P]], "an action asks Discord");
+    assert.deepEqual(await answer("owner", "data", "staff"), [{ staff: true }, P], "camel's owner owns the bot, not the server: Discord is asked");
+    assert.deepEqual(await answer("manager", "data", "staff"), [{ staff: true }, NONE]);
+    // Made a manager since camel read them: a read goes by camel's word until it reads them again, an action by Discord's.
+    rig.inServer.set(`${IDS.guildA}:${IDS.cy}`, ["manageServer"]);
+    assert.deepEqual(await answer("member", "data", "staff"), [{ staff: false }, NONE]);
+    assert.deepEqual(await answer("member", "method", "staff"), [{ staff: true }, [...M, ...P]]);
+  } finally { rig.close(); }
+});
+
 test("a handler names the permission its action takes: staff who can ban may flag, a manager who can't may not", options, async () => {
   const rig = await TemplateRig.start(await pagedBot(), pool);
   try {

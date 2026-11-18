@@ -7,8 +7,8 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs, readCatalog, resolveModules, type CatalogEntry } from "../src/templates/assemble.ts";
 import {
-  ALL_IN_ONE, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, MEMBER_METHODS, memberMethodWarning, TemplateRig, textOf,
-  TYPECHECK_COLD_MS, TYPECHECK_WARM_MS, unacknowledged, type Run,
+  ALL_IN_ONE, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, MEMBER_METHODS, memberMethodWarning, PICKER_FIELDS,
+  pickerFieldProblems, pickerFieldsOf, pickerModule, TemplateRig, textOf, TYPECHECK_COLD_MS, TYPECHECK_WARM_MS, unacknowledged, type Run,
 } from "./template-harness.ts";
 import { pagedBot, pagedTemplates } from "./templates-pages-rig.ts";
 
@@ -21,6 +21,7 @@ test.after(() => pool.close());
 // Each entry has its own deadline. Even half the growing catalogue exceeded 180 s on draft PR runners;
 // independent tests keep that cumulative work from timing out while retaining each check's limits.
 const entryChecks: Array<[string, string[]]> = [["core alone", []], ...readCatalog().map((entry): [string, string[]] => [entry.id, [entry.id]])];
+const catalogModules = new Set(readCatalog().filter(entry => entry.kind === "module").map(entry => entry.id));
 for (const [name, ids] of entryChecks) test(`catalog entry ${name} assembles to a bot that checks clean: no problems, no warnings, within limits`, { skip, timeout: 180_000 }, async () => {
   const { files, problems } = await assembleTemplate(ids);
   assert.deepEqual(problems, [], name);
@@ -29,6 +30,8 @@ for (const [name, ids] of entryChecks) test(`catalog entry ${name} assembles to 
   // A member method's warning only for one MEMBER_METHODS lists, with the test that proves it; still there for each.
   assert.deepEqual(unacknowledged(checked.warnings), [], `${name}: warnings`);
   for (const method of Object.keys(MEMBER_METHODS[name] ?? {})) assert.ok(checked.warnings.includes(memberMethodWarning(name, method)), `${name}: MEMBER_METHODS lists ${method}, which isn't a member method`);
+  // Each channel and role picker Field on the module's page is in PICKER_FIELDS, offering no more than the setting it saves takes.
+  if (catalogModules.has(name)) assert.deepEqual(pickerFieldProblems(name, pickerFieldsOf(checked.pages ?? [], name), await pickerModule(name)), [], `${name}: picker Fields`);
   const budget = checked.commands!;
   assert.ok(budget.total <= budget.limits.total && budget.top <= budget.limits.top && budget.characters <= budget.limits.characters, `${name}: ${JSON.stringify(budget)}`);
   for (const [group, count] of Object.entries(budget.groups)) assert.ok(count <= budget.limits.perGroup, `${name}: group ${group}`);
@@ -55,6 +58,97 @@ test("the catalog check takes a member method's warning only for one MEMBER_METH
   // Listed, exactly that warning goes, and every other stays.
   assert.deepEqual(unacknowledged(warnings, { pagedemo: { jot: "tests/templates-pages.test.ts: jot writes only the caller's note" } }), warnings.filter(warning => warning !== jot));
   assert.deepEqual(unacknowledged(["lint: something else", jot], { pagedemo: { jot: "tests/templates-pages.test.ts: jot" } }), ["lint: something else"]);
+});
+
+/** A test-only module's settings for its page's pickers (pagedemo with a page of picker Fields, below). */
+const PICKED = {
+  postChannel: { kind: "channel", label: "Post channel", channelTypes: ["text", "announcement"] },
+  pingRole: { kind: "role", label: "Ping role" },
+  skipChannels: { kind: "channels", label: "Skip channels", max: 5 },
+  fewChannels: { kind: "channels", label: "Few channels", max: 3 },
+  anyChannel: { kind: "channel", label: "Any channel" },
+  quiet: { kind: "toggle", label: "Quiet", default: false },
+} as const;
+const PICKERS_MODULE = `import { defineModule } from "../core/index.ts";
+
+export default defineModule({
+  id: "pagedemo", title: "Page demo", description: "Pickers on a page.",
+  staff: true,
+  settings: ${JSON.stringify(PICKED)},
+  ui: {
+    methods: {
+      save: {
+        needs: ["manageServer"],
+        input: { type: "object", additionalProperties: false, properties: {
+          post: { type: "string" }, ping: { type: "string" }, skip: { type: "array", items: { type: "string" } }, staff: { type: "array", items: { type: "string" } },
+          once: { type: "string" }, rows: { type: "array", items: { type: "object", additionalProperties: false, properties: { where: { type: "string" } } } },
+        } },
+        run() { return { saved: true }; },
+      },
+    },
+  },
+});
+`;
+const PICKERS_PAGE = `import { Page, Section, Form, Field, FieldList, bot } from "@camel/ui";
+
+export default (
+  <Page title="Page demo" access="guildAdmin">
+    <Section title="Pickers">
+      <Form action={bot.method("pagedemo_save")} submit="Save">
+        <Field name="post" label="Post in" type="channel" channelTypes={["text"]} />
+        <Field name="ping" label="Ping" type="role" />
+        <Field name="skip" label="Skip" type="channel" multiple max={5} />
+        <Field name="staff" label="Staff" type="role" multiple />
+        <Field name="once" label="Post once in" type="channel" />
+        <FieldList name="rows" label="Rows"><Field name="where" label="Where" type="channel" /></FieldList>
+      </Form>
+    </Section>
+  </Page>
+);
+`;
+
+test("the catalog check holds each picker Field on a module's page to PICKER_FIELDS: listed with the setting it saves, and offering no more than that setting takes", { skip, timeout: 180_000 }, async () => {
+  // Each module PICKER_FIELDS lists is a catalog module, and each entry is a setting key, the staff roles or none.
+  for (const [module, fields] of Object.entries(PICKER_FIELDS)) {
+    assert.ok(catalogModules.has(module), `${module} is a catalog module`);
+    for (const [name, saves] of Object.entries(fields)) assert.ok(saves === null || typeof saves === "string", `${module}.${name}`);
+  }
+  // The Fields, found in the page the real check compiled: a FieldList's cell by its row path, and no other kind of Field.
+  const checked = await checkBotClean(await pagedBot([], { module: PICKERS_MODULE, page: PICKERS_PAGE }), { pool });
+  assert.deepEqual(checked.problems, []);
+  const fields = pickerFieldsOf(checked.pages ?? [], "pagedemo");
+  assert.deepEqual(fields.map(field => [field.name, field.type, field.multiple]),
+    [["post", "channel", false], ["ping", "role", false], ["skip", "channel", true], ["staff", "role", true], ["once", "channel", false], ["rows[].where", "channel", false]]);
+  const declared = { settings: PICKED, staff: true };
+  const problems = (listed: Record<string, string | null>, module = declared) => pickerFieldProblems("pagedemo", fields, module, { pagedemo: listed });
+  const matched = { post: "postChannel", ping: "pingRole", skip: "skipChannels", staff: "core.staffRoles", once: null, "rows[].where": null };
+  // Listed, each matching its setting: nothing to say. A Field may offer less than its setting takes (text of text and announcement).
+  assert.deepEqual(problems(matched), []);
+  // Not listed.
+  assert.deepEqual(problems(Object.fromEntries(Object.entries(matched).filter(([name]) => name !== "once"))), ['List pagedemo\'s channel Field "once" in PICKER_FIELDS (tests/template-harness.ts) with the setting it saves, or null if it saves none.']);
+  assert.equal(pickerFieldProblems("pagedemo", fields, declared, {}).length, fields.length, "a module with no entries: every Field");
+  // Offering a kind its setting refuses: no channelTypes is every kind but threads.
+  assert.deepEqual(problems({ ...matched, once: "postChannel" }), ['Write channelTypes={["text", "announcement"]} or fewer on pagedemo\'s channel Field "once", since "postChannel" doesn\'t take voice, stage, forum, media or category.']);
+  // A channel Field matched to a role setting, and a role Field to a channel one or to a setting that isn't a picker.
+  assert.deepEqual(problems({ ...matched, post: "pingRole" }), ['Match pagedemo\'s channel Field "post" to a channel setting, since "pingRole" takes roles.']);
+  assert.deepEqual(problems({ ...matched, ping: "postChannel" }), ['Match pagedemo\'s role Field "ping" to a role setting, since "postChannel" takes channels.']);
+  assert.deepEqual(problems({ ...matched, ping: "quiet" }), ['Match pagedemo\'s role Field "ping" to a role setting, since "quiet" takes a toggle.']);
+  // One where the setting takes a list, a list where it takes one, and more than its most.
+  assert.deepEqual(problems({ ...matched, post: "skipChannels" }), ['Give pagedemo\'s channel Field "post" multiple, since "skipChannels" takes a list.']);
+  assert.deepEqual(problems({ ...matched, skip: "postChannel" }), ['Take multiple off pagedemo\'s channel Field "skip", since "postChannel" takes one.']);
+  assert.deepEqual(problems({ ...matched, skip: "fewChannels" }), ['Give pagedemo\'s channel Field "skip" max={3} or less, since "fewChannels" takes 3 at most.']);
+  // A setting the module doesn't have, and the staff roles of a module without staff: true.
+  assert.deepEqual(problems({ ...matched, once: "gone" }), ['Match pagedemo\'s channel Field "once" to one of pagedemo\'s settings in PICKER_FIELDS, since pagedemo has no setting "gone".']);
+  assert.deepEqual(problems(matched, { settings: PICKED, staff: false }), ['Match pagedemo\'s role Field "staff" to one of pagedemo\'s settings in PICKER_FIELDS, since "core.staffRoles" is only there with staff: true.']);
+  // An entry whose Field is gone.
+  assert.deepEqual(problems({ ...matched, channel: "postChannel" }), ['Take "channel" out of pagedemo\'s PICKER_FIELDS, since its page has no channel or role Field of that name.']);
+  // Kinds compared as strings: a Field that names threads offers them (page threads), and only a setting that names
+  // threads, or names no kinds (every kind), takes them.
+  const threads = fields.map(field => field.name === "post" ? { ...field, channelTypes: ["text", "thread"] } : field);
+  assert.deepEqual(pickerFieldProblems("pagedemo", threads, declared, { pagedemo: matched }), ['Write channelTypes={["text"]} or fewer on pagedemo\'s channel Field "post", since "postChannel" doesn\'t take thread.']);
+  const takesThreads = { ...PICKED, postChannel: { ...PICKED.postChannel, channelTypes: ["text", "thread"] } };
+  assert.deepEqual(pickerFieldProblems("pagedemo", threads, { settings: takesThreads, staff: true }, { pagedemo: matched }), []);
+  assert.deepEqual(pickerFieldProblems("pagedemo", threads, declared, { pagedemo: { ...matched, post: "anyChannel", once: "anyChannel" } }), []);
 });
 
 // The bundle budget (template-harness.ts): core whole, each module's own code (with every core helper kept on both sides,
