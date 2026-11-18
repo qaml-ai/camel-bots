@@ -1,7 +1,7 @@
 // Verification's dashboard reads and actions (page.tsx). Reads stay in this server and change nothing; actions call the
 // same plain functions as the cards (staff.ts), which check the person again. The page's words are PAGE in config.ts.
 // Every handler needs Manage Server, so a manager's reads ask Discord nothing; each press asks Discord fresh.
-import type { Ctx, JsonSchema, SqlValue } from "camel-bots";
+import type { Ctx, Json, JsonSchema, SqlValue } from "camel-bots";
 import { fitText, isBusy, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { CHANNELS, DAY, GAME, KICKS, PAGE, RAID_WINDOW_MS, TEXT, denyAllReason } from "./config.ts";
 import { SETTINGS, hiddenKeys, type VerificationCore, type VerificationSettings } from "./settings.ts";
@@ -587,7 +587,8 @@ const DEFAULTS = Object.fromEntries(Object.entries(SETTINGS).map(([key, setting]
 const NEW_SERVER = {
   waiting: 0, passed: 0, unfinished: 0, missed: 0, set_up: false, setup_line: PAGE.setupNew, help_line: PAGE.helpNew,
   quiet: quietOf(DEFAULTS, 0, false), days: [], active: false, settings: fieldsOf(DEFAULTS, [], []),
-  panel: panelCard(DEFAULTS, { name: PAGE.yourServer, icon: null }, GAME === "minecraft" ? "minecraft" : "plain", false),
+  // The card as plain JSON, as the live preview's answer reaches the page.
+  panel: JSON.parse(JSON.stringify(panelCard(DEFAULTS, { name: PAGE.yourServer, icon: null }, GAME === "minecraft" ? "minecraft" : "plain", false))) as Json,
   welcome_on: false, roblox_on: false, minecraft_on: GAME === "minecraft", kicks_on: KICKS, channels_on: CHANNELS,
 };
 
