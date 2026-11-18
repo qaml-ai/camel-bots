@@ -122,7 +122,7 @@ Privacy and safety on the page and the cards (security round 1):
 - Each question row's longest words are cut to 500 characters (the question, sent once; what the bot said; the staff's
   answer) and its notes' titles to 300, so ten rows of the longest messages stay under the 64,000-character answer.
 - Problem lines are the help desk's own words by the problem's kind (`PAGE.problemWhy`), never Discord's or the
-  host's text, beside the channel; Check the channel again clears an answer's problem too.
+  host's text, with its fix, beside the channel; Check again clears an answer's problem too.
 - Words people wrote go through one cleaner (`tidy`: control, direction and zero-width characters), and every line is
   cut (the stands line keeps its newest presses, a file's name 100 characters).
 - Once an answer or a tell is posted, Discord being busy after it never fails the press (that would undo what it
