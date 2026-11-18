@@ -1,6 +1,6 @@
 {
   "module": "logs",
-  "recordedAt": 1795043942430,
+  "recordedAt": 1795044263319,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -22,7 +22,7 @@
       "logs_post"
     ],
     "configKeys": [],
-    "sourceHash": "39c6865a09b9dc73",
+    "sourceHash": "e4ef18a28b4393c7",
     "root": {
       "t": "Page",
       "p": {
@@ -764,9 +764,6 @@
             {
               "t": "Text",
               "p": {
-                "size": {
-                  "lit": "sm"
-                },
                 "tone": {
                   "lit": "muted"
                 },

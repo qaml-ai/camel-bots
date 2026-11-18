@@ -1,6 +1,6 @@
 {
   "module": "logs",
-  "recordedAt": 1795043939403,
+  "recordedAt": 1795044259870,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -22,7 +22,7 @@
       "logs_post"
     ],
     "configKeys": [],
-    "sourceHash": "39c6865a09b9dc73",
+    "sourceHash": "e4ef18a28b4393c7",
     "root": {
       "t": "Page",
       "p": {
@@ -764,9 +764,6 @@
             {
               "t": "Text",
               "p": {
-                "size": {
-                  "lit": "sm"
-                },
                 "tone": {
                   "lit": "muted"
                 },
@@ -1637,18 +1634,18 @@
                   },
                   {
                     "name": "Sent",
-                    "value": "<t:1795043639:R>",
+                    "value": "<t:1795043959:R>",
                     "inline": true
                   }
                 ],
                 "footer": {
-                  "text": "Message ID 1572751758013235200"
+                  "text": "Message ID 1572753102153449472"
                 }
               },
               {
                 "title": "Message edited",
                 "color": 16705372,
-                "description": "[Go to it](https://discord.com/channels/100000000000000001/100000000000000001/1572751758013235200)",
+                "description": "[Go to it](https://discord.com/channels/100000000000000001/100000000000000001/1572753102153449472)",
                 "fields": [
                   {
                     "name": "Before",

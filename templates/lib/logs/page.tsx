@@ -65,7 +65,7 @@ export default (
         <Field name="logs_logSkip" label="Channels the log skips" type="channel" multiple max={25}
           default={bot.data("logs_overview").logSkip} hint="Messages deleted or edited there aren't logged." />
       </Form>
-      <Text size="sm" tone="muted" when={bot.data("logs_overview").keep_line}>{bot.data("logs_overview").keep_line}</Text>
+      <Text tone="muted" when={bot.data("logs_overview").keep_line}>{bot.data("logs_overview").keep_line}</Text>
       <Section title="What it looks like" fold when={bot.data("logs_overview").samples}>
         <Text size="sm" tone="muted">Examples, with you in them.</Text>
         <Message of={bot.data("logs_overview").samples.messages} />
