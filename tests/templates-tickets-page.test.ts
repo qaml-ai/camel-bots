@@ -104,7 +104,7 @@ test("the compiled tabs fetch in display order and both ticket tables open the t
   assert.deepEqual(counts, {
     Page: 1,
     Section: 41,
-    Text: 59,
+    Text: 60,
     Stat: 4,
     Tabs: 1,
     Tab: 4,

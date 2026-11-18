@@ -145,8 +145,8 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore
   }
   const posted = await listPanels(ctx, guild);
   // The module's problems as /settings shows them at the top of its page (core's plain words).
-  // A problem about a channel says "the channel" and carries its id (core-helpers' newer core), shown as a mention.
-  const problems = (await core.problems(guild)).map((problem: { purpose: string; text: string; at: number; channel?: string }) =>
+  // A problem about a channel says "the channel" and carries its id, shown as a mention beside it.
+  const problems = (await core.problems(guild)).map(problem =>
     ({ id: problem.purpose, text: words(problem.text, 300), at: problem.at, ...(problem.channel ? { channel: problem.channel } : {}) }));
   return { problems, staffRoles: s.staffRoles, where: s.where, maxOpen: s.maxOpen, ai: s.ai, remindStaff: s.remindStaff, quietClose: s.quietClose, deleteAfter: s.deleteAfter,
     ratings: s.ratings, transcripts: s.transcripts, role_pings: ROLE_PINGS, faq_here: !helpdesk, can_ping: types.length > 0, pinged,
@@ -424,28 +424,16 @@ const SETTING_FORMS = {
 /** Shown only while tickets are private channels: the server drops them from a form that hides them. */
 const CHANNEL_ONLY: readonly SettingKey[] = ["category", "deleteAfter"];
 
-type Check = { ok: true; value: unknown } | { ok: false; words: string };
 /**
- * One value checked as /settings checks it: a channel or role setting also as being in this server
- * (core.checkSettingIn, in core-helpers' newer core; until this branch is on it, core.checkSetting's shape check).
- */
-async function checkValue(core: TicketsCore, guild: string, key: SettingKey, value: unknown): Promise<Check> {
-  const kind = SETTINGS[key].kind;
-  const checkIn = (core as unknown as { checkSettingIn?: (guild: string, key: string, value: unknown) => Promise<Check> }).checkSettingIn;
-  if ((kind === "channel" || kind === "role" || kind === "roles") && typeof checkIn === "function") return checkIn.call(core, guild, key, value);
-  return core.checkSetting(key, value);
-}
-
-/**
- * Save settings as /settings does: each value checked by core.checkSetting (its words when one doesn't fit, and nothing
- * saved), the module's hidden settings refused, then core.setSetting for each that changed and the module's own
+ * Save settings as /settings does: each value checked by core.checkSettingIn (as /settings checks it, and a channel or
+ * role as being this server's; its words when one doesn't fit, and nothing saved), the module's hidden settings refused, then core.setSetting for each that changed and the module's own
  * settingsChanged once with them. The keys that changed.
  */
 async function saveSettings(who: PageCaller, ctx: Ctx, core: TicketsCore, values: Partial<Record<SettingKey, unknown>>): Promise<SettingKey[]> {
   const guild = who.guild.id, unused = hidden(guild, ctx, core), current = await core.settings(guild), checked: Array<[SettingKey, unknown]> = [];
   for (const [key, value] of Object.entries(values) as Array<[SettingKey, unknown]>) {
     if (unused.includes(key)) who.refuse(PAGE.refusal.hidden);
-    const check = await pageBusy(who, checkValue(core, guild, key, value));
+    const check = await pageBusy(who, core.checkSettingIn(guild, key, value));
     if (!check.ok) who.refuse(check.words);
     checked.push([key, check.value]);
   }

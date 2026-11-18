@@ -340,9 +340,11 @@ test(
         window.answers.map((a: Args) => String(a.value).length),
         Array(5).fill(1000),
       );
+      // The newest 15 of its 30 notes, each whole.
+      assert.equal(window.notes_line, PAGE.notesMore(15, 30));
       assert.deepEqual(
         window.notes.map((a: Args) => String(a.text).length),
-        Array(30).fill(1000),
+        Array(15).fill(1000),
       );
       const messages = await fetch(guild, "ticket", { number: 1, part: "messages" });
       assert.equal(messages.messages.length, 50);

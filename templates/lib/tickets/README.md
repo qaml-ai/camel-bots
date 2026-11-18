@@ -81,14 +81,15 @@ don't get the page: they keep the staff cards and `/ticket` commands.
 - **Open**: the open tickets, waiting on staff first, then unclaimed, then by priority, then the longest waiting;
   Show (all, waiting on staff, unclaimed, mine, waiting on the member, closing soon) and Type filters; search by name,
   ID or number. **Closed**: the closed tickets, newest first, with When, Type and Rating filters. **Stats**: 7 days,
-  30 days and all time, as `/ticket queue`'s Stats (`statsOf`: counts exact, times from the newest 5,000 tickets),
-  tickets a day for 30 days in the server's time zone, open by type, and the staff for 30 days. **Settings**: what
+  30 days and all time, as `/ticket queue`'s Stats (`statsOf`: counts exact, times from the newest 5,000 tickets; the
+  page counts a removed type's tickets too, the card only the types the viewer handles), tickets a day for 30 days in
+  the server's time zone, open by type, and the staff for 30 days. **Settings**: what
   needs fixing (`core.problems`), Ping me, every Tickets setting from /settings, the types' teams, posting and updating
   panels, and the FAQ. A ticket of a type taken out of `config.ts` shows with "(type removed)" and can still be closed.
 - **Ticket** window (a click on a row): where it stands, who has it, the first answer, the form's answers, staff
-  notes (and Add a note), how it ended (reason, outcome, rating, the AI's summary, the transcript), the newest 50
-  messages in a fold (read from Discord only while it is open), the people in it (Add someone, Remove from ticket),
-  their other tickets, and the staff card's actions: Join, Claim, Take it over, Unclaim, Change priority, Move, Close
+  notes (the newest 15, and Add a note), how it ended (reason, outcome, rating, the AI's summary, the transcript), the
+  newest 50 messages in a fold (read from Discord only while it is open), the people in it (Add someone, Remove from
+  ticket), their other tickets, and the staff card's actions: Join, Claim, Take it over, Unclaim, Change priority, Move, Close
   (now, or ask them first) and Reopen.
 
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
@@ -104,7 +105,7 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
     the viewer's pings (`can_ping pinged ping_line no_ping_line`), `ping_role_line`, `types` (`id type form_line
     handled_by pinged open team`; `handled_by` and `pinged` are Discord markdown of role and user mentions, the only
     fields that hold any), `panels` (`id title offers_line`), `posted` (`id message_id channel_id panel_title posted_at
-    stale`). One fetchMember (the viewer's pings).
+    stale`). One fetchMember (the viewer's pings), and a listRoles while Ping a role is set.
 - `tickets_tickets`: `view` (open, closed, member), `page` (1,000 at most), `limit` (25 at most), `q`, `show`, `type`,
   `when`, `rating`, `member`, `except`. `rows`, `total`, `type_choices`. Each row has `id number ref title type_name
   name avatar opener_id opened_at removed`; open rows `stands stands_tone priority priority_tone claimer_id?`; closed

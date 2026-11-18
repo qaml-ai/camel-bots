@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { after, test, type TestContext } from "node:test";
 import { camelRuleMessage } from "../src/discord/camel-app-rules.ts";
 import { PAGE, TEXT, TICKET_TYPES } from "../templates/lib/tickets/config.ts";
@@ -715,10 +714,9 @@ for (const c of cases)
     assert.deepEqual(results[1], results[0]);
   });
 
-// core.checkSettingIn (an id must be in this server) is in core-helpers' newer core; until this branch is on it, skip.
-const checksIn = readFileSync(new URL("../templates/lib/core/module.ts", import.meta.url), "utf8").includes("checkSettingIn(");
-test("channel and role pickers refuse ids outside this server in both settings surfaces",
-  { ...options, skip: options.skip || (!checksIn && "core.checkSettingIn isn't in this branch's core yet") }, async (t) => {
+// /settings never sees another server's id: Discord's pickers there only offer this server's. The page's call can name
+// any id, so core.checkSettingIn refuses one, in its own words, and nothing is saved.
+test("the page refuses a channel or role from outside this server for every picker setting, and saves nothing", options, async (t) => {
   server(t);
   const foreignRole = "100000000000000079";
   for (const c of cases.filter((c) => ["channel", "role", "roles"].includes(descriptors[c.key]!.kind))) {
@@ -729,11 +727,9 @@ test("channel and role pickers refuse ids outside this server in both settings s
     const before = snapshot(rig);
     const page = await setup(rig, pageFields(c, bad));
     assert.equal(page.outcome.reason, "refused", c.key);
-    const discord = await slash(rig, { ...c, bad }, true);
-    ok(discord);
     const explanation = page.outcome.error!;
     plain(explanation);
-    assert.ok(said(discord).includes(explanation), said(discord));
+    assert.ok(explanation.startsWith(descriptors[c.key]!.label + ": ") && explanation.endsWith("."), explanation);
     assert.deepEqual(snapshot(rig), before);
   }
 });
