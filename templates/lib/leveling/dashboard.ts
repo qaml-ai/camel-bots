@@ -164,7 +164,7 @@ async function settingsView(who: PageCaller, core: LevelingCore) {
   const s = await core.settings(who.guild.id);
   const refused = (await core.problems(who.guild.id)).find(problem => problem.purpose === "level-up");
   return {
-    ...(refused ? { problem_line: refused.text } : {}),
+    ...(refused ? { problem_line: refused.text } : {}), ...(refused?.channel ? { problem_channel: refused.channel } : {}),
     announce: s.announce, announceLevels: s.announceLevels, message: s.message, cooldown: s.cooldown, xpMin: s.xpMin, xpMax: s.xpMax,
     ...(s.channel ? { channel: s.channel } : {}), rewardMode: s.rewardMode, bonusRoles: s.bonusRoles, bonusMultiplier: s.bonusMultiplier,
     ignoredChannels: s.ignoredChannels, ignoredRoles: s.ignoredRoles, channels_line: PAGE.channels, ...(s.announce ? {} : { announce_line: PAGE.announceOff }),
@@ -326,7 +326,8 @@ function emptyOf(key: Key): unknown {
 }
 
 /**
- * A settings form saved, as /settings saves: each value checked by /settings' checks, core.setSetting for each one that
+ * A settings form saved, as /settings saves: each value checked by /settings' checks (and a picked channel or role
+ * checked as this server's, core.checkSettingIn), core.setSetting for each one that
  * changed, then the module's settingsChanged with those keys. Or Check reward roles: /settings' Recheck.
  */
 async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: LevelingCore) {
@@ -344,7 +345,8 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: Levelin
   const values = new Map<Key, unknown>();
   for (const key of keys) {
     const sent = args[fieldOf(key)];
-    const checked = core.checkSetting(key, sent === undefined ? emptyOf(key) : sent);
+    // checkSettingIn: a channel or role must be this server's (one read for channels, one for roles); the rest as /settings.
+    const checked = await core.checkSettingIn(guild, key, sent === undefined ? emptyOf(key) : sent);
     if (!checked.ok) who.refuse(checked.words);
     if (JSON.stringify(checked.value) !== JSON.stringify(now[key])) values.set(key, checked.value);
   }
@@ -380,7 +382,7 @@ const settingsFields = {
   bonusRoles: ids, bonusMultiplier: number, ignoredChannels: ids, ignoredRoles: ids,
 };
 const adminOutput = object({
-  ...settingsFields, ...fields(string, "channels_line announce_line problem_line reset_line missing_line full_line walk_line recheck_line flags_line"),
+  ...settingsFields, ...fields(string, "channels_line announce_line problem_line problem_channel reset_line missing_line full_line walk_line recheck_line flags_line"),
   ...fields(integer, "members active_week left_kept"), ...fields(boolean, "can_reset can_edit full can_recheck"), last_at: number,
   preview: object({ content: string }),
 }, []);

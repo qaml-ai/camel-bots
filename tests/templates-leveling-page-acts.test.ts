@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { ABSENT, act, BOTS, plainWords, refused, rigWith, roleCalls, ROLES, skip, stateOf } from "./templates-leveling-page-rig.ts";
 import { PAGE, TEXT, WALK_ROLES_A_RUN, MAX_REWARDS } from "../templates/lib/leveling/config.ts";
 import { resetWords } from "../templates/lib/leveling/admin.ts";
@@ -233,7 +234,16 @@ test("Check reward roles does what /settings' Recheck does: the problem cleared,
 
 const setOf = (rig: TemplateRig) => JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'leveling'", A)[0]?.value ?? "{}");
 
-test("each settings form saves as /settings does: the same values, the module's settingsChanged (a new reward mode walks), Nothing changed when nothing did", options, async () => {
+/** The test server's text channels, as core.checkSettingIn reads them (the test server lists none by itself). */
+async function withChannels<T>(run: () => Promise<T>): Promise<T> {
+  const listChannels = RecordingDiscordHost.prototype.listChannels;
+  RecordingDiscordHost.prototype.listChannels = async function (guild) {
+    return [IDS.general, IDS.levels, IDS.spam].map((id, position) => ({ id, guild: String(guild ?? IDS.guildA), name: `c${position}`, type: "text" as const, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
+  };
+  try { return await run(); } finally { RecordingDiscordHost.prototype.listChannels = listChannels; }
+}
+
+test("each settings form saves as /settings does: the same values, the module's settingsChanged (a new reward mode walks), Nothing changed when nothing did", options, () => withChannels(async () => {
   const [card, page] = await twins();
   // /settings: one setting a click or a form.
   ok(await card.click("core:s:ask:leveling:xpMin", { modal: "core:s:ask:leveling:xpMin", fields: { value: "40" } }));
@@ -259,7 +269,12 @@ test("each settings form saves as /settings does: the same values, the module's 
   assert.deepEqual(walkOf(page), walkOf(card), "the same walk");
   // Another form's field is never taken.
   refused(await page.pageAs("owner", "method", "leveling_settings", { what: "rewards", rewardMode: "stack", xpMin: 5 }), PAGE.reload);
-});
+  // A channel of another server (or one the bot can't see) is never saved: checkSettingIn reads this server's.
+  const before = setOf(page);
+  const foreign = await page.pageAs("owner", "method", "leveling_settings", { what: "messages", announceLevels: "five", leveling_channel: IDS.otherGeneral });
+  assert.equal(foreign.outcome.reason, "refused", foreign.outcome.error);
+  assert.deepEqual(setOf(page), before, "nothing saved");
+}));
 
 // ── Words ──
 
