@@ -197,11 +197,13 @@ for (const lang of ["en", "fr", "ja"] as const) {
         await expect(ask).toContainText("It goes to everyone in #announcements.");
         await expect(ask.getByRole("button", { name: "Post it now" })).toBeVisible();
         await still(ask);
-        // Round 5 (critic 2, item 9): on a computer its buttons keep their own widths, packed right.
+        // Round 5 (critic 2, item 9) as the approved confirm now has it: on a computer its two buttons are equal, packed right.
         if (!phone) {
-          const [cancel, act, foot] = await Promise.all([ask.getByRole("button", { name: say(lang, "Cancel") }).boundingBox(), ask.getByRole("button", { name: "Post it now" }).boundingBox(), ask.locator(".dash-modal-foot").boundingBox()]);
+          const [cancel, act, foot] = await Promise.all([ask.getByRole("button", { name: say(lang, "Go back") }).boundingBox(), ask.getByRole("button", { name: "Post it now" }).boundingBox(), ask.locator(".dash-modal-foot").boundingBox()]);
           expect(Math.abs(act!.x + act!.width - (foot!.x + foot!.width))).toBeLessThan(1);
-          expect(cancel!.x).toBeGreaterThan(foot!.x + 40);
+          // The approved confirm: two equal buttons, "Go back" at the left and the action at the right.
+          expect(Math.abs(cancel!.width - act!.width)).toBeLessThan(1);
+          expect(cancel!.x + cancel!.width).toBeLessThanOrEqual(act!.x);
         }
         await shot("03-submit-confirm");
         await ask.getByRole("button", { name: "Post it now" }).click();
@@ -572,6 +574,33 @@ for (const lang of ["en", "fr", "ja"] as const) {
         // Round 5: scrolled to its end, its questions and answers, so the shot isn't 45's.
         await dialog.locator(".dash-window-body").evaluate(el => { el.scrollTop = el.scrollHeight; });
         await shot("72-facts");
+      });
+
+      // A fold straight in a window's body keeps its height: opened, it is taller than its head and shows its content.
+      test(`kit 5 followup: a fold in a tall window opens whole, ${lang} ${width}`, async ({ page }) => {
+        const shot = shooter(page, lang, width);
+        await open(page, "k5-board", lang, width, ".dash-table");
+        await page.getByRole("button", { name: /ticket-0412/ }).click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog.locator(".dash-table")).toBeVisible();
+        await still(dialog);
+        const fold = dialog.locator(".dash-fold").first();
+        const head = fold.locator(".dash-fold-head");
+        await fold.scrollIntoViewIfNeeded();
+        const closed = (await fold.boundingBox())!;
+        await head.click();
+        await expect(head).toHaveAttribute("aria-expanded", "true");
+        await expect(fold).toHaveClass(/is-still/);
+        const last = fold.getByText("Glad that worked. Closing this ticket.");
+        await expect(last).toBeVisible();
+        await last.scrollIntoViewIfNeeded();
+        const [opened, headBox, lastBox] = await Promise.all([fold.boundingBox(), head.boundingBox(), last.boundingBox()]);
+        expect(opened!.height, "taller than its head").toBeGreaterThan(headBox!.height + 100);
+        expect(opened!.height).toBeGreaterThan(closed.height + 100);
+        // Its last line lies inside the fold, not cut off below it.
+        expect(lastBox!.y + lastBox!.height).toBeLessThanOrEqual(opened!.y + opened!.height + 0.5);
+        await fold.scrollIntoViewIfNeeded();
+        await shot("90-window-fold");
       });
 
       // Round 3: a live Discord layout beside its form (the streams critic's split words), a role longer than its cell,

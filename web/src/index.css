@@ -2056,6 +2056,8 @@
   .dash-window-name + .dash-window-sub { margin-top: -4px; }
   .dash-window-sub.is-person { padding-left: 52px; }
   .dash-window-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 20px; min-height: 0; padding: 0 24px 24px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--secondary) transparent; }
+  /* The body scrolls, so what is in it keeps its height (a fold's `overflow: hidden` would otherwise let it shrink shut). */
+  .dash-window-body > * { flex-shrink: 0; }
   .dash-window-body .dash-stat { background: var(--popover); }
   /* A tile's value in a window wraps rather than being cut: it is what the window is opened to read. The two tiles of
      a row grow together. Page tiles keep their one line. */

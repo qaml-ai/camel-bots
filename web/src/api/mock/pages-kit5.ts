@@ -217,6 +217,15 @@ const BOARD_TREE = tree("k5-board", "Server board", [
     n("Section", { title: lit("Opened"), fact: lit(true) }, [text([row("opened")], { format: lit("datetime") })]),
     n("Section", { title: lit("Time to first answer"), fact: lit(true) }, [text([row("first")], { format: lit("duration") })]),
     n("Section", { title: lit("Closed by"), fact: lit(true) }, [text([row("closer")])]),
+    // A fold straight in the window's scrolling body (its root Section is unwrapped): it must keep its height.
+    n("Section", { title: lit("What was said"), fold: lit(true), icon: lit("scroll-text"), description: lit("The conversation, oldest first.") }, [
+      text(["mika: Hi, I can't see the roles channel after I verified."]),
+      text(["Support: Thanks for the details. Can you try leaving and rejoining the server?"]),
+      text(["mika: Done, nothing changed."]),
+      text(["Support: Found it. The verified role was missing the right to see that channel. It is fixed now."]),
+      text(["mika: I can see it. Thank you!"]),
+      text(["Support: Glad that worked. Closing this ticket."]),
+    ]),
     n("Table", { of: row("answers"), columns: lit([{ key: "question", label: "Question" }, { key: "answer", label: "Answer" }]) }),
     n("Button", { action: lit("k5_board_reopen"), label: lit("Open it again"), args: { args: { id: row("id") } }, disabledUnless: row("canReopen") }),
   ]) }),

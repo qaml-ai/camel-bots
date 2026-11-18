@@ -333,7 +333,7 @@ function ModalScroll({ children }: { children: ReactNode }) {
  */
 function Confirm({ question, action, tone, busy, onConfirm, onCancel }: { question: string; action: string; tone: "default" | "danger"; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
   const { t } = usePageHost();
-  return <ConfirmWindow title={action || question} text={action ? question : undefined} hidden={t("Confirm")} action={action || t("Continue")} cancel={t("Cancel")} close={t("Close window")}
+  return <ConfirmWindow title={action || question} text={action ? question : undefined} hidden={t("Confirm")} action={action || t("Continue")} cancel={t("Go back")} close={t("Close window")}
     tone={tone} busy={busy} onConfirm={onConfirm} onCancel={onCancel} />;
 }
 
@@ -1046,7 +1046,7 @@ function ButtonWindow({ node, at, label, args, confirm, tone, action, onClose }:
   const { t } = usePageHost();
   const window = useButtonWindow({ node, at, args, label, busy: action.busy, run: action.run, onDone: onClose });
   const bare = kidsOf(node).length > 0 && bareConfirm(confirm);
-  return <ConfirmWindow title={window.title} text={bare ? undefined : confirm || undefined} hidden={t("Confirm")} body={window.body} problem={window.problem} action={submitOf(node) ?? (bare ? confirm.trim() : label)} cancel={t("Cancel")} close={t("Close window")}
+  return <ConfirmWindow title={window.title} text={bare ? undefined : confirm || undefined} hidden={t("Confirm")} body={window.body} problem={window.problem} action={submitOf(node) ?? (bare ? confirm.trim() : label)} cancel={t("Go back")} close={t("Close window")}
     tone={tone} busy={action.busy} first={window.first} onConfirm={window.send} onCancel={() => onClose()} />;
 }
 
