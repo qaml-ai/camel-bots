@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { type PagePerson, type TemplateRig } from "./template-harness.ts";
-import { checkRunsAndClose, A, B, DAY, HOUR, STAFF, configure, method, ok, skip, start, type Answer, type Args } from "./templates-verification-rig.ts";
+import { checkRunsAndClose, A, B, DAY, HOUR, STAFF, answer, askDenyAll, configure, denyAllYes, method, ok, read, shown, skip, start, type Answer, type Args } from "./templates-verification-rig.ts";
 
 checkRunsAndClose();
 
@@ -92,12 +92,12 @@ function expected(w: World, guild: string, args: Args) {
   const q = String(args.q ?? "").toLowerCase();
   const matches = (m: Member) => m.user_id === q || m.name.toLowerCase().includes(q);
   if (args.view === "activity" || args.view === "member") {
-    const days = args.view === "member" || args.when === "month" ? 30 : args.when === "week" ? 7 : 1;
+    const days = args.view === "member" ? 30 : periods[String(args.when ?? "month")]!;
     const ids = new Set(members.filter(matches).map(m => m.user_id));
     return events.filter(e => e.at > w.now - days * DAY && ids.has(e.user_id) && (!args.member || e.user_id === args.member) &&
       (!args.what || args.what === "all" || e.kind === args.what)).sort((a, b) => b.at - a.at).map(e => `${e.kind}:${e.at}:${e.user_id}`);
   }
-  const days = periods[String(args.since ?? "week")]!;
+  const days = periods[String(args.since ?? "day")]!;
   return members.filter(m => {
     if (!matches(m)) return false;
     const age = (w.now - m.account_at) / DAY;
@@ -149,6 +149,43 @@ test("Activity's Everything for 30 days counts all 50,000 events within five sec
   const ms = performance.now() - before;
   assert.equal(page.total, 50_000); assert.equal(page.rows.length, limit);
   console.log(`Activity, Everything for 30 days: ${ms.toFixed(1)} ms`);
+});
+
+function seedWaiting(rig: TemplateRig, count: number) {
+  rig.exec(`with recursive n(i) as (values(1) union all select i + 1 from n where i < ?)
+    insert into verification_members (guild_id, user_id, name, status, at)
+    select ?, cast(410000000000000000 + i as text), 'Member ' || i, 'pending', ? + i from n`, count, A, Date.now() - count);
+}
+const totals = (rig: TemplateRig) => rig.query("select status, count(*) as n from verification_members where guild_id = ? group by status order by status", A);
+async function denyWaitingPage(rig: TemplateRig, words: string) {
+  const { newest_wait_at } = await read(rig, "overview");
+  const run = await method(rig, "act", { action: "deny_all", before: newest_wait_at });
+  ok(run);
+  assert.deepEqual(run.outcome.result, { done: words });
+}
+
+test("one Deny all press turns away 10,500 waiting on either the page or the pending card", options, async () => {
+  const page = await start(), card = await start();
+  for (const rig of [page, card]) seedWaiting(rig, 10_500);
+  await denyWaitingPage(page, "Turned away 10,500.");
+  const ask = await askDenyAll(card);
+  const yes = await card.click(denyAllYes(ask), { messageId: shown(card, ask) });
+  ok(yes);
+  assert.equal(answer(yes), "Turned away 10,500.");
+  for (const rig of [page, card]) assert.deepEqual(totals(rig), [{ status: "denied", n: 10_500 }]);
+});
+
+test("Deny all reports how many still wait at the per-press limit and a second press finishes", options, async () => {
+  const rig = await start({ edit(files) {
+    const path = "lib/verification/config.ts", original = "DENY_ALL_MOST = 20_000";
+    assert.ok(files[path]!.includes(original));
+    files[path] = files[path]!.replace(original, "DENY_ALL_MOST = 2_500");
+  } });
+  seedWaiting(rig, 3_000);
+  await denyWaitingPage(rig, "Turned away 2,500. 500 more are still waiting. Press Deny all again.");
+  assert.deepEqual(totals(rig), [{ status: "denied", n: 2_500 }, { status: "pending", n: 500 }]);
+  await denyWaitingPage(rig, "Turned away 500.");
+  assert.deepEqual(totals(rig), [{ status: "denied", n: 3_000 }]);
 });
 test("the overview, panel, person window and each full-size list finish in five seconds with bounded Discord reads", options, async () => {
   const w = await world();

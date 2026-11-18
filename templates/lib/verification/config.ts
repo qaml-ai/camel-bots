@@ -88,8 +88,11 @@ export const EMOJI: ReadonlyArray<readonly [name: string, emoji: string]> = [
 /** Minecraft Java names (no body or 404 when there's none). Bedrock names are taken as typed. */
 export const MOJANG = "https://api.mojang.com/users/profiles/minecraft/";
 
-/** What Deny all and Deny everyone waiting tell people: in raid mode, and on any other day. */
-export const DENY_ALL_REASON = { raid: "Too many new accounts at once. Please try again later.", calm: "Staff turned away everyone who was waiting. You can try again later." };
+/**
+ * What Deny all and Deny everyone waiting tell people: in raid mode, and on any other day. A denial stands until staff
+ * press Reset, so neither promises a try later (TEXT.turnedAway adds "If you think this is a mistake, ask a staff member.").
+ */
+export const DENY_ALL_REASON = { raid: "Too many new accounts at once.", calm: "Staff turned away everyone who was waiting." };
 export const denyAllReason = (raid: boolean) => (raid ? DENY_ALL_REASON.raid : DENY_ALL_REASON.calm);
 /** Deny all turns people away in chunks under a query's 10,000 rows, and at most this many a press. */
 export const DENY_ALL_CHUNK = 1_000;

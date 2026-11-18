@@ -7,7 +7,7 @@ import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolvePath, type PageNode, type PagePath, type PageProp } from "../src/shared/pages/tree.ts";
 import { PAGE, TEXT } from "../templates/lib/verification/config.ts";
 import { checkBotClean, IDS, type TemplateRig } from "./template-harness.ts";
-import { checkRunsAndClose, A, DAY, HOUR, MINUTE, LOGS, STAFF, account, configure, longAnswer, member, method, ok, options, pool, press, read, seedBusy, setUp, start, steps, verifiedRole, type Answer, type Args } from "./templates-verification-rig.ts";
+import { checkRunsAndClose, A, DAY, HOUR, MINUTE, LOGS, STAFF, VERIFY, account, configure, general, longAnswer, member, method, ok, options, pool, press, read, seedBusy, setUp, start, steps, type Answer, type Args } from "./templates-verification-rig.ts";
 
 checkRunsAndClose();
 
@@ -46,12 +46,12 @@ test("verification checks without problems or warnings and its compiled page and
   }
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 28, Text: 54, List: 4, Stat: 4, Button: 15, Progress: 1, Field: 34, Tabs: 1,
-    Tab: 5, Person: 3, Tag: 3, Table: 2, Chart: 1, Form: 11, Message: 1, Window: 1 });
+  assert.deepEqual(parts, { Page: 1, Section: 29, Text: 60, List: 4, Stat: 4, Button: 15, Progress: 1, Field: 34, Tabs: 1,
+    Tab: 5, Person: 3, Tag: 2, Table: 2, Chart: 1, Form: 11, Message: 1, Window: 1 });
   assert.deepEqual(page.data.map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, "row" in v ? v.row.join(".") : lit(v)]))]), [
     ["verification_overview", {}], ["verification_people", { view: "waiting", age: "any", page: 1, limit: 10 }],
-    ["verification_people", { view: "unfinished", since: "week", page: 1, limit: 25 }], ["verification_people", { view: "turned", show: "denied", page: 1, limit: 10 }],
-    ["verification_people", { view: "activity", when: "day", page: 1, limit: 25 }], ["verification_overview", { part: "panel" }],
+    ["verification_people", { view: "unfinished", since: "day", page: 1, limit: 25 }], ["verification_people", { view: "turned", show: "denied", page: 1, limit: 10 }],
+    ["verification_people", { view: "activity", when: "month", page: 1, limit: 25 }], ["verification_overview", { part: "panel" }],
     ["verification_person", { member: "user_id" }], ["verification_people", { view: "member", member: "user_id", page: 1, limit: 10 }],
   ]);
   assert.deepEqual(page.methods, ["verification_act", "verification_settings"]);
@@ -59,12 +59,14 @@ test("verification checks without problems or warnings and its compiled page and
   assert.ok(Buffer.byteLength(files["ui/verification.tsx"]!) <= PAGE_LIMITS.sourceBytes);
 });
 
-test("the staff buttons and the Deny form use the card's labels, with two fixed buttons of the page's own", options, async () => {
+test("staff actions share the card labels and Waiting gets its Deny all label from the overview", options, async () => {
   const all = [...nodes((await compiled()).page.root)];
   const cards = [TEXT.approve, TEXT.deny, TEXT.verifyNow, TEXT.removeVerification, TEXT.reset, TEXT.unlinkMinecraft, TEXT.endRaid, TEXT.keepRaid, TEXT.denyWaiting];
   assert.deepEqual(cards, ["Approve", "Deny", "Verify now", "Remove verification", "Reset", "Unlink Minecraft", "End raid mode", "Keep it on for 2 hours", "Deny everyone waiting"]);
   const buttons = all.filter(n => n.t === "Button").map(n => lit(n.p?.label)).filter(Boolean);
   assert.deepEqual([...new Set(buttons)].sort(), [...cards, "Turn on raid mode", "Post the Verify button again"].sort());
+  const bulk = all.filter(n => n.t === "Button" && n.p?.args && "args" in n.p.args && lit(n.p.args.args.action) === "deny_all");
+  assert.deepEqual(bulk.map(n => n.p?.label), [{ lit: TEXT.denyWaiting }, { data: 0, path: ["deny_all_label"] }]);
   assert.deepEqual([TEXT.denyReason, TEXT.denyRemove], ["Reason (they'll see it)", "Also remove them from the server"]);
   const denyButtons = all.filter(n => n.t === "Button" && lit(n.p?.label) === "Deny");
   assert.equal(denyButtons.length, 2);
@@ -88,24 +90,54 @@ test("owner and manager keep the lists, the populated Member window, every fetch
       const window = all.find(n => n.t === "Window" && lit(n.p?.id) === lit(list.p?.opens));
       const parts = window?.row?.c?.filter(isPageNode);
       assert.equal(parts?.[0].t, "Person");
+      assert.ok(parts?.some(n => n.t === "Section" && lit(n.p?.title) === "Reason they see"));
       assert.ok(parts?.slice(1).some(n => n.t === "Section" && lit(n.p?.title) === "The last 30 days"));
     }
   }
 });
 
 const disabled = { can_approve: false, can_deny: false, can_kick: false, can_verify: false, can_remove: false, can_reset: false, can_unlink: false };
-test("each data handler fits its empty answer to its schema on a fresh database with one SQL read and no Discord call", options, async () => {
+test("a new server shows the default panel, settings and filters with one SQL read and no Discord call per handler", options, async () => {
   const rig = await start({ fresh: true });
-  for (const [name, args, empty] of [
-    ["overview", {}, { waiting: 0, passed: 0, unfinished: 0, missed: 0, days: [], set_up: false, welcome_on: false, roblox_on: false, minecraft_on: false, kicks_on: false, channels_on: false }],
-    ["people", { view: "waiting" }, { rows: [], total: 0 }], ["person", { member: IDS.cy }, disabled],
-  ] as const) {
+  async function fresh(name: string, args: Args) {
     const key = `verification_${name}`, run = await rig.pageAs("owner", "data", key, args);
     ok(run);
-    assert.deepEqual(run.outcome.result, empty);
     assert.equal(jsonValueProblem(rig.version.manifest.ui!.data[key]!.output!, run.outcome.result), null);
     assert.deepEqual([run.sql, run.calls], [["select module, count from core_migrations"], []]);
+    return run.outcome.result as Answer;
   }
+  const empty = await fresh("overview", {});
+  const hidden = { hideVerify: true, robloxRequired: true, minecraftRequired: true, minecraftOnePer: true, minecraftNames: "trust",
+    verification_removeAfter: 0, removeMisses: false };
+  assert.deepEqual(empty, {
+    waiting: 0, passed: 0, unfinished: 0, missed: 0, days: [], active: false, set_up: false,
+    setup_line: "Not set up yet. In Discord, run the verify setup command in the channel where the Verify button should go.",
+    help_line: "Staff without Manage Server use the cards and the verify commands in Discord.",
+    quiet: { raid_at: 10, young: 0, hint_line: "Raid mode turns on at 10.", start_line: mode, can_start: false },
+    settings: { challenge: "emoji", question, goodAnswer: "", verification_newAccounts: 7 * DAY, checkNames: true, agreeRules: false, rules,
+      review: "unsure", verification_staffYounger: 0, verification_staffRoles: [], verification_alsoGive: [], panelMessage: panelWords, beforeSetup: true,
+      raidAt: 10, raidMode: "stricter", verification_raidLasts: 30 * MINUTE, ...hidden },
+    panel: { layout: [{ type: "container", accentColor: 0x5865f2, components: [
+      { type: "text", content: panelWords.replace("{server}", "your server") }, { type: "separator", divider: false },
+      { type: "row", components: [{ type: "button", customId: "verification:go", label: "Verify", emoji: "✅", style: "success" }] },
+    ] }] },
+    welcome_on: false, roblox_on: false, minecraft_on: false, kicks_on: false, channels_on: false,
+  });
+  assert.deepEqual((await fresh("overview", { part: "panel" })).panel, empty.panel);
+  const people = await fresh("people", { view: "waiting" });
+  assert.deepEqual(people, { rows: [], total: 0,
+    steps: [{ value: "any", label: "Anywhere" }, { value: "emoji", label: "The emoji" }, { value: "question", label: "The question" },
+      { value: "agree", label: "The rules" }, { value: "break", label: "On a break" }, { value: "none", label: "Not known" }],
+    whats: whatChoices });
+  assert.deepEqual(await fresh("person", { member: IDS.cy }), disabled);
+
+  const live = await start(); // Its help command has initialized the tables.
+  const visible = Object.fromEntries(Object.entries(empty.settings).filter(([key]) => !Object.hasOwn(hidden, key)));
+  assert.deepEqual((await read(live, "overview")).settings, visible);
+  assert.deepEqual((await read(live, "people", { view: "unfinished" })).steps, people.steps);
+  assert.deepEqual((await read(live, "people", { view: "activity" })).whats, people.whats);
+  general(live, { staffRoles: [IDS.roleA] });
+  assert.deepEqual((await read(live, "overview")).settings, { ...visible, verification_staffRoles: [IDS.roleA] });
 });
 
 const panelWords = "## Welcome to {server}\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step.";
@@ -122,7 +154,7 @@ function age(ms: number) {
 type Event = { kind: string; at: number; user_id: string; account_at: number; young: number };
 const events = (rig: TemplateRig) => rig.query<Event>("select * from verification_events where guild_id = ? order by at desc,kind,user_id", A);
 test("the overview counts people, shows the oldest wait, all fourteen UTC days and only the settings visible in this bot", options, async () => {
-  const { rig, waiting } = await board();
+  const { rig, role, waiting } = await board();
   const result = await read(rig, "overview"), now = Date.now(), first = Math.floor(now / DAY) * DAY - 13 * DAY;
   const history = events(rig);
   const count = (kind: string, from: number, until = Infinity) => new Set(history.filter(e => e.kind === kind && e.at >= from && e.at < until).map(e => e.user_id)).size;
@@ -133,16 +165,16 @@ test("the overview counts people, shows the oldest wait, all fourteen UTC days a
   });
   const times = waiting.map(p => member(rig, p.id)!.at);
   assert.deepEqual(result, {
-    waiting: 30, passed: count("pass", now - DAY), missed: count("miss", now - DAY), unfinished: 10, set_up: true,
-    oldest_line: `The longest wait is ${age(now - Math.min(...times))}.`, newest_wait_at: Math.max(...times),
-    deny_all_title: "Deny all 30?", deny_all_label: "Deny all 30", deny_all_line: "They'll be told “Too many new accounts at once. Please try again later.” Anyone who starts waiting after this opened keeps waiting.",
-    help_line: "Staff without Manage Server keep using the cards in your staff channel, /pending and /lookup.", never_line: "1 person joined in the last 7 days and never pressed Verify.",
+    waiting: 30, passed: count("pass", now - DAY), missed: count("miss", now - DAY), unfinished: 10, set_up: true, panel_channel: VERIFY,
+    oldest_line: `Longest wait ${age(now - Math.min(...times))}`, newest_wait_at: Math.max(...times),
+    deny_all_title: "Deny all 30 waiting?", deny_all_label: "Deny all 30 waiting", deny_all_line: "They'll be told “Staff turned away everyone who was waiting.” Anyone who starts waiting after this opened keeps waiting.",
+    help_line: "Staff without Manage Server use the cards, /pending and /lookup.", never_line: "1 person joined in the last 7 days and never pressed Verify.",
     quiet: { raid_at: 10, young: new Set(history.filter(e => e.kind === "start" && e.young && e.at > now - 2 * MINUTE).map(e => e.user_id)).size,
-      hint_line: "Raid mode turns on at 10 new accounts in 2 minutes, or 30 of any age, or 10 joins in a minute.", start_line: mode, can_start: true },
-    days, welcome_on: false, roblox_on: false, minecraft_on: false, kicks_on: false, channels_on: false,
+      hint_line: "Raid mode turns on at 10.", start_line: mode, can_start: true },
+    days, active: true, welcome_on: false, roblox_on: false, minecraft_on: false, kicks_on: false, channels_on: false,
     settings: { challenge: "emoji", question, goodAnswer: "", verification_newAccounts: 7 * DAY, checkNames: true, agreeRules: false, rules,
-      review: "unsure", verification_staffYounger: 0, verification_staffChannel: STAFF, verification_staffRoles: [], verification_logChannel: LOGS,
-      verification_verifiedRole: verifiedRole(rig), verification_alsoGive: [], panelMessage: panelWords, beforeSetup: false,
+      review: "unsure", verification_staffYounger: 7 * DAY, verification_staffChannel: STAFF, verification_staffRoles: [], verification_logChannel: LOGS,
+      verification_verifiedRole: role, verification_alsoGive: [], panelMessage: panelWords, beforeSetup: false,
       raidAt: 10, raidMode: "stricter", verification_raidLasts: 30 * MINUTE },
   });
 });
@@ -159,7 +191,8 @@ test("the live panel preview fills the server name into the typed words and draw
 
 const activityWords: Record<string, [string, string]> = { pass: ["Got in", "success"], staff: ["Waited for staff", "warning"], miss: ["Missed", "danger"],
   start: ["Pressed Verify", "default"], join: ["Joined", "muted"] };
-const stepNames = ["The emoji", "The question", "The rules", "On a break", "Not on a step"];
+const whatChoices = [{ value: "all", label: "Everything" }, ...Object.entries(activityWords).map(([value, [label]]) => ({ value, label }))];
+const stepNames = ["The emoji", "The question", "The rules", "On a break", "Between steps"];
 const picture = (id: string) => `https://cdn.discordapp.com/embed/avatars/${(BigInt(id) >> 22n) % 6n}.png`;
 
 test("each list and the person window show the stored record, cleaned names, answers, signals, and exactly the actions the owner can take", options, async () => {
@@ -177,42 +210,71 @@ test("each list and the person window show the stored record, cleaned names, ans
   assert.equal((await one(ari.id, "waiting")).name, "Ari Park");
   for (const [i, p] of waiting.slice(1, 3).entries()) {
     const r = member(rig, p.id)!;
-    const why = i ? "their answer mentioned “Mira Vale”" : "their account is new";
-    const lines = { why_line: `Staff are checking because ${why}.`, ...(i ? { answer: longAnswer, signals_line: "Answered quickly. no profile picture." } : {}) };
-    assert.deepEqual(await one(p.id, "waiting"), { ...header(r), account_line: `Their Discord account was made ${age(now - r.account_at)} ago. They joined ${age(now - r.joined_at)} ago.`,
-      tag: i ? "Turned away before" : "Left the server", tone: i ? "warning" : "muted", ...lines, can_approve: true, can_deny: true, can_kick: false });
+    const why = i ? "their answer mentioned “Mira Vale”" : "their name looks like it pretends to be staff";
+    const lines = { why_line: `Staff are checking because ${why}.`, ...(i ? { answer: longAnswer, signals_line: "Answered quickly. No profile picture." } : {}) };
+    assert.deepEqual(await one(p.id, "waiting"), { ...header(r), account_line: `Account made ${i ? "11 months" : "a year"} ago. Joined ${age(now - r.joined_at)} ago.`,
+      ...(i ? { denied_line: "Turned away 2 times before." } : { tag: "Left", tone: "muted" }), ...lines, can_approve: true, can_deny: true, can_kick: false });
     assert.deepEqual(await read(rig, "person", { member: p.id }), { ...disabled, ...lines, can_approve: true, can_deny: true,
-      status_line: `Waiting for staff for ${age(now - r.at)} because ${why}.${i ? "" : " They left the server " + age(now - r.left_at) + " ago."}`,
+      status_line: `Waiting for staff for ${age(now - r.at)}.${i ? "" : " They left the server " + age(now - r.left_at) + " ago."}`,
       account_at: r.account_at, ...(i ? { joined_at: r.joined_at, question_line: "They were asked “What brings you to this server? A few words is fine.”" } : {}) });
   }
+  assert.equal((await one(waiting[3]!.id, "waiting")).denied_line, "Turned away once before.");
+  const recent = await read(rig, "people", { view: "unfinished", limit: 25 });
+  assert.equal(recent.total, 10);
+  assert.deepEqual(recent.rows.map((r: Answer) => r.id).sort(), unfinished.slice(0, 10).map(p => p.id).sort());
+  const endings = ["and stopped at the emoji.", "and stopped at the question.", "and stopped at the rules.", "and missed too many times.", "and didn't finish."];
   for (const [i, p] of unfinished.slice(0, 5).entries()) {
-    const r = member(rig, p.id)!;
-    assert.deepEqual(await one(p.id, "unfinished"), { ...header(r), step_name: stepNames[i], account_age: age(now - r.account_at),
-      misses: events(rig).filter(e => e.kind === "miss" && e.user_id === p.id && e.at > now - DAY).length });
+    const r = member(rig, p.id)!, ago = age(now - r.at);
+    assert.deepEqual(await one(p.id, "unfinished"), { ...header(r), step_name: stepNames[i], account_age: i ? "11 months" : "10 months", misses: i === 3 ? 3 : 0 });
+    assert.equal((await read(rig, "person", { member: p.id })).status_line, `Pressed Verify ${ago} ago ${endings[i]}`);
   }
   const unnamed = unfinished.find(p => !p.name)!;
-  assert.equal((await one(unnamed.id, "unfinished", { since: "quarter" })).name, "Unknown member");
-  for (const [show, people] of [["denied", denied.slice(0, 2)], ["removed", removed.slice(0, 2)]] as const) for (const p of people) {
+  const old = await one(unnamed.id, "unfinished", { since: "quarter" });
+  assert.deepEqual([old.name, old.step_name], ["Unknown member", "Not kept past a day"]);
+  assert.equal((await read(rig, "person", { member: unnamed.id })).status_line, `Pressed Verify ${age(now - old.at)} ago. Where they stopped isn't kept past a day.`);
+  for (const [show, people] of [["denied", denied.slice(0, 3)], ["removed", removed.slice(0, 2)]] as const) for (const p of people) {
     const r = member(rig, p.id)!;
     assert.deepEqual(await one(p.id, "turned", { show }), { ...header(r), can_reset: true,
-      ...(show === "removed" ? { tag: "Verification removed", tone: "muted", by_line: "Verification removed by you." }
-        : { tag: "Turned away", tone: "danger", by_line: "Turned away by you.", deny_reason: r.deny_reason }),
+      by_line: show === "removed" ? "Verification removed by you." : r.deny_reason ? "Turned away by you. They see this when they press Verify." : "Turned away by you.",
+      ...(r.deny_reason ? { deny_reason: r.deny_reason } : {}),
       ...(r.denials === 3 ? { denials_line: "Turned away 3 times." } : {}) });
+    assert.equal((await read(rig, "person", { member: p.id })).deny_reason, r.deny_reason ?? undefined);
   }
   for (const [via, words] of [["button", "by pressing Verify"], ["minecraft", "with a Minecraft name"]]) {
     const p = verified.find(p => member(rig, p.id)!.via === via)!, r = member(rig, p.id)!;
     assert.deepEqual(await read(rig, "person", { member: p.id }), { ...disabled, can_remove: true,
       status_line: `Verified ${age(now - r.at)} ago ${words}.`, account_at: r.account_at, joined_at: r.joined_at });
   }
-  const record = waiting[0]!.id;
-  for (const view of ["activity", "member"]) {
-    const data = await read(rig, "people", { view, ...(view === "member" ? { member: record } : { when: "month" }) });
-    const expected = events(rig).filter(e => view === "activity" || e.user_id === record);
-    assert.deepEqual(data, { total: expected.length, rows: expected.slice(0, 10).map(e => {
-      const m = member(rig, e.user_id);
-      return { id: `${e.kind}:${e.at}:${e.user_id}`, user_id: e.user_id, name: m ? users[e.user_id] : "Unknown member", avatar: m?.avatar || picture(e.user_id), at: e.at,
-        what: activityWords[e.kind]![0], tone: activityWords[e.kind]![1], line: `Account ${age(e.at - (e.account_at || Number(BigInt(e.user_id) >> 22n) + 1_420_070_400_000))} old.` };
-    }), ...(view === "activity" ? { whats: [{ value: "all", label: "Everything" }, ...Object.entries(activityWords).map(([value, [label]]) => ({ value, label }))] } : {}) });
+});
+
+test("Activity defaults to 30 days and only describes young accounts; a member's history puts the decision before the events", options, async () => {
+  const { rig, users, visitor, waiting, denied, removed, verified } = await board();
+  const history = events(rig).filter(e => e.at > Date.now() - 30 * DAY);
+  function eventRow(e: Event, activity: boolean) {
+    const m = member(rig, e.user_id);
+    return { id: `${e.kind}:${e.at}:${e.user_id}`, user_id: e.user_id, name: e.user_id === visitor.id ? "Someone who joined" : users[e.user_id],
+      avatar: m?.avatar || picture(e.user_id), at: e.at, what: activityWords[e.kind]![0], tone: activityWords[e.kind]![1],
+      ...(activity && e.young ? { line: `New account, ${age(e.at - e.account_at)} old.` } : {}) };
+  }
+  const activity = await read(rig, "people", { view: "activity" });
+  assert.deepEqual(activity, { total: history.length, rows: history.slice(0, 10).map(e => eventRow(e, true)), whats: whatChoices });
+  // These searches also cover Details when a seed's newest ten events all fall on the same side of the age cutoff.
+  for (const p of [waiting[0]!, visitor]) {
+    const found = history.filter(e => e.user_id === p.id);
+    assert.deepEqual((await read(rig, "people", { view: "activity", q: p.id })).rows, found.map(e => eventRow(e, true)));
+  }
+  for (const [p, what, tone] of [[denied[1]!, "Turned away", "danger"], [removed[0]!, "Verification removed", "muted"],
+    [verified[0]!, "Let in", "success"], [waiting[0]!, null, null]] as const) {
+    const r = member(rig, p.id)!, args = { view: "member", member: p.id, limit: 10 };
+    const rows = history.filter(e => e.user_id === p.id).map(e => eventRow(e, false));
+    const decision = { id: `decision:${r.status}:${r.at}`, user_id: p.id, name: p.name, avatar: r.avatar || picture(p.id), at: r.at, what, tone, line: "By you." };
+    const expected = what ? [decision, ...rows] : rows;
+    assert.deepEqual(await read(rig, "people", args), { total: expected.length, rows: expected.slice(0, 10) });
+    if (p === denied[1]) {
+      assert.ok(rows.length >= 10);
+      const second = await read(rig, "people", { ...args, page: 2 });
+      assert.deepEqual(second, { total: expected.length, rows: rows.slice(9, 19) });
+    }
   }
 });
 
@@ -238,7 +300,7 @@ test("the filters, literal searches, paging, totals and out-of-date filter words
   }
   for (const [since, days] of [["day", 1], ["week", 7], ["month", 30], ["quarter", 90]] as const) {
     for (const step of ["any", ...steps]) await check({ view: "unfinished", since, step },
-      unfinished.filter((p, i) => member(rig, p.id)!.at > now - days * DAY && (step === "any" || steps[i % 5] === step)).map(p => p.id));
+      unfinished.filter((p, i) => member(rig, p.id)!.at > now - days * DAY && (step === "any" || (i < 10 ? steps[i % 5] : "none") === step)).map(p => p.id));
   }
   for (const [show, rows] of [["denied", denied], ["removed", removed]] as const) await check({ view: "turned", show }, rows.map(p => p.id));
   const eventId = (e: Event) => `${e.kind}:${e.at}:${e.user_id}`;
@@ -260,9 +322,16 @@ test("the preview resolves every fetch including both member-window fetches from
     const results: unknown[] = [];
     for (const fetch of page.data) {
       const row = (resolvePath(results[opener.data], opener.path) as unknown[] | undefined)?.[0];
+      if (Object.values(fetch.args).some(v => "row" in v)) assert.ok(row, "the first Waiting row opens the Member window");
       const args = Object.fromEntries(Object.entries(fetch.args).map(([k, v]) => [k, "row" in v ? resolvePath(row, v.row) : lit(v)]));
       const run = await rig.pageAs(who, "data", fetch.name, args, { preview: true });
-      ok(run); results.push(run.outcome.result);
+      ok(run);
+      const result = run.outcome.result as Answer;
+      results.push(result);
+      if (fetch.name === "verification_person") assert.match(result.status_line, /^Waiting for staff /);
+      if (args.view === "member") assert.deepEqual(result.rows.map((r: Answer) => [r.user_id, r.what]), [
+        [args.member, "Waited for staff"], [args.member, "Pressed Verify"],
+      ]);
       const no = await rig.pageAs("member", "data", fetch.name, args, { preview: true });
       assert.deepEqual([no.outcome.reason, no.sql, no.calls], ["request", [], []]);
     }
@@ -270,7 +339,7 @@ test("the preview resolves every fetch including both member-window fetches from
   assert.equal(prunePage(page, "member", access), null);
 });
 
-// Picker defaults must round-trip their Discord ids. Prose fields, including settings text, never show one.
+// Picker defaults and the panel's channel reference carry Discord ids. Prose fields, including settings text, never show one.
 const pickers = new Set(["verification_verifiedRole", "verification_unverifiedRole", "verification_alsoGive", "verification_staffRoles",
   "verification_staffChannel", "verification_logChannel", "verification_rulesChannel", "verification_sendTo"]);
 function plain(value: unknown, key = "") {
@@ -279,9 +348,9 @@ function plain(value: unknown, key = "") {
   if (typeof value !== "string") return;
   assert.doesNotMatch(value, /<[@#]|<t:|<\/|[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u, key);
   if (!["answer", "content", "panelMessage", "rules"].includes(key)) assert.doesNotMatch(value, /\n/, key);
-  if (pickers.has(key)) assert.match(value, /^\d{15,21}$/);
+  if (pickers.has(key) || key === "panel_channel") assert.match(value, /^\d{15,21}$/);
   else if (key !== "id" && key !== "user_id") assert.doesNotMatch(value, /\d{15,}/, key);
-  if (key.endsWith("_line")) assert.match(value, /[.”"]$/u, key);
+  if (key.endsWith("_line") && key !== "oldest_line") assert.match(value, /[.”"]$/u, key);
 }
 
 test("every seeded person's record and history, every list page, the panel and both raid states contain plain display words", options, async () => {

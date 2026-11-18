@@ -5,8 +5,9 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
+import { MISS_BREAK_MS, RAID_NEW_ACCOUNT_MS, TEXT } from "../templates/lib/verification/config.ts";
 import type { BotEvent, DecisionItem, GuildMember, SqlValue } from "../src/types.ts";
-import { BOT, IDS, lastMessage, TemplateRig, textOf, type PagePerson, type Person, type Run } from "./template-harness.ts";
+import { BOT, IDS, components, lastMessage, TemplateRig, textOf, type PagePerson, type Person, type Run } from "./template-harness.ts";
 
 export const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 export const pool = new V8Exec({ prespawn: 0 });
@@ -67,6 +68,22 @@ export const shown = (rig: TemplateRig, run: Run) => {
   const edit = [...run.actions].reverse().find(action => action.type === "edit");
   return edit ? edit.messageId : rig.lastMessageId(run);
 };
+
+/** Open Deny all from the pending list, then use the confirmation's own cutoff when pressing Yes. */
+export async function askDenyAll(rig: TemplateRig) {
+  const list = await rig.command("verify pending");
+  ok(list);
+  assert.ok(components(lastMessage(list)).some(c => c.customId === "verification:pend:all"));
+  const ask = await rig.click("verification:pend:all", { messageId: shown(rig, list) });
+  ok(ask);
+  return ask;
+}
+export function denyAllYes(ask: Run) {
+  const yes = components(lastMessage(ask)).find(c => c.label === TEXT.denyAllYes)?.customId;
+  assert.ok(typeof yes === "string", "the confirmation offers Deny all");
+  assert.match(yes, /^verification:pend:yes:\d+$/);
+  return yes;
+}
 
 /** The module's settings in guild A, as /settings stores them; and General's (staff roles). */
 export function configure(rig: TemplateRig, values: Record<string, unknown>) {
@@ -226,51 +243,85 @@ const first = ["Mira", "Rowan", "Inez", "Sol", "Nico", "Harper", "Jules", "Remy"
 const last = ["Vale", "Park", "Brooks", "Lin", "Cruz", "Stone", "Khan", "Reed"];
 export const steps = ["emoji", "question", "agree", "break", "none"] as const;
 const vias = ["emoji", "button", "question", "roblox", "minecraft", "staff", "application", "before-setup", "returning", "manual"];
+type SeedRow = Record<string, SqlValue>;
+/** Seed each table in one statement. Every row in a batch supplies the same columns. */
+function insertSeedRows(rig: TemplateRig, table: string, rows: SeedRow[]) {
+  const columns = Object.keys(rows[0]!);
+  rig.exec(`insert into ${table} (guild_id,${columns.join(",")})
+    select ?, ${columns.map(key => `json_extract(value, '$.${key}')`).join(",")} from json_each(?)`, A, JSON.stringify(rows));
+}
 export async function seedBusy(rig: TemplateRig) {
-  await rig.command("help");
+  ok(await rig.command("help"));
   const { role } = await setUp(rig);
-  configure(rig, { staffChannel: STAFF, logChannel: LOGS, beforeSetup: false });
+  assert.ok(role);
+  configure(rig, { staffChannel: STAFF, logChannel: LOGS, beforeSetup: false, staffYounger: 7 * DAY });
   decisions(rig, { genuine: 0.5 });
   const now = Date.now(), midnight = Math.floor(now / DAY) * DAY;
   const people = Array.from({ length: 104 }, (_, i) => {
     const name = i === 5 ? "June%_Park" : i === 6 ? `Ari${controls} Park` : i === 49 ? "" : `${first[i % 13]} ${last[Math.floor(i / 13)]}`;
-    const days = i < 3 ? 2 + i / 10 : i < 32 ? [0.012, 2.25, 13.5, 370.5, 750.5][i % 5]! : 100.5 + i * 7;
+    const days = i < 3 ? 2 + i / 10 : i < 32 ? [0.012, 2.25, 13.5, 370.5, 333.5][i % 5]! : 100.5 + i * 7;
     return account(days, name, i + 1, now);
   });
   // Three people finish the check. Staff leave Mira waiting, let Rowan in and turn Inez away.
   for (const [i, user] of people.slice(0, 3).entries()) {
     JOINED.set(user.id, now - 8 * MINUTE);
     const card = await tap(rig, user, await press(rig, user));
-    await answerQuestion(rig, user, card, ["My friend is building here.", "I like the redstone workshops.", "I saw the castle tour."][i]!);
+    ok(await answerQuestion(rig, user, card, ["My friend is building here.", "I like the redstone workshops.", "I saw the castle tour."][i]!));
     const review = member(rig, user.id)!.review_message;
-    if (i === 1) await rig.click(`verification:ok:${user.id}`, { channel: STAFF, messageId: review });
-    if (i === 2) await denyCard(rig, user.id, "Please read the rules first.", false, ada, review);
+    if (i === 1) ok(await rig.click(`verification:ok:${user.id}`, { channel: STAFF, messageId: review }));
+    if (i === 2) ok(await denyCard(rig, user.id, "Please read the rules first.", false, ada, review));
   }
   const waiting = [people[0]!, ...people.slice(3, 32)], unfinished = people.slice(32, 52);
   const denied = [people[2]!, ...people.slice(52, 61)], removed = people.slice(61, 65), verified = [people[1]!, ...people.slice(65)];
   const made = (user: Person) => Number(BigInt(user.id) >> 22n) + 1_420_070_400_000;
+  const members: SeedRow[] = [], attempts: SeedRow[] = [], history: SeedRow[] = [];
+  function event(kind: string, user: User, at: number) {
+    const accountAt = kind === "join" || kind === "start" ? made(user) : 0;
+    history.push({ kind, user_id: user.id, at, account_at: accountAt, young: accountAt && at - accountAt < RAID_NEW_ACCOUNT_MS ? 1 : 0 });
+  }
   for (const [index, user] of people.slice(3).entries()) {
     const i = index + 3, at = Math.max(made(user) + 2 * MINUTE, now - (34.5 - Math.min(i, 32)) * MINUTE);
-    const joined = Math.max(made(user) + MINUTE, at - (i < 32 ? 5 * MINUTE : 30 * DAY));
+    const joined = Math.max(made(user) + MINUTE, at - (i < 32 || i === 52 ? 5 * MINUTE : 30 * DAY));
     JOINED.set(user.id, joined);
-    const common = { at, account_at: made(user), joined_at: joined };
+    const common = { user_id: user.id, name: user.name, at, account_at: made(user), joined_at: joined, left_at: null,
+      by: "", via: "", reason: "", answer: null, signals: "[]", denials: 0, deny_reason: null, break_until: 0 };
     if (i < 32) {
-      putMember(rig, user, { ...common, status: "pending", left_at: i === 3 ? now - 2 * MINUTE : null, denials: i === 4 ? 2 : 0,
-        reason: i === 4 ? `their answer mentioned “<@${people[0]!.id}>”` : "their account is new",
-        answer: i === 4 ? longAnswer.replace("\n", `${controls}\n`) : null, signals: i === 4 ? '["answered quickly","no profile picture"]' : "[]" });
+      const reason = i === 4 ? `their answer mentioned “<@${people[0]!.id}>”` : at - made(user) < 7 * DAY ? TEXT.reasons.young("7 days")
+        : i % 2 ? TEXT.reasons.name : TEXT.reasons.unsure;
+      members.push({ ...common, status: "pending", left_at: i === 3 ? now - 2 * MINUTE : null, denials: i === 4 ? 2 : i === 5 ? 1 : 0,
+        reason, answer: i === 4 ? longAnswer.replace("\n", `${controls}\n`) : reason === TEXT.reasons.name ? null : "My friend plays here.",
+        signals: i === 4 ? '["answered quickly","no profile picture"]' : "[]" });
+      event("start", user, at - 30_000);
+      event("staff", user, at);
       if (i === 3) JOINED.set(user.id, null);
     } else if (i < 52) {
-      const j = i - 32, step = steps[j % 5]!, stopped = now - [0.25, 3.25, 14.25, 42.25][Math.floor(j / 5)]! * DAY - j * MINUTE;
+      const j = i - 32, step = j < 10 ? steps[j % 5]! : "none";
+      const stopped = step === "break" ? now - (7 + j / 10) * MINUTE
+        : now - [0.25, 0.75, 3.25, 14.25][Math.floor(j / 5)]! * DAY - j * MINUTE;
       JOINED.set(user.id, stopped - HOUR);
-      putMember(rig, user, { ...common, joined_at: stopped - HOUR, status: "started", at: stopped, break_until: step === "break" ? now + 25.5 * MINUTE : 0 });
-      if (step !== "none" && step !== "break") rig.exec("insert into verification_attempts (guild_id,user_id,id,kind,made_at) values (?,?,?,?,?)", A, user.id, `step${i}`, step, stopped);
+      event("start", user, stopped);
+      let breakUntil = 0;
+      if (step === "break") {
+        for (const minutes of [1, 3, 5]) event("miss", user, stopped + minutes * MINUTE);
+        breakUntil = stopped + 5 * MINUTE + MISS_BREAK_MS;
+      } else if (step !== "none") {
+        attempts.push({ user_id: user.id, id: `step${i}`, kind: step, made_at: stopped });
+      }
+      members.push({ ...common, joined_at: stopped - HOUR, status: "started", at: stopped, break_until: breakUntil });
     } else if (i < 65) {
-      putMember(rig, user, { ...common, status: i < 61 ? "denied" : "removed", by: ada.id, denials: i === 52 ? 3 : i < 61 ? 1 : 0,
-        deny_reason: i < 61 ? "Please tell us which workshop you want to join." : null });
+      members.push({ ...common, status: i < 61 ? "denied" : "removed", by: ada.id, denials: i === 52 ? 3 : i < 61 ? 1 : 0,
+        deny_reason: i < 61 && i !== 53 ? "Please tell us which workshop you want to join." : null });
+      if (i === 52) {
+        // Three staff reviews. The oldest just passed 30 days and awaits the daily cleanup.
+        for (const elapsed of [30 * DAY + HOUR, 8 * DAY, 0]) {
+          const start = at - elapsed - 5 * MINUTE;
+          for (const [n, kind] of ["join", "start", "miss", "start", "staff"].entries()) event(kind, user, start + n * MINUTE);
+        }
+      }
     } else {
       const via = vias[i % vias.length]!;
-      putMember(rig, user, { ...common, status: "verified", via, by: ["staff", "manual", "application"].includes(via) ? ada.id : "" });
-      rig.roles.set(user.id, new Set([role!]));
+      members.push({ ...common, status: "verified", via, by: ["staff", "manual", "application"].includes(via) ? ada.id : "" });
+      rig.roles.set(user.id, new Set([role]));
     }
   }
   const visitor = account(400, "Robin Ash", 105, now);
@@ -279,13 +330,16 @@ export async function seedBusy(rig: TemplateRig) {
     const at = midnight - (13 - day) * DAY + Math.min(12 * HOUR, Math.max(0, now - midnight - MINUTE));
     const passes = Array.from({ length: 3 + (day * 5) % 7 }, (_, n) => verified[1 + (day * 3 + n) % (verified.length - 1)]!);
     const waits = Array.from({ length: 1 + day % 3 }, (_, n) => verified[1 + (day * 5 + n + 20) % (verified.length - 1)]!);
-    const misses = Array.from({ length: (day * 2) % 5 }, (_, n) => unfinished[(day + n * 7) % unfinished.length]!);
+    const misses = passes.slice(0, (day * 2) % 5);
     const joins = [...passes, ...waits, ...(day === 13 ? [visitor] : [])];
-    const kinds: Array<[string, User[]]> = [["join", joins], ["start", [...passes, ...waits, ...misses]], ["pass", passes], ["staff", waits], ["miss", misses]];
+    const kinds: Array<[string, User[]]> = [["join", joins], ["start", [...passes, ...waits]], ["miss", misses], ["staff", waits], ["pass", passes]];
     for (const [k, [kind, users]] of kinds.entries()) {
-      for (const [n, user] of users.entries()) rig.exec("insert into verification_events (guild_id,kind,at,user_id,account_at) values (?,?,?,?,?)", A, kind, at + k * 100 + n, user.id, made(user));
+      for (const [n, user] of users.entries()) event(kind, user, at + k * 100 + n);
     }
   }
-  return { now, people, visitor, waiting, unfinished, denied, removed, verified,
+  insertSeedRows(rig, "verification_members", members);
+  insertSeedRows(rig, "verification_attempts", attempts);
+  insertSeedRows(rig, "verification_events", history);
+  return { now, role, people, visitor, waiting, unfinished, denied, removed, verified,
     users: Object.fromEntries([ada, ...people, visitor].map(p => [p.id, p.name.replace(controls, "") || "Unknown member"])) };
 }

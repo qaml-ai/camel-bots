@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { CAMEL_APP_RULES, camelRuleMessage } from "../src/discord/camel-app-rules.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import type { CommandPermission } from "../src/types.ts";
-import { PAGE, TEXT } from "../templates/lib/verification/config.ts";
+import { DENY_ALL_REASON, PAGE, TEXT } from "../templates/lib/verification/config.ts";
 import { IDS, components, lastMessage, textOf, type PagePerson, type Person, type Run, type TemplateRig } from "./template-harness.ts";
-import { checkRunsAndClose, A, DAY, HOUR, MINUTE, JOINED, TIMED_OUT, LOGS, STAFF, VERIFY, account, ada, answer, bo, calls, configure, cy,
-  denyCard, drain, fire, general, member, method, ok, options, press, putMember, read, server, setUp, shown, start, tap, type Args } from "./templates-verification-rig.ts";
+import { checkRunsAndClose, A, DAY, HOUR, MINUTE, JOINED, TIMED_OUT, LOGS, STAFF, VERIFY, account, ada, answer, askDenyAll, bo, calls, configure, cy,
+  denyAllYes, denyCard, drain, fire, general, member, method, ok, options, press, putMember, read, server, setUp, shown, start, tap, type Args } from "./templates-verification-rig.ts";
 
 checkRunsAndClose();
 
@@ -143,23 +143,22 @@ test("approve, deny, deny and remove, verify now, remove verification, reset and
   }
 });
 
-test("Deny everyone waiting uses the confirmation's cutoff on both surfaces and queues only the older cards", options, async () => {
+test("Deny all keeps the original cutoff but uses the raid reason if staff start raid mode before confirming", options, async () => {
   const left = await ready({ kicks: true }), right = await ready({ kicks: true });
   const early = [account(35, "Sage"), account(40, "Tess")], late = account(50, "Rory");
   for (const rig of [left, right]) for (const user of early) await waitForStaff(rig, user);
-  const list = await left.command("verify pending");
-  const ask = await left.click("verification:pend:all", { messageId: shown(left, list) });
-  const yes = String(components(lastMessage(ask)).find(c => String(c.customId).startsWith("verification:pend:yes:"))?.customId);
-  assert.match(yes, /^verification:pend:yes:\d+$/);
+  const ask = await askDenyAll(left), yes = denyAllYes(ask);
   const cutoff = Number(yes.split(":").at(-1)), before = (await read(right, "overview")).newest_wait_at;
   for (const rig of [left, right]) {
     await waitForStaff(rig, late);
     rig.exec("update verification_members set at = ? where user_id = ?", Math.max(cutoff, before) + 100, late.id);
+    ok(await act(rig, "raid_on", { verification_raidFor: HOUR }));
   }
   const card = await left.click(yes, { messageId: shown(left, ask) }), page = await act(right, "deny_all", { before });
   ok(card); done(page, "Turned away 2. 1 person who started waiting since is still waiting.");
   assert.deepEqual(effects(left, card), effects(right, page));
   for (const rig of [left, right]) {
+    for (const p of early) assert.equal(member(rig, p.id)!.deny_reason, DENY_ALL_REASON.raid);
     assert.deepEqual(jobs(rig).map(j => [j.kind, JSON.parse(j.data).user]).sort(), early.map(p => ["card", p.id]).sort());
     const drained = await drain(rig);
     const edits = drained.flatMap(r => calls(r, "edit"));
@@ -171,6 +170,46 @@ test("Deny everyone waiting uses the confirmation's cutoff on both surfaces and 
     assert.match(answer(await rig.command("verify pending")), new RegExp(`Waiting for staff \\(1\\)[\\s\\S]*${late.id}`));
   }
 });
+
+for (const mode of ["calm", "raid"] as const) {
+  test(`Deny all gives the same ${mode} reason on the page, the staff cards and the member's next press`, options, async () => {
+    const left = await ready(), right = await ready(), reason = DENY_ALL_REASON[mode];
+    const waiting = [account(45, "Sage"), account(50, "Tess")];
+    for (const rig of [left, right]) {
+      for (const p of waiting) await waitForStaff(rig, p);
+      if (mode === "raid") {
+        const on = await act(rig, "raid_on", { verification_raidFor: HOUR });
+        ok(on);
+        assert.ok(components(lastMessage(on)).some(c => c.customId === "verification:raid:deny" && c.label === TEXT.denyWaiting));
+      }
+    }
+    const ask = await askDenyAll(left), words = `Deny all 2? They'll be told “${reason}”`;
+    assert.ok(answer(ask).split("\n").includes(words));
+    if (mode === "raid") {
+      const alert = server(left)!.alert_message;
+      assert.ok(alert);
+      const raidAsk = await left.click("verification:raid:deny", { channel: STAFF, messageId: alert });
+      ok(raidAsk);
+      assert.ok(answer(raidAsk).split("\n").includes(words));
+      denyAllYes(raidAsk);
+    }
+    const overview = await read(right, "overview");
+    assert.equal(overview.deny_all_line, `They'll be told “${reason}” Anyone who starts waiting after this opened keeps waiting.`);
+    const card = await left.click(denyAllYes(ask), { messageId: shown(left, ask) });
+    ok(card);
+    assert.equal(answer(card), "Turned away 2.");
+    done(await act(right, "deny_all", { before: overview.newest_wait_at }), "Turned away 2.");
+    for (const rig of [left, right]) {
+      for (const p of waiting) {
+        const row = member(rig, p.id)!;
+        assert.deepEqual([row.status, row.deny_reason], ["denied", reason]);
+      }
+      const next = await press(rig, waiting[0]!);
+      ok(next);
+      assert.equal(answer(next), TEXT.turnedAway(reason));
+    }
+  });
+}
 
 const raid = (rig: TemplateRig) => JSON.parse(String(rig.query("select value from core_settings where guild = ? and module = 'core.raid'", A)[0]?.value ?? "{}")).on;
 test("starting, extending and ending raid mode post one named alert, extend its actual expiry and edit that alert; repost sends a new panel to the stored channel", options, async () => {

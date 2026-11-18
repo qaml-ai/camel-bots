@@ -40,7 +40,7 @@ export default (
       </Button>
       <Button action={bot.method("verification_act")} args={{ action: "deny_all", before: bot.data("verification_overview").newest_wait_at }}
         label="Deny everyone waiting" tone="danger" when={bot.data("verification_overview").raid.can_deny_all}
-        confirm="They can press Verify and try again later.">
+        confirm="Staff can let any of them try again with Reset, in Turned away.">
         <Text title>{bot.data("verification_overview").deny_all_title}</Text>
         <Text>{bot.data("verification_overview").deny_all_line}</Text>
       </Button>
@@ -65,7 +65,7 @@ export default (
         <Text tone="muted">Oldest first. Approve or deny each one.</Text>
         <Button action={bot.method("verification_act")} args={{ action: "deny_all", before: bot.data("verification_overview").newest_wait_at }}
           label={bot.data("verification_overview").deny_all_label} tone="danger" when={bot.data("verification_overview").deny_all_label}
-          confirm="They can press Verify and try again later.">
+          confirm="Staff can let any of them try again with Reset, in Turned away.">
           <Text title>{bot.data("verification_overview").deny_all_title}</Text>
           <Text>This turns away everyone waiting, not only the ones your search or Account age shows.</Text>
           <Text>{bot.data("verification_overview").deny_all_line}</Text>
@@ -98,7 +98,7 @@ export default (
       </Tab>
 
       <Tab title="Didn't finish">
-        <Text tone="muted">People who pressed Verify and stopped part-way, and where they stopped. Where they stopped is kept for a day.</Text>
+        <Text tone="muted">People who pressed Verify and stopped part-way. Where they stopped is kept for a day.</Text>
         <Table of={bot.data("verification_people", { view: "unfinished" }).rows} paged limit={25} opens="person" search="Search by name or ID"
           filters={[
             { name: "since", label: "Pressed Verify", choices: [

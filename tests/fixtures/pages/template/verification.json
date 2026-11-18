@@ -37,7 +37,7 @@
           "lit": "unfinished"
         },
         "since": {
-          "lit": "week"
+          "lit": "day"
         },
         "page": {
           "lit": 1
@@ -71,7 +71,7 @@
           "lit": "activity"
         },
         "when": {
-          "lit": "day"
+          "lit": "month"
         },
         "page": {
           "lit": 1
@@ -124,7 +124,7 @@
     "verification_settings"
   ],
   "configKeys": [],
-  "sourceHash": "75e22d8e4caba5e7",
+  "sourceHash": "3a26d9dce7fd0267",
   "root": {
     "t": "Page",
     "p": {
@@ -275,7 +275,7 @@
             "t": "Stat",
             "p": {
               "label": {
-                "lit": "Got in, last 24 hours"
+                "lit": "Got in, 24 hours"
               },
               "value": {
                 "data": 0,
@@ -292,7 +292,7 @@
             "t": "Stat",
             "p": {
               "label": {
-                "lit": "Didn't finish, last 7 days"
+                "lit": "Didn't finish, 24 hours"
               },
               "value": {
                 "data": 0,
@@ -309,7 +309,7 @@
             "t": "Stat",
             "p": {
               "label": {
-                "lit": "Missed the check, last 24 hours"
+                "lit": "Missed the check, 24 hours"
               },
               "value": {
                 "data": 0,
@@ -402,6 +402,22 @@
                   "raid",
                   "ends_line"
                 ]
+              }
+            ]
+          },
+          {
+            "t": "Text",
+            "p": {
+              "size": {
+                "lit": "sm"
+              },
+              "tone": {
+                "lit": "muted"
+              }
+            },
+            "c": [
+              {
+                "lit": "If this was a rush of real people, end it and raise Raid mode at in Settings."
               }
             ]
           },
@@ -653,7 +669,7 @@
                 ]
               },
               "confirm": {
-                "lit": "Raid mode is for every module of the bot, until it ends."
+                "lit": "Raid mode is for every module of the bot."
               }
             },
             "c": [
@@ -744,7 +760,85 @@
                 },
                 "c": [
                   {
-                    "lit": "Who waits for staff, oldest first. Approve or deny each one."
+                    "lit": "Oldest first. Approve or deny each one."
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "verification_act"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "deny_all"
+                      },
+                      "before": {
+                        "data": 0,
+                        "path": [
+                          "newest_wait_at"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "data": 0,
+                    "path": [
+                      "deny_all_label"
+                    ]
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "deny_all_label"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "They can press Verify and try again later."
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 0,
+                        "path": [
+                          "deny_all_title"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "lit": "This turns away everyone waiting, not only the ones your search or Account age shows."
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 0,
+                        "path": [
+                          "deny_all_line"
+                        ]
+                      }
+                    ]
                   }
                 ]
               },
@@ -800,7 +894,7 @@
                     ]
                   },
                   "empty": {
-                    "lit": "Nobody is waiting for staff."
+                    "lit": "Nobody is waiting for staff. People the checks send to staff show up here."
                   }
                 },
                 "row": {
@@ -861,6 +955,29 @@
                         {
                           "row": [
                             "account_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "denied_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "denied_line"
                           ]
                         }
                       ]
@@ -1054,6 +1171,9 @@
                             },
                             "max": {
                               "lit": 200
+                            },
+                            "hint": {
+                              "lit": "Without one, they're told staff couldn't let them in."
                             }
                           }
                         },
@@ -1083,75 +1203,6 @@
                     }
                   ]
                 }
-              },
-              {
-                "t": "Button",
-                "p": {
-                  "action": {
-                    "lit": "verification_act"
-                  },
-                  "args": {
-                    "args": {
-                      "action": {
-                        "lit": "deny_all"
-                      },
-                      "before": {
-                        "data": 0,
-                        "path": [
-                          "newest_wait_at"
-                        ]
-                      }
-                    }
-                  },
-                  "label": {
-                    "data": 0,
-                    "path": [
-                      "deny_all_label"
-                    ]
-                  },
-                  "tone": {
-                    "lit": "danger"
-                  },
-                  "when": {
-                    "data": 0,
-                    "path": [
-                      "deny_all_label"
-                    ]
-                  },
-                  "confirm": {
-                    "lit": "They can press Verify and try again later."
-                  }
-                },
-                "c": [
-                  {
-                    "t": "Text",
-                    "p": {
-                      "title": {
-                        "lit": true
-                      }
-                    },
-                    "c": [
-                      {
-                        "data": 0,
-                        "path": [
-                          "deny_all_title"
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "t": "Text",
-                    "p": {},
-                    "c": [
-                      {
-                        "data": 0,
-                        "path": [
-                          "deny_all_line"
-                        ]
-                      }
-                    ]
-                  }
-                ]
               }
             ]
           },
@@ -1172,7 +1223,7 @@
                 },
                 "c": [
                   {
-                    "lit": "People who pressed Verify and stopped part-way, and where they stopped."
+                    "lit": "People who pressed Verify and stopped part-way, and where they stopped. Where they stopped is kept for a day."
                   }
                 ]
               },
@@ -1204,12 +1255,12 @@
                         "label": "Pressed Verify",
                         "choices": [
                           {
-                            "label": "In the last 7 days",
-                            "value": "week"
-                          },
-                          {
                             "label": "In the last 24 hours",
                             "value": "day"
+                          },
+                          {
+                            "label": "In the last 7 days",
+                            "value": "week"
                           },
                           {
                             "label": "In the last 30 days",
@@ -1256,7 +1307,7 @@
                     ]
                   },
                   "empty": {
-                    "lit": "Nobody stopped part-way in this time."
+                    "lit": "Nobody stopped part-way in this time. Pick a longer time to see more."
                   }
                 }
               },
@@ -1348,7 +1399,7 @@
                     ]
                   },
                   "empty": {
-                    "lit": "Nobody to show."
+                    "lit": "Nobody here yet. People staff turn away or take verification from show up here, with a Reset button."
                   }
                 },
                 "row": {
@@ -1371,26 +1422,6 @@
                         "time": {
                           "row": [
                             "at"
-                          ]
-                        }
-                      }
-                    },
-                    {
-                      "t": "Tag",
-                      "p": {
-                        "text": {
-                          "row": [
-                            "tag"
-                          ]
-                        },
-                        "tone": {
-                          "row": [
-                            "tone"
-                          ]
-                        },
-                        "when": {
-                          "row": [
-                            "tag"
                           ]
                         }
                       }
@@ -1524,6 +1555,19 @@
             },
             "c": [
               {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Everything people did in the last 30 days, newest first."
+                  }
+                ]
+              },
+              {
                 "t": "Chart",
                 "p": {
                   "of": {
@@ -1541,22 +1585,28 @@
                   "y": {
                     "lit": [
                       "passed",
-                      "waited",
-                      "missed"
+                      "missed",
+                      "waited"
                     ]
                   },
                   "stacked": {
                     "lit": true
                   },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "active"
+                    ]
+                  },
                   "names": {
                     "lit": {
                       "passed": "Got in",
-                      "waited": "Waited for staff",
-                      "missed": "Missed"
+                      "missed": "Missed",
+                      "waited": "Waited for staff"
                     }
                   },
                   "label": {
-                    "lit": "People a day, the last 14 days"
+                    "lit": "Got in, missed and waited, each day for 14 days"
                   }
                 }
               },
@@ -1593,16 +1643,16 @@
                         "label": "When",
                         "choices": [
                           {
-                            "label": "Last 24 hours",
-                            "value": "day"
+                            "label": "Last 30 days",
+                            "value": "month"
                           },
                           {
                             "label": "Last 7 days",
                             "value": "week"
                           },
                           {
-                            "label": "Last 30 days",
-                            "value": "month"
+                            "label": "Last 24 hours",
+                            "value": "day"
                           }
                         ]
                       }
@@ -1632,7 +1682,7 @@
                     ]
                   },
                   "empty": {
-                    "lit": "Nothing happened in this time."
+                    "lit": "Nothing happened in this time. Every press of Verify shows up here."
                   }
                 }
               }
@@ -1721,7 +1771,7 @@
                             ]
                           },
                           "hint": {
-                            "lit": "Two taps stop scripts that only press buttons, and bother nobody."
+                            "lit": "Tap the emoji stops most scripts and bothers nobody."
                           }
                         }
                       },
@@ -1958,7 +2008,7 @@
                 "t": "Section",
                 "p": {
                   "title": {
-                    "lit": "Staff review"
+                    "lit": "Staff"
                   }
                 },
                 "c": [
@@ -2108,7 +2158,7 @@
                             ]
                           },
                           "hint": {
-                            "lit": "Who may let people in from the cards. Shared by the whole bot."
+                            "lit": "Who may let people in from the cards, besides anyone with a moderator permission. Shared by the whole bot."
                           }
                         }
                       },
@@ -2430,6 +2480,28 @@
                         "c": [
                           {
                             "lit": "Post the Verify button again?"
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "channel"
+                          }
+                        },
+                        "c": [
+                          {
+                            "data": 0,
+                            "path": [
+                              "panel_channel"
+                            ]
                           }
                         ]
                       }
@@ -3150,6 +3222,38 @@
               "t": "Section",
               "p": {
                 "title": {
+                  "lit": "Reason they see"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "deny_reason"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "quote": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 6,
+                      "path": [
+                        "deny_reason"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
                   "lit": "Their answer"
                 },
                 "when": {
@@ -3421,6 +3525,9 @@
                     },
                     "max": {
                       "lit": 200
+                    },
+                    "hint": {
+                      "lit": "Without one, they're told staff couldn't let them in."
                     }
                   }
                 },
