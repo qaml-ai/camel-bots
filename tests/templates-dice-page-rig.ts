@@ -13,6 +13,11 @@ export const DATA = ["overview", "rolls", "people"] as const;
 export const METHODS = ["save", "try", "clear"] as const;
 export const EMPTY = { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], days: [] };
 export const HELP = "Players roll a saved roll by typing its name, like /roll fireball, or by picking it from /rolls.";
+/** The overview of a server that has had an event and has nothing yet. */
+export const NOTHING = { ...EMPTY, saved_rows: [], help_line: HELP };
+/** Each list with nothing in it. */
+export const NO_ROLLS = { rows: [], total: 0 };
+export const NO_PLAYERS = { rows: [], total: 0 };
 export type Overview = { week: number; n20: number; n1: number; saved_count: number; help_line?: string;
   saved: Array<{ name: string; dice: string; note?: string }>; days: Array<{ id: string; day: string; other: number; n20: number; n1: number }> };
 export type RollRow = { id: string; name: string; avatar: string; at: number; what: string; tag?: string; tone?: string };

@@ -35,10 +35,13 @@ export const COPY = {
 // ── The dashboard ──
 
 export const PAGE = {
-  /** Recent rolls, one row each: what was rolled and what came up. `roll` reads as the reply says it ("a d20", "2d6+3"). */
-  rolled: (roll: string, total: number) => `Rolled ${roll} and got ${n(total)}.`,
-  rolledSaved: (saved: string, notation: string, total: number) => `Rolled ${saved} (${notation}) and got ${n(total)}.`,
-  flipped: (heads: boolean) => `Flipped a coin. ${heads ? "Heads" : "Tails"}.`,
+  /**
+   * Recent rolls, one row each, in Discord's markdown: what was rolled and what came up, the total bold as the reply has
+   * it. `roll` reads as the reply says it ("a d20", "2d6+3"); a saved roll's name comes escaped.
+   */
+  rolled: (roll: string, total: number) => `Rolled ${roll} and got **${n(total)}**.`,
+  rolledSaved: (saved: string, notation: string, total: number) => `Rolled ${saved} (${notation}) and got **${n(total)}**.`,
+  flipped: (heads: boolean) => `Flipped a coin. **${heads ? "Heads" : "Tails"}**.`,
   natural20: "Natural 20",
   natural1: "Natural 1",
   /** Someone whose name wasn't kept. */
@@ -62,7 +65,11 @@ export const PAGE = {
   tried: (roll: string, total: number, dice: string, natural: string) => `You rolled ${roll} and got ${n(total)}${dice ? ` (${dice})` : ""}.${natural}`,
   /** Dice a keep left out, after the ones that count: "4 + 5 + 6; the 2 doesn't count". */
   notCounted: (kept: string, dropped: readonly number[]) => `${kept}; the ${dropped.length === 1 ? `${dropped[0]} doesn't` : `${dropped.slice(0, -1).join(", ")} and ${dropped.at(-1)} don't`} count`,
+  /** A saved roll as Try a roll names it: "fireball (8d6)". */
+  savedRoll: (name: string, notation: string) => `${name} (${notation})`,
   tryBad: "The bot can't read that roll. Write it like 8d6, 2d6+3, 4d6kh3 or adv.",
+  /** A name-shaped word in a server with saved rolls, none of them called that. */
+  tryNotSaved: (name: string) => `“${name}” isn't a saved roll here. Check its name in the list above, or write a roll like 8d6.`,
   tryBig: COPY.tooMany,
 
   cleared: "Roll history cleared. Saved rolls stay.",

@@ -6,7 +6,7 @@ import type { Ctx } from "camel-bots";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { components, IDS, lastMessage, TemplateRig, type Run } from "./template-harness.ts";
 import { bo, cy } from "./templates-games-rig.ts";
-import { DAY, EMPTY, HELP, diceFiles, diceRig, done, kvOf, kvRows, ok, putKv, read, reply, type List, type Overview, type RollRow } from "./templates-dice-page-rig.ts";
+import { DAY, NOTHING, NO_PLAYERS, NO_ROLLS, diceFiles, diceRig, done, kvOf, kvRows, ok, putKv, read, reply, type List, type Overview, type RollRow } from "./templates-dice-page-rig.ts";
 import { fitText, type Core, type PageCaller } from "../templates/lib/core/index.ts";
 import { COPY, PAGE } from "../templates/lib/dice/copy.ts";
 import { dashboardUi } from "../templates/lib/dice/dashboard.ts";
@@ -56,7 +56,7 @@ test("a saved roll works by name and select, publicly in the roller's name; the 
     for (const [entry, message] of [[history[2]!, text], [history[0]!, reply(picked).content]] as const) {
       assert.ok("x" in entry);
       assert.deepEqual([entry.s, entry.x, entry.t], ["fireball", "8d6", totalOf(message)]);
-      assert.equal(page.rows.find(row => row.id === String(entry.i))!.what, `Rolled fireball (8d6) and got ${totalOf(message)}.`);
+      assert.equal(page.rows.find(row => row.id === String(entry.i))!.what, `Rolled fireball (8d6) and got **${totalOf(message)}**.`);
     }
     // No sleep: a new person hasn't pressed a do-again button yet.
     assert.equal(await saved(rig, []), "Saved. There are no saved rolls now.");
@@ -109,7 +109,8 @@ test("every save and try refusal uses its full words and leaves the saved list u
       refused(await method(rig, "save", { dice_rolls }), text);
       assert.deepEqual(kvRows(rig), before, text);
     }
-    for (const [dice_roll, text] of [["2x6", PAGE.tryBad], ["200d6", PAGE.tryBig]]) {
+    // A name-shaped word that isn't saved, words that are neither, and too many dice.
+    for (const [dice_roll, text] of [["2x6", PAGE.tryNotSaved("2x6")], ["fire ball", PAGE.tryBad], ["200d6", PAGE.tryBig]]) {
       refused(await method(rig, "try", { dice_roll }), text!);
       assert.deepEqual(kvRows(rig), before);
     }
@@ -157,6 +158,8 @@ test("Try says the kept dice and natural face, stays short, and keeps and posts 
     assert.equal(Number(kept[1]), Number(kept[2]) + Number(kept[3]) + Number(kept[4]));
     assert.ok(Number(kept[5]) <= Math.min(Number(kept[2]), Number(kept[3]), Number(kept[4])));
     assert.match(await attempt("adv"), /^You rolled a d20 with advantage and got \d+/);
+    // A saved roll's name works as in /roll, named with its roll.
+    assert.match(await attempt(" FireBall "), /^You rolled fireball \(8d6\) and got \d+ \((\d \+ ){7}\d\)\.$/);
     assert.match(await attempt("100d6"), /^You rolled 100d6 and got \d+\.$/);
     const long = `d20${"+1".repeat(98)} `;
     assert.equal(long.length, 200);
@@ -173,8 +176,8 @@ test("Clear removes only this server's history and counters, keeps saved rolls, 
     const text = done(rig, "clear", await method(rig, "clear"));
     words.push(text);
     assert.equal(text, PAGE.cleared);
-    for (const name of ["rolls", "people"]) assert.deepEqual(await read(rig, name), { rows: [], total: 0 });
-    assert.deepEqual(await read<Overview>(rig, "overview"), { ...EMPTY, saved_count: 1, saved: [{ name: "fireball", dice: "8d6" }], help_line: HELP });
+    assert.deepEqual(await read(rig, "rolls"), NO_ROLLS); assert.deepEqual(await read(rig, "people"), NO_PLAYERS);
+    assert.deepEqual(await read<Overview>(rig, "overview"), { ...NOTHING, saved_count: 1, saved: [{ name: "fireball", dice: "8d6" }], saved_rows: [{ id: "fireball", name: "fireball", dice: "8d6" }] });
     assert.deepEqual(kvRows(rig).map(row => row.key), [`dice:saved:${IDS.guildA}`]);
     ok(await rig.command("fun roll"));
     assert.deepEqual((await readLog(kvOf(rig), IDS.guildA)).map(entry => entry.i), [0]);
@@ -186,7 +189,7 @@ test("picks keep no history; a damaged stats value restarts history without brea
   try {
     ok(await rig.command("fun pick", { options: "a, b" }));
     ok(await rig.click("dice:pick:a,b", { user: bo }));
-    assert.deepEqual(await read(rig, "rolls"), { rows: [], total: 0 });
+    assert.deepEqual(await read(rig, "rolls"), NO_ROLLS);
     // Enough old rolls to occupy a second chunk, which must not survive a broken sequence counter.
     const map = new Map<string, unknown>(), kv = memoryKv(map);
     for (let i = 0; i < 30; i++) await keepRoll(kv, IDS.guildA, "UTC", bo, { x: "d20", t: 10 }, Date.now() - 1000 + i);
@@ -236,7 +239,7 @@ test("a failed history write rolls back the whole log transaction, preserves the
     assert.equal(reply(run).ephemeral, undefined);
     assert.deepEqual(kvRows(rig), before, "the chunk written before the failure was rolled back");
     assert.deepEqual(run.logs, ["warn: [dice] a roll wasn't kept for the page: TypeError"]);
-    assert.deepEqual(await read(rig, "rolls"), { rows: [], total: 0 });
+    assert.deepEqual(await read(rig, "rolls"), NO_ROLLS);
   } finally { rig.close(); }
 });
 

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { IDS, PAGE_PEOPLE, type Run } from "./template-harness.ts";
-import { DATA, EMPTY, HELP, METHODS, diceRig, done, kvOf, kvRows, ok, read, reply, seedRig, type Overview } from "./templates-dice-page-rig.ts";
+import { DATA, METHODS, NO_PLAYERS, NO_ROLLS, NOTHING, diceRig, done, kvOf, kvRows, ok, read, reply, seedRig, type Overview } from "./templates-dice-page-rig.ts";
 import { COPY, PAGE } from "../templates/lib/dice/copy.ts";
 import { dashboardUi } from "../templates/lib/dice/dashboard.ts";
 import { readSaved } from "../templates/lib/dice/store.ts";
@@ -101,8 +101,8 @@ for (const storage of ["bot", "server"] as const) describe(`dice page permission
       await seedRig(rig);
       const before = kvRows(rig).filter(row => row.key.includes(`:${IDS.guildA}`)), savedA = await readSaved(kvOf(rig), IDS.guildA);
       ok(await rig.command("fun pick", { options: "a, b" }, { guild: IDS.guildB, channel: IDS.otherGeneral }));
-      assert.deepEqual(await read(rig, "overview", {}, "otherServer"), { ...EMPTY, help_line: HELP });
-      for (const name of ["rolls", "people"]) assert.deepEqual(await read(rig, name, {}, "otherServer"), { rows: [], total: 0 });
+      assert.deepEqual(await read(rig, "overview", {}, "otherServer"), NOTHING);
+      assert.deepEqual(await read(rig, "rolls", {}, "otherServer"), NO_ROLLS); assert.deepEqual(await read(rig, "people", {}, "otherServer"), NO_PLAYERS);
       const absent = await rig.command("fun roll", { dice: "fireball" }, { guild: IDS.guildB, channel: IDS.otherGeneral, user: PAGE_PEOPLE.otherServer.user });
       assert.deepEqual(reply(absent), { content: COPY.cantRoll("fireball"), ephemeral: true });
       const save = await rig.pageAs("otherServer", "method", "dice_save", { dice_rolls: [{ name: "frostbolt", dice: "2d8" }] });
@@ -116,7 +116,7 @@ for (const storage of ["bot", "server"] as const) describe(`dice page permission
       const clear = await rig.pageAs("otherServer", "method", "dice_clear");
       assert.equal(done(rig, "clear", clear), PAGE.cleared);
       assert.deepEqual(kvRows(rig).filter(row => row.key.includes(`:${IDS.guildA}`)), before);
-      assert.deepEqual(await read(rig, "rolls", {}, "otherServer"), { rows: [], total: 0 });
+      assert.deepEqual(await read(rig, "rolls", {}, "otherServer"), NO_ROLLS);
       assert.equal((await read<Overview>(rig, "overview", {}, "otherServer")).saved_count, 1);
     } finally { rig.close(); }
   });

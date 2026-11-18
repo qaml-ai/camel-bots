@@ -6,9 +6,9 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, type PageItemAccess, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
 import { checkBotClean } from "./template-harness.ts";
-import { DATA, DAY, EMPTY, HELP, diceFiles, diceRig, ok, read, reply, seedRig, type List, type Overview, type PersonRow, type RollRow } from "./templates-dice-page-rig.ts";
+import { DATA, DAY, EMPTY, HELP, NO_PLAYERS, NO_ROLLS, NOTHING, diceFiles, diceRig, ok, read, reply, seedRig, type List, type Overview, type PersonRow, type RollRow } from "./templates-dice-page-rig.ts";
 import { COPY, PAGE } from "../templates/lib/dice/copy.ts";
-import { localDate } from "../templates/lib/core/index.ts";
+import { escapeMarkdown, localDate } from "../templates/lib/core/index.ts";
 import { avatarFor, type Logged } from "../templates/lib/dice/store.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -40,7 +40,7 @@ test("dice alone and the games combo check cleanly and both have the dice page",
   assert.ok(checked.pages?.some(page => page.id === "dice"));
 });
 
-test("the compiled dice page: 33 parts, three fetches in order, three methods and its byte budgets", options, async () => {
+test("the compiled dice page: 35 parts, three fetches in order, three methods and its byte budgets", options, async () => {
   const { files, checked, page } = await compiled();
   assert.deepEqual([lit(page.title), page.access, page.order], ["Dice", "guildAdmin", 32]);
   assert.deepEqual(page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, "lit" in value ? value.lit : value]))]), [
@@ -49,9 +49,9 @@ test("the compiled dice page: 33 parts, three fetches in order, three methods an
   assert.deepEqual([...page.methods].sort(), ["dice_clear", "dice_save", "dice_try"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 3, Stat: 4, Tabs: 1, Tab: 3, Text: 8, Form: 2, FieldList: 1, Field: 4, List: 1, Person: 1, Tag: 1, Button: 1, Chart: 1, Table: 1 });
+  assert.deepEqual(parts, { Page: 1, Section: 5, Stat: 4, Tabs: 1, Tab: 3, Text: 7, Form: 2, FieldList: 1, Field: 4, List: 1, Person: 1, Tag: 1, Button: 1, Chart: 1, Table: 2 });
   const count = Object.values(parts).reduce((sum, n) => sum + n, 0);
-  assert.equal(count, 33);
+  assert.equal(count, 35);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/dice.tsx"]!);
   assert.ok(treeBytes < PAGE_LIMITS.treeBytes && sourceBytes < PAGE_LIMITS.sourceBytes);
   console.log(JSON.stringify({ dicePage: { parts: count, fetches: page.data.length, methods: page.methods.length, treeBytes, sourceBytes } }));
@@ -70,10 +70,10 @@ test("before any event each read is its empty; after a pick it has the command h
   const rig = await diceRig(undefined, undefined, pool);
   try {
     assert.deepEqual(await read(rig, "overview"), EMPTY);
-    for (const name of ["rolls", "people"]) assert.deepEqual(await read(rig, name), { rows: [], total: 0 });
+    assert.deepEqual(await read(rig, "rolls"), NO_ROLLS); assert.deepEqual(await read(rig, "people"), NO_PLAYERS);
     ok(await rig.command("fun pick", { options: "tea, coffee" }));
-    assert.deepEqual(await read(rig, "overview"), { ...EMPTY, help_line: HELP });
-    for (const name of ["rolls", "people"]) assert.deepEqual(await read(rig, name), { rows: [], total: 0 });
+    assert.deepEqual(await read(rig, "overview"), NOTHING);
+    assert.deepEqual(await read(rig, "rolls"), NO_ROLLS); assert.deepEqual(await read(rig, "people"), NO_PLAYERS);
   } finally { rig.close(); }
 });
 
@@ -87,6 +87,8 @@ test("the seeded server: exact week and month counts, saved order, history pages
     assert.deepEqual([overview.week, overview.n20, overview.n1], [sum("r"), sum("n20"), sum("n1")]);
     assert.equal(overview.saved_count, 25);
     assert.deepEqual(overview.saved, seed.saved.map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) })));
+    // The Table's rows: the same rolls in the same order, each with its name as id.
+    assert.deepEqual((overview as Overview & { saved_rows: unknown }).saved_rows, seed.saved.map(({ name, dice, note }) => ({ id: name, name, dice, ...(note ? { note } : {}) })));
     assert.equal(overview.help_line, HELP);
     const days = Array.from({ length: Number(today.slice(8)) }, (_, i) => {
       const id = `${month}-${String(i + 1).padStart(2, "0")}`, day = seed.days[id] ?? { r: 0, n20: 0, n1: 0, c: 0 };
@@ -95,9 +97,9 @@ test("the seeded server: exact week and month counts, saved order, history pages
     assert.deepEqual(overview.days, days);
     const kept = seed.entries.slice(-200).reverse();
     const rowOf = (entry: Logged): RollRow => ({ id: String(entry.i), name: entry.n, avatar: avatarFor(entry.u, seed.players[month]?.[entry.u]?.a), at: entry.at,
-      what: "c" in entry ? `Flipped a coin. ${entry.c === "h" ? "Heads" : "Tails"}.` : entry.s ? `Rolled ${entry.s} (${entry.x}) and got ${entry.t}.`
-        : `Rolled ${entry.x === "d20" ? "a d20" : entry.x} and got ${entry.t}.`,
-      ...("x" in entry && entry.f === 20 ? { tag: "Natural 20", tone: "success" } : "x" in entry && entry.f === 1 ? { tag: "Natural 1", tone: "danger" } : {}) });
+      what: "c" in entry ? `Flipped a coin. **${entry.c === "h" ? "Heads" : "Tails"}**.` : entry.s ? `Rolled ${escapeMarkdown(entry.s)} (${entry.x}) and got **${entry.t}**.`
+        : `Rolled ${entry.x === "d20" ? "a d20" : entry.x} and got **${entry.t}**.`,
+      ...("x" in entry && entry.f === 20 ? { tag: "Natural 20", tone: "success" } : "x" in entry && entry.f === 1 ? { tag: "Natural 1", tone: "warning" } : {}) });
     const all: RollRow[] = [];
     for (let page = 1; page <= 8; page++) {
       const found = await read<List<RollRow>>(rig, "rolls", { page, limit: 25 });
@@ -139,13 +141,13 @@ test("live rolls and coin flips have the same totals and natural faces on Discor
     for (const [i, text] of replies.entries()) {
       const row = history.rows.find(row => row.id === String(i));
       assert.ok(row, text);
-      if (i >= 21) assert.equal(row.what, `Flipped a coin. ${text.includes("Heads") ? "Heads" : "Tails"}.`);
+      if (i >= 21) assert.equal(row.what, `Flipped a coin. **${text.includes("Heads") ? "Heads" : "Tails"}**.`);
       else {
         const total = Number(/got \*\*(\d+)\*\*/.exec(text)?.[1]);
         assert.ok(Number.isInteger(total));
-        assert.equal(row.what, `Rolled ${i === 0 ? "2d6+3" : "a d20"} and got ${total}.`);
+        assert.equal(row.what, `Rolled ${i === 0 ? "2d6+3" : "a d20"} and got **${total}**.`);
       }
-      assert.deepEqual([row.tag, row.tone], text.endsWith(COPY.natural20) ? ["Natural 20", "success"] : text.endsWith(COPY.natural1) ? ["Natural 1", "danger"] : [undefined, undefined]);
+      assert.deepEqual([row.tag, row.tone], text.endsWith(COPY.natural20) ? ["Natural 20", "success"] : text.endsWith(COPY.natural1) ? ["Natural 1", "warning"] : [undefined, undefined]);
     }
     assert.equal((await read<Overview>(rig, "overview")).week, 21);
   } finally { rig.close(); }

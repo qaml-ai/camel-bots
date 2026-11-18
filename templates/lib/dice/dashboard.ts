@@ -1,9 +1,9 @@
 // The dice page reads this server's rolls and counts. Its methods never post to Discord.
 import type { Ctx, JsonSchema } from "camel-bots";
-import { fitText, localDate, type Core, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { escapeMarkdown, fitText, localDate, type Core, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { COPY, PAGE } from "./copy.ts";
 import { keptD20, parseNotation, plainDice, roll, singleDie } from "./notation.ts";
-import { avatarFor, checkSaved, cleanName, clearHistory, readLog, readPlayers, readSaved, readStats, writeSaved } from "./store.ts";
+import { avatarFor, checkSaved, cleanName, clearHistory, isName, readLog, readPlayers, readSaved, readStats, writeSaved, type SavedRoll } from "./store.ts";
 
 const DAY = 86_400_000;
 const needs = ["manageServer"] as const;
@@ -50,7 +50,9 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: Core) {
     const id = `${month}-${String(index + 1).padStart(2, "0")}`, day = stats.days[id];
     return { id, day: PAGE.day(index + 1), other: Math.max(0, (day?.r ?? 0) - (day?.n20 ?? 0) - (day?.n1 ?? 0)), n20: day?.n20 ?? 0, n1: day?.n1 ?? 0 };
   }) : [];
-  return { week, n20, n1, saved_count: saved.length, saved: saved.map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) })), days,
+  // `saved` is the Form's list as it edits it; `saved_rows` the same rolls for the Table, each with an id.
+  const rows = saved.map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) }));
+  return { week, n20, n1, saved_count: saved.length, saved: rows, saved_rows: rows.map(row => ({ id: row.name, ...row })), days,
     help_line: PAGE.help(`/${core.command("roll", "fun")}`, `/${core.command("rolls", "fun")}`) };
 }
 
@@ -67,8 +69,9 @@ async function rolls(args: Args, who: PageCaller, ctx: Ctx, core: Core) {
   });
   const rows = found.slice(offset, offset + limit).map(entry => ({
     id: String(entry.i), name: cleanName(entry.n) || PAGE.someone, avatar: avatarFor(entry.u, players.get(entry.u)?.a), at: entry.at,
-    what: "c" in entry ? PAGE.flipped(entry.c === "h") : entry.s ? PAGE.rolledSaved(entry.s, entry.x, entry.t) : PAGE.rolled(rollWords(entry.x), entry.t),
-    ...("x" in entry && entry.f === 20 ? { tag: PAGE.natural20, tone: "success" } : "x" in entry && entry.f === 1 ? { tag: PAGE.natural1, tone: "danger" } : {}),
+    what: "c" in entry ? PAGE.flipped(entry.c === "h") : entry.s ? PAGE.rolledSaved(escapeMarkdown(entry.s), entry.x, entry.t) : PAGE.rolled(rollWords(entry.x), entry.t),
+    // A natural 1 is orange, as on the chart: "warning".
+    ...("x" in entry && entry.f === 20 ? { tag: PAGE.natural20, tone: "success" } : "x" in entry && entry.f === 1 ? { tag: PAGE.natural1, tone: "warning" } : {}),
   }));
   return { rows, total: found.length };
 }
@@ -90,15 +93,23 @@ async function save(args: Args, who: PageCaller, ctx: Ctx) {
   return { done: PAGE.saved(checked.rolls.length) };
 }
 
-async function tryRoll(args: Args, who: PageCaller) {
+/** Try a roll: notation, or a saved roll's name as /roll takes one (one read of the list, and only for a name). */
+async function tryRoll(args: Args, who: PageCaller, ctx: Ctx) {
   if (typeof args.dice_roll !== "string") who.refuse(PAGE.reload);
-  const parsed = parseNotation(args.dice_roll);
+  let parsed = parseNotation(args.dice_roll), saved: SavedRoll | undefined;
+  const wanted = args.dice_roll.trim().toLowerCase();
+  if ("error" in parsed && parsed.error === "bad" && isName(wanted)) {
+    const list = await readSaved(ctx.kv, who.guild.id);
+    saved = list.find(row => row.name === wanted);
+    if (!saved) who.refuse(list.length ? PAGE.tryNotSaved(wanted) : PAGE.tryBad);
+    parsed = parseNotation(saved.dice);
+  }
   if ("error" in parsed) who.refuse(parsed.error === "big" ? PAGE.tryBig : PAGE.tryBad);
   const rolled = roll(parsed.terms), d20 = keptD20(rolled), plain = plainDice(rolled);
   const natural = d20 === 20 ? COPY.natural20 : d20 === 1 ? COPY.natural1 : "";
   // A single die says its total once, as its Discord reply does.
   const dice = singleDie(rolled) ? "" : plain.dropped.length ? PAGE.notCounted(plain.kept, plain.dropped) : plain.kept;
-  const words = fitText(rollWords(parsed.notation), 60), done = PAGE.tried(words, rolled.total, dice, natural);
+  const words = saved ? PAGE.savedRoll(saved.name, parsed.notation) : fitText(rollWords(parsed.notation), 60), done = PAGE.tried(words, rolled.total, dice, natural);
   return { done: done.length <= 200 ? done : PAGE.tried(words, rolled.total, "", natural) };
 }
 
@@ -123,9 +134,10 @@ export const dashboardUi: ModuleUi = {
   data: {
     overview: { needs, run: overview, empty: { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], days: [] },
       output: object({ ...fields(integer, "week n20 n1 saved_count"), saved: list(object(fields(string, "name dice note"), ["name", "dice"])),
+        saved_rows: list(object(fields(string, "id name dice note"), ["id", "name", "dice"])),
         days: list(object({ ...fields(string, "id day"), ...fields(integer, "other n20 n1") })), help_line: string }, ["week", "n20", "n1", "saved_count", "saved", "days"]) },
     rolls: { needs, run: rolls, empty: emptyList, input: object({ ...paging, show: oneOf("all", "n20", "n1", "coin") }, []),
-      output: listOutput(object({ ...fields(string, "id name avatar what tag"), at: number, tone: oneOf("success", "danger") }, ["id", "name", "avatar", "at", "what"])) },
+      output: listOutput(object({ ...fields(string, "id name avatar what tag"), at: number, tone: oneOf("success", "warning") }, ["id", "name", "avatar", "at", "what"])) },
     people: { needs, run: people, empty: emptyList, input: object(paging, []),
       output: listOutput(object({ ...fields(string, "id name avatar"), ...fields(integer, "rolls n20 n1"), last: number })) },
   },
