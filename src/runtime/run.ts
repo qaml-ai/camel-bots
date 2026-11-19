@@ -278,7 +278,7 @@ export const READ_TOOLS: ReadonlySet<string> = new Set<(typeof TOOL_NAMES)[numbe
   "error_info", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "file_put", "file_read", "file_info", "crypto_hmac", "crypto_equal",
   "discord_get_channel", "discord_fetch_messages", "discord_list_roles", "discord_bot_role", "discord_get_role", "discord_fetch_member",
   "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites",
-  "discord_fetch_audit_log", "discord_list_pins", "discord_list_emojis", "discord_list_stickers", "discord_list_events",
+  "discord_fetch_audit_log", "discord_list_pins", "discord_list_emojis", "discord_list_stickers", "discord_list_events", "voice_list",
 ]);
 /** A refused tool as the bot called it. */
 const CTX_OF: Record<string, string> = {

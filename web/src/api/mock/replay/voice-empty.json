@@ -1,0 +1,2268 @@
+{
+  "module": "voice",
+  "recordedAt": 1795047267912,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "voice",
+    "title": {
+      "lit": "Voice"
+    },
+    "order": 50,
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "voice_overview",
+        "args": {}
+      },
+      {
+        "name": "voice_calls",
+        "args": {
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 10
+          }
+        }
+      },
+      {
+        "name": "voice_calls",
+        "args": {}
+      },
+      {
+        "name": "voice_people",
+        "args": {
+          "view": {
+            "lit": "memory"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "voice_people",
+        "args": {
+          "view": {
+            "lit": "memory"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "voice_people",
+        "args": {
+          "view": {
+            "lit": "tuned"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      }
+    ],
+    "methods": [
+      "voice_leave",
+      "voice_settings",
+      "voice_forget",
+      "voice_listen"
+    ],
+    "configKeys": [],
+    "sourceHash": "904f483928adf2c7",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Voice"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 50
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Right now"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "now"
+                  ]
+                },
+                "icon": {
+                  "lit": "mic"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "now_hint"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Talked to it today"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "speakers"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "users"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "People it remembers"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "remembered"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "book-open"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "memory_here"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Not listened to"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "tuned_out"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "shield"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Text",
+          "p": {
+            "tone": {
+              "lit": "muted"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "problem_line"
+              ]
+            }
+          },
+          "c": [
+            {
+              "data": 0,
+              "path": [
+                "problem_line"
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Text",
+          "p": {
+            "format": {
+              "lit": "channel"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "problem_channel"
+              ]
+            }
+          },
+          "c": [
+            {
+              "data": 0,
+              "path": [
+                "problem_channel"
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Voice"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "unless": {
+                      "data": 0,
+                      "path": [
+                        "in_call"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "join_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "In a call"
+                    },
+                    "icon": {
+                      "lit": "mic"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "in_call"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "call_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "format": {
+                          "lit": "channel"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "call_channel"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "call_channel"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "voice_leave"
+                        },
+                        "label": {
+                          "lit": "Send it away"
+                        },
+                        "confirm": {
+                          "lit": "It leaves the call now. Someone can ask it to join again."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Send it out of the call?"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "data": 0,
+                      "path": [
+                        "name_title"
+                      ]
+                    },
+                    "icon": {
+                      "lit": "bot"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "who_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "wake_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "games_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "games_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Its name, character and voice are the bot owner's. Change them by chatting with camel-builder."
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "How it behaves here"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Answers when typed to"
+                        },
+                        "hint": {
+                          "lit": "When someone mentions it or replies to it in a channel, it answers in writing, as the same character."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "text_replies"
+                          ]
+                        },
+                        "action": {
+                          "lit": "voice_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "key": {
+                              "lit": "textReplies"
+                            }
+                          }
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "shows_text_replies"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Remembers when asked"
+                        },
+                        "hint": {
+                          "lit": "People can ask it to remember something about themselves. Anyone can clear theirs with their own forget‑me command."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "memory"
+                          ]
+                        },
+                        "action": {
+                          "lit": "voice_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "key": {
+                              "lit": "memory"
+                            }
+                          }
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "shows_memory"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "How-to line in calls"
+                        },
+                        "hint": {
+                          "lit": "When it hears the first words in a call, one small line in the call's chat says how to talk to it. At most every 6 hours."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "hint"
+                          ]
+                        },
+                        "action": {
+                          "lit": "voice_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "key": {
+                              "lit": "hint"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "shows_form"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "voice_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "key": {
+                              "lit": "form"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "voice_idle_leave"
+                            },
+                            "label": {
+                              "lit": "Leaves a quiet call after"
+                            },
+                            "type": {
+                              "lit": "duration"
+                            },
+                            "min": {
+                              "lit": 0
+                            },
+                            "max": {
+                              "lit": 14400000
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "idle_leave"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the day's AI budget."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "server_notes"
+                            },
+                            "label": {
+                              "lit": "What it should know"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "multiline": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 1000
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "server_notes"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Facts about this server, like rules, events and who's who. Anyone in a call may hear them."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "shows_idle_form"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "voice_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "key": {
+                              "lit": "idle"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "voice_idle_leave"
+                            },
+                            "label": {
+                              "lit": "Leaves a quiet call after"
+                            },
+                            "type": {
+                              "lit": "duration"
+                            },
+                            "min": {
+                              "lit": 0
+                            },
+                            "max": {
+                              "lit": 14400000
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "idle_leave"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the day's AI budget."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Call notes"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Call notes are off"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "notes_off"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "lit": "Get a short summary after each call. It says who talked and what was decided. It keeps what's said in calls as text for 7 days. It announces notes when it first hears someone in a call."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "voice_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "key": {
+                              "lit": "notes"
+                            },
+                            "enable": {
+                              "lit": true
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Take notes of calls"
+                        },
+                        "confirm": {
+                          "lit": "It announces notes when it first hears someone in a call. What's said is kept for 7 days."
+                        },
+                        "submit": {
+                          "lit": "Turn on"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Take notes of calls?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "voice_notes_channel"
+                            },
+                            "label": {
+                              "lit": "Post summaries in (optional)"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "announcement"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Leave it empty and people ask the bot for them."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "notes_on"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "notes_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "List",
+                      "p": {
+                        "of": {
+                          "data": 1,
+                          "path": [
+                            "rows"
+                          ]
+                        },
+                        "paged": {
+                          "lit": true
+                        },
+                        "limit": {
+                          "lit": 10
+                        },
+                        "opens": {
+                          "lit": "call"
+                        },
+                        "empty": {
+                          "lit": "No summaries to show here yet. Summaries posted to the notes channel show here."
+                        }
+                      },
+                      "row": {
+                        "t": "Section",
+                        "p": {},
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {},
+                            "c": [
+                              {
+                                "row": [
+                                  "title"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "size": {
+                                "lit": "sm"
+                              },
+                              "tone": {
+                                "lit": "muted"
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "when_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "size": {
+                                "lit": "sm"
+                              },
+                              "tone": {
+                                "lit": "muted"
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "people_line"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 2,
+                          "path": [
+                            "hidden_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 2,
+                          "path": [
+                            "hidden_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "voice_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "key": {
+                              "lit": "notes"
+                            },
+                            "enable": {
+                              "lit": false
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Stop taking notes"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "confirm": {
+                          "lit": "What it kept for call notes and every summary are deleted now. Its conversation memory and saved notes about people stay."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Stop taking notes?"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Memory"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "character_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "character_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "memory_here"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "It never shows what people asked it to remember. When memory is on, each person can hear theirs by asking it. They can clear theirs with their own forget‑me command."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Section",
+                      "p": {
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "has_notes"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Table",
+                          "p": {
+                            "of": {
+                              "data": 3,
+                              "path": [
+                                "rows"
+                              ]
+                            },
+                            "paged": {
+                              "lit": true
+                            },
+                            "limit": {
+                              "lit": 25
+                            },
+                            "search": {
+                              "lit": "Search by name"
+                            },
+                            "columns": {
+                              "lit": [
+                                {
+                                  "key": "name",
+                                  "label": "Member",
+                                  "avatar": "avatar"
+                                },
+                                {
+                                  "key": "notes",
+                                  "label": "Notes",
+                                  "format": "number"
+                                },
+                                {
+                                  "key": "saved_at",
+                                  "label": "Last saved",
+                                  "format": "relative"
+                                }
+                              ]
+                            },
+                            "empty": {
+                              "lit": "It doesn't remember anything about anyone yet."
+                            }
+                          },
+                          "row": {
+                            "t": "Button",
+                            "p": {
+                              "action": {
+                                "lit": "voice_forget"
+                              },
+                              "args": {
+                                "args": {
+                                  "member": {
+                                    "row": [
+                                      "user_id"
+                                    ]
+                                  }
+                                }
+                              },
+                              "label": {
+                                "lit": "Forget"
+                              },
+                              "tone": {
+                                "lit": "danger"
+                              },
+                              "confirm": {
+                                "lit": "It forgets what they asked it to remember and the call notes of their words. Summaries already posted stay."
+                              }
+                            },
+                            "c": [
+                              {
+                                "t": "Text",
+                                "p": {
+                                  "title": {
+                                    "lit": true
+                                  }
+                                },
+                                "c": [
+                                  {
+                                    "lit": "Forget "
+                                  },
+                                  {
+                                    "row": [
+                                      "name"
+                                    ]
+                                  },
+                                  {
+                                    "lit": "?"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Section",
+                      "p": {
+                        "unless": {
+                          "data": 0,
+                          "path": [
+                            "has_notes"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Table",
+                          "p": {
+                            "of": {
+                              "data": 4,
+                              "path": [
+                                "rows"
+                              ]
+                            },
+                            "paged": {
+                              "lit": true
+                            },
+                            "limit": {
+                              "lit": 25
+                            },
+                            "columns": {
+                              "lit": [
+                                {
+                                  "key": "name",
+                                  "label": "Member",
+                                  "avatar": "avatar"
+                                },
+                                {
+                                  "key": "notes",
+                                  "label": "Notes",
+                                  "format": "number"
+                                },
+                                {
+                                  "key": "saved_at",
+                                  "label": "Last saved",
+                                  "format": "relative"
+                                }
+                              ]
+                            },
+                            "empty": {
+                              "lit": "It doesn't remember anything about anyone yet."
+                            }
+                          },
+                          "row": {
+                            "t": "Button",
+                            "p": {
+                              "action": {
+                                "lit": "voice_forget"
+                              },
+                              "args": {
+                                "args": {
+                                  "member": {
+                                    "row": [
+                                      "user_id"
+                                    ]
+                                  }
+                                }
+                              },
+                              "label": {
+                                "lit": "Forget"
+                              },
+                              "tone": {
+                                "lit": "danger"
+                              },
+                              "confirm": {
+                                "lit": "It forgets what they asked it to remember and the call notes of their words. Summaries already posted stay."
+                              }
+                            },
+                            "c": [
+                              {
+                                "t": "Text",
+                                "p": {
+                                  "title": {
+                                    "lit": true
+                                  }
+                                },
+                                "c": [
+                                  {
+                                    "lit": "Forget "
+                                  },
+                                  {
+                                    "row": [
+                                      "name"
+                                    ]
+                                  },
+                                  {
+                                    "lit": "?"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Forget more"
+                    },
+                    "fold": {
+                      "lit": true
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "forget_more"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "voice_forget"
+                        },
+                        "args": {
+                          "args": {
+                            "what": {
+                              "lit": "calls"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Forget recent calls"
+                        },
+                        "confirm": {
+                          "lit": "It forgets recent calls and text chats, and leaves a call it's in now. Call notes and summaries stay."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Forget recent calls?"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "voice_forget"
+                        },
+                        "args": {
+                          "args": {
+                            "what": {
+                              "lit": "notes"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Forget what people asked it to remember"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "confirm": {
+                          "lit": "Every person's saved notes are deleted. Calls, chats and summaries stay."
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "has_notes"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Forget everyone's notes?"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "voice_forget"
+                        },
+                        "args": {
+                          "args": {
+                            "what": {
+                              "lit": "all"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Forget everything"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "confirm": {
+                          "lit": "Calls, text chats, call notes, summaries, the current game and voice's saved notes are cleared. Notes kept by the character stay."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Forget everything?"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Not listened to"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "tuned_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 5,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "name",
+                          "label": "Member",
+                          "avatar": "avatar"
+                        },
+                        {
+                          "key": "at",
+                          "label": "Since",
+                          "format": "relative"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "Staff haven't told it to stop listening to anyone."
+                    }
+                  },
+                  "row": {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "voice_listen"
+                      },
+                      "args": {
+                        "args": {
+                          "member": {
+                            "row": [
+                              "user_id"
+                            ]
+                          },
+                          "on": {
+                            "lit": true
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Listen again"
+                      },
+                      "confirm": {
+                        "lit": "It hears them again from the next call."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Listen to "
+                          },
+                          {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          {
+                            "lit": " again?"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "voice_listen"
+                    },
+                    "args": {
+                      "args": {
+                        "on": {
+                          "lit": false
+                        }
+                      }
+                    },
+                    "label": {
+                      "lit": "Stop listening to someone"
+                    },
+                    "submit": {
+                      "lit": "Stop listening"
+                    },
+                    "confirm": {
+                      "lit": "The bot stops hearing them in calls. A call can leave out only a few people, so it may wait for room."
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "title": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Stop listening to someone"
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "voice_member"
+                        },
+                        "label": {
+                          "lit": "Member"
+                        },
+                        "type": {
+                          "lit": "member"
+                        },
+                        "required": {
+                          "lit": true
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "call"
+            },
+            "title": {
+              "lit": "Call notes"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "title": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "title"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "when_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "people_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "format": {
+                    "lit": "markdown"
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "summary"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "search": [
+    "kai",
+    "zzzz"
+  ],
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000041",
+        "name": "rules",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000042",
+        "name": "games",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000043",
+        "name": "announcements",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000044",
+        "name": "events",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000045",
+        "name": "clips",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000046",
+        "name": "town-hall",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000047",
+        "name": "staff-lounge",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000048",
+        "name": "counting",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000049",
+        "name": "join-log",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000021",
+        "name": "Lounge",
+        "kind": "voice",
+        "category": null
+      },
+      {
+        "id": "200000000000000050",
+        "name": "Game night",
+        "kind": "voice",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      },
+      {
+        "id": "400000000000000951",
+        "name": "Server Booster",
+        "color": 16023551
+      },
+      {
+        "id": "400000000000000952",
+        "name": "Giveaway Host",
+        "color": 3066993
+      },
+      {
+        "id": "400000000000000956",
+        "name": "VIP",
+        "color": 15844367
+      }
+    ],
+    "members": [
+      {
+        "id": "218340561972840000",
+        "name": "Mika",
+        "username": "mika",
+        "avatar": null
+      },
+      {
+        "id": "218340561972847919",
+        "name": "Rowan",
+        "username": "rowan",
+        "avatar": null
+      },
+      {
+        "id": "218340561972855838",
+        "name": "Ada Lin",
+        "username": "ada_lin",
+        "avatar": null
+      },
+      {
+        "id": "218340561972863757",
+        "name": "Noor",
+        "username": "noor",
+        "avatar": null
+      },
+      {
+        "id": "218340561972871676",
+        "name": "Kai",
+        "username": "kai",
+        "avatar": null
+      },
+      {
+        "id": "218340561972879595",
+        "name": "Jun Park",
+        "username": "jun_park",
+        "avatar": null
+      },
+      {
+        "id": "218340561972887514",
+        "name": "Priya",
+        "username": "priya",
+        "avatar": null
+      },
+      {
+        "id": "218340561972895433",
+        "name": "Theo",
+        "username": "theo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972903352",
+        "name": "Lena",
+        "username": "lena",
+        "avatar": null
+      },
+      {
+        "id": "218340561972911271",
+        "name": "Sam",
+        "username": "sam",
+        "avatar": null
+      },
+      {
+        "id": "218340561972919190",
+        "name": "Yuki",
+        "username": "yuki",
+        "avatar": null
+      },
+      {
+        "id": "218340561972927109",
+        "name": "Ezra",
+        "username": "ezra",
+        "avatar": null
+      },
+      {
+        "id": "218340561972935028",
+        "name": "Mateo",
+        "username": "mateo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972942947",
+        "name": "Inès",
+        "username": "inès",
+        "avatar": null
+      },
+      {
+        "id": "218340561972950866",
+        "name": "Oskar",
+        "username": "oskar",
+        "avatar": null
+      },
+      {
+        "id": "218340561972958785",
+        "name": "Hana",
+        "username": "hana",
+        "avatar": null
+      },
+      {
+        "id": "218340561972966704",
+        "name": "Felix",
+        "username": "felix",
+        "avatar": null
+      },
+      {
+        "id": "218340561972974623",
+        "name": "Zoë",
+        "username": "zoë",
+        "avatar": null
+      },
+      {
+        "id": "218340561972982542",
+        "name": "Ravi",
+        "username": "ravi",
+        "avatar": null
+      },
+      {
+        "id": "218340561972990461",
+        "name": "Nia",
+        "username": "nia",
+        "avatar": null
+      },
+      {
+        "id": "218340561972998380",
+        "name": "Ola",
+        "username": "ola",
+        "avatar": null
+      },
+      {
+        "id": "218340561973006299",
+        "name": "Bea",
+        "username": "bea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973014218",
+        "name": "Leo",
+        "username": "leo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973022137",
+        "name": "Iris",
+        "username": "iris",
+        "avatar": null
+      },
+      {
+        "id": "218340561973030056",
+        "name": "Tomás",
+        "username": "tomás",
+        "avatar": null
+      },
+      {
+        "id": "218340561973037975",
+        "name": "Amara",
+        "username": "amara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973045894",
+        "name": "Finn",
+        "username": "finn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973053813",
+        "name": "Sora",
+        "username": "sora",
+        "avatar": null
+      },
+      {
+        "id": "218340561973061732",
+        "name": "Dax",
+        "username": "dax",
+        "avatar": null
+      },
+      {
+        "id": "218340561973069651",
+        "name": "Elif",
+        "username": "elif",
+        "avatar": null
+      },
+      {
+        "id": "218340561973077570",
+        "name": "Bianca",
+        "username": "bianca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973085489",
+        "name": "Cole",
+        "username": "cole",
+        "avatar": null
+      },
+      {
+        "id": "218340561973093408",
+        "name": "Dina",
+        "username": "dina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973101327",
+        "name": "Emeka",
+        "username": "emeka",
+        "avatar": null
+      },
+      {
+        "id": "218340561973109246",
+        "name": "Freya",
+        "username": "freya",
+        "avatar": null
+      },
+      {
+        "id": "218340561973117165",
+        "name": "Gus",
+        "username": "gus",
+        "avatar": null
+      },
+      {
+        "id": "218340561973125084",
+        "name": "Hiro",
+        "username": "hiro",
+        "avatar": null
+      },
+      {
+        "id": "218340561973133003",
+        "name": "Isla",
+        "username": "isla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973140922",
+        "name": "Jonas",
+        "username": "jonas",
+        "avatar": null
+      },
+      {
+        "id": "218340561973148841",
+        "name": "Kira",
+        "username": "kira",
+        "avatar": null
+      },
+      {
+        "id": "218340561973156760",
+        "name": "Luca",
+        "username": "luca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973164679",
+        "name": "Mina",
+        "username": "mina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973172598",
+        "name": "Nate",
+        "username": "nate",
+        "avatar": null
+      },
+      {
+        "id": "218340561973180517",
+        "name": "Orla",
+        "username": "orla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973188436",
+        "name": "Pia",
+        "username": "pia",
+        "avatar": null
+      },
+      {
+        "id": "218340561973196355",
+        "name": "Quinn",
+        "username": "quinn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973204274",
+        "name": "Rhea",
+        "username": "rhea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973212193",
+        "name": "Soren",
+        "username": "soren",
+        "avatar": null
+      },
+      {
+        "id": "218340561973220112",
+        "name": "Tess",
+        "username": "tess",
+        "avatar": null
+      },
+      {
+        "id": "218340561973228031",
+        "name": "Uri",
+        "username": "uri",
+        "avatar": null
+      },
+      {
+        "id": "218340561973235950",
+        "name": "Vera",
+        "username": "vera",
+        "avatar": null
+      },
+      {
+        "id": "218340561973243869",
+        "name": "Wes",
+        "username": "wes",
+        "avatar": null
+      },
+      {
+        "id": "218340561973251788",
+        "name": "Xena",
+        "username": "xena",
+        "avatar": null
+      },
+      {
+        "id": "218340561973259707",
+        "name": "Yara",
+        "username": "yara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973267626",
+        "name": "Zed",
+        "username": "zed",
+        "avatar": null
+      },
+      {
+        "id": "218340561973275545",
+        "name": "Alma",
+        "username": "alma",
+        "avatar": null
+      },
+      {
+        "id": "218340561973283464",
+        "name": "Bruno",
+        "username": "bruno",
+        "avatar": null
+      },
+      {
+        "id": "218340561973291383",
+        "name": "Cleo",
+        "username": "cleo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973299302",
+        "name": "Dev",
+        "username": "dev",
+        "avatar": null
+      },
+      {
+        "id": "218340561973307221",
+        "name": "Eden",
+        "username": "eden",
+        "avatar": null
+      }
+    ],
+    "emojis": [
+      {
+        "id": "500000000000000001",
+        "name": "camel",
+        "animated": false
+      },
+      {
+        "id": "500000000000000002",
+        "name": "gg",
+        "animated": false
+      },
+      {
+        "id": "500000000000000003",
+        "name": "party",
+        "animated": true
+      }
+    ]
+  },
+  "access": {
+    "data": {
+      "voice_calls": "guildAdmin",
+      "voice_overview": "guildAdmin",
+      "voice_people": "guildAdmin"
+    },
+    "methods": {
+      "voice_forget": "guildAdmin",
+      "voice_leave": "guildAdmin",
+      "voice_listen": "guildAdmin",
+      "voice_settings": "guildAdmin"
+    }
+  },
+  "empty": {
+    "voice_calls": {
+      "rows": [],
+      "total": 0
+    },
+    "voice_overview": {
+      "name_title": "Mochi",
+      "who_line": "Mochi, a cheerful cat who loves fish, naps and gossip.",
+      "wake_line": "In a group call it answers when someone says mochi. Alone with one person, it just talks.",
+      "games_line": "It can host trivia, would you rather, riddles, twenty questions and word chain.",
+      "now": "Not in a call",
+      "now_hint": "Joins on its own.",
+      "in_call": false,
+      "speakers": 0,
+      "remembered": 0,
+      "tuned_out": 0,
+      "text_replies": true,
+      "memory": true,
+      "hint": true,
+      "idle_leave": 900000,
+      "server_notes": "",
+      "notes_on": false,
+      "notes_off": true,
+      "shows_text_replies": true,
+      "shows_memory": true,
+      "memory_here": true,
+      "shows_form": true,
+      "shows_idle_form": false,
+      "has_notes": false,
+      "forget_more": true,
+      "tuned_line": "People staff told it not to listen to.",
+      "join_line": "It joins when someone starts a voice call, or when asked with /join."
+    },
+    "voice_people": {
+      "rows": [],
+      "total": 0
+    }
+  },
+  "answers": [
+    {
+      "name": "voice_overview",
+      "args": {},
+      "value": {
+        "name_title": "Mochi",
+        "who_line": "Mochi, a cheerful cat who loves fish, naps and gossip.",
+        "wake_line": "In a group call it answers when someone says mochi. Alone with one person, it just talks.",
+        "games_line": "It can host trivia, would you rather, riddles, twenty questions and word chain.",
+        "now": "Not in a call",
+        "now_hint": "Joins on its own.",
+        "in_call": false,
+        "speakers": 0,
+        "remembered": 0,
+        "tuned_out": 0,
+        "text_replies": true,
+        "memory": true,
+        "hint": true,
+        "idle_leave": 900000,
+        "server_notes": "",
+        "notes_on": false,
+        "notes_off": true,
+        "shows_text_replies": true,
+        "shows_memory": true,
+        "memory_here": true,
+        "shows_form": true,
+        "shows_idle_form": false,
+        "has_notes": false,
+        "forget_more": false,
+        "tuned_line": "People staff told it not to listen to.",
+        "join_line": "It joins when someone starts a voice call, or when asked with /join."
+      }
+    },
+    {
+      "name": "voice_calls",
+      "args": {
+        "limit": 10,
+        "page": 1
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "voice_calls",
+      "args": {},
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "voice_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "view": "memory"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "voice_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "view": "tuned"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "voice_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "kai",
+        "view": "memory"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "voice_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "view": "memory"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    }
+  ],
+  "done": []
+}

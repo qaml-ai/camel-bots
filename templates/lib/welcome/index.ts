@@ -14,11 +14,13 @@ import { hiTimer, sayHi } from "./hi.ts";
 import { agree, rulesClick, rulesPanel, showRules } from "./rules.ts";
 import { press, redrawPosted, tour } from "./picker.ts";
 import { menuClick, menuList, newMenu } from "./menus.ts";
-import { checkPicks, roleJob } from "./roles.ts";
-import { NO_JOINS, pingProblem, saveGuide, setupClick, setupPanel } from "./setup.ts";
-import { redrawStart, refreshStart } from "./start.ts";
+import { roleJob } from "./roles.ts";
+import { NO_JOINS, pingProblem, setupClick, setupPanel, welcomeSettingsChanged } from "./setup.ts";
+import { redrawStart } from "./start.ts";
 import { answer, answerPanel, say } from "./cards.ts";
 import { deleteMessage } from "./later.ts";
+import { onCamelApp, welcomeUi } from "./dashboard.ts";
+import { PAGE } from "./copy.ts";
 
 const COMMANDS: Command[] = [
   { name: "setup", group: "welcome", description: "Set up welcomes, rules and the Start here card", requires: ["manageServer"], ephemeral: true },
@@ -61,14 +63,16 @@ export default defineModule({
   description: "Welcome cards, roles on joining, the rules, a Start here card and role menus.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
+  ui: welcomeUi,
   // core.isStaff: the join log's Welcome them by name.
   staff: true,
   // members: joins and leaves (Discord's Server Members intent, README.md). roles: join roles, menus, I agree.
   // mentionRoles: the Ping a role setting, only with ROLE_PINGS. messages: the welcome DM, only with WELCOME_DM (config.ts).
   manifest: { members: true, roles: true, ...(ROLE_PINGS ? { mentionRoles: true } : {}), ...(WELCOME_DM ? { messages: true } : {}), commands: COMMANDS, modals: MODALS },
   // Unused here: the DM's settings without WELCOME_DM, the ping's without ROLE_PINGS, and the agreeing role while
-  // verification is in the bot (its check is the agreement).
+  // verification is in the bot (its check is the agreement). A number box isn't a colour picker, so accent stays out.
   hidden: (_guild, _ctx, core) => [
+    "accent",
     ...(WELCOME_DM ? [] : (["dm", "dmMessage"] as const)), ...(ROLE_PINGS ? [] : (["pingRole"] as const)), ...(core.has("verification") ? (["agreeRole"] as const) : []),
   ],
 
@@ -158,25 +162,11 @@ export default defineModule({
     return [
       summary.join(" · "), state.lastWave ? `Last join wave: ${plural(state.lastWave.n, "person", "people")}, ${timestamp(state.lastWave.at)}.` : "",
       state.joins === "no" ? NO_JOINS : "", ROLE_PINGS && settings.pingRole ? pingProblem(settings, await ctx.discord.listRoles(guild)) : "",
+      WELCOME_DM && settings.dm && onCamelApp(ctx) ? PAGE.dmLine : "",
     ].filter(Boolean).join("\n");
   },
 
-  async settingsChanged(guild, changed, ctx, core) {
-    const settings = await core.settings(guild);
-    if (changed.includes("guide")) await saveGuide(ctx, guild, settings.guide);
-    if (changed.includes("channel")) await setState(ctx, guild, { postProblem: null });
-    // /settings' role pickers aren't checked as setup's are: a role there that would skip a gate comes out again.
-    if (changed.includes("autoRoles") || changed.includes("agreeRole")) {
-      const owner = (await ctx.discord.getServer(guild)).owner;
-      const joining = await checkPicks(ctx, core, guild, owner, settings.autoRoles, "join");
-      const agreeing = await checkPicks(ctx, core, guild, owner, settings.agreeRole ? [settings.agreeRole] : [], "agree");
-      if (joining.kept.length < settings.autoRoles.length) await core.setSetting(guild, "autoRoles", joining.kept);
-      if (settings.agreeRole && !agreeing.kept.length) await core.setSetting(guild, "agreeRole", null);
-      const said = [...joining.said, ...agreeing.said];
-      if (said.length) await core.problem(guild, "join-roles", said.join(" "));
-    }
-    if (changed.some(key => key === "guide" || key === "startText" || key === "discordPage")) await refreshStart(ctx, core, guild);
-  },
+  settingsChanged: (guild, changed, ctx, core) => welcomeSettingsChanged(guild, changed, ctx, core),
 
   async recheck(guild, purpose, ctx) {
     if (purpose === "welcome") await setState(ctx, guild, { postProblem: null });

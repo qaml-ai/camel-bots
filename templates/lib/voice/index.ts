@@ -8,12 +8,13 @@ import { textReply } from "./chat.ts";
 import { COMMAND_LIST, NAMES, commandWords } from "./commands.ts";
 import { AUTO_JOIN, CONTEXT_TOKENS, TALKS, TEXT_REPLIES } from "./config.ts";
 import { PANEL } from "./copy.ts";
+import { voiceUi } from "./dashboard.ts";
 import { FORGET_TIMER, forgetCommand, forgetMeCommand, forgetTimer } from "./forget.ts";
 import { ignoreMeCommand, ignoreMemberCommand } from "./ignore.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
-import { dropLines, notesCommand, notesTimer, NOTES_TIMER } from "./notes.ts";
+import { notesCommand, notesTimer, NOTES_TIMER } from "./notes.ts";
 import { CHARACTER } from "./persona.ts";
-import { SETTINGS, type VoiceCore } from "./settings.ts";
+import { SETTINGS, hiddenSettings, settingsChanged, type VoiceCore } from "./settings.ts";
 import { onSpeech } from "./speech.ts";
 import { MIGRATIONS } from "./store.ts";
 import { TOOL_NAMES, TOOLS } from "./tools.ts";
@@ -46,6 +47,7 @@ export default defineModule({
   timezone: true,
   migrations: MIGRATIONS,
   settings: SETTINGS,
+  ui: voiceUi,
   manifest: MANIFEST,
   tools: TOOLS,
   async command(event, ctx, core) {
@@ -61,21 +63,12 @@ export default defineModule({
     if (timer.kind === FORGET_TIMER) await forgetTimer(timer, ctx, core);
   },
 
-  // Turning notes off deletes every line kept in that server.
-  async settingsChanged(guild, changed, ctx, core) {
-    if (changed.includes("notes") && !(await core.settings(guild)).notes) await dropLines(ctx, guild);
-  },
+  settingsChanged,
 
   // What another module makes unused here: the character keeps What it should know and Memory; the character or the
   // help desk answers text. A listen-only bot never leaves a quiet call by itself.
   hidden(guild, ctx, core) {
-    const character = core.module("character") !== null;
-    const textElsewhere = !TEXT_REPLIES || character || core.module("helpdesk") !== null;
-    return [
-      ...(character ? (["serverNotes", "memory"] as const) : []),
-      ...(textElsewhere ? (["textReplies"] as const) : []),
-      ...(TALKS ? [] : (["idleLeave"] as const)),
-    ];
+    return hiddenSettings(core);
   },
 
   async panelText(guild, ctx, core) {

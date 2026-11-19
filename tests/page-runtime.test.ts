@@ -208,8 +208,10 @@ test("a data handler only reads: every write, AI, fetch, feed, webhook, schedule
   // The host saw none of it, not even a secret's name; the database holds what it did before.
   assert.deepEqual(calls, []);
   assert.deepEqual(await notes(), ["first"]);
-  // The allow-list is reads only: every tool outside it is refused.
-  assert.deepEqual(TOOL_NAMES.filter(name => READ_TOOLS.has(name) && /^(discord_(send|edit|delete|dm|react|create|add|remove|kick|ban|unban|timeout|set|move|pin|unpin|leave|authorize|channel_everyone|clone)|schedule|agent|fetch|ai|decide|images|transcribe|feeds|webhook|voice|twitch|roblox|games|reply)/.test(name)), []);
+  // The allow-list is reads only: every tool outside it is refused. voice_list is the one voice read: it lists the
+  // calls the bot is in, for this page's server only (the dispatcher's requirePublicGuild).
+  assert.ok(READ_TOOLS.has("voice_list"));
+  assert.deepEqual(TOOL_NAMES.filter(name => READ_TOOLS.has(name) && /^(discord_(send|edit|delete|dm|react|create|add|remove|kick|ban|unban|timeout|set|move|pin|unpin|leave|authorize|channel_everyone|clone)|schedule|agent|fetch|ai|decide|images|transcribe|feeds|webhook|voice_(?!list$)|twitch|roblox|games|reply)/.test(name)), []);
 });
 
 test("a data handler's reads work: SQL, kv, its transactions, Discord reads, config; secrets are empty", { skip, timeout: 60_000 }, async () => {

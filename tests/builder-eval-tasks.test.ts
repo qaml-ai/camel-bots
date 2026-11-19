@@ -23,6 +23,7 @@ const { fakeCamelRun } = await import("./camelrun.ts");
 const { FakeRest, ed25519 } = await import("./discord/fakes.ts");
 const { signIn } = await import("./signin.ts");
 const { tempDir, testDatabase } = await import("./storage-helpers.ts");
+const { unacknowledged } = await import("./template-harness.ts");
 type Ctx = import("../scripts/builder-eval-tasks.ts").Ctx;
 type Check = import("../scripts/builder-eval-tasks.ts").Check;
 
@@ -149,7 +150,8 @@ async function save(bot: string, files: Record<string, string>) {
 async function checksClean(cookie: string, bot: string, files: Record<string, string>) {
   const checked = (await call(cookie, "POST", `/api/bots/${bot}/check`)).body;
   const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
-  const warnings = checked.warnings ?? [];
+  // A member method the catalog lists in MEMBER_METHODS (tests/template-harness.ts) warns by design; any other warning fails.
+  const warnings = unacknowledged(checked.warnings ?? []);
   assert.deepEqual([checked.ok, checked.problems, warnings, lintDraft(code, checked.handlers)], [true, [], [], []]);
 }
 

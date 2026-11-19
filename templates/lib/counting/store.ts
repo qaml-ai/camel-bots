@@ -65,3 +65,31 @@ export async function addToMember(ctx: Ctx, guild: string, user: string, name: s
 export async function topCounters(ctx: Ctx, guild: string, limit: number): Promise<Array<{ name: string; counts: number }>> {
   return ctx.sql.query("select name, counts from counting_members where guild_id = ? and counts > 0 order by counts desc, user_id limit ?", guild, limit);
 }
+
+export interface Counter { user_id: string; name: string; counts: number; mistakes: number }
+
+/** Members who have counted at least once, across this server's counting channels. */
+export async function countCounters(ctx: Ctx, guild: string): Promise<number> {
+  const [row] = await ctx.sql.query<{ total: number }>("select count(*) as total from counting_members where guild_id = ? and counts > 0", guild);
+  return row?.total ?? 0;
+}
+
+/** A page of counters and its total. Only the known sort column enters SQL; the search is literal, bound text. `place` is the real rank among all counters, not the place in the search's results. */
+export async function listCounters(ctx: Ctx, guild: string, offset: number, limit: number, q: string, order: "counts" | "mistakes"): Promise<{ rows: Array<Counter & { place: number }>; total: number }> {
+  // Fixed statements with bound values only: the search is an optional literal LIKE, the sort a bound choice.
+  const like = q ? `%${q.replace(/[\\%_]/g, "\\$&")}%` : "";
+  const [total] = await ctx.sql.query<{ total: number }>(
+    "select count(*) as total from counting_members where guild_id = ? and counts + mistakes > 0 and (? = '' or name like ? escape '\\')", guild, like, like);
+  // Without a search the place is the position in the page. With one, it is the real rank, counted over everyone.
+  const rows = q === ""
+    ? (await ctx.sql.query<Counter>(
+      `select user_id, name, counts, mistakes from counting_members where guild_id = ? and counts + mistakes > 0
+       order by case when ? = 'mistakes' then mistakes else counts end desc, name, user_id limit ? offset ?`, guild, order, limit, offset))
+      .map((row, index) => ({ ...row, place: offset + index + 1 }))
+    : await ctx.sql.query<Counter & { place: number }>(
+      `select * from (select user_id, name, counts, mistakes,
+         row_number() over (order by case when ? = 'mistakes' then mistakes else counts end desc, name, user_id) as place
+         from counting_members where guild_id = ? and counts + mistakes > 0) ranked
+       where name like ? escape '\\' order by place limit ? offset ?`, order, guild, like, limit, offset);
+  return { rows, total: total?.total ?? 0 };
+}

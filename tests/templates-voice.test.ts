@@ -691,7 +691,7 @@ test("A silent call: the quiet timer leaves after Leaves a quiet call after, unl
 test("The README's rename recipe (no group, prefixed generic names) checks clean beside leveling, and every line names the new commands", { skip, timeout: 120_000 }, async () => {
   const { files, modules } = await assembleTemplate(["voice", "leveling"]);
   files["lib/voice/commands.ts"] = files["lib/voice/commands.ts"]!.replace(/group: GROUP, /g, "").replace('forget: "forget", notes: "notes"', 'forget: "forget-calls", notes: "call-notes"');
-  files["bot.ts"] = botTs(modules);
+  files["bot.ts"] = botTs(modules, true);
   const checked = await checkBotClean(files, { pool });
   assert.deepEqual(checked.problems, []);
   assert.deepEqual(checked.warnings, []);

@@ -548,6 +548,22 @@ test("8. the checks other hosts call (voice, Roblox ranks, ER:LC): another serve
   }
 });
 
+test("8b. ctx.voice.list() from a page: manager and member rights see only the page's server's call; an owner's page call and other events see every call", async (t) => {
+  const { Dispatcher } = await import("../src/app/dispatcher.ts");
+  const calls = [{ guild: GUILD, channel: VOICE, speaks: true, since: 1 }, { guild: OTHER, channel: OTHER_VOICE, speaks: true, since: 2 }];
+  const dispatcher = new Dispatcher({ db: { query: async () => ({ rows: [] }) }, voice: { list: async () => calls } } as unknown as ConstructorParameters<typeof Dispatcher>[0]);
+  const listed = (b: Bot, event: BotEvent) => (dispatcher as unknown as { voiceHost(...args: unknown[]): { list(): Promise<typeof calls> } })
+    .voiceHost(event, { listen: true }, host(b, event), () => {}, async () => {}).list();
+  for (const b of [SHARED, OWN]) {
+    await t.test(b.label, async () => {
+      await reset();
+      for (const rights of ["manager", "member"] as const) assert.deepEqual(await listed(b, page(b.bot, rights)), [calls[0]], rights);
+      assert.deepEqual(await listed(b, page(b.bot, "owner")), calls, "owner");
+      assert.deepEqual(await listed(b, message(b.bot)), calls, "another event");
+    });
+  }
+});
+
 test("9. rights are read at each call: changed after the host was made, the next call follows them", async (t) => {
   for (const b of [SHARED, OWN]) {
     await t.test(b.label, async () => {
