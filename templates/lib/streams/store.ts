@@ -105,8 +105,7 @@ export async function counts(ctx: Ctx, guild: string): Promise<{ server: number;
 
 /** Others' servers that added a follow (`streams:others:<guild>`, shared kv): their rows share one pool. */
 const othersPrefix = "streams:others:";
-/** The rows of every noted others' server (SQL, with its three parameters: inOthers). */
-const IN_OTHERS = "state <> 'blocked' and guild_id in (select substr(key, ?) from kv where key >= ? and key < ?)";
+/** The parameters of the SQL's "the rows of every noted others' server" (written out in each query). */
 const inOthers = [othersPrefix.length + 1, othersPrefix, "streams:others;"] as const;
 /**
  * Note this event's server as an others' one (`ctx.othersServer`), for the pool's count. True when this call wrote the
@@ -123,7 +122,8 @@ async function othersPool(ctx: Ctx, key: string | null): Promise<{ feeds: number
       count(distinct case when platform = 'youtube' then key end) + count(distinct case when platform = 'youtube' and shorts = 1 then key end) as feeds,
       count(distinct case when platform = 'twitch' then key end) as twitch,
       max(key = ?) as has, max(key = ? and platform = 'youtube' and shorts = 1) as shorts
-    from streams_channels where ${IN_OTHERS}`, key ?? "", key ?? "", ...inOthers);
+    from streams_channels where state <> 'blocked' and guild_id in (select substr(key, ?) from kv where key >= ? and key < ?)`,
+    key ?? "", key ?? "", ...inOthers);
   return { feeds: Number(row?.feeds ?? 0), twitch: Number(row?.twitch ?? 0), has: Boolean(row?.has), hasShorts: Boolean(row?.shorts) };
 }
 /**
@@ -145,7 +145,8 @@ export async function shortsOverShare(ctx: Ctx, guild: string): Promise<boolean>
   await noteOthers(ctx, guild);
   const [row] = await ctx.shared.sql.query<{ n: number }>(`select count(distinct key) as n from streams_channels
     where guild_id = ? and platform = 'youtube' and state <> 'blocked' and shorts = 0
-      and key not in (select key from streams_channels where platform = 'youtube' and shorts = 1 and ${IN_OTHERS})`, guild, ...inOthers);
+      and key not in (select key from streams_channels where platform = 'youtube' and shorts = 1
+        and state <> 'blocked' and guild_id in (select substr(key, ?) from kv where key >= ? and key < ?))`, guild, ...inOthers);
   const more = Number(row?.n ?? 0);
   return more > 0 && (await othersPool(ctx, null)).feeds + more > OTHERS_SHARE.feeds;
 }

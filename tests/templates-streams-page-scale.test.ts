@@ -104,8 +104,10 @@ function trouble(row: BigRow, log: Entry[]) {
     || log.find(entry => entry.platform === row.platform && entry.key === row.key && ["live", "video", "failed"].includes(entry.kind))?.kind === "failed";
 }
 const groups: Record<string, string[]> = { lives: ["live", "ended"], videos: ["video"], held: ["held"], problems: ["failed", "gone"] };
+// A search finds what a row shows: a title only on a go-live, end, video, or topic hold.
+const shownTitle = (entry: Entry) => (["live", "ended", "video"].includes(entry.kind) || (entry.kind === "held" && entry.why === "topic") ? entry.title ?? "" : "");
 const historyIds = (log: Entry[], show: string, q = "") => log.filter(entry => (show === "all" || groups[show]!.includes(entry.kind))
-  && `${entry.name}\n${entry.key}\n${entry.title ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())).map(entry => entry.id);
+  && `${entry.name}\n${entry.key}\n${shownTitle(entry)}`.toLowerCase().includes(q.trim().toLowerCase())).map(entry => entry.id);
 async function pages(rig: TemplateRig, handler: string, args: Args, expected: string[], limit: number, who: PagePerson = "owner") {
   const found: Answer[] = [];
   for (let page = 1; page <= Math.ceil(expected.length / limit) + 1; page++) {

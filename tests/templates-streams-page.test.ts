@@ -81,15 +81,15 @@ test("the streams bot and page check with no problems or warnings", options, asy
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page has 117 parts, seven fetches in order, five methods and order 50, within the page byte limits", options, async () => {
+test("the compiled page has 118 parts, seven fetches in order, five methods and order 50, within the page byte limits", options, async () => {
   const { page, files } = await compiled();
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
   const fetches = page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/streams.tsx"]!);
   console.log(JSON.stringify({ streamsPage: { parts, fetches, treeBytes, sourceBytes } }));
-  assert.deepEqual(parts, { Page: 1, Section: 22, Stat: 4, List: 3, Text: 36, Button: 6, Person: 4, Tag: 4, DiscordLink: 4, Tabs: 1, Tab: 4, Field: 18, Table: 2, Form: 3, Message: 3, Window: 2 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 117);
+  assert.deepEqual(parts, { Page: 1, Section: 22, Stat: 4, List: 3, Text: 37, Button: 6, Person: 4, Tag: 4, DiscordLink: 4, Tabs: 1, Tab: 4, Field: 18, Table: 2, Form: 3, Message: 3, Window: 2 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 118);
   assert.deepEqual([page.access, lit(page.title), page.order], ["guildAdmin", "Stream alerts", 50]);
   assert.deepEqual(fetches, [
     ["streams_overview", {}], ["streams_channels", { scope: "server", show: "all", page: 1, limit: 25 }],
@@ -126,6 +126,8 @@ test("the notice and channel windows put actions beside their rows", options, as
   const member = parts.find(node => node.t === "Window" && lit(node.p?.id) === "member")!;
   const quote = [...nodes(member)].find(node => node.t === "Text" && lit(node.p?.quote));
   assert.deepEqual(quote?.c, [{ row: ["held_title"] }]);
+  const hidden = [...nodes(member)].find(node => node.t === "Text" && node.c?.some(child => "row" in child && Array.isArray(child.row) && child.row[0] === "held_title_line"));
+  assert.deepEqual(hidden?.p?.when, { row: ["held_title_line"] });
   assert.ok(parts.some(node => node.t === "Text" && node.c?.some(child => "data" in child && child.path[0] === "own_ping_line")));
 });
 
@@ -350,7 +352,7 @@ test("real core problems come first in Needs a look, each with its channel, a li
   ok(await rig.click("streams:test"));
   const withTest = await read(rig, "overview");
   // The server's own problems come first, each with the channel it is about.
-  assert.deepEqual(withTest.notices[0], { id: "problem:test", line: PAGE.postProblem("test", "no_permission", "", { test: true, pick: "alerts" }), channel_id: ALERTS, can_test: true });
+  assert.deepEqual(withTest.notices[0], { id: "problem:test", line: PAGE.postProblem("test", "no_permission", { test: true, pick: "alerts" }), channel_id: ALERTS, can_test: true });
   assert.deepEqual(rig.runs.at(-1)!.calls, []);
   assert.equal(withTest.trouble, 5); assert.equal(withTest.own_trouble, 5);
   rig.execIn(IDS.guildA, "delete from core_problems where purpose = 'test'");
@@ -359,17 +361,17 @@ test("real core problems come first in Needs a look, each with its channel, a li
   assert.equal(withRole.notices[0].id, "problem:ping-role");
   assert.equal(withRole.role_line, PAGE.pickedRole);
   assert.equal(withRole.panel_line, undefined);
-  assert.match(withRole.notices[0].line, /can't be pinged by bots\. In Server Settings, Roles, .+, turn on Allow anyone to @mention this role\.$/);
+  assert.equal(withRole.notices[0].line, PAGE.pingRole);
   assert.doesNotMatch(lines(withRole), /⚠|\*\*|→|<@&/);
   assert.deepEqual(rig.runs.at(-1)!.calls, []);
   rig.execIn(IDS.guildA, "delete from core_problems where purpose = 'ping-role'");
   setStreams(rig, { pingRole: null });
   twitch.know("nova_speedruns").goLive("nova_speedruns", { id: "new-failed", title: "New run" });
   ok(await rig.twitch("online", "nova_speedruns", { id: "new-failed", name: "Nova Speedruns", title: "New run" }));
-  assert.ok(!lines(await read(rig, "overview")).includes(PAGE.postProblem("live", "no_permission", "", { test: true, pick: "alerts" })));
+  assert.ok(!lines(await read(rig, "overview")).includes(PAGE.postProblem("live", "no_permission", { test: true, pick: "alerts" })));
   rig.execIn(null, "delete from kv where key like ? and json_extract(value, '$.kind') = 'failed'", `${logPrefix(IDS.guildA)}%`);
   const withoutRow = await read(rig, "overview");
-  assert.ok(withoutRow.notices.some((notice: Answer) => notice.line === PAGE.postProblem("live", "no_permission", "", { test: true, pick: "alerts" })));
+  assert.ok(withoutRow.notices.some((notice: Answer) => notice.line === PAGE.postProblem("live", "no_permission", { test: true, pick: "alerts" })));
   assert.deepEqual(rig.runs.at(-1)!.calls, []);
 });
 
@@ -381,23 +383,38 @@ test("every handler keeps Discord markup and bare ids out of its plain text fiel
 test("a stranger's name, title and game lose controls, bidi marks, mentions and long digit runs, and keep their own words", options, async () => {
   const { rig } = await start();
   const { ids } = await seedServer(rig);
-  const dirty = "hi\u0000\u202E <@&123456789012345678> @everyone **bold** 123456789012345678";
+  // \u0007, not \u0000: SQLite's text ends at a NUL, which would cut the stored name itself.
+  const dirty = "hi\u0007\u061C\u202E <<#1>t:1700000000:R> <@&123456789012345678> @everyone **bold** 123456789012345678";
   rig.execIn(null, "update streams_channels set name = ?, title = ?, game = ? where key = 'sam_plays'", dirty, dirty, dirty);
   await logEntry(rig, IDS.guildA, { at: Date.now(), kind: "live", platform: "twitch", key: "sam_plays", name: dirty, title: dirty, game: dirty });
-  const unsafe = addRow(rig, { key: "unsafe_member", platform: "twitch", source: "member", member_id: IDS.ada, skipped: "unsafe", title: "Hidden title" });
-  await logEntry(rig, IDS.guildA, { at: Date.now(), kind: "held", platform: "twitch", key: unsafe.key, name: unsafe.name, member: true,
-    why: "unsafe", title: "Hidden title", game: dirty });
-  const [member] = (await read(rig, "channels", { scope: "members", q: unsafe.key })).rows;
-  const [held] = (await read(rig, "history", { show: "held", q: unsafe.key })).rows;
-  assert.equal(member.status, PAGE.heldTag.unsafe);
-  assert.equal(held.kind, "held");
-  assert.equal(member.held_title, undefined);
-  assert.equal(held.title, undefined);
-  assert.ok(!JSON.stringify([member, held]).includes("Hidden title"));
   const answers = [await read(rig, "overview"), await read(rig, "channels", { scope: "server", q: "sam_plays" }), await read(rig, "history", { q: "sam_plays" }), await read(rig, "preview", { id: ids.sam })];
+  assert.equal(answers[1].rows[0].name, "hi @everyone **bold** …");
   // A stranger's own words stay as written (**bold**, @everyone): on the page they are plain text that formats and pings nothing.
   for (const answer of answers) for (const [path, words] of plainFields(answer)) {
-    assert.doesNotMatch(words, /[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]|<@|<#|<t:|\d{15,}/, path);
+    assert.doesNotMatch(words, /[\u0000-\u0009\u000b-\u001f\u007f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]|<@|<#|<t:|\d{15,}/, path);
+  }
+});
+
+test("only a topic hold shows its title, including for entries saved before the change", options, async () => {
+  const { rig } = await start();
+  const hidden = "Title not shown. The bot didn't check it.";
+  for (const [i, why] of ["topic", "unsafe", "role", "mature", "unchecked"].entries()) {
+    const key = `held_${why}`, title = `Saved title for ${why}`;
+    const row = addRow(rig, { key, platform: "twitch", source: "member", member_id: String(BigInt(IDS.bo) + BigInt(i)), skipped: why, title });
+    await logEntry(rig, IDS.guildA, { at: Date.now(), kind: "held", platform: "twitch", key, name: row.name, member: true, why, title, game: "Celeste" });
+    const [member] = (await read(rig, "channels", { scope: "members", q: key })).rows;
+    const [entry] = (await read(rig, "history", { show: "held", q: key })).rows;
+    const uncheckedTitle = ["role", "mature", "unchecked"].includes(why);
+    assert.equal(member.status, PAGE.heldTag[why]);
+    assert.equal(member.held_line, `Their last stream wasn't posted. ${PAGE.held[why]}`);
+    assert.equal(member.held_title_line, uncheckedTitle ? hidden : undefined);
+    assert.equal(entry.line, `A stream in Celeste was held back. ${PAGE.held[why]}${uncheckedTitle ? " " + hidden : ""}`);
+    if (why === "topic") assert.deepEqual([member.held_title, entry.title], [title, title]);
+    else {
+      assert.equal(member.held_title, undefined);
+      assert.equal(entry.title, undefined);
+      assert.ok(!JSON.stringify([member, entry]).includes(title));
+    }
   }
 });
 
