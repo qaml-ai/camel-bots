@@ -404,7 +404,8 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
       const calls = run.calls.map(c => c.method);
       if (n === "overview" || n === "list" || a.part === "answers" || a.part === "notes") assert.deepEqual(calls, []);
       else {
-        const allowed = n === "setup" ? ["listRoles"] : ["getServer", "fetchMember", "listRoles"];
+        // The window's Accept line reads the bot's own role too (the roles' list is read once for the window).
+        const allowed = n === "setup" ? ["listRoles"] : ["getServer", "fetchMember", "listRoles", "botRole"];
         assert.ok(calls.every(m => allowed.includes(m)), JSON.stringify(calls));
         assert.equal(calls.length, new Set(calls).size);
         for (const c of run.calls.filter(c => c.method === "fetchMember")) assert.deepEqual(c.args.slice(0, 2), [G, PAGE_PEOPLE[who].user.id]);

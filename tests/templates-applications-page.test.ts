@@ -52,7 +52,7 @@ test("Compiled parts, fetches, permissions, manifest flags and window targets", 
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
   assert.deepEqual(parts, {
-    Page: 1, Section: 33, Stat: 4, Text: 82, List: 8, Button: 19, Tabs: 1, Tab: 4, Switch: 4,
+    Page: 1, Section: 33, Stat: 4, Text: 83, List: 8, Button: 19, Tabs: 1, Tab: 4, Switch: 4,
     Table: 1, Person: 3, Tag: 5, Field: 45, Form: 7, Message: 2, Window: 2, DiscordLink: 4
   });
   const count = Object.values(parts).reduce((a, b) => a + b, 0), bytes = Buffer.byteLength(JSON.stringify(page));
