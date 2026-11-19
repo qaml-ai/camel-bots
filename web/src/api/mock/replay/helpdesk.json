@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795108957522,
+  "recordedAt": 1795111297637,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "ab04b85438d22d0e",
+    "sourceHash": "e256c949fca1e0d1",
     "root": {
       "t": "Page",
       "p": {
@@ -717,34 +717,6 @@
                           "args": {
                             "args": {
                               "action": {
-                                "lit": "take"
-                              },
-                              "question": {
-                                "row": [
-                                  "id"
-                                ]
-                              }
-                            }
-                          },
-                          "label": {
-                            "lit": "I'll take it"
-                          },
-                          "when": {
-                            "row": [
-                              "can_take"
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "helpdesk_question"
-                          },
-                          "args": {
-                            "args": {
-                              "action": {
                                 "lit": "answer"
                               },
                               "question": {
@@ -889,36 +861,42 @@
                                 "lit": "Everyone can get a note's answer, so leave out anything private."
                               }
                             }
-                          }
-                        ]
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "helpdesk_question"
                           },
-                          "args": {
-                            "args": {
-                              "action": {
-                                "lit": "done"
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "title"
                               },
-                              "question": {
+                              "label": {
+                                "lit": "Note title"
+                              },
+                              "type": {
+                                "lit": "text"
+                              },
+                              "max": {
+                                "lit": 100
+                              },
+                              "default": {
                                 "row": [
-                                  "id"
+                                  "title_default"
                                 ]
+                              },
+                              "showIf": {
+                                "lit": {
+                                  "key": "save",
+                                  "equals": true
+                                }
+                              },
+                              "required": {
+                                "lit": true
+                              },
+                              "hint": {
+                                "lit": "What the note answers, in a few words."
                               }
                             }
-                          },
-                          "label": {
-                            "lit": "Done"
-                          },
-                          "when": {
-                            "row": [
-                              "can_done"
-                            ]
                           }
-                        }
+                        ]
                       },
                       {
                         "t": "Button",
@@ -944,6 +922,62 @@
                           "when": {
                             "row": [
                               "can_uncheck"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "take"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "I'll take it"
+                          },
+                          "when": {
+                            "row": [
+                              "can_take"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "done"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Done"
+                          },
+                          "when": {
+                            "row": [
+                              "can_done"
                             ]
                           }
                         }
@@ -1202,6 +1236,11 @@
                           "label": {
                             "lit": "Teach me the answer"
                           },
+                          "when": {
+                            "row": [
+                              "can_teach"
+                            ]
+                          },
                           "confirm": {
                             "lit": "Write the answer they needed."
                           },
@@ -1429,6 +1468,11 @@
                           },
                           "label": {
                             "lit": "Dismiss"
+                          },
+                          "when": {
+                            "row": [
+                              "can_dismiss"
+                            ]
                           },
                           "confirm": {
                             "lit": "It leaves the list, and nobody is told."
@@ -2238,6 +2282,22 @@
                         }
                       },
                       {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
                         "t": "Text",
                         "p": {
                           "quote": {
@@ -2338,73 +2398,28 @@
                           "tone": {
                             "lit": "muted"
                           },
+                          "format": {
+                            "lit": "user"
+                          },
                           "when": {
                             "row": [
-                              "can_check"
+                              "checked"
                             ]
                           }
                         },
                         "c": [
                           {
-                            "lit": "Puts this question in Waiting so someone on staff follows up."
+                            "lit": "Marked by "
+                          },
+                          {
+                            "row": [
+                              "checked_by"
+                            ]
+                          },
+                          {
+                            "lit": "."
                           }
                         ]
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "helpdesk_question"
-                          },
-                          "args": {
-                            "args": {
-                              "action": {
-                                "lit": "check"
-                              },
-                              "question": {
-                                "row": [
-                                  "id"
-                                ]
-                              }
-                            }
-                          },
-                          "label": {
-                            "lit": "Check on them"
-                          },
-                          "when": {
-                            "row": [
-                              "can_check"
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "helpdesk_question"
-                          },
-                          "args": {
-                            "args": {
-                              "action": {
-                                "lit": "uncheck"
-                              },
-                              "question": {
-                                "row": [
-                                  "id"
-                                ]
-                              }
-                            }
-                          },
-                          "label": {
-                            "lit": "Clear the mark"
-                          },
-                          "when": {
-                            "row": [
-                              "can_uncheck"
-                            ]
-                          }
-                        }
                       }
                     ]
                   }
@@ -3490,27 +3505,6 @@
                 ]
               },
               {
-                "t": "Text",
-                "p": {
-                  "size": {
-                    "lit": "sm"
-                  },
-                  "tone": {
-                    "lit": "muted"
-                  },
-                  "when": {
-                    "row": [
-                      "can_check"
-                    ]
-                  }
-                },
-                "c": [
-                  {
-                    "lit": "Puts this question in Waiting so someone on staff follows up."
-                  }
-                ]
-              },
-              {
                 "t": "Button",
                 "p": {
                   "action": {
@@ -3539,60 +3533,25 @@
                 }
               },
               {
-                "t": "Button",
+                "t": "Text",
                 "p": {
-                  "action": {
-                    "lit": "helpdesk_question"
+                  "size": {
+                    "lit": "sm"
                   },
-                  "args": {
-                    "args": {
-                      "action": {
-                        "lit": "uncheck"
-                      },
-                      "question": {
-                        "row": [
-                          "id"
-                        ]
-                      }
-                    }
-                  },
-                  "label": {
-                    "lit": "Clear the mark"
+                  "tone": {
+                    "lit": "muted"
                   },
                   "when": {
                     "row": [
-                      "can_uncheck"
+                      "can_check"
                     ]
                   }
-                }
-              },
-              {
-                "t": "Button",
-                "p": {
-                  "action": {
-                    "lit": "helpdesk_question"
-                  },
-                  "args": {
-                    "args": {
-                      "action": {
-                        "lit": "take"
-                      },
-                      "question": {
-                        "row": [
-                          "id"
-                        ]
-                      }
-                    }
-                  },
-                  "label": {
-                    "lit": "I'll take it"
-                  },
-                  "when": {
-                    "row": [
-                      "can_take"
-                    ]
+                },
+                "c": [
+                  {
+                    "lit": "Puts it in Waiting with a tag until someone on staff answers it. It pings nobody, so if it's urgent, reach out to them yourself."
                   }
-                }
+                ]
               },
               {
                 "t": "Button",
@@ -3747,8 +3706,98 @@
                         "lit": "Everyone can get a note's answer, so leave out anything private."
                       }
                     }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "title"
+                      },
+                      "label": {
+                        "lit": "Note title"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "max": {
+                        "lit": 100
+                      },
+                      "default": {
+                        "row": [
+                          "title_default"
+                        ]
+                      },
+                      "showIf": {
+                        "lit": {
+                          "key": "save",
+                          "equals": true
+                        }
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "hint": {
+                        "lit": "What the note answers, in a few words."
+                      }
+                    }
                   }
                 ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "uncheck"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Clear the mark"
+                  },
+                  "when": {
+                    "row": [
+                      "can_uncheck"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "take"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "I'll take it"
+                  },
+                  "when": {
+                    "row": [
+                      "can_take"
+                    ]
+                  }
+                }
               },
               {
                 "t": "Button",
@@ -4801,7 +4850,7 @@
       "name": "helpdesk_overview",
       "args": {},
       "value": {
-        "waiting": 6,
+        "waiting": 7,
         "unanswered": 3,
         "unanswered_hint": "10 times in 30 days",
         "asked": 49,
@@ -5108,7 +5157,7 @@
         "rows": [
           {
             "id": 125,
-            "at": 1795015357493,
+            "at": 1795017697579,
             "name": "dax",
             "said": "Open a billing ticket with your receipt number. Refunds usually take three working days.",
             "tag": "AI answered",
@@ -5118,7 +5167,7 @@
             "can_check": false,
             "can_uncheck": true,
             "tell_ok": true,
-            "can_take": false,
+            "can_take": true,
             "can_answer": true,
             "can_done": false,
             "can_teach": false,
@@ -5134,7 +5183,7 @@
           },
           {
             "id": 108,
-            "at": 1795083757344,
+            "at": 1795086097426,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5158,7 +5207,7 @@
           },
           {
             "id": 109,
-            "at": 1795090957344,
+            "at": 1795093297426,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5182,7 +5231,7 @@
           },
           {
             "id": 110,
-            "at": 1795101757344,
+            "at": 1795104097426,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5205,8 +5254,31 @@
             "title_default": "The voice guide keeps cutting out. Is there a transcript?"
           },
           {
+            "id": 121,
+            "at": 1795110217426,
+            "name": "noor",
+            "said": "I'm here with you. Is someone you trust nearby who can stay with you?",
+            "tag": "AI answered",
+            "tone": "success",
+            "checked": true,
+            "checked_by": "@Bo",
+            "can_check": false,
+            "can_uncheck": true,
+            "tell_ok": true,
+            "can_take": true,
+            "can_answer": true,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "I'm scared I might hurt myself. Can someone stay with me for a bit?",
+            "channel_id": "200000000000000001",
+            "message_id": "700000000000000121",
+            "title_default": "I'm scared I might hurt myself. Can someone stay with me for a bit?"
+          },
+          {
             "id": 122,
-            "at": 1795108957386,
+            "at": 1795111297469,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5229,7 +5301,7 @@
           },
           {
             "id": 123,
-            "at": 1795108957453,
+            "at": 1795111297539,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5252,7 +5324,7 @@
             "title_default": "Can I bring a friend to the lantern walk?"
           }
         ],
-        "total": 6
+        "total": 7
       },
       "mentions": {
         "channels": {
@@ -5271,14 +5343,14 @@
         "rows": [
           {
             "id": 102,
-            "at": 1795105357344,
+            "at": 1795107697426,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
             "tone": "warning",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
@@ -5298,14 +5370,14 @@
           },
           {
             "id": 107,
-            "at": 1794936157344,
+            "at": 1794938497426,
             "name": "kato",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
             "tone": "warning",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
@@ -5325,14 +5397,14 @@
           },
           {
             "id": 104,
-            "at": 1794417757344,
+            "at": 1794420097426,
             "name": "quill",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
             "tone": "warning",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": false,
             "can_take": false,
@@ -5530,7 +5602,7 @@
         "rows": [
           {
             "id": 126,
-            "at": 1795108957521,
+            "at": 1795111297636,
             "name": "wren",
             "said": "Tap the server name to open the channel browser, then Channels & Roles, and press the green Verify button.",
             "tag": "AI answered",
@@ -5554,7 +5626,7 @@
           },
           {
             "id": 123,
-            "at": 1795108957453,
+            "at": 1795111297539,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5578,7 +5650,7 @@
           },
           {
             "id": 122,
-            "at": 1795108957386,
+            "at": 1795111297469,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5601,18 +5673,18 @@
           },
           {
             "id": 121,
-            "at": 1795107877344,
+            "at": 1795110217426,
             "name": "noor",
             "said": "I'm here with you. Is someone you trust nearby who can stay with you?",
             "tag": "AI answered",
             "tone": "success",
-            "checked": false,
-            "checked_by": "",
-            "can_check": true,
-            "can_uncheck": false,
+            "checked": true,
+            "checked_by": "@Bo",
+            "can_check": false,
+            "can_uncheck": true,
             "tell_ok": true,
-            "can_take": false,
-            "can_answer": false,
+            "can_take": true,
+            "can_answer": true,
             "can_done": false,
             "can_teach": false,
             "can_dismiss": false,
@@ -5624,7 +5696,7 @@
           },
           {
             "id": 119,
-            "at": 1795107517344,
+            "at": 1795109857426,
             "name": "ash",
             "said": "Yes, meet <@310000000000000011> there.",
             "tag": "AI answered",
@@ -5647,7 +5719,7 @@
           },
           {
             "id": 118,
-            "at": 1795107157344,
+            "at": 1795109497426,
             "name": "rook",
             "said": "Yes. Keep it in a waterproof bag on the walk.",
             "tag": "AI answered",
@@ -5670,7 +5742,7 @@
           },
           {
             "id": 117,
-            "at": 1795106797344,
+            "at": 1795109137426,
             "name": "kato",
             "said": "Yes, after the final walk.",
             "tag": "AI answered",
@@ -5693,7 +5765,7 @@
           },
           {
             "id": 102,
-            "at": 1795105357344,
+            "at": 1795107697426,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -5720,7 +5792,7 @@
           },
           {
             "id": 110,
-            "at": 1795101757344,
+            "at": 1795104097426,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5744,7 +5816,7 @@
           },
           {
             "id": 101,
-            "at": 1795101757344,
+            "at": 1795104097426,
             "name": "noor",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7367,7 +7439,7 @@
         "rows": [
           {
             "id": 124,
-            "at": 1795098157493,
+            "at": 1795100497579,
             "name": "sable",
             "said": "Open a billing ticket with your receipt number. Refunds usually take three working days.",
             "tag": "AI answered",
@@ -7393,7 +7465,7 @@
           },
           {
             "id": 100,
-            "at": 1795098157344,
+            "at": 1795100497426,
             "name": "mika",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7420,7 +7492,7 @@
           },
           {
             "id": 99,
-            "at": 1795094557344,
+            "at": 1795096897426,
             "name": "ash",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7447,7 +7519,7 @@
           },
           {
             "id": 109,
-            "at": 1795090957344,
+            "at": 1795093297426,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -7471,7 +7543,7 @@
           },
           {
             "id": 98,
-            "at": 1795090957344,
+            "at": 1795093297426,
             "name": "rook",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7498,7 +7570,7 @@
           },
           {
             "id": 108,
-            "at": 1795083757344,
+            "at": 1795086097426,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -7522,7 +7594,7 @@
           },
           {
             "id": 120,
-            "at": 1795080157344,
+            "at": 1795082497426,
             "name": "mika",
             "said": "Choose the Welcome hosts role.",
             "tag": "AI answered",
@@ -7545,7 +7617,7 @@
           },
           {
             "id": 97,
-            "at": 1795054219668,
+            "at": 1795054512178,
             "name": "kato",
             "said": "Use the jukebox room and take turns choosing tracks.",
             "tag": "AI answered",
@@ -7595,7 +7667,7 @@
           },
           {
             "id": 115,
-            "at": 1795022557344,
+            "at": 1795024897426,
             "name": "sable",
             "said": "I didn't know.",
             "tag": "Over the daily limit",
@@ -7639,7 +7711,7 @@
         "rows": [
           {
             "id": 126,
-            "at": 1795108957521,
+            "at": 1795111297636,
             "name": "wren",
             "said": "Tap the server name to open the channel browser, then Channels & Roles, and press the green Verify button.",
             "tag": "AI answered",
@@ -7663,18 +7735,18 @@
           },
           {
             "id": 121,
-            "at": 1795107877344,
+            "at": 1795110217426,
             "name": "noor",
             "said": "I'm here with you. Is someone you trust nearby who can stay with you?",
             "tag": "AI answered",
             "tone": "success",
-            "checked": false,
-            "checked_by": "",
-            "can_check": true,
-            "can_uncheck": false,
+            "checked": true,
+            "checked_by": "@Bo",
+            "can_check": false,
+            "can_uncheck": true,
             "tell_ok": true,
-            "can_take": false,
-            "can_answer": false,
+            "can_take": true,
+            "can_answer": true,
             "can_done": false,
             "can_teach": false,
             "can_dismiss": false,
@@ -7686,7 +7758,7 @@
           },
           {
             "id": 119,
-            "at": 1795107517344,
+            "at": 1795109857426,
             "name": "ash",
             "said": "Yes, meet <@310000000000000011> there.",
             "tag": "AI answered",
@@ -7709,7 +7781,7 @@
           },
           {
             "id": 118,
-            "at": 1795107157344,
+            "at": 1795109497426,
             "name": "rook",
             "said": "Yes. Keep it in a waterproof bag on the walk.",
             "tag": "AI answered",
@@ -7732,7 +7804,7 @@
           },
           {
             "id": 117,
-            "at": 1795106797344,
+            "at": 1795109137426,
             "name": "kato",
             "said": "Yes, after the final walk.",
             "tag": "AI answered",
@@ -7755,7 +7827,7 @@
           },
           {
             "id": 124,
-            "at": 1795098157493,
+            "at": 1795100497579,
             "name": "sable",
             "said": "Open a billing ticket with your receipt number. Refunds usually take three working days.",
             "tag": "AI answered",
@@ -7781,7 +7853,7 @@
           },
           {
             "id": 120,
-            "at": 1795080157344,
+            "at": 1795082497426,
             "name": "mika",
             "said": "Choose the Welcome hosts role.",
             "tag": "AI answered",
@@ -7804,7 +7876,7 @@
           },
           {
             "id": 97,
-            "at": 1795054219668,
+            "at": 1795054512178,
             "name": "kato",
             "said": "Use the jukebox room and take turns choosing tracks.",
             "tag": "AI answered",
@@ -7854,7 +7926,7 @@
           },
           {
             "id": 125,
-            "at": 1795015357493,
+            "at": 1795017697579,
             "name": "dax",
             "said": "Open a billing ticket with your receipt number. Refunds usually take three working days.",
             "tag": "AI answered",
@@ -7864,7 +7936,7 @@
             "can_check": false,
             "can_uncheck": true,
             "tell_ok": true,
-            "can_take": false,
+            "can_take": true,
             "can_answer": true,
             "can_done": false,
             "can_teach": false,
@@ -8505,7 +8577,7 @@
         "rows": [
           {
             "id": 102,
-            "at": 1795105357344,
+            "at": 1795107697426,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8532,7 +8604,7 @@
           },
           {
             "id": 101,
-            "at": 1795101757344,
+            "at": 1795104097426,
             "name": "noor",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8559,7 +8631,7 @@
           },
           {
             "id": 100,
-            "at": 1795098157344,
+            "at": 1795100497426,
             "name": "mika",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8586,7 +8658,7 @@
           },
           {
             "id": 99,
-            "at": 1795094557344,
+            "at": 1795096897426,
             "name": "ash",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8613,7 +8685,7 @@
           },
           {
             "id": 98,
-            "at": 1795090957344,
+            "at": 1795093297426,
             "name": "rook",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8640,7 +8712,7 @@
           },
           {
             "id": 107,
-            "at": 1794936157344,
+            "at": 1794938497426,
             "name": "kato",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -8667,7 +8739,7 @@
           },
           {
             "id": 106,
-            "at": 1794932557344,
+            "at": 1794934897426,
             "name": "wren",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -8694,7 +8766,7 @@
           },
           {
             "id": 105,
-            "at": 1794928957344,
+            "at": 1794931297426,
             "name": "sable",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -8721,7 +8793,7 @@
           },
           {
             "id": 104,
-            "at": 1794417757344,
+            "at": 1794420097426,
             "name": "quill",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8749,7 +8821,7 @@
           },
           {
             "id": 103,
-            "at": 1794414157344,
+            "at": 1794416497426,
             "name": "dax",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8797,7 +8869,7 @@
         "rows": [
           {
             "id": 123,
-            "at": 1795108957453,
+            "at": 1795111297539,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -8821,7 +8893,7 @@
           },
           {
             "id": 122,
-            "at": 1795108957386,
+            "at": 1795111297469,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -8844,7 +8916,7 @@
           },
           {
             "id": 110,
-            "at": 1795101757344,
+            "at": 1795104097426,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -8868,7 +8940,7 @@
           },
           {
             "id": 109,
-            "at": 1795090957344,
+            "at": 1795093297426,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -8892,7 +8964,7 @@
           },
           {
             "id": 108,
-            "at": 1795083757344,
+            "at": 1795086097426,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -8916,7 +8988,7 @@
           },
           {
             "id": 112,
-            "at": 1794932557344,
+            "at": 1794934897426,
             "name": "tov",
             "said": "I didn't know.",
             "tag": "Staff answered",
@@ -8940,7 +9012,7 @@
           },
           {
             "id": 111,
-            "at": 1794846157344,
+            "at": 1794848497426,
             "name": "noor",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -8984,7 +9056,7 @@
         "rows": [
           {
             "id": 114,
-            "at": 1795022557344,
+            "at": 1795024897426,
             "name": "quill",
             "said": "I didn't know.",
             "tag": "Answer deleted",
@@ -9027,7 +9099,7 @@
         "rows": [
           {
             "id": 97,
-            "at": 1795054219668,
+            "at": 1795054512178,
             "name": "kato",
             "said": "Use the jukebox room and take turns choosing tracks.",
             "tag": "AI answered",
@@ -9513,7 +9585,7 @@
         "rows": [
           {
             "id": 124,
-            "at": 1795098157493,
+            "at": 1795100497579,
             "name": "sable",
             "said": "Open a billing ticket with your receipt number. Refunds usually take three working days.",
             "tag": "AI answered",
@@ -9539,7 +9611,7 @@
           },
           {
             "id": 125,
-            "at": 1795015357493,
+            "at": 1795017697579,
             "name": "dax",
             "said": "Open a billing ticket with your receipt number. Refunds usually take three working days.",
             "tag": "AI answered",
@@ -9549,7 +9621,7 @@
             "can_check": false,
             "can_uncheck": true,
             "tell_ok": true,
-            "can_take": false,
+            "can_take": true,
             "can_answer": true,
             "can_done": false,
             "can_teach": false,
@@ -9796,7 +9868,7 @@
         "rows": [
           {
             "id": 126,
-            "at": 1795108957521,
+            "at": 1795111297636,
             "name": "wren",
             "said": "Tap the server name to open the channel browser, then Channels & Roles, and press the green Verify button.",
             "tag": "AI answered",
@@ -9820,7 +9892,7 @@
           },
           {
             "id": 123,
-            "at": 1795108957453,
+            "at": 1795111297539,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -9844,7 +9916,7 @@
           },
           {
             "id": 122,
-            "at": 1795108957386,
+            "at": 1795111297469,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -9867,18 +9939,18 @@
           },
           {
             "id": 121,
-            "at": 1795107877344,
+            "at": 1795110217426,
             "name": "noor",
             "said": "I'm here with you. Is someone you trust nearby who can stay with you?",
             "tag": "AI answered",
             "tone": "success",
-            "checked": false,
-            "checked_by": "",
-            "can_check": true,
-            "can_uncheck": false,
+            "checked": true,
+            "checked_by": "@Bo",
+            "can_check": false,
+            "can_uncheck": true,
             "tell_ok": true,
-            "can_take": false,
-            "can_answer": false,
+            "can_take": true,
+            "can_answer": true,
             "can_done": false,
             "can_teach": false,
             "can_dismiss": false,
@@ -9890,7 +9962,7 @@
           },
           {
             "id": 119,
-            "at": 1795107517344,
+            "at": 1795109857426,
             "name": "ash",
             "said": "Yes, meet <@310000000000000011> there.",
             "tag": "AI answered",
@@ -9913,7 +9985,7 @@
           },
           {
             "id": 118,
-            "at": 1795107157344,
+            "at": 1795109497426,
             "name": "rook",
             "said": "Yes. Keep it in a waterproof bag on the walk.",
             "tag": "AI answered",
@@ -9936,7 +10008,7 @@
           },
           {
             "id": 117,
-            "at": 1795106797344,
+            "at": 1795109137426,
             "name": "kato",
             "said": "Yes, after the final walk.",
             "tag": "AI answered",
@@ -9959,7 +10031,7 @@
           },
           {
             "id": 102,
-            "at": 1795105357344,
+            "at": 1795107697426,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -9986,7 +10058,7 @@
           },
           {
             "id": 110,
-            "at": 1795101757344,
+            "at": 1795104097426,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -10010,7 +10082,7 @@
           },
           {
             "id": 101,
-            "at": 1795101757344,
+            "at": 1795104097426,
             "name": "noor",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10060,7 +10132,7 @@
         "rows": [
           {
             "id": 100,
-            "at": 1795098157344,
+            "at": 1795100497426,
             "name": "mika",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10087,7 +10159,7 @@
           },
           {
             "id": 99,
-            "at": 1795094557344,
+            "at": 1795096897426,
             "name": "ash",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10114,7 +10186,7 @@
           },
           {
             "id": 109,
-            "at": 1795090957344,
+            "at": 1795093297426,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -10138,7 +10210,7 @@
           },
           {
             "id": 98,
-            "at": 1795090957344,
+            "at": 1795093297426,
             "name": "rook",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10165,7 +10237,7 @@
           },
           {
             "id": 108,
-            "at": 1795083757344,
+            "at": 1795086097426,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -10189,7 +10261,7 @@
           },
           {
             "id": 120,
-            "at": 1795080157344,
+            "at": 1795082497426,
             "name": "mika",
             "said": "Choose the Welcome hosts role.",
             "tag": "AI answered",
@@ -10236,7 +10308,7 @@
           },
           {
             "id": 115,
-            "at": 1795022557344,
+            "at": 1795024897426,
             "name": "sable",
             "said": "I didn't know.",
             "tag": "Over the daily limit",
@@ -10259,7 +10331,7 @@
           },
           {
             "id": 114,
-            "at": 1795022557344,
+            "at": 1795024897426,
             "name": "quill",
             "said": "I didn't know.",
             "tag": "Answer deleted",
@@ -10326,7 +10398,7 @@
         "rows": [
           {
             "id": 123,
-            "at": 1795108957453,
+            "at": 1795111297539,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -10369,14 +10441,14 @@
         "rows": [
           {
             "id": 102,
-            "at": 1795105357344,
+            "at": 1795107697426,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
             "tone": "warning",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
@@ -10467,7 +10539,7 @@
         "rows": [
           {
             "id": 123,
-            "at": 1795108957453,
+            "at": 1795111297539,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -10491,7 +10563,7 @@
           },
           {
             "id": 102,
-            "at": 1795105357344,
+            "at": 1795107697426,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10518,7 +10590,7 @@
           },
           {
             "id": 101,
-            "at": 1795101757344,
+            "at": 1795104097426,
             "name": "noor",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10545,7 +10617,7 @@
           },
           {
             "id": 100,
-            "at": 1795098157344,
+            "at": 1795100497426,
             "name": "mika",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10572,7 +10644,7 @@
           },
           {
             "id": 99,
-            "at": 1795094557344,
+            "at": 1795096897426,
             "name": "ash",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10599,7 +10671,7 @@
           },
           {
             "id": 98,
-            "at": 1795090957344,
+            "at": 1795093297426,
             "name": "rook",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10626,7 +10698,7 @@
           },
           {
             "id": 113,
-            "at": 1794936157344,
+            "at": 1794938497426,
             "name": "dax",
             "said": "I didn't know.",
             "tag": "Dismissed",
@@ -10743,14 +10815,14 @@
         "rows": [
           {
             "id": 102,
-            "at": 1795105357344,
+            "at": 1795107697426,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
             "tone": "warning",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
@@ -10787,14 +10859,14 @@
         "rows": [
           {
             "id": 124,
-            "at": 1795098157493,
+            "at": 1795100497579,
             "name": "sable",
             "said": "Open a billing ticket with your receipt number. Refunds usually take three working days.",
             "tag": "AI answered",
             "tone": "success",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
@@ -10813,7 +10885,7 @@
           },
           {
             "id": 125,
-            "at": 1795015357493,
+            "at": 1795017697579,
             "name": "dax",
             "said": "Open a billing ticket with your receipt number. Refunds usually take three working days.",
             "tag": "AI answered",
@@ -10821,9 +10893,9 @@
             "checked": true,
             "checked_by": "@Bo",
             "can_check": false,
-            "can_uncheck": true,
+            "can_uncheck": false,
             "tell_ok": true,
-            "can_take": false,
+            "can_take": true,
             "can_answer": true,
             "can_done": false,
             "can_teach": false,
@@ -10846,7 +10918,7 @@
             "tone": "success",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": false,
             "can_take": false,
@@ -10890,7 +10962,7 @@
             "tone": "success",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
@@ -10916,7 +10988,7 @@
             "tone": "success",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": false,
             "can_take": false,
@@ -10971,7 +11043,7 @@
             "tone": "success",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": false,
             "can_take": false,
@@ -11102,7 +11174,7 @@
             "tone": "success",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": false,
             "can_take": false,
@@ -11145,7 +11217,7 @@
             "tone": "default",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": false,
             "can_take": false,
@@ -11265,7 +11337,7 @@
             "tone": "success",
             "checked": false,
             "checked_by": "",
-            "can_check": true,
+            "can_check": false,
             "can_uncheck": false,
             "tell_ok": false,
             "can_take": false,

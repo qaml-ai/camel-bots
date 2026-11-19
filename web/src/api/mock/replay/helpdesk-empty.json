@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795108962701,
+  "recordedAt": 1795111303080,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "ab04b85438d22d0e",
+    "sourceHash": "e256c949fca1e0d1",
     "root": {
       "t": "Page",
       "p": {
@@ -717,34 +717,6 @@
                           "args": {
                             "args": {
                               "action": {
-                                "lit": "take"
-                              },
-                              "question": {
-                                "row": [
-                                  "id"
-                                ]
-                              }
-                            }
-                          },
-                          "label": {
-                            "lit": "I'll take it"
-                          },
-                          "when": {
-                            "row": [
-                              "can_take"
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "helpdesk_question"
-                          },
-                          "args": {
-                            "args": {
-                              "action": {
                                 "lit": "answer"
                               },
                               "question": {
@@ -889,36 +861,42 @@
                                 "lit": "Everyone can get a note's answer, so leave out anything private."
                               }
                             }
-                          }
-                        ]
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "helpdesk_question"
                           },
-                          "args": {
-                            "args": {
-                              "action": {
-                                "lit": "done"
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "title"
                               },
-                              "question": {
+                              "label": {
+                                "lit": "Note title"
+                              },
+                              "type": {
+                                "lit": "text"
+                              },
+                              "max": {
+                                "lit": 100
+                              },
+                              "default": {
                                 "row": [
-                                  "id"
+                                  "title_default"
                                 ]
+                              },
+                              "showIf": {
+                                "lit": {
+                                  "key": "save",
+                                  "equals": true
+                                }
+                              },
+                              "required": {
+                                "lit": true
+                              },
+                              "hint": {
+                                "lit": "What the note answers, in a few words."
                               }
                             }
-                          },
-                          "label": {
-                            "lit": "Done"
-                          },
-                          "when": {
-                            "row": [
-                              "can_done"
-                            ]
                           }
-                        }
+                        ]
                       },
                       {
                         "t": "Button",
@@ -944,6 +922,62 @@
                           "when": {
                             "row": [
                               "can_uncheck"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "take"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "I'll take it"
+                          },
+                          "when": {
+                            "row": [
+                              "can_take"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "done"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Done"
+                          },
+                          "when": {
+                            "row": [
+                              "can_done"
                             ]
                           }
                         }
@@ -1202,6 +1236,11 @@
                           "label": {
                             "lit": "Teach me the answer"
                           },
+                          "when": {
+                            "row": [
+                              "can_teach"
+                            ]
+                          },
                           "confirm": {
                             "lit": "Write the answer they needed."
                           },
@@ -1429,6 +1468,11 @@
                           },
                           "label": {
                             "lit": "Dismiss"
+                          },
+                          "when": {
+                            "row": [
+                              "can_dismiss"
+                            ]
                           },
                           "confirm": {
                             "lit": "It leaves the list, and nobody is told."
@@ -2238,6 +2282,22 @@
                         }
                       },
                       {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
                         "t": "Text",
                         "p": {
                           "quote": {
@@ -2338,73 +2398,28 @@
                           "tone": {
                             "lit": "muted"
                           },
+                          "format": {
+                            "lit": "user"
+                          },
                           "when": {
                             "row": [
-                              "can_check"
+                              "checked"
                             ]
                           }
                         },
                         "c": [
                           {
-                            "lit": "Puts this question in Waiting so someone on staff follows up."
+                            "lit": "Marked by "
+                          },
+                          {
+                            "row": [
+                              "checked_by"
+                            ]
+                          },
+                          {
+                            "lit": "."
                           }
                         ]
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "helpdesk_question"
-                          },
-                          "args": {
-                            "args": {
-                              "action": {
-                                "lit": "check"
-                              },
-                              "question": {
-                                "row": [
-                                  "id"
-                                ]
-                              }
-                            }
-                          },
-                          "label": {
-                            "lit": "Check on them"
-                          },
-                          "when": {
-                            "row": [
-                              "can_check"
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "helpdesk_question"
-                          },
-                          "args": {
-                            "args": {
-                              "action": {
-                                "lit": "uncheck"
-                              },
-                              "question": {
-                                "row": [
-                                  "id"
-                                ]
-                              }
-                            }
-                          },
-                          "label": {
-                            "lit": "Clear the mark"
-                          },
-                          "when": {
-                            "row": [
-                              "can_uncheck"
-                            ]
-                          }
-                        }
                       }
                     ]
                   }
@@ -3490,27 +3505,6 @@
                 ]
               },
               {
-                "t": "Text",
-                "p": {
-                  "size": {
-                    "lit": "sm"
-                  },
-                  "tone": {
-                    "lit": "muted"
-                  },
-                  "when": {
-                    "row": [
-                      "can_check"
-                    ]
-                  }
-                },
-                "c": [
-                  {
-                    "lit": "Puts this question in Waiting so someone on staff follows up."
-                  }
-                ]
-              },
-              {
                 "t": "Button",
                 "p": {
                   "action": {
@@ -3539,60 +3533,25 @@
                 }
               },
               {
-                "t": "Button",
+                "t": "Text",
                 "p": {
-                  "action": {
-                    "lit": "helpdesk_question"
+                  "size": {
+                    "lit": "sm"
                   },
-                  "args": {
-                    "args": {
-                      "action": {
-                        "lit": "uncheck"
-                      },
-                      "question": {
-                        "row": [
-                          "id"
-                        ]
-                      }
-                    }
-                  },
-                  "label": {
-                    "lit": "Clear the mark"
+                  "tone": {
+                    "lit": "muted"
                   },
                   "when": {
                     "row": [
-                      "can_uncheck"
+                      "can_check"
                     ]
                   }
-                }
-              },
-              {
-                "t": "Button",
-                "p": {
-                  "action": {
-                    "lit": "helpdesk_question"
-                  },
-                  "args": {
-                    "args": {
-                      "action": {
-                        "lit": "take"
-                      },
-                      "question": {
-                        "row": [
-                          "id"
-                        ]
-                      }
-                    }
-                  },
-                  "label": {
-                    "lit": "I'll take it"
-                  },
-                  "when": {
-                    "row": [
-                      "can_take"
-                    ]
+                },
+                "c": [
+                  {
+                    "lit": "Puts it in Waiting with a tag until someone on staff answers it. It pings nobody, so if it's urgent, reach out to them yourself."
                   }
-                }
+                ]
               },
               {
                 "t": "Button",
@@ -3747,8 +3706,98 @@
                         "lit": "Everyone can get a note's answer, so leave out anything private."
                       }
                     }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "title"
+                      },
+                      "label": {
+                        "lit": "Note title"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "max": {
+                        "lit": 100
+                      },
+                      "default": {
+                        "row": [
+                          "title_default"
+                        ]
+                      },
+                      "showIf": {
+                        "lit": {
+                          "key": "save",
+                          "equals": true
+                        }
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "hint": {
+                        "lit": "What the note answers, in a few words."
+                      }
+                    }
                   }
                 ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "uncheck"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Clear the mark"
+                  },
+                  "when": {
+                    "row": [
+                      "can_uncheck"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "take"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "I'll take it"
+                  },
+                  "when": {
+                    "row": [
+                      "can_take"
+                    ]
+                  }
+                }
               },
               {
                 "t": "Button",
