@@ -1,6 +1,6 @@
 {
   "module": "economy",
-  "recordedAt": 1795065286755,
+  "recordedAt": 1795067025428,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -180,7 +180,7 @@
       "economy_change"
     ],
     "configKeys": [],
-    "sourceHash": "646182ad7e998ca9",
+    "sourceHash": "d3b82c40ab611fb9",
     "root": {
       "t": "Page",
       "p": {
@@ -505,7 +505,7 @@
                                 ]
                               },
                               "confirm": {
-                                "lit": "Staff will be told, and it's used up."
+                                "lit": "It's used up, and staff get a message."
                               },
                               "submit": {
                                 "lit": "Use it"
@@ -530,6 +530,17 @@
                                   },
                                   {
                                     "lit": "?"
+                                  }
+                                ]
+                              },
+                              {
+                                "t": "Text",
+                                "p": {},
+                                "c": [
+                                  {
+                                    "row": [
+                                      "use_line"
+                                    ]
                                   }
                                 ]
                               }
@@ -1000,6 +1011,29 @@
                             "lit": "sm"
                           },
                           "tone": {
+                            "lit": "success"
+                          },
+                          "when": {
+                            "row": [
+                              "have_line"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "have_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
                             "lit": "warning"
                           },
                           "when": {
@@ -1038,6 +1072,37 @@
                             ]
                           }
                         ]
+                      },
+                      {
+                        "t": "Progress",
+                        "p": {
+                          "value": {
+                            "row": [
+                              "saved"
+                            ]
+                          },
+                          "max": {
+                            "row": [
+                              "price"
+                            ]
+                          },
+                          "label": {
+                            "lit": "Saved"
+                          },
+                          "hint": {
+                            "row": [
+                              "saved_line"
+                            ]
+                          },
+                          "format": {
+                            "lit": "number"
+                          },
+                          "when": {
+                            "row": [
+                              "saved_line"
+                            ]
+                          }
+                        }
                       },
                       {
                         "t": "Button",
@@ -1277,53 +1342,10 @@
                               "t": "Field",
                               "p": {
                                 "name": {
-                                  "lit": "name"
-                                },
-                                "label": {
-                                  "lit": "Name"
-                                },
-                                "type": {
-                                  "lit": "text"
-                                },
-                                "max": {
-                                  "lit": 60
-                                },
-                                "required": {
-                                  "lit": true
-                                }
-                              }
-                            },
-                            {
-                              "t": "Field",
-                              "p": {
-                                "name": {
-                                  "lit": "price"
-                                },
-                                "label": {
-                                  "lit": "Price"
-                                },
-                                "type": {
-                                  "lit": "number"
-                                },
-                                "min": {
-                                  "lit": 1
-                                },
-                                "max": {
-                                  "lit": 1000000000
-                                },
-                                "required": {
-                                  "lit": true
-                                }
-                              }
-                            },
-                            {
-                              "t": "Field",
-                              "p": {
-                                "name": {
                                   "lit": "kind"
                                 },
                                 "label": {
-                                  "lit": "What it is"
+                                  "lit": "What it gives"
                                 },
                                 "type": {
                                   "lit": "select"
@@ -1348,7 +1370,7 @@
                                   ]
                                 },
                                 "hint": {
-                                  "lit": "A request asks staff for something when it's used, in the request or log channel."
+                                  "lit": "A collectible stays in their items. A role is given when bought. A request is used later to ask staff for something."
                                 }
                               }
                             },
@@ -1438,6 +1460,49 @@
                                 },
                                 "hint": {
                                   "lit": "Buying it again adds this much more."
+                                }
+                              }
+                            },
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "name"
+                                },
+                                "label": {
+                                  "lit": "Name"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "max": {
+                                  "lit": 60
+                                },
+                                "required": {
+                                  "lit": true
+                                }
+                              }
+                            },
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "price"
+                                },
+                                "label": {
+                                  "lit": "Price"
+                                },
+                                "type": {
+                                  "lit": "number"
+                                },
+                                "min": {
+                                  "lit": 1
+                                },
+                                "max": {
+                                  "lit": 1000000000
+                                },
+                                "required": {
+                                  "lit": true
                                 }
                               }
                             },
@@ -1826,7 +1891,7 @@
                     "columns": {
                       "lit": [
                         {
-                          "key": "name",
+                          "key": "name_line",
                           "label": "Member",
                           "avatar": "user_id"
                         },
@@ -1875,171 +1940,207 @@
               },
               "c": [
                 {
-                  "t": "List",
+                  "t": "Section",
                   "p": {
-                    "of": {
-                      "data": 7,
-                      "path": [
-                        "rows"
-                      ]
+                    "title": {
+                      "lit": "Requests from the shop"
                     },
-                    "paged": {
-                      "lit": true
-                    },
-                    "limit": {
-                      "lit": 10
-                    },
-                    "filters": {
-                      "lit": [
-                        {
-                          "name": "status",
-                          "label": "Show",
-                          "choices": [
-                            {
-                              "label": "Open",
-                              "value": "open"
-                            },
-                            {
-                              "label": "Done",
-                              "value": "done"
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    "empty": {
-                      "lit": "No requests here. When a member uses a request item, it shows up here and in the request or log channel."
+                    "description": {
+                      "lit": "Do what each one asks, then press Mark done. Need details? Ask the member in Discord."
                     }
                   },
-                  "row": {
-                    "t": "Section",
-                    "p": {},
-                    "c": [
-                      {
-                        "t": "Person",
-                        "p": {
-                          "name": {
-                            "row": [
-                              "name"
-                            ]
-                          },
-                          "avatar": {
-                            "row": [
-                              "user_id"
-                            ]
-                          },
-                          "time": {
-                            "row": [
-                              "at"
-                            ]
-                          }
+                  "c": [
+                    {
+                      "t": "List",
+                      "p": {
+                        "of": {
+                          "data": 7,
+                          "path": [
+                            "rows"
+                          ]
+                        },
+                        "paged": {
+                          "lit": true
+                        },
+                        "limit": {
+                          "lit": 10
+                        },
+                        "filters": {
+                          "lit": [
+                            {
+                              "name": "status",
+                              "label": "Show",
+                              "choices": [
+                                {
+                                  "label": "Open",
+                                  "value": "open"
+                                },
+                                {
+                                  "label": "Done",
+                                  "value": "done"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "empty": {
+                          "lit": "No requests here. When a member uses a request item, it shows up here and in the request or log channel."
                         }
                       },
-                      {
-                        "t": "Text",
+                      "row": {
+                        "t": "Section",
                         "p": {},
                         "c": [
                           {
-                            "row": [
-                              "item_line"
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "t": "Text",
-                        "p": {
-                          "size": {
-                            "lit": "sm"
-                          },
-                          "tone": {
-                            "lit": "muted"
-                          },
-                          "when": {
-                            "row": [
-                              "done_line"
-                            ]
-                          }
-                        },
-                        "c": [
-                          {
-                            "row": [
-                              "done_line"
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "t": "DiscordLink",
-                        "p": {
-                          "channel": {
-                            "row": [
-                              "channel_id"
-                            ]
-                          },
-                          "message": {
-                            "row": [
-                              "message_id"
-                            ]
-                          },
-                          "label": {
-                            "lit": "Open the post"
-                          },
-                          "when": {
-                            "row": [
-                              "message_id"
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "DiscordLink",
-                        "p": {
-                          "channel": {
-                            "row": [
-                              "ticket_id"
-                            ]
-                          },
-                          "label": {
-                            "lit": "Open the ticket"
-                          },
-                          "when": {
-                            "row": [
-                              "ticket_id"
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "economy_staff"
-                          },
-                          "args": {
-                            "args": {
-                              "what": {
-                                "lit": "done"
-                              },
-                              "request": {
+                            "t": "Person",
+                            "p": {
+                              "name": {
                                 "row": [
-                                  "request_id"
+                                  "name"
+                                ]
+                              },
+                              "avatar": {
+                                "row": [
+                                  "user_id"
+                                ]
+                              },
+                              "time": {
+                                "row": [
+                                  "at"
                                 ]
                               }
                             }
                           },
-                          "label": {
-                            "lit": "Mark done"
-                          },
-                          "when": {
-                            "row": [
-                              "can_done"
+                          {
+                            "t": "Text",
+                            "p": {},
+                            "c": [
+                              {
+                                "row": [
+                                  "item_line"
+                                ]
+                              }
                             ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "size": {
+                                "lit": "sm"
+                              },
+                              "tone": {
+                                "lit": "muted"
+                              },
+                              "when": {
+                                "row": [
+                                  "about_line"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "about_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "size": {
+                                "lit": "sm"
+                              },
+                              "tone": {
+                                "lit": "muted"
+                              },
+                              "when": {
+                                "row": [
+                                  "done_line"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "done_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "DiscordLink",
+                            "p": {
+                              "channel": {
+                                "row": [
+                                  "channel_id"
+                                ]
+                              },
+                              "message": {
+                                "row": [
+                                  "message_id"
+                                ]
+                              },
+                              "label": {
+                                "lit": "Open the post"
+                              },
+                              "when": {
+                                "row": [
+                                  "message_id"
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "t": "DiscordLink",
+                            "p": {
+                              "channel": {
+                                "row": [
+                                  "ticket_id"
+                                ]
+                              },
+                              "label": {
+                                "lit": "Open the ticket"
+                              },
+                              "when": {
+                                "row": [
+                                  "ticket_id"
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "t": "Button",
+                            "p": {
+                              "action": {
+                                "lit": "economy_staff"
+                              },
+                              "args": {
+                                "args": {
+                                  "what": {
+                                    "lit": "done"
+                                  },
+                                  "request": {
+                                    "row": [
+                                      "request_id"
+                                    ]
+                                  }
+                                }
+                              },
+                              "label": {
+                                "lit": "Mark done"
+                              },
+                              "when": {
+                                "row": [
+                                  "can_done"
+                                ]
+                              }
+                            }
                           }
-                        }
+                        ]
                       }
-                    ]
-                  }
+                    }
+                  ]
                 }
               ]
             },
@@ -2191,9 +2292,6 @@
                                   "value": 1209600000
                                 }
                               ]
-                            },
-                            "hint": {
-                              "lit": "A new boost replaces the one that's on."
                             }
                           }
                         }
@@ -2225,7 +2323,7 @@
                           ]
                         },
                         "confirm": {
-                          "lit": "Daily, work, chat and role pay go back to the coin multiplier."
+                          "lit": "Daily, work, chat and role pay go back to normal."
                         }
                       },
                       "c": [
@@ -2954,7 +3052,7 @@
                             },
                             {
                               "key": "amount_line",
-                              "label": "Pay"
+                              "label": "Extra with each daily"
                             }
                           ]
                         },
@@ -2981,6 +3079,9 @@
                             }
                           },
                           "label": {
+                            "lit": "Remove"
+                          },
+                          "submit": {
                             "lit": "Remove role pay"
                           },
                           "confirm": {
@@ -3061,7 +3162,7 @@
                               "lit": "coins"
                             },
                             "label": {
-                              "lit": "Coins with each daily"
+                              "lit": "Extra with each daily"
                             },
                             "type": {
                               "lit": "select"
@@ -3122,7 +3223,7 @@
                   "t": "Section",
                   "p": {
                     "title": {
-                      "lit": "Coin multiplier"
+                      "lit": "Normal rate"
                     }
                   },
                   "c": [
@@ -3154,7 +3255,7 @@
                               "lit": "multiplier"
                             },
                             "label": {
-                              "lit": "Multiplier"
+                              "lit": "Everyone earns this many times"
                             },
                             "type": {
                               "lit": "number"
@@ -3176,7 +3277,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Multiplies daily, streak, role pay, work and chat. A boost replaces it while on."
+                              "lit": "1 is normal pay, 2 is double. It counts for daily, streak, role pay, work and chat. A boost replaces it while on."
                             }
                           }
                         }
@@ -4866,65 +4967,10 @@
                     "t": "Field",
                     "p": {
                       "name": {
-                        "lit": "name"
-                      },
-                      "label": {
-                        "lit": "Name"
-                      },
-                      "type": {
-                        "lit": "text"
-                      },
-                      "max": {
-                        "lit": 60
-                      },
-                      "required": {
-                        "lit": true
-                      },
-                      "default": {
-                        "data": 10,
-                        "path": [
-                          "name"
-                        ]
-                      }
-                    }
-                  },
-                  {
-                    "t": "Field",
-                    "p": {
-                      "name": {
-                        "lit": "price"
-                      },
-                      "label": {
-                        "lit": "Price"
-                      },
-                      "type": {
-                        "lit": "number"
-                      },
-                      "min": {
-                        "lit": 1
-                      },
-                      "max": {
-                        "lit": 1000000000
-                      },
-                      "required": {
-                        "lit": true
-                      },
-                      "default": {
-                        "data": 10,
-                        "path": [
-                          "price"
-                        ]
-                      }
-                    }
-                  },
-                  {
-                    "t": "Field",
-                    "p": {
-                      "name": {
                         "lit": "kind"
                       },
                       "label": {
-                        "lit": "What it is"
+                        "lit": "What it gives"
                       },
                       "type": {
                         "lit": "select"
@@ -4952,7 +4998,7 @@
                         ]
                       },
                       "hint": {
-                        "lit": "A request asks staff for something when it's used, in the request or log channel."
+                        "lit": "A collectible stays in their items. A role is given when bought. A request is used later to ask staff for something."
                       }
                     }
                   },
@@ -5051,6 +5097,61 @@
                       },
                       "hint": {
                         "lit": "Buying it again adds this much more."
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "name"
+                      },
+                      "label": {
+                        "lit": "Name"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "max": {
+                        "lit": 60
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "default": {
+                        "data": 10,
+                        "path": [
+                          "name"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "price"
+                      },
+                      "label": {
+                        "lit": "Price"
+                      },
+                      "type": {
+                        "lit": "number"
+                      },
+                      "min": {
+                        "lit": 1
+                      },
+                      "max": {
+                        "lit": 1000000000
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "default": {
+                        "data": 10,
+                        "path": [
+                          "price"
+                        ]
                       }
                     }
                   },
@@ -5714,7 +5815,9 @@
             "name": "Shout-out",
             "can_use": true,
             "use_label": "Use Shout-out",
+            "use_line": "It goes to their request channel and only says you used it, so tell them what you want in Discord.",
             "qty_line": "×2",
+            "about_line": "A song of your choice on the next stream.",
             "reply_line": "Tell staff which song to play."
           }
         ],
@@ -5754,67 +5857,67 @@
         "rows": [
           {
             "id": "26",
-            "at": 1795064774732,
+            "at": 1795066514037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "25",
-            "at": 1795064769732,
+            "at": 1795066509037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "24",
-            "at": 1795064764732,
+            "at": 1795066504037,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "23",
-            "at": 1795064759732,
+            "at": 1795066499037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "18",
-            "at": 1795064734732,
+            "at": 1795066474037,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "17",
-            "at": 1795064729732,
+            "at": 1795066469037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "12",
-            "at": 1795064704732,
+            "at": 1795066444037,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "11",
-            "at": 1795064699732,
+            "at": 1795066439037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "10",
-            "at": 1795064694732,
+            "at": 1795066434037,
             "line": "Bought VIP for a week.",
             "tone": "danger",
             "delta_line": "−🪙 300"
           },
           {
             "id": "9",
-            "at": 1795064689732,
+            "at": 1795066429037,
             "line": "Bought 🎖️ Medal.",
             "tone": "danger",
             "delta_line": "−🪙 5,000"
@@ -5870,7 +5973,8 @@
             "price_line": "🪙 25",
             "cannot": false,
             "buy_label": "Buy for 🪙 25",
-            "buy_line": "You'll have 🪙 12,554 left."
+            "buy_line": "You'll have 🪙 12,554 left.",
+            "about_line": "A tiny dice keyring."
           },
           {
             "id": "14",
@@ -5880,7 +5984,8 @@
             "price_line": "🪙 25",
             "cannot": false,
             "buy_label": "Buy for 🪙 25",
-            "buy_line": "You'll have 🪙 12,554 left."
+            "buy_line": "You'll have 🪙 12,554 left.",
+            "about_line": "The server's goblin, as a sticker."
           },
           {
             "id": "15",
@@ -5890,7 +5995,8 @@
             "price_line": "🪙 25",
             "cannot": false,
             "buy_label": "Buy for 🪙 25",
-            "buy_line": "You'll have 🪙 12,554 left."
+            "buy_line": "You'll have 🪙 12,554 left.",
+            "about_line": "A patch for event regulars."
           },
           {
             "id": "16",
@@ -5900,7 +6006,8 @@
             "price_line": "🪙 25",
             "cannot": false,
             "buy_label": "Buy for 🪙 25",
-            "buy_line": "You'll have 🪙 12,554 left."
+            "buy_line": "You'll have 🪙 12,554 left.",
+            "about_line": "Art from the last game night."
           },
           {
             "id": "7",
@@ -5944,7 +6051,8 @@
             "price_line": "🪙 100",
             "cannot": false,
             "buy_label": "Buy for 🪙 100",
-            "buy_line": "You'll have 🪙 12,479 left."
+            "buy_line": "You'll have 🪙 12,479 left.",
+            "about_line": "Staff do it for you when you use it from your Wallet. A song of your choice on the next stream."
           },
           {
             "id": "3",
@@ -5955,7 +6063,8 @@
             "cannot": false,
             "buy_label": "Buy for 🪙 300",
             "buy_line": "You'll have 🪙 12,279 left. You already have @VIP for 7 days more, so this adds 7 days.",
-            "about_line": "Gives @VIP for 7 days. A week in the lounge."
+            "about_line": "Gives @VIP for 7 days. A week in the lounge.",
+            "have_line": "You have it for 7 days more. Buying again adds 7 days."
           },
           {
             "id": "4",
@@ -5990,7 +6099,8 @@
             "buy_label": "Buy for 🪙 25,000",
             "buy_line": "You'll have 🪙 -12,421 left.",
             "about_line": "A trophy for your balance card. One each.",
-            "why_line": "You need 🪙 12,421 more."
+            "saved": 12579,
+            "saved_line": "You need 🪙 12,421 more."
           }
         ],
         "total": 15
@@ -6114,6 +6224,7 @@
         ],
         "open_requests": 5,
         "boost_on": true,
+        "boost_line": "A 2× boost is on for 24 hours more. Starting another replaces it.",
         "casino_line": "The casino is on. It paid back 40% of what was bet here in the last 30 days.",
         "items_help": "Turn an item off to hide it from the shop. Press an item to change it.",
         "discord_line": "Reset everyone, export, Starter shop, posting the shop and announcing a boost are on /manage in Discord.",
@@ -6146,17 +6257,17 @@
         },
         "jobs": [
           {
-            "id": 1,
-            "job_id": 1,
-            "name": "Courier",
-            "pay_line": "🪙 30 to 🪙 60"
-          },
-          {
             "id": 2,
             "job_id": 2,
             "name": "Captain",
-            "pay_line": "🪙 30 to 🪙 60",
+            "pay_line": "🪙 80 to 🪙 150",
             "role_id": "400000000000000002"
+          },
+          {
+            "id": 1,
+            "job_id": 1,
+            "name": "Courier",
+            "pay_line": "🪙 40 to 🪙 80"
           }
         ],
         "can_add_job": true,
@@ -6164,7 +6275,7 @@
           {
             "id": "400000000000000002",
             "role_id": "400000000000000002",
-            "amount_line": "🪙 25 more with each daily"
+            "amount_line": "+🪙 25"
           }
         ]
       },
@@ -6391,7 +6502,8 @@
             "balance_line": "🪙 12,579",
             "earned_line": "🪙 2,443",
             "streak": 3,
-            "last_at": 1795065285092
+            "name_line": "Ada",
+            "last_at": 1795067024286
           },
           {
             "id": "300000000000000002",
@@ -6400,7 +6512,8 @@
             "balance_line": "🪙 6,830",
             "earned_line": "🪙 0",
             "streak": 0,
-            "last_at": 1795064744732
+            "name_line": "Bo",
+            "last_at": 1795066484037
           },
           {
             "id": "300000000000000003",
@@ -6409,7 +6522,8 @@
             "balance_line": "🪙 6,250",
             "earned_line": "🪙 0",
             "streak": 0,
-            "last_at": 1795064754732
+            "name_line": "Cy",
+            "last_at": 1795066494037
           },
           {
             "id": "310000000000000009",
@@ -6417,7 +6531,8 @@
             "name": "sable",
             "balance_line": "🪙 2,200",
             "earned_line": "🪙 2,284",
-            "streak": 0
+            "streak": 0,
+            "name_line": "sable (frozen)"
           },
           {
             "id": "310000000000000008",
@@ -6425,7 +6540,8 @@
             "name": "lumen",
             "balance_line": "🪙 2,193",
             "earned_line": "🪙 2,277",
-            "streak": 0
+            "streak": 0,
+            "name_line": "lumen"
           },
           {
             "id": "310000000000000007",
@@ -6433,7 +6549,8 @@
             "name": "quill",
             "balance_line": "🪙 2,186",
             "earned_line": "🪙 2,270",
-            "streak": 0
+            "streak": 0,
+            "name_line": "quill"
           },
           {
             "id": "310000000000000006",
@@ -6441,7 +6558,8 @@
             "name": "dax",
             "balance_line": "🪙 2,179",
             "earned_line": "🪙 2,263",
-            "streak": 0
+            "streak": 0,
+            "name_line": "dax"
           },
           {
             "id": "310000000000000005",
@@ -6449,7 +6567,8 @@
             "name": "tov",
             "balance_line": "🪙 2,172",
             "earned_line": "🪙 2,256",
-            "streak": 0
+            "streak": 0,
+            "name_line": "tov"
           },
           {
             "id": "310000000000000004",
@@ -6457,7 +6576,8 @@
             "name": "noor",
             "balance_line": "🪙 2,165",
             "earned_line": "🪙 2,249",
-            "streak": 0
+            "streak": 0,
+            "name_line": "noor"
           },
           {
             "id": "310000000000000003",
@@ -6465,7 +6585,8 @@
             "name": "mika",
             "balance_line": "🪙 2,158",
             "earned_line": "🪙 2,242",
-            "streak": 0
+            "streak": 0,
+            "name_line": "mika"
           }
         ],
         "total": 28
@@ -6486,8 +6607,9 @@
             "request_id": 3,
             "user_id": "300000000000000003",
             "name": "Cy",
-            "at": 1795065286092,
-            "item_line": "Used Shout-out (request 3).",
+            "at": 1795067024972,
+            "item_line": "Used Shout-out.",
+            "about_line": "A song of your choice on the next stream.",
             "can_done": true,
             "channel_id": "200000000000000003",
             "message_id": "800000000000000003"
@@ -6497,8 +6619,9 @@
             "request_id": 4,
             "user_id": "300000000000000001",
             "name": "Ada",
-            "at": 1795065286181,
-            "item_line": "Used Shout-out (request 4).",
+            "at": 1795067025032,
+            "item_line": "Used Shout-out.",
+            "about_line": "A song of your choice on the next stream.",
             "can_done": true,
             "channel_id": "200000000000000003",
             "message_id": "800000000000000004"
@@ -6508,8 +6631,9 @@
             "request_id": 5,
             "user_id": "300000000000000002",
             "name": "Bo",
-            "at": 1795065286278,
-            "item_line": "Used Shout-out (request 5).",
+            "at": 1795067025099,
+            "item_line": "Used Shout-out.",
+            "about_line": "A song of your choice on the next stream.",
             "can_done": true,
             "channel_id": "200000000000000003",
             "message_id": "800000000000000005"
@@ -6519,8 +6643,9 @@
             "request_id": 6,
             "user_id": "300000000000000003",
             "name": "Cy",
-            "at": 1795065286368,
-            "item_line": "Used Shout-out (request 6).",
+            "at": 1795067025157,
+            "item_line": "Used Shout-out.",
+            "about_line": "A song of your choice on the next stream.",
             "can_done": true,
             "channel_id": "200000000000000003",
             "message_id": "800000000000000006"
@@ -6530,8 +6655,9 @@
             "request_id": 7,
             "user_id": "300000000000000001",
             "name": "Ada",
-            "at": 1795065286457,
-            "item_line": "Used Shout-out (request 7).",
+            "at": 1795067025217,
+            "item_line": "Used Shout-out.",
+            "about_line": "A song of your choice on the next stream.",
             "can_done": true,
             "channel_id": "200000000000000003",
             "message_id": "800000000000000007"
@@ -6551,28 +6677,28 @@
         "rows": [
           {
             "id": "8",
-            "at": 1795065284732,
+            "at": 1795067024037,
             "line": "Prize from trivia. \"Quiz night\"",
             "tone": "success",
             "delta_line": "+🪙 75"
           },
           {
             "id": "7",
-            "at": 1795065285023,
+            "at": 1795067024239,
             "line": "Gift from Cy. \"Thanks for hosting\"",
             "tone": "success",
             "delta_line": "+🪙 50"
           },
           {
             "id": "4",
-            "at": 1795065284980,
+            "at": 1795067024210,
             "line": "Gift to Bo. \"For the poster\"",
             "tone": "danger",
             "delta_line": "−🪙 30"
           },
           {
             "id": "1",
-            "at": 1795065284850,
+            "at": 1795067024119,
             "line": "Staff (Ada) gave coins. \"Welcome, Ada\"",
             "tone": "success",
             "delta_line": "+🪙 16,000"
@@ -6832,7 +6958,8 @@
             "name": "Rena",
             "balance_line": "🪙 2,151",
             "earned_line": "🪙 2,235",
-            "streak": 0
+            "streak": 0,
+            "name_line": "Rena"
           },
           {
             "id": "310000000000000001",
@@ -6840,7 +6967,8 @@
             "name": "Keeper of the Golden Trophy and Every Shiny Coin in the Land",
             "balance_line": "🪙 2,144",
             "earned_line": "🪙 2,228",
-            "streak": 0
+            "streak": 0,
+            "name_line": "Keeper of the Golden Trophy and Every Shiny Coin in the Land"
           },
           {
             "id": "310000000000000025",
@@ -6848,7 +6976,8 @@
             "name": "member 25",
             "balance_line": "🪙 268",
             "earned_line": "🪙 268",
-            "streak": 0
+            "streak": 0,
+            "name_line": "member 25"
           },
           {
             "id": "310000000000000024",
@@ -6856,7 +6985,8 @@
             "name": "Captain Crunch",
             "balance_line": "🪙 261",
             "earned_line": "🪙 261",
-            "streak": 0
+            "streak": 0,
+            "name_line": "Captain Crunch"
           },
           {
             "id": "310000000000000023",
@@ -6864,7 +6994,8 @@
             "name": "orbit",
             "balance_line": "🪙 254",
             "earned_line": "🪙 254",
-            "streak": 0
+            "streak": 0,
+            "name_line": "orbit"
           },
           {
             "id": "310000000000000022",
@@ -6872,7 +7003,8 @@
             "name": "sam_k",
             "balance_line": "🪙 247",
             "earned_line": "🪙 247",
-            "streak": 0
+            "streak": 0,
+            "name_line": "sam_k"
           },
           {
             "id": "310000000000000021",
@@ -6880,7 +7012,8 @@
             "name": "lena",
             "balance_line": "🪙 240",
             "earned_line": "🪙 240",
-            "streak": 0
+            "streak": 0,
+            "name_line": "lena"
           },
           {
             "id": "310000000000000020",
@@ -6888,7 +7021,8 @@
             "name": "theo.wav",
             "balance_line": "🪙 233",
             "earned_line": "🪙 233",
-            "streak": 0
+            "streak": 0,
+            "name_line": "theo.wav"
           },
           {
             "id": "310000000000000019",
@@ -6896,7 +7030,8 @@
             "name": "Priya",
             "balance_line": "🪙 226",
             "earned_line": "🪙 226",
-            "streak": 0
+            "streak": 0,
+            "name_line": "Priya"
           },
           {
             "id": "310000000000000018",
@@ -6904,7 +7039,8 @@
             "name": "Jun Park",
             "balance_line": "🪙 219",
             "earned_line": "🪙 219",
-            "streak": 0
+            "streak": 0,
+            "name_line": "Jun Park"
           }
         ],
         "total": 28
@@ -6926,7 +7062,8 @@
             "name": "sable",
             "balance_line": "🪙 2,200",
             "earned_line": "🪙 2,284",
-            "streak": 0
+            "streak": 0,
+            "name_line": "sable (frozen)"
           }
         ],
         "total": 1
@@ -6947,8 +7084,9 @@
             "request_id": 2,
             "user_id": "300000000000000002",
             "name": "Bo",
-            "at": 1795065286002,
-            "item_line": "Used Shout-out (request 2).",
+            "at": 1795067024910,
+            "item_line": "Used Shout-out.",
+            "about_line": "A song of your choice on the next stream.",
             "can_done": false,
             "channel_id": "200000000000000003",
             "message_id": "800000000000000002",
@@ -6959,8 +7097,9 @@
             "request_id": 1,
             "user_id": "300000000000000001",
             "name": "Ada",
-            "at": 1795065285912,
-            "item_line": "Used Shout-out (request 1).",
+            "at": 1795067024846,
+            "item_line": "Used Shout-out.",
+            "about_line": "A song of your choice on the next stream.",
             "can_done": false,
             "channel_id": "200000000000000003",
             "message_id": "800000000000000001",
@@ -6987,7 +7126,8 @@
             "name": "mika",
             "balance_line": "🪙 2,158",
             "earned_line": "🪙 2,242",
-            "streak": 0
+            "streak": 0,
+            "name_line": "mika"
           }
         ],
         "total": 1
@@ -7078,7 +7218,7 @@
       "value": {
         "name": "Keyring",
         "price": 25,
-        "description": "",
+        "description": "A tiny dice keyring.",
         "reply": "",
         "limit": 0,
         "kind": "collectible",
@@ -7097,7 +7237,7 @@
       "value": {
         "name": "Sticker",
         "price": 25,
-        "description": "",
+        "description": "The server's goblin, as a sticker.",
         "reply": "",
         "limit": 0,
         "kind": "collectible",
@@ -7116,7 +7256,7 @@
       "value": {
         "name": "Patch",
         "price": 25,
-        "description": "",
+        "description": "A patch for event regulars.",
         "reply": "",
         "limit": 0,
         "kind": "collectible",
@@ -7135,7 +7275,7 @@
       "value": {
         "name": "Print",
         "price": 25,
-        "description": "",
+        "description": "Art from the last game night.",
         "reply": "",
         "limit": 0,
         "kind": "collectible",
@@ -7215,7 +7355,7 @@
       "value": {
         "name": "Shout-out",
         "price": 100,
-        "description": "",
+        "description": "A song of your choice on the next stream.",
         "reply": "Tell staff which song to play.",
         "limit": 0,
         "kind": "request",
@@ -7320,13 +7460,13 @@
         "can_change": true,
         "items_list": "🎖️ Medal, Shout-out ×2",
         "roles_list": "@VIP for 7 days",
-        "give_line": "Ada has 🪙 12,579. Gifts from staff don't count toward Most received a day.",
+        "give_line": "Ada has 🪙 12,579. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "Ada has 🪙 12,579. You can't take more than they have.",
         "set_line": "Ada has 🪙 12,579 now.",
         "freeze_line": "Ada still earns, but can't send, bet or buy until you unfreeze them.",
         "reset_line": "Ada's 🪙 12,579, items, streak and history go. Roles from the shop stay.",
         "undo_id": 1,
-        "undo_line": "Your last change to Ada was +🪙 16,000. You can undo it once, within 15 minutes."
+        "undo_line": "Your last change to Ada was +🪙 16,000, and they have only 🪙 12,579 now. After the undo, Ada will have 🪙 0. You can undo it once, within 15 minutes."
       }
     },
     {
@@ -7341,67 +7481,67 @@
         "rows": [
           {
             "id": "26",
-            "at": 1795064774732,
+            "at": 1795066514037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "25",
-            "at": 1795064769732,
+            "at": 1795066509037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "24",
-            "at": 1795064764732,
+            "at": 1795066504037,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "23",
-            "at": 1795064759732,
+            "at": 1795066499037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "18",
-            "at": 1795064734732,
+            "at": 1795066474037,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "17",
-            "at": 1795064729732,
+            "at": 1795066469037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "12",
-            "at": 1795064704732,
+            "at": 1795066444037,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "11",
-            "at": 1795064699732,
+            "at": 1795066439037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "10",
-            "at": 1795064694732,
+            "at": 1795066434037,
             "line": "Bought VIP for a week.",
             "tone": "danger",
             "delta_line": "−🪙 300"
           },
           {
             "id": "9",
-            "at": 1795064689732,
+            "at": 1795066429037,
             "line": "Bought 🎖️ Medal.",
             "tone": "danger",
             "delta_line": "−🪙 5,000"
@@ -7425,13 +7565,13 @@
         "place_line": "2 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "Bo has 🪙 6,830. Gifts from staff don't count toward Most received a day.",
+        "give_line": "Bo has 🪙 6,830. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "Bo has 🪙 6,830. You can't take more than they have.",
         "set_line": "Bo has 🪙 6,830 now.",
         "freeze_line": "Bo still earns, but can't send, bet or buy until you unfreeze them.",
         "reset_line": "Bo's 🪙 6,830, items, streak and history go. Roles from the shop stay.",
         "undo_id": 2,
-        "undo_line": "Your last change to Bo was +🪙 7,000. You can undo it once, within 15 minutes."
+        "undo_line": "Your last change to Bo was +🪙 7,000, and they have only 🪙 6,830 now. After the undo, Bo will have 🪙 0. You can undo it once, within 15 minutes."
       }
     },
     {
@@ -7446,40 +7586,40 @@
         "rows": [
           {
             "id": "20",
-            "at": 1795064744732,
+            "at": 1795066484037,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "19",
-            "at": 1795064739732,
+            "at": 1795066479037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "14",
-            "at": 1795064714732,
+            "at": 1795066454037,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "13",
-            "at": 1795064709732,
+            "at": 1795066449037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "5",
-            "at": 1795065284980,
+            "at": 1795067024210,
             "line": "Gift from Ada. \"For the poster\"",
             "tone": "success",
             "delta_line": "+🪙 30"
           },
           {
             "id": "2",
-            "at": 1795065284896,
+            "at": 1795067024152,
             "line": "Staff (Ada) gave coins. \"Welcome, Bo\"",
             "tone": "success",
             "delta_line": "+🪙 7,000"
@@ -7503,13 +7643,13 @@
         "place_line": "3 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "Cy has 🪙 6,250. Gifts from staff don't count toward Most received a day.",
+        "give_line": "Cy has 🪙 6,250. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "Cy has 🪙 6,250. You can't take more than they have.",
         "set_line": "Cy has 🪙 6,250 now.",
         "freeze_line": "Cy still earns, but can't send, bet or buy until you unfreeze them.",
         "reset_line": "Cy's 🪙 6,250, items, streak and history go. Roles from the shop stay.",
         "undo_id": 3,
-        "undo_line": "Your last change to Cy was +🪙 6,500. You can undo it once, within 15 minutes."
+        "undo_line": "Your last change to Cy was +🪙 6,500, and they have only 🪙 6,250 now. After the undo, Cy will have 🪙 0. You can undo it once, within 15 minutes."
       }
     },
     {
@@ -7524,40 +7664,40 @@
         "rows": [
           {
             "id": "22",
-            "at": 1795064754732,
+            "at": 1795066494037,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "21",
-            "at": 1795064749732,
+            "at": 1795066489037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "16",
-            "at": 1795064724732,
+            "at": 1795066464037,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "15",
-            "at": 1795064719732,
+            "at": 1795066459037,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "6",
-            "at": 1795065285023,
+            "at": 1795067024239,
             "line": "Gift to Ada. \"Thanks for hosting\"",
             "tone": "danger",
             "delta_line": "−🪙 50"
           },
           {
             "id": "3",
-            "at": 1795065284937,
+            "at": 1795067024181,
             "line": "Staff (Ada) gave coins. \"Welcome, Cy\"",
             "tone": "success",
             "delta_line": "+🪙 6,500"
@@ -7582,7 +7722,7 @@
         "frozen": true,
         "can_change": true,
         "frozen_line": "Staff froze your coins, so you can't send, bet or buy for now. You still earn them.",
-        "give_line": "sable has 🪙 2,200. Gifts from staff don't count toward Most received a day.",
+        "give_line": "sable has 🪙 2,200. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "sable has 🪙 2,200. You can't take more than they have.",
         "set_line": "sable has 🪙 2,200 now.",
         "freeze_line": "sable still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7617,7 +7757,7 @@
         "place_line": "4 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "lumen has 🪙 2,193. Gifts from staff don't count toward Most received a day.",
+        "give_line": "lumen has 🪙 2,193. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "lumen has 🪙 2,193. You can't take more than they have.",
         "set_line": "lumen has 🪙 2,193 now.",
         "freeze_line": "lumen still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7652,7 +7792,7 @@
         "place_line": "5 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "quill has 🪙 2,186. Gifts from staff don't count toward Most received a day.",
+        "give_line": "quill has 🪙 2,186. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "quill has 🪙 2,186. You can't take more than they have.",
         "set_line": "quill has 🪙 2,186 now.",
         "freeze_line": "quill still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7687,7 +7827,7 @@
         "place_line": "6 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "dax has 🪙 2,179. Gifts from staff don't count toward Most received a day.",
+        "give_line": "dax has 🪙 2,179. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "dax has 🪙 2,179. You can't take more than they have.",
         "set_line": "dax has 🪙 2,179 now.",
         "freeze_line": "dax still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7722,7 +7862,7 @@
         "place_line": "7 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "tov has 🪙 2,172. Gifts from staff don't count toward Most received a day.",
+        "give_line": "tov has 🪙 2,172. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "tov has 🪙 2,172. You can't take more than they have.",
         "set_line": "tov has 🪙 2,172 now.",
         "freeze_line": "tov still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7757,7 +7897,7 @@
         "place_line": "8 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "noor has 🪙 2,165. Gifts from staff don't count toward Most received a day.",
+        "give_line": "noor has 🪙 2,165. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "noor has 🪙 2,165. You can't take more than they have.",
         "set_line": "noor has 🪙 2,165 now.",
         "freeze_line": "noor still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7792,7 +7932,7 @@
         "place_line": "9 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "mika has 🪙 2,158. Gifts from staff don't count toward Most received a day.",
+        "give_line": "mika has 🪙 2,158. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "mika has 🪙 2,158. You can't take more than they have.",
         "set_line": "mika has 🪙 2,158 now.",
         "freeze_line": "mika still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7827,7 +7967,7 @@
         "place_line": "10 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "Rena has 🪙 2,151. Gifts from staff don't count toward Most received a day.",
+        "give_line": "Rena has 🪙 2,151. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "Rena has 🪙 2,151. You can't take more than they have.",
         "set_line": "Rena has 🪙 2,151 now.",
         "freeze_line": "Rena still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7862,7 +8002,7 @@
         "place_line": "11 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "Keeper of the Golden Trophy and Every Shiny Coin in the Land has 🪙 2,144. Gifts from staff don't count toward Most received a day.",
+        "give_line": "Keeper of the Golden Trophy and Every Shiny Coin in the Land has 🪙 2,144. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "Keeper of the Golden Trophy and Every Shiny Coin in the Land has 🪙 2,144. You can't take more than they have.",
         "set_line": "Keeper of the Golden Trophy and Every Shiny Coin in the Land has 🪙 2,144 now.",
         "freeze_line": "Keeper of the Golden Trophy and Every Shiny Coin in the Land still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7897,7 +8037,7 @@
         "place_line": "12 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "member 25 has 🪙 268. Gifts from staff don't count toward Most received a day.",
+        "give_line": "member 25 has 🪙 268. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "member 25 has 🪙 268. You can't take more than they have.",
         "set_line": "member 25 has 🪙 268 now.",
         "freeze_line": "member 25 still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7932,7 +8072,7 @@
         "place_line": "13 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "Captain Crunch has 🪙 261. Gifts from staff don't count toward Most received a day.",
+        "give_line": "Captain Crunch has 🪙 261. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "Captain Crunch has 🪙 261. You can't take more than they have.",
         "set_line": "Captain Crunch has 🪙 261 now.",
         "freeze_line": "Captain Crunch still earns, but can't send, bet or buy until you unfreeze them.",
@@ -7967,7 +8107,7 @@
         "place_line": "14 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "orbit has 🪙 254. Gifts from staff don't count toward Most received a day.",
+        "give_line": "orbit has 🪙 254. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "orbit has 🪙 254. You can't take more than they have.",
         "set_line": "orbit has 🪙 254 now.",
         "freeze_line": "orbit still earns, but can't send, bet or buy until you unfreeze them.",
@@ -8002,7 +8142,7 @@
         "place_line": "15 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "sam_k has 🪙 247. Gifts from staff don't count toward Most received a day.",
+        "give_line": "sam_k has 🪙 247. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "sam_k has 🪙 247. You can't take more than they have.",
         "set_line": "sam_k has 🪙 247 now.",
         "freeze_line": "sam_k still earns, but can't send, bet or buy until you unfreeze them.",
@@ -8037,7 +8177,7 @@
         "place_line": "16 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "lena has 🪙 240. Gifts from staff don't count toward Most received a day.",
+        "give_line": "lena has 🪙 240. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "lena has 🪙 240. You can't take more than they have.",
         "set_line": "lena has 🪙 240 now.",
         "freeze_line": "lena still earns, but can't send, bet or buy until you unfreeze them.",
@@ -8072,7 +8212,7 @@
         "place_line": "17 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "theo.wav has 🪙 233. Gifts from staff don't count toward Most received a day.",
+        "give_line": "theo.wav has 🪙 233. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "theo.wav has 🪙 233. You can't take more than they have.",
         "set_line": "theo.wav has 🪙 233 now.",
         "freeze_line": "theo.wav still earns, but can't send, bet or buy until you unfreeze them.",
@@ -8107,7 +8247,7 @@
         "place_line": "18 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "Priya has 🪙 226. Gifts from staff don't count toward Most received a day.",
+        "give_line": "Priya has 🪙 226. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "Priya has 🪙 226. You can't take more than they have.",
         "set_line": "Priya has 🪙 226 now.",
         "freeze_line": "Priya still earns, but can't send, bet or buy until you unfreeze them.",
@@ -8142,7 +8282,7 @@
         "place_line": "19 of 27",
         "frozen": false,
         "can_change": true,
-        "give_line": "Jun Park has 🪙 219. Gifts from staff don't count toward Most received a day.",
+        "give_line": "Jun Park has 🪙 219. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.",
         "take_line": "Jun Park has 🪙 219. You can't take more than they have.",
         "set_line": "Jun Park has 🪙 219 now.",
         "freeze_line": "Jun Park still earns, but can't send, bet or buy until you unfreeze them.",
@@ -8165,28 +8305,28 @@
     {
       "name": "economy_records",
       "args": {
-        "job": 1,
-        "view": "job"
-      },
-      "value": {
-        "name": "Courier",
-        "low": 30,
-        "high": 60,
-        "lines": "Made the rounds for {coins}."
-      }
-    },
-    {
-      "name": "economy_records",
-      "args": {
         "job": 2,
         "view": "job"
       },
       "value": {
         "name": "Captain",
-        "low": 30,
-        "high": 60,
+        "low": 80,
+        "high": 150,
         "lines": "Made the rounds for {coins}.",
         "economy_role": "400000000000000002"
+      }
+    },
+    {
+      "name": "economy_records",
+      "args": {
+        "job": 1,
+        "view": "job"
+      },
+      "value": {
+        "name": "Courier",
+        "low": 40,
+        "high": 80,
+        "lines": "Made the rounds for {coins}."
       }
     }
   ],

@@ -1,6 +1,6 @@
 {
   "module": "giveaways",
-  "recordedAt": 1795065296736,
+  "recordedAt": 1795067032129,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -145,7 +145,7 @@
       "giveaways_settings"
     ],
     "configKeys": [],
-    "sourceHash": "6795897600fcfacb",
+    "sourceHash": "52b2139efb5c47bb",
     "root": {
       "t": "Page",
       "p": {
@@ -185,6 +185,9 @@
                 },
                 "format": {
                   "lit": "number"
+                },
+                "icon": {
+                  "lit": "gift"
                 }
               }
             },
@@ -202,6 +205,9 @@
                 },
                 "format": {
                   "lit": "number"
+                },
+                "icon": {
+                  "lit": "ticket"
                 }
               }
             },
@@ -219,6 +225,9 @@
                 },
                 "format": {
                   "lit": "number"
+                },
+                "icon": {
+                  "lit": "hourglass"
                 }
               }
             },
@@ -236,6 +245,9 @@
                 },
                 "format": {
                   "lit": "number"
+                },
+                "icon": {
+                  "lit": "trophy"
                 }
               }
             }
@@ -1005,7 +1017,7 @@
                             "t": "Text",
                             "p": {
                               "format": {
-                                "lit": "relative"
+                                "lit": "datetime"
                               }
                             },
                             "c": [
@@ -1159,7 +1171,7 @@
                       "lit": "results"
                     },
                     "search": {
-                      "lit": "Search by prize or number"
+                      "lit": "Search by prize"
                     },
                     "empty": {
                       "lit": "No ended giveaways to show. They show up here once their winners are drawn."
@@ -1460,27 +1472,10 @@
                   "t": "Section",
                   "p": {
                     "columns": {
-                      "lit": 4
+                      "lit": 3
                     }
                   },
                   "c": [
-                    {
-                      "t": "Stat",
-                      "p": {
-                        "label": {
-                          "lit": "Running"
-                        },
-                        "value": {
-                          "data": 3,
-                          "path": [
-                            "running"
-                          ]
-                        },
-                        "format": {
-                          "lit": "number"
-                        }
-                      }
-                    },
                     {
                       "t": "Stat",
                       "p": {
@@ -1498,6 +1493,9 @@
                         },
                         "hint": {
                           "lit": "In the giveaways running now."
+                        },
+                        "icon": {
+                          "lit": "users"
                         }
                       }
                     },
@@ -1515,6 +1513,9 @@
                         },
                         "format": {
                           "lit": "number"
+                        },
+                        "icon": {
+                          "lit": "calendar"
                         }
                       }
                     },
@@ -1522,7 +1523,7 @@
                       "t": "Stat",
                       "p": {
                         "label": {
-                          "lit": "Waiting to be claimed"
+                          "lit": "Winners yet to claim"
                         },
                         "value": {
                           "data": 3,
@@ -1532,6 +1533,9 @@
                         },
                         "format": {
                           "lit": "number"
+                        },
+                        "icon": {
+                          "lit": "hourglass"
                         }
                       }
                     }
@@ -1607,11 +1611,6 @@
                           "label": "Giveaway"
                         },
                         {
-                          "key": "channel_id",
-                          "label": "Channel",
-                          "format": "channel"
-                        },
-                        {
                           "key": "tag",
                           "label": "Status",
                           "tag": "tone"
@@ -1625,6 +1624,11 @@
                           "key": "entries",
                           "label": "Entered",
                           "format": "number"
+                        },
+                        {
+                          "key": "channel_id",
+                          "label": "Channel",
+                          "format": "channel"
                         }
                       ]
                     },
@@ -2890,6 +2894,9 @@
                   "label": {
                     "lit": "Reroll a winner"
                   },
+                  "tone": {
+                    "lit": "danger"
+                  },
                   "when": {
                     "data": 7,
                     "path": [
@@ -3265,6 +3272,9 @@
                             "label": {
                               "lit": "Reroll"
                             },
+                            "tone": {
+                              "lit": "danger"
+                            },
                             "when": {
                               "row": [
                                 "can_reroll"
@@ -3289,6 +3299,17 @@
                                 {
                                   "row": [
                                     "reroll_title"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "t": "Text",
+                              "p": {},
+                              "c": [
+                                {
+                                  "row": [
+                                    "reroll_line"
                                   ]
                                 }
                               ]
@@ -3508,7 +3529,7 @@
         "wins": 2,
         "claim_giveaway": 21,
         "claim_label": "Claim prize",
-        "claim_line": "You won Wireless gaming headset! Claim it within 28 hours.",
+        "claim_line": "You won Wireless gaming headset! You have over 28 hours left to claim it.",
         "running": [
           {
             "id": 23,
@@ -3519,7 +3540,7 @@
             "entered_line": "8 people, with 10 entries",
             "host": "kai",
             "channel_id": "200000000000000051",
-            "message_id": "1572117819443642384",
+            "message_id": "1572125098297524240",
             "in": true,
             "can_join": false,
             "can_leave": false,
@@ -3534,7 +3555,7 @@
             "entered_line": "3 people",
             "host": "Ada",
             "channel_id": "200000000000000051",
-            "message_id": "1572842591574893823",
+            "message_id": "1572849871560425309",
             "in": false,
             "can_join": false,
             "can_leave": false,
@@ -3551,11 +3572,11 @@
             "entered_line": "5 people",
             "host": "Ada",
             "channel_id": "200000000000000052",
-            "message_id": "1572842590707273782",
+            "message_id": "1572849870953815467",
             "in": true,
             "can_join": false,
             "can_leave": true,
-            "ends_at": 1795151695623,
+            "ends_at": 1795153431370,
             "chance_line": "Your chance so far is about 1 in 5."
           },
           {
@@ -3567,11 +3588,11 @@
             "entered_line": "1 person",
             "host": "Ada",
             "channel_id": "200000000000000053",
-            "message_id": "1572842592222169742",
+            "message_id": "1572849872006542859",
             "in": false,
             "can_join": true,
             "can_leave": false,
-            "ends_at": 1795238095985
+            "ends_at": 1795239831621
           },
           {
             "id": 13,
@@ -3582,11 +3603,11 @@
             "entered_line": "13 people, with 17 entries",
             "host": "Ada",
             "channel_id": "200000000000000051",
-            "message_id": "1572842588582430483",
+            "message_id": "1572849869495366256",
             "in": true,
             "can_join": false,
             "can_leave": true,
-            "ends_at": 1795324495116,
+            "ends_at": 1795326231022,
             "about": "**Nitro** for a month, gifted by the staff team. Good luck!",
             "chance_line": "You have 3 entries. Your chance so far is about 1 in 3."
           },
@@ -3599,11 +3620,11 @@
             "entered_line": "2 people",
             "host": "Ada",
             "channel_id": "200000000000000052",
-            "message_id": "1572842592551758311",
+            "message_id": "1572849872232165879",
             "in": false,
             "can_join": true,
             "can_leave": false,
-            "ends_at": 1795497296063
+            "ends_at": 1795499031675
           }
         ],
         "account_line": "Discord accounts must be at least 7 days old to enter.",
@@ -3654,13 +3675,13 @@
             "tag": "Won",
             "tone": "warning",
             "state_line": "You won! Claim it before the time runs out.",
-            "drawn_at": 1794996896612,
+            "drawn_at": 1794998632050,
             "channel_id": "200000000000000051",
-            "message_id": "1572842595153870862",
+            "message_id": "1572849874016141326",
             "can_leave": false,
             "can_claim": true,
             "claim_label": "Claim prize",
-            "claim_by": 1795169696612
+            "claim_by": 1795171432050
           },
           {
             "id": 23,
@@ -3670,7 +3691,7 @@
             "tone": "success",
             "state_line": "It has ended. The winners are being drawn.",
             "channel_id": "200000000000000051",
-            "message_id": "1572117819443642384",
+            "message_id": "1572125098297524240",
             "can_leave": false,
             "can_claim": false
           },
@@ -3681,9 +3702,9 @@
             "tag": "In",
             "tone": "success",
             "state_line": "You're in.",
-            "ends_at": 1795151695623,
+            "ends_at": 1795153431370,
             "channel_id": "200000000000000052",
-            "message_id": "1572842590707273782",
+            "message_id": "1572849870953815467",
             "can_leave": true,
             "can_claim": false
           },
@@ -3694,9 +3715,9 @@
             "tag": "In",
             "tone": "success",
             "state_line": "You're in, with 3 entries.",
-            "ends_at": 1795324495116,
+            "ends_at": 1795326231022,
             "channel_id": "200000000000000051",
-            "message_id": "1572842588582430483",
+            "message_id": "1572849869495366256",
             "can_leave": true,
             "can_claim": false
           },
@@ -3707,9 +3728,9 @@
             "tag": "Claimed",
             "tone": "success",
             "state_line": "You claimed it.",
-            "drawn_at": 1794809696612,
+            "drawn_at": 1794811432050,
             "channel_id": "200000000000000052",
-            "message_id": "1571755431569653775",
+            "message_id": "1571762710423535631",
             "can_leave": false,
             "can_claim": false
           }
@@ -3730,10 +3751,10 @@
             "id": 19,
             "number": 19,
             "prize": "Pizza night voucher",
-            "ended_at": 1795065296447,
-            "drawn_at": 1795065296447,
+            "ended_at": 1795067031937,
+            "drawn_at": 1795067031937,
             "channel_id": "200000000000000052",
-            "message_id": "1572842593767714522",
+            "message_id": "1572849873057915046",
             "host": "Ada",
             "entered_fact": "1 person",
             "won_line": "Won by Cy.",
@@ -3747,10 +3768,10 @@
             "id": 18,
             "number": 18,
             "prize": "Mystery game key",
-            "ended_at": 1795065296309,
-            "drawn_at": 1795065296309,
+            "ended_at": 1795067031841,
+            "drawn_at": 1795067031841,
             "channel_id": "200000000000000051",
-            "message_id": "1572842593052641461",
+            "message_id": "1572849872575628063",
             "host": "Ada",
             "entered_fact": "2 people, with 4 entries",
             "won_line": "Won by Bo and Cy.",
@@ -3763,43 +3784,41 @@
             "id": 21,
             "number": 21,
             "prize": "Wireless gaming headset",
-            "ended_at": 1794993298612,
-            "drawn_at": 1794993298612,
+            "ended_at": 1794995034050,
+            "drawn_at": 1794995034050,
             "channel_id": "200000000000000051",
-            "message_id": "1572842595153870862",
+            "message_id": "1572849874016141326",
             "host": "kai",
             "entered_fact": "6 people, with 8 entries",
-            "won_line": "Won by Ada.",
-            "winner_names": "Ada",
+            "won_line": "Won by you.",
+            "winner_names": "You",
             "entered_line": "6 people entered, with 8 entries.",
-            "you_won_line": "You won this one.",
-            "your_line": "You won this one."
+            "you_won_line": "You won this one."
           },
           {
             "id": 22,
             "number": 22,
             "prize": "Custom emoji slot",
-            "ended_at": 1794806098612,
-            "drawn_at": 1794806098612,
+            "ended_at": 1794807834050,
+            "drawn_at": 1794807834050,
             "channel_id": "200000000000000052",
-            "message_id": "1571755431569653775",
+            "message_id": "1571762710423535631",
             "host": "kai",
             "entered_fact": "4 people, with 6 entries",
-            "won_line": "Won by Ada.",
-            "winner_names": "Ada",
+            "won_line": "Won by you.",
+            "winner_names": "You",
             "entered_line": "4 people entered, with 6 entries.",
             "you_won_line": "You won this one.",
-            "your_line": "You won this one.",
-            "claimed_line": "Ada claimed it."
+            "claimed_line": "You claimed it."
           },
           {
             "id": 12,
             "number": 12,
             "prize": "Lucky role for a month",
-            "ended_at": 1794628376999,
-            "drawn_at": 1794628376999,
+            "ended_at": 1794630112943,
+            "drawn_at": 1794630112943,
             "channel_id": "200000000000000051",
-            "message_id": "1571030649085624332",
+            "message_id": "1571037930049241100",
             "host": "kai",
             "entered_fact": "4 people, with 6 entries",
             "won_line": "Won by Bo.",
@@ -3811,10 +3830,10 @@
             "id": 11,
             "number": 11,
             "prize": "Merch hoodie (any size)",
-            "ended_at": 1794458036999,
-            "drawn_at": 1794458036999,
+            "ended_at": 1794459772943,
+            "drawn_at": 1794459772943,
             "channel_id": "200000000000000051",
-            "message_id": "1570305873346035723",
+            "message_id": "1570313154313846795",
             "host": "kai",
             "entered_fact": "5 people",
             "won_line": "Won by ivy and SirReginaldTheMagnificent of the Northern Realms.",
@@ -3827,10 +3846,10 @@
             "id": 10,
             "number": 10,
             "prize": "Movie night pick",
-            "ended_at": 1794287696999,
-            "drawn_at": 1794287696999,
+            "ended_at": 1794289432943,
+            "drawn_at": 1794289432943,
             "channel_id": "200000000000000052",
-            "message_id": "1569581097610641418",
+            "message_id": "1569588378578452490",
             "host": "kai",
             "entered_fact": "3 people",
             "won_line": "Won by Cy.",
@@ -3843,10 +3862,10 @@
             "id": 9,
             "number": 9,
             "prize": "Steam Deck sticker pack",
-            "ended_at": 1794105056999,
-            "drawn_at": 1794105056999,
+            "ended_at": 1794106792943,
+            "drawn_at": 1794106792943,
             "channel_id": "200000000000000051",
-            "message_id": "1568856321871052809",
+            "message_id": "1568863602843058185",
             "host": "kai",
             "entered_fact": "6 people",
             "won_line": "Won by bea, juno and pixel.",
@@ -3859,10 +3878,10 @@
             "id": 8,
             "number": 8,
             "prize": "Twitch sub for a month",
-            "ended_at": 1793934716999,
-            "drawn_at": 1793934716999,
+            "ended_at": 1793936452943,
+            "drawn_at": 1793936452943,
             "channel_id": "200000000000000051",
-            "message_id": "1568131546131464200",
+            "message_id": "1568138827107663880",
             "host": "Ada",
             "entered_fact": "4 people, with 6 entries",
             "won_line": "Won by ash.",
@@ -3875,10 +3894,10 @@
             "id": 7,
             "number": 7,
             "prize": "$10 Discord gift card",
-            "ended_at": 1793764376999,
-            "drawn_at": 1793764376999,
+            "ended_at": 1793766112943,
+            "drawn_at": 1793766112943,
             "channel_id": "200000000000000052",
-            "message_id": "1567406770400264199",
+            "message_id": "1567414051376463879",
             "host": "kai",
             "entered_fact": "Nobody",
             "won_line": "Nobody entered, so nobody won.",
@@ -3897,8 +3916,8 @@
         "entries": 32,
         "ended_week": 5,
         "waiting": 3,
-        "who_line": "On this page, people with Manage Server run giveaways. In Discord, the owner and the staff roles on the General page of /settings do.",
-        "owner_line": "To DM winners or ping a role when a giveaway starts, the bot's owner asks camel-builder.",
+        "who_line": "On this page, anyone with Manage Server can run giveaways. In Discord, the server owner and the staff roles set in /settings can.",
+        "owner_line": "The bot doesn't DM winners or ping a role when a giveaway starts. The bot's owner can ask camel-builder to turn that on.",
         "settings": {
           "channel": "200000000000000051",
           "log_channel": "200000000000000054",
@@ -3935,7 +3954,7 @@
               },
               {
                 "type": "text",
-                "content": "Ends <t:1795151696:R> (<t:1795151696:f>).\n**1** winner. Hosted by Ada.\nNo one has entered yet."
+                "content": "Ends <t:1795153432:R> (<t:1795153432:f>).\n**1** winner. Hosted by Ada.\nNo one has entered yet."
               },
               {
                 "type": "text",
@@ -3998,10 +4017,10 @@
             "title": "#21 · Wireless gaming headset",
             "prize": "Wireless gaming headset",
             "channel_id": "200000000000000051",
-            "message_id": "1572842595153870862",
+            "message_id": "1572849874016141326",
             "tag": "Waiting to claim",
             "tone": "warning",
-            "at": 1794993298612,
+            "at": 1794995034050,
             "entries": 6
           },
           {
@@ -4010,10 +4029,10 @@
             "title": "#18 · Mystery game key",
             "prize": "Mystery game key",
             "channel_id": "200000000000000051",
-            "message_id": "1572842593052641461",
+            "message_id": "1572849872575628063",
             "tag": "Waiting to claim",
             "tone": "warning",
-            "at": 1795065296309,
+            "at": 1795067031841,
             "entries": 2
           },
           {
@@ -4022,10 +4041,10 @@
             "title": "#23 · 800 Robux gift card",
             "prize": "800 Robux gift card",
             "channel_id": "200000000000000051",
-            "message_id": "1572117819443642384",
+            "message_id": "1572125098297524240",
             "tag": "Drawing",
             "tone": "warning",
-            "at": 1795065266612,
+            "at": 1795067002050,
             "entries": 8
           },
           {
@@ -4034,7 +4053,7 @@
             "title": "#15 · Custom role colour for a week",
             "prize": "Custom role colour for a week",
             "channel_id": "200000000000000051",
-            "message_id": "1572842591574893823",
+            "message_id": "1572849871560425309",
             "tag": "Running",
             "tone": "success",
             "at": 1795068000000,
@@ -4046,10 +4065,10 @@
             "title": "#14 · $20 Steam gift card",
             "prize": "$20 Steam gift card",
             "channel_id": "200000000000000052",
-            "message_id": "1572842590707273782",
+            "message_id": "1572849870953815467",
             "tag": "Running",
             "tone": "success",
-            "at": 1795151695623,
+            "at": 1795153431370,
             "entries": 5
           },
           {
@@ -4058,10 +4077,10 @@
             "title": "#16 · Staff appreciation voucher",
             "prize": "Staff appreciation voucher",
             "channel_id": "200000000000000053",
-            "message_id": "1572842592222169742",
+            "message_id": "1572849872006542859",
             "tag": "Running",
             "tone": "success",
-            "at": 1795238095985,
+            "at": 1795239831621,
             "entries": 1
           },
           {
@@ -4070,10 +4089,10 @@
             "title": "#13 · Discord Nitro, 1 month",
             "prize": "Discord Nitro, 1 month",
             "channel_id": "200000000000000051",
-            "message_id": "1572842588582430483",
+            "message_id": "1572849869495366256",
             "tag": "Running",
             "tone": "success",
-            "at": 1795324495116,
+            "at": 1795326231022,
             "entries": 13
           },
           {
@@ -4082,10 +4101,10 @@
             "title": "#17 · A signed print of the server's art contest winner, framed and shipped to wherever you live",
             "prize": "A signed print of the server's art contest winner, framed and shipped to wherever you live",
             "channel_id": "200000000000000052",
-            "message_id": "1572842592551758311",
+            "message_id": "1572849872232165879",
             "tag": "Running",
             "tone": "success",
-            "at": 1795497296063,
+            "at": 1795499031675,
             "entries": 2
           },
           {
@@ -4094,10 +4113,10 @@
             "title": "#22 · Custom emoji slot",
             "prize": "Custom emoji slot",
             "channel_id": "200000000000000052",
-            "message_id": "1571755431569653775",
+            "message_id": "1571762710423535631",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794806098612,
+            "at": 1794807834050,
             "entries": 4
           },
           {
@@ -4106,10 +4125,10 @@
             "title": "#20 · Discrod Nitor",
             "prize": "Discrod Nitor",
             "channel_id": "200000000000000051",
-            "message_id": "1572842594493437802",
+            "message_id": "1572849873556629449",
             "tag": "Cancelled",
             "tone": "muted",
-            "at": 1795065296568,
+            "at": 1795067032020,
             "entries": 0
           }
         ],
@@ -4160,7 +4179,7 @@
               },
               {
                 "type": "text",
-                "content": "-# [Giveaway #22](<https://discord.com/channels/100000000000000001/200000000000000052/1571755431569653775>) · 4 entered"
+                "content": "-# [Giveaway #22](<https://discord.com/channels/100000000000000001/200000000000000052/1571762710423535631>) · 4 entered"
               }
             ]
           }
@@ -4185,10 +4204,10 @@
             "id": 6,
             "number": 6,
             "prize": "Valorant skin bundle",
-            "ended_at": 1793594756999,
-            "drawn_at": 1793594756999,
+            "ended_at": 1793596492943,
+            "drawn_at": 1793596492943,
             "channel_id": "200000000000000051",
-            "message_id": "1566681994660675590",
+            "message_id": "1566689275641069574",
             "host": "kai",
             "entered_fact": "4 people",
             "won_line": "Won by quill.",
@@ -4201,10 +4220,10 @@
             "id": 5,
             "number": 5,
             "prize": "Server banner design",
-            "ended_at": 1793423696999,
-            "drawn_at": 1793423696999,
+            "ended_at": 1793425432943,
+            "drawn_at": 1793425432943,
             "channel_id": "200000000000000052",
-            "message_id": "1565957218921086981",
+            "message_id": "1565964499905675269",
             "host": "kai",
             "entered_fact": "4 people",
             "won_line": "Won by dax.",
@@ -4217,10 +4236,10 @@
             "id": 4,
             "number": 4,
             "prize": "A custom art commission",
-            "ended_at": 1793241056999,
-            "drawn_at": 1793241056999,
+            "ended_at": 1793242792943,
+            "drawn_at": 1793242792943,
             "channel_id": "200000000000000051",
-            "message_id": "1565232443181498372",
+            "message_id": "1565239724170280964",
             "host": "kai",
             "entered_fact": "5 people",
             "won_line": "Won by tov.",
@@ -4233,10 +4252,10 @@
             "id": 3,
             "number": 3,
             "prize": "Spotify Premium, 3 months",
-            "ended_at": 1792984316999,
-            "drawn_at": 1792984316999,
+            "ended_at": 1792986052943,
+            "drawn_at": 1792986052943,
             "channel_id": "200000000000000051",
-            "message_id": "1564145279576309763",
+            "message_id": "1564152560565092355",
             "host": "kai",
             "entered_fact": "7 people",
             "won_line": "Won by mika and noor.",
@@ -4248,10 +4267,10 @@
             "id": 2,
             "number": 2,
             "prize": "Minecraft Java account",
-            "ended_at": 1792813976999,
-            "drawn_at": 1792813976999,
+            "ended_at": 1792815712943,
+            "drawn_at": 1792815712943,
             "channel_id": "200000000000000051",
-            "message_id": "1563420503832526850",
+            "message_id": "1563427784829698050",
             "host": "kai",
             "entered_fact": "8 people, with 10 entries",
             "won_line": "Won by Bo.",
@@ -4263,10 +4282,10 @@
             "id": 1,
             "number": 1,
             "prize": "Founders' badge",
-            "ended_at": 1791174836999,
-            "drawn_at": 1791174836999,
+            "ended_at": 1791176572943,
+            "drawn_at": 1791176572943,
             "channel_id": "200000000000000051",
-            "message_id": "1556535134381932545",
+            "message_id": "1556542415379103745",
             "host": "kai",
             "entered_fact": "5 people",
             "won_line": "Won by mika.",
@@ -4293,10 +4312,10 @@
             "title": "#19 · Pizza night voucher",
             "prize": "Pizza night voucher",
             "channel_id": "200000000000000052",
-            "message_id": "1572842593767714522",
+            "message_id": "1572849873057915046",
             "tag": "Ended",
             "tone": "default",
-            "at": 1795065296447,
+            "at": 1795067031937,
             "entries": 1
           },
           {
@@ -4305,10 +4324,10 @@
             "title": "#12 · Lucky role for a month",
             "prize": "Lucky role for a month",
             "channel_id": "200000000000000051",
-            "message_id": "1571030649085624332",
+            "message_id": "1571037930049241100",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794628376999,
+            "at": 1794630112943,
             "entries": 4
           },
           {
@@ -4317,10 +4336,10 @@
             "title": "#11 · Merch hoodie (any size)",
             "prize": "Merch hoodie (any size)",
             "channel_id": "200000000000000051",
-            "message_id": "1570305873346035723",
+            "message_id": "1570313154313846795",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794458036999,
+            "at": 1794459772943,
             "entries": 5
           },
           {
@@ -4329,10 +4348,10 @@
             "title": "#10 · Movie night pick",
             "prize": "Movie night pick",
             "channel_id": "200000000000000052",
-            "message_id": "1569581097610641418",
+            "message_id": "1569588378578452490",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794287696999,
+            "at": 1794289432943,
             "entries": 3
           },
           {
@@ -4341,10 +4360,10 @@
             "title": "#9 · Steam Deck sticker pack",
             "prize": "Steam Deck sticker pack",
             "channel_id": "200000000000000051",
-            "message_id": "1568856321871052809",
+            "message_id": "1568863602843058185",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794105056999,
+            "at": 1794106792943,
             "entries": 6
           },
           {
@@ -4353,10 +4372,10 @@
             "title": "#8 · Twitch sub for a month",
             "prize": "Twitch sub for a month",
             "channel_id": "200000000000000051",
-            "message_id": "1568131546131464200",
+            "message_id": "1568138827107663880",
             "tag": "Ended",
             "tone": "default",
-            "at": 1793934716999,
+            "at": 1793936452943,
             "entries": 4
           },
           {
@@ -4365,10 +4384,10 @@
             "title": "#7 · $10 Discord gift card",
             "prize": "$10 Discord gift card",
             "channel_id": "200000000000000052",
-            "message_id": "1567406770400264199",
+            "message_id": "1567414051376463879",
             "tag": "Ended",
             "tone": "default",
-            "at": 1793764376999,
+            "at": 1793766112943,
             "entries": 0
           },
           {
@@ -4377,10 +4396,10 @@
             "title": "#6 · Valorant skin bundle",
             "prize": "Valorant skin bundle",
             "channel_id": "200000000000000051",
-            "message_id": "1566681994660675590",
+            "message_id": "1566689275641069574",
             "tag": "Ended",
             "tone": "default",
-            "at": 1793594756999,
+            "at": 1793596492943,
             "entries": 4
           },
           {
@@ -4389,10 +4408,10 @@
             "title": "#5 · Server banner design",
             "prize": "Server banner design",
             "channel_id": "200000000000000052",
-            "message_id": "1565957218921086981",
+            "message_id": "1565964499905675269",
             "tag": "Ended",
             "tone": "default",
-            "at": 1793423696999,
+            "at": 1793425432943,
             "entries": 4
           },
           {
@@ -4401,10 +4420,10 @@
             "title": "#4 · A custom art commission",
             "prize": "A custom art commission",
             "channel_id": "200000000000000051",
-            "message_id": "1565232443181498372",
+            "message_id": "1565239724170280964",
             "tag": "Ended",
             "tone": "default",
-            "at": 1793241056999,
+            "at": 1793242792943,
             "entries": 5
           }
         ],
@@ -4433,10 +4452,10 @@
             "title": "#23 · 800 Robux gift card",
             "prize": "800 Robux gift card",
             "channel_id": "200000000000000051",
-            "message_id": "1572117819443642384",
+            "message_id": "1572125098297524240",
             "tag": "Drawing",
             "tone": "warning",
-            "at": 1795065266612,
+            "at": 1795067002050,
             "entries": 8
           },
           {
@@ -4445,7 +4464,7 @@
             "title": "#15 · Custom role colour for a week",
             "prize": "Custom role colour for a week",
             "channel_id": "200000000000000051",
-            "message_id": "1572842591574893823",
+            "message_id": "1572849871560425309",
             "tag": "Running",
             "tone": "success",
             "at": 1795068000000,
@@ -4457,10 +4476,10 @@
             "title": "#14 · $20 Steam gift card",
             "prize": "$20 Steam gift card",
             "channel_id": "200000000000000052",
-            "message_id": "1572842590707273782",
+            "message_id": "1572849870953815467",
             "tag": "Running",
             "tone": "success",
-            "at": 1795151695623,
+            "at": 1795153431370,
             "entries": 5
           },
           {
@@ -4469,10 +4488,10 @@
             "title": "#16 · Staff appreciation voucher",
             "prize": "Staff appreciation voucher",
             "channel_id": "200000000000000053",
-            "message_id": "1572842592222169742",
+            "message_id": "1572849872006542859",
             "tag": "Running",
             "tone": "success",
-            "at": 1795238095985,
+            "at": 1795239831621,
             "entries": 1
           },
           {
@@ -4481,10 +4500,10 @@
             "title": "#13 · Discord Nitro, 1 month",
             "prize": "Discord Nitro, 1 month",
             "channel_id": "200000000000000051",
-            "message_id": "1572842588582430483",
+            "message_id": "1572849869495366256",
             "tag": "Running",
             "tone": "success",
-            "at": 1795324495116,
+            "at": 1795326231022,
             "entries": 13
           },
           {
@@ -4493,10 +4512,10 @@
             "title": "#17 · A signed print of the server's art contest winner, framed and shipped to wherever you live",
             "prize": "A signed print of the server's art contest winner, framed and shipped to wherever you live",
             "channel_id": "200000000000000052",
-            "message_id": "1572842592551758311",
+            "message_id": "1572849872232165879",
             "tag": "Running",
             "tone": "success",
-            "at": 1795497296063,
+            "at": 1795499031675,
             "entries": 2
           }
         ],
@@ -4526,10 +4545,10 @@
             "title": "#21 · Wireless gaming headset",
             "prize": "Wireless gaming headset",
             "channel_id": "200000000000000051",
-            "message_id": "1572842595153870862",
+            "message_id": "1572849874016141326",
             "tag": "Waiting to claim",
             "tone": "warning",
-            "at": 1794993298612,
+            "at": 1794995034050,
             "entries": 6
           },
           {
@@ -4538,10 +4557,10 @@
             "title": "#18 · Mystery game key",
             "prize": "Mystery game key",
             "channel_id": "200000000000000051",
-            "message_id": "1572842593052641461",
+            "message_id": "1572849872575628063",
             "tag": "Waiting to claim",
             "tone": "warning",
-            "at": 1795065296309,
+            "at": 1795067031841,
             "entries": 2
           },
           {
@@ -4550,10 +4569,10 @@
             "title": "#22 · Custom emoji slot",
             "prize": "Custom emoji slot",
             "channel_id": "200000000000000052",
-            "message_id": "1571755431569653775",
+            "message_id": "1571762710423535631",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794806098612,
+            "at": 1794807834050,
             "entries": 4
           },
           {
@@ -4562,10 +4581,10 @@
             "title": "#19 · Pizza night voucher",
             "prize": "Pizza night voucher",
             "channel_id": "200000000000000052",
-            "message_id": "1572842593767714522",
+            "message_id": "1572849873057915046",
             "tag": "Ended",
             "tone": "default",
-            "at": 1795065296447,
+            "at": 1795067031937,
             "entries": 1
           },
           {
@@ -4574,10 +4593,10 @@
             "title": "#12 · Lucky role for a month",
             "prize": "Lucky role for a month",
             "channel_id": "200000000000000051",
-            "message_id": "1571030649085624332",
+            "message_id": "1571037930049241100",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794628376999,
+            "at": 1794630112943,
             "entries": 4
           },
           {
@@ -4586,10 +4605,10 @@
             "title": "#11 · Merch hoodie (any size)",
             "prize": "Merch hoodie (any size)",
             "channel_id": "200000000000000051",
-            "message_id": "1570305873346035723",
+            "message_id": "1570313154313846795",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794458036999,
+            "at": 1794459772943,
             "entries": 5
           },
           {
@@ -4598,10 +4617,10 @@
             "title": "#10 · Movie night pick",
             "prize": "Movie night pick",
             "channel_id": "200000000000000052",
-            "message_id": "1569581097610641418",
+            "message_id": "1569588378578452490",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794287696999,
+            "at": 1794289432943,
             "entries": 3
           },
           {
@@ -4610,10 +4629,10 @@
             "title": "#9 · Steam Deck sticker pack",
             "prize": "Steam Deck sticker pack",
             "channel_id": "200000000000000051",
-            "message_id": "1568856321871052809",
+            "message_id": "1568863602843058185",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794105056999,
+            "at": 1794106792943,
             "entries": 6
           },
           {
@@ -4622,10 +4641,10 @@
             "title": "#8 · Twitch sub for a month",
             "prize": "Twitch sub for a month",
             "channel_id": "200000000000000051",
-            "message_id": "1568131546131464200",
+            "message_id": "1568138827107663880",
             "tag": "Ended",
             "tone": "default",
-            "at": 1793934716999,
+            "at": 1793936452943,
             "entries": 4
           },
           {
@@ -4634,10 +4653,10 @@
             "title": "#7 · $10 Discord gift card",
             "prize": "$10 Discord gift card",
             "channel_id": "200000000000000052",
-            "message_id": "1567406770400264199",
+            "message_id": "1567414051376463879",
             "tag": "Ended",
             "tone": "default",
-            "at": 1793764376999,
+            "at": 1793766112943,
             "entries": 0
           }
         ],
@@ -4666,10 +4685,10 @@
             "title": "#6 · Valorant skin bundle",
             "prize": "Valorant skin bundle",
             "channel_id": "200000000000000051",
-            "message_id": "1566681994660675590",
+            "message_id": "1566689275641069574",
             "tag": "Ended",
             "tone": "default",
-            "at": 1793594756999,
+            "at": 1793596492943,
             "entries": 4
           },
           {
@@ -4678,10 +4697,10 @@
             "title": "#5 · Server banner design",
             "prize": "Server banner design",
             "channel_id": "200000000000000052",
-            "message_id": "1565957218921086981",
+            "message_id": "1565964499905675269",
             "tag": "Ended",
             "tone": "default",
-            "at": 1793423696999,
+            "at": 1793425432943,
             "entries": 4
           },
           {
@@ -4690,10 +4709,10 @@
             "title": "#4 · A custom art commission",
             "prize": "A custom art commission",
             "channel_id": "200000000000000051",
-            "message_id": "1565232443181498372",
+            "message_id": "1565239724170280964",
             "tag": "Ended",
             "tone": "default",
-            "at": 1793241056999,
+            "at": 1793242792943,
             "entries": 5
           },
           {
@@ -4702,10 +4721,10 @@
             "title": "#3 · Spotify Premium, 3 months",
             "prize": "Spotify Premium, 3 months",
             "channel_id": "200000000000000051",
-            "message_id": "1564145279576309763",
+            "message_id": "1564152560565092355",
             "tag": "Ended",
             "tone": "default",
-            "at": 1792984316999,
+            "at": 1792986052943,
             "entries": 7
           },
           {
@@ -4714,10 +4733,10 @@
             "title": "#2 · Minecraft Java account",
             "prize": "Minecraft Java account",
             "channel_id": "200000000000000051",
-            "message_id": "1563420503832526850",
+            "message_id": "1563427784829698050",
             "tag": "Ended",
             "tone": "default",
-            "at": 1792813976999,
+            "at": 1792815712943,
             "entries": 8
           },
           {
@@ -4726,10 +4745,10 @@
             "title": "#1 · Founders' badge",
             "prize": "Founders' badge",
             "channel_id": "200000000000000051",
-            "message_id": "1556535134381932545",
+            "message_id": "1556542415379103745",
             "tag": "Ended",
             "tone": "default",
-            "at": 1791174836999,
+            "at": 1791176572943,
             "entries": 5
           }
         ],
@@ -4758,10 +4777,10 @@
             "title": "#20 · Discrod Nitor",
             "prize": "Discrod Nitor",
             "channel_id": "200000000000000051",
-            "message_id": "1572842594493437802",
+            "message_id": "1572849873556629449",
             "tag": "Cancelled",
             "tone": "muted",
-            "at": 1795065296568,
+            "at": 1795067032020,
             "entries": 0
           }
         ],
@@ -4787,10 +4806,10 @@
             "id": 9,
             "number": 9,
             "prize": "Steam Deck sticker pack",
-            "ended_at": 1794105056999,
-            "drawn_at": 1794105056999,
+            "ended_at": 1794106792943,
+            "drawn_at": 1794106792943,
             "channel_id": "200000000000000051",
-            "message_id": "1568856321871052809",
+            "message_id": "1568863602843058185",
             "host": "kai",
             "entered_fact": "6 people",
             "won_line": "Won by bea, juno and pixel.",
@@ -4820,10 +4839,10 @@
             "title": "#14 · $20 Steam gift card",
             "prize": "$20 Steam gift card",
             "channel_id": "200000000000000052",
-            "message_id": "1572842590707273782",
+            "message_id": "1572849870953815467",
             "tag": "Running",
             "tone": "success",
-            "at": 1795151695623,
+            "at": 1795153431370,
             "entries": 5
           },
           {
@@ -4832,10 +4851,10 @@
             "title": "#9 · Steam Deck sticker pack",
             "prize": "Steam Deck sticker pack",
             "channel_id": "200000000000000051",
-            "message_id": "1568856321871052809",
+            "message_id": "1568863602843058185",
             "tag": "Ended",
             "tone": "default",
-            "at": 1794105056999,
+            "at": 1794106792943,
             "entries": 6
           }
         ],
@@ -4870,7 +4889,7 @@
               },
               {
                 "type": "text",
-                "content": "Ends <t:1795324497:R> (<t:1795324497:f>).\n**3** winners. Hosted by Ada.\nNo one has entered yet."
+                "content": "Ends <t:1795326232:R> (<t:1795326232:f>).\n**3** winners. Hosted by Ada.\nNo one has entered yet."
               },
               {
                 "type": "text",
@@ -4929,28 +4948,21 @@
         "tag": "Waiting to claim",
         "tone": "warning",
         "channel_id": "200000000000000051",
-        "message_id": "1572842595153870862",
+        "message_id": "1572849874016141326",
         "host": "kai",
-        "starts_at": 1794734096612,
+        "starts_at": 1794735832050,
         "entered_line": "6 people entered, with 8 entries.",
         "winners": 1,
         "can_end_now": false,
         "can_finish": false,
-        "can_reroll": true,
+        "can_reroll": false,
         "can_draw_empty": false,
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1794993298612,
+        "ended_at": 1794995034050,
         "won_line": "Won by Ada.",
-        "reroll_title": "Draw a new winner for giveaway #21?",
-        "reroll_default": "300000000000000001",
-        "reroll_choices": [
-          {
-            "label": "Ada",
-            "value": "300000000000000001"
-          }
-        ]
+        "reroll_choices": []
       }
     },
     {
@@ -4970,10 +4982,11 @@
             "name": "Ada",
             "tag": "Waiting to claim",
             "tone": "warning",
-            "drawn_at": 1794996896612,
-            "claim_by": 1795169696612,
+            "drawn_at": 1794998632050,
+            "claim_by": 1795171432050,
             "can_reroll": true,
-            "reroll_title": "Draw someone else in place of Ada?"
+            "reroll_title": "Draw someone else in place of Ada?",
+            "reroll_line": "Ada still has over 28 hours to claim it."
           }
         ],
         "total": 1
@@ -4994,42 +5007,42 @@
             "user_id": "300000000000000001",
             "name": "Ada",
             "tickets": 3,
-            "entered_at": 1794735116612
+            "entered_at": 1794736852050
           },
           {
             "id": "300000000000000201",
             "user_id": "300000000000000201",
             "name": "mika",
             "tickets": 1,
-            "entered_at": 1794736136612
+            "entered_at": 1794737872050
           },
           {
             "id": "300000000000000202",
             "user_id": "300000000000000202",
             "name": "noor",
             "tickets": 1,
-            "entered_at": 1794737156612
+            "entered_at": 1794738892050
           },
           {
             "id": "300000000000000211",
             "user_id": "300000000000000211",
             "name": "ash",
             "tickets": 1,
-            "entered_at": 1794738176612
+            "entered_at": 1794739912050
           },
           {
             "id": "300000000000000209",
             "user_id": "300000000000000209",
             "name": "kato",
             "tickets": 1,
-            "entered_at": 1794739196612
+            "entered_at": 1794740932050
           },
           {
             "id": "300000000000000214",
             "user_id": "300000000000000214",
             "name": "pixel",
             "tickets": 1,
-            "entered_at": 1794740216612
+            "entered_at": 1794741952050
           }
         ],
         "total": 6
@@ -5047,9 +5060,9 @@
         "tag": "Waiting to claim",
         "tone": "warning",
         "channel_id": "200000000000000051",
-        "message_id": "1572842593052641461",
+        "message_id": "1572849872575628063",
         "host": "Ada",
-        "starts_at": 1795065296183,
+        "starts_at": 1795067031757,
         "entered_line": "2 people entered, with 4 entries.",
         "winners": 2,
         "can_end_now": false,
@@ -5059,7 +5072,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1795065296309,
+        "ended_at": 1795067031841,
         "ended_line": "Ended early by Ada.",
         "won_line": "Won by Bo and Cy.",
         "reroll_choices": []
@@ -5082,8 +5095,8 @@
             "name": "Bo",
             "tag": "Waiting to claim",
             "tone": "warning",
-            "drawn_at": 1795065296304,
-            "claim_by": 1795238096309,
+            "drawn_at": 1795067031838,
+            "claim_by": 1795239831841,
             "can_reroll": false
           },
           {
@@ -5093,8 +5106,8 @@
             "name": "Cy",
             "tag": "Waiting to claim",
             "tone": "warning",
-            "drawn_at": 1795065296305,
-            "claim_by": 1795238096309,
+            "drawn_at": 1795067031839,
+            "claim_by": 1795239831841,
             "can_reroll": false
           }
         ],
@@ -5116,14 +5129,14 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "tickets": 1,
-            "entered_at": 1795065296222
+            "entered_at": 1795067031783
           },
           {
             "id": "300000000000000002",
             "user_id": "300000000000000002",
             "name": "Bo",
             "tickets": 3,
-            "entered_at": 1795065296259
+            "entered_at": 1795067031808
           }
         ],
         "total": 2
@@ -5141,9 +5154,9 @@
         "tag": "Drawing",
         "tone": "warning",
         "channel_id": "200000000000000051",
-        "message_id": "1572117819443642384",
+        "message_id": "1572125098297524240",
         "host": "kai",
-        "starts_at": 1794892466612,
+        "starts_at": 1794894202050,
         "entered_line": "8 people entered, with 10 entries.",
         "winners": 2,
         "can_end_now": false,
@@ -5186,56 +5199,56 @@
             "user_id": "300000000000000001",
             "name": "Ada",
             "tickets": 1,
-            "entered_at": 1794893846612
+            "entered_at": 1794895582050
           },
           {
             "id": "300000000000000201",
             "user_id": "300000000000000201",
             "name": "mika",
             "tickets": 1,
-            "entered_at": 1794895226612
+            "entered_at": 1794896962050
           },
           {
             "id": "300000000000000203",
             "user_id": "300000000000000203",
             "name": "tov",
             "tickets": 1,
-            "entered_at": 1794896606612
+            "entered_at": 1794898342050
           },
           {
             "id": "300000000000000205",
             "user_id": "300000000000000205",
             "name": "quill",
             "tickets": 1,
-            "entered_at": 1794897986612
+            "entered_at": 1794899722050
           },
           {
             "id": "300000000000000213",
             "user_id": "300000000000000213",
             "name": "juno",
             "tickets": 1,
-            "entered_at": 1794899366612
+            "entered_at": 1794901102050
           },
           {
             "id": "300000000000000215",
             "user_id": "300000000000000215",
             "name": "ivy",
             "tickets": 1,
-            "entered_at": 1794900746612
+            "entered_at": 1794902482050
           },
           {
             "id": "300000000000000212",
             "user_id": "300000000000000212",
             "name": "bea",
             "tickets": 1,
-            "entered_at": 1794902126612
+            "entered_at": 1794903862050
           },
           {
             "id": "300000000000000002",
             "user_id": "300000000000000002",
             "name": "Bo",
             "tickets": 3,
-            "entered_at": 1794903506612
+            "entered_at": 1794905242050
           }
         ],
         "total": 8
@@ -5253,9 +5266,9 @@
         "tag": "Running",
         "tone": "success",
         "channel_id": "200000000000000051",
-        "message_id": "1572842591574893823",
+        "message_id": "1572849871560425309",
         "host": "Ada",
-        "starts_at": 1795065295831,
+        "starts_at": 1795067031516,
         "entered_line": "3 people entered.",
         "winners": 1,
         "ends_at": 1795068000000,
@@ -5307,21 +5320,21 @@
             "user_id": "300000000000000201",
             "name": "mika",
             "tickets": 1,
-            "entered_at": 1795065295871
+            "entered_at": 1795067031542
           },
           {
             "id": "300000000000000202",
             "user_id": "300000000000000202",
             "name": "noor",
             "tickets": 1,
-            "entered_at": 1795065295910
+            "entered_at": 1795067031569
           },
           {
             "id": "300000000000000203",
             "user_id": "300000000000000203",
             "name": "tov",
             "tickets": 1,
-            "entered_at": 1795065295946
+            "entered_at": 1795067031595
           }
         ],
         "total": 3
@@ -5339,12 +5352,12 @@
         "tag": "Running",
         "tone": "success",
         "channel_id": "200000000000000052",
-        "message_id": "1572842590707273782",
+        "message_id": "1572849870953815467",
         "host": "Ada",
-        "starts_at": 1795065295624,
+        "starts_at": 1795067031371,
         "entered_line": "5 people entered.",
         "winners": 1,
-        "ends_at": 1795151695623,
+        "ends_at": 1795153431370,
         "can_end_now": true,
         "can_finish": false,
         "can_reroll": false,
@@ -5384,35 +5397,35 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "tickets": 1,
-            "entered_at": 1795065295663
+            "entered_at": 1795067031398
           },
           {
             "id": "300000000000000213",
             "user_id": "300000000000000213",
             "name": "juno",
             "tickets": 1,
-            "entered_at": 1795065295700
+            "entered_at": 1795067031424
           },
           {
             "id": "300000000000000214",
             "user_id": "300000000000000214",
             "name": "pixel",
             "tickets": 1,
-            "entered_at": 1795065295737
+            "entered_at": 1795067031448
           },
           {
             "id": "300000000000000215",
             "user_id": "300000000000000215",
             "name": "ivy",
             "tickets": 1,
-            "entered_at": 1795065295772
+            "entered_at": 1795067031473
           },
           {
             "id": "300000000000000001",
             "user_id": "300000000000000001",
             "name": "Ada",
             "tickets": 1,
-            "entered_at": 1795065296643
+            "entered_at": 1795067032071
           }
         ],
         "total": 5
@@ -5430,12 +5443,12 @@
         "tag": "Running",
         "tone": "success",
         "channel_id": "200000000000000053",
-        "message_id": "1572842592222169742",
+        "message_id": "1572849872006542859",
         "host": "Ada",
-        "starts_at": 1795065295986,
+        "starts_at": 1795067031622,
         "entered_line": "1 person entered.",
         "winners": 1,
-        "ends_at": 1795238095985,
+        "ends_at": 1795239831621,
         "can_end_now": true,
         "can_finish": false,
         "can_reroll": false,
@@ -5475,7 +5488,7 @@
             "user_id": "300000000000000004",
             "name": "Dee",
             "tickets": 1,
-            "entered_at": 1795065296024
+            "entered_at": 1795067031648
           }
         ],
         "total": 1
@@ -5493,12 +5506,12 @@
         "tag": "Running",
         "tone": "success",
         "channel_id": "200000000000000051",
-        "message_id": "1572842588582430483",
+        "message_id": "1572849869495366256",
         "host": "Ada",
-        "starts_at": 1795065295117,
+        "starts_at": 1795067031023,
         "entered_line": "13 people entered, with 17 entries.",
         "winners": 2,
-        "ends_at": 1795324495116,
+        "ends_at": 1795326231022,
         "can_end_now": true,
         "can_finish": false,
         "can_reroll": false,
@@ -5539,70 +5552,70 @@
             "user_id": "300000000000000201",
             "name": "mika",
             "tickets": 1,
-            "entered_at": 1795065295161
+            "entered_at": 1795067031053
           },
           {
             "id": "300000000000000202",
             "user_id": "300000000000000202",
             "name": "noor",
             "tickets": 1,
-            "entered_at": 1795065295200
+            "entered_at": 1795067031081
           },
           {
             "id": "300000000000000203",
             "user_id": "300000000000000203",
             "name": "tov",
             "tickets": 1,
-            "entered_at": 1795065295239
+            "entered_at": 1795067031108
           },
           {
             "id": "300000000000000204",
             "user_id": "300000000000000204",
             "name": "dax",
             "tickets": 1,
-            "entered_at": 1795065295282
+            "entered_at": 1795067031138
           },
           {
             "id": "300000000000000205",
             "user_id": "300000000000000205",
             "name": "quill",
             "tickets": 1,
-            "entered_at": 1795065295320
+            "entered_at": 1795067031163
           },
           {
             "id": "300000000000000206",
             "user_id": "300000000000000206",
             "name": "lumen",
             "tickets": 1,
-            "entered_at": 1795065295356
+            "entered_at": 1795067031189
           },
           {
             "id": "300000000000000207",
             "user_id": "300000000000000207",
             "name": "sable",
             "tickets": 1,
-            "entered_at": 1795065295393
+            "entered_at": 1795067031215
           },
           {
             "id": "300000000000000209",
             "user_id": "300000000000000209",
             "name": "kato",
             "tickets": 1,
-            "entered_at": 1795065295432
+            "entered_at": 1795067031240
           },
           {
             "id": "300000000000000210",
             "user_id": "300000000000000210",
             "name": "rook",
             "tickets": 1,
-            "entered_at": 1795065295466
+            "entered_at": 1795067031265
           },
           {
             "id": "300000000000000211",
             "user_id": "300000000000000211",
             "name": "ash",
             "tickets": 1,
-            "entered_at": 1795065295510
+            "entered_at": 1795067031290
           }
         ],
         "total": 13
@@ -5620,12 +5633,12 @@
         "tag": "Running",
         "tone": "success",
         "channel_id": "200000000000000052",
-        "message_id": "1572842592551758311",
+        "message_id": "1572849872232165879",
         "host": "Ada",
-        "starts_at": 1795065296064,
+        "starts_at": 1795067031675,
         "entered_line": "2 people entered.",
         "winners": 3,
-        "ends_at": 1795497296063,
+        "ends_at": 1795499031675,
         "can_end_now": true,
         "can_finish": false,
         "can_reroll": false,
@@ -5665,14 +5678,14 @@
             "user_id": "300000000000000216",
             "name": "SirReginaldTheMagnificent of the Northern Realms",
             "tickets": 1,
-            "entered_at": 1795065296108
+            "entered_at": 1795067031705
           },
           {
             "id": "300000000000000212",
             "user_id": "300000000000000212",
             "name": "bea",
             "tickets": 1,
-            "entered_at": 1795065296146
+            "entered_at": 1795067031731
           }
         ],
         "total": 2
@@ -5690,9 +5703,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000052",
-        "message_id": "1571755431569653775",
+        "message_id": "1571762710423535631",
         "host": "kai",
-        "starts_at": 1794546896612,
+        "starts_at": 1794548632050,
         "entered_line": "4 people entered, with 6 entries.",
         "winners": 1,
         "can_end_now": false,
@@ -5702,7 +5715,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1794806098612,
+        "ended_at": 1794807834050,
         "won_line": "Won by Ada.",
         "reroll_title": "Draw a new winner for giveaway #22?",
         "reroll_default": "300000000000000001",
@@ -5731,7 +5744,7 @@
             "name": "Ada",
             "tag": "Claimed",
             "tone": "success",
-            "drawn_at": 1794809696612,
+            "drawn_at": 1794811432050,
             "can_reroll": false
           }
         ],
@@ -5753,28 +5766,28 @@
             "user_id": "300000000000000001",
             "name": "Ada",
             "tickets": 3,
-            "entered_at": 1794547916612
+            "entered_at": 1794549652050
           },
           {
             "id": "300000000000000206",
             "user_id": "300000000000000206",
             "name": "lumen",
             "tickets": 1,
-            "entered_at": 1794548936612
+            "entered_at": 1794550672050
           },
           {
             "id": "300000000000000207",
             "user_id": "300000000000000207",
             "name": "sable",
             "tickets": 1,
-            "entered_at": 1794549956612
+            "entered_at": 1794551692050
           },
           {
             "id": "300000000000000213",
             "user_id": "300000000000000213",
             "name": "juno",
             "tickets": 1,
-            "entered_at": 1794550976612
+            "entered_at": 1794552712050
           }
         ],
         "total": 4
@@ -5792,9 +5805,9 @@
         "tag": "Cancelled",
         "tone": "muted",
         "channel_id": "200000000000000051",
-        "message_id": "1572842594493437802",
+        "message_id": "1572849873556629449",
         "host": "Ada",
-        "starts_at": 1795065296526,
+        "starts_at": 1795067031991,
         "entered_line": "Nobody entered.",
         "winners": 1,
         "can_end_now": false,
@@ -5804,7 +5817,7 @@
         "can_cancel": false,
         "has_entries": false,
         "has_drawn": false,
-        "ended_at": 1795065296568,
+        "ended_at": 1795067032020,
         "ended_line": "Cancelled by Ada.",
         "reroll_choices": []
       }
@@ -5847,9 +5860,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000052",
-        "message_id": "1572842593767714522",
+        "message_id": "1572849873057915046",
         "host": "Ada",
-        "starts_at": 1795065296354,
+        "starts_at": 1795067031873,
         "entered_line": "1 person entered.",
         "winners": 1,
         "can_end_now": false,
@@ -5859,7 +5872,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1795065296447,
+        "ended_at": 1795067031937,
         "ended_line": "Ended early by Ada.",
         "won_line": "Won by Cy.",
         "reroll_choices": []
@@ -5882,7 +5895,7 @@
             "name": "Cy",
             "tag": "Claimed",
             "tone": "success",
-            "drawn_at": 1795065296443,
+            "drawn_at": 1795067031934,
             "can_reroll": false
           }
         ],
@@ -5904,7 +5917,7 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "tickets": 1,
-            "entered_at": 1795065296394
+            "entered_at": 1795067031903
           }
         ],
         "total": 1
@@ -5922,9 +5935,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000051",
-        "message_id": "1571030649085624332",
+        "message_id": "1571037930049241100",
         "host": "kai",
-        "starts_at": 1794369174999,
+        "starts_at": 1794370910943,
         "entered_line": "4 people entered, with 6 entries.",
         "winners": 1,
         "can_end_now": false,
@@ -5934,7 +5947,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1794628376999,
+        "ended_at": 1794630112943,
         "won_line": "Won by Bo.",
         "reroll_title": "Draw a new winner for giveaway #12?",
         "reroll_default": "300000000000000002",
@@ -5963,7 +5976,7 @@
             "name": "Bo",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1794631974999,
+            "drawn_at": 1794633710943,
             "can_reroll": false
           }
         ],
@@ -5985,28 +5998,28 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "tickets": 3,
-            "entered_at": 1794370194999
+            "entered_at": 1794371930943
           },
           {
             "id": "300000000000000206",
             "user_id": "300000000000000206",
             "name": "lumen",
             "tickets": 1,
-            "entered_at": 1794371214999
+            "entered_at": 1794372950943
           },
           {
             "id": "300000000000000209",
             "user_id": "300000000000000209",
             "name": "kato",
             "tickets": 1,
-            "entered_at": 1794372234999
+            "entered_at": 1794373970943
           },
           {
             "id": "300000000000000203",
             "user_id": "300000000000000203",
             "name": "tov",
             "tickets": 1,
-            "entered_at": 1794373254999
+            "entered_at": 1794374990943
           }
         ],
         "total": 4
@@ -6024,9 +6037,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000051",
-        "message_id": "1570305873346035723",
+        "message_id": "1570313154313846795",
         "host": "kai",
-        "starts_at": 1794198834999,
+        "starts_at": 1794200570943,
         "entered_line": "5 people entered.",
         "winners": 2,
         "can_end_now": false,
@@ -6036,7 +6049,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1794458036999,
+        "ended_at": 1794459772943,
         "won_line": "Won by ivy and SirReginaldTheMagnificent of the Northern Realms.",
         "reroll_title": "Draw a new winner for giveaway #11?",
         "reroll_choices": [
@@ -6068,7 +6081,7 @@
             "name": "ivy",
             "tag": "Claimed",
             "tone": "success",
-            "drawn_at": 1794461634999,
+            "drawn_at": 1794463370943,
             "can_reroll": false
           },
           {
@@ -6078,7 +6091,7 @@
             "name": "SirReginaldTheMagnificent of the Northern Realms",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1794461635999,
+            "drawn_at": 1794463371943,
             "can_reroll": false
           }
         ],
@@ -6100,35 +6113,35 @@
             "user_id": "300000000000000215",
             "name": "ivy",
             "tickets": 1,
-            "entered_at": 1794199854999
+            "entered_at": 1794201590943
           },
           {
             "id": "300000000000000216",
             "user_id": "300000000000000216",
             "name": "SirReginaldTheMagnificent of the Northern Realms",
             "tickets": 1,
-            "entered_at": 1794200874999
+            "entered_at": 1794202610943
           },
           {
             "id": "300000000000000209",
             "user_id": "300000000000000209",
             "name": "kato",
             "tickets": 1,
-            "entered_at": 1794201894999
+            "entered_at": 1794203630943
           },
           {
             "id": "300000000000000202",
             "user_id": "300000000000000202",
             "name": "noor",
             "tickets": 1,
-            "entered_at": 1794202914999
+            "entered_at": 1794204650943
           },
           {
             "id": "300000000000000201",
             "user_id": "300000000000000201",
             "name": "mika",
             "tickets": 1,
-            "entered_at": 1794203934999
+            "entered_at": 1794205670943
           }
         ],
         "total": 5
@@ -6146,9 +6159,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000052",
-        "message_id": "1569581097610641418",
+        "message_id": "1569588378578452490",
         "host": "kai",
-        "starts_at": 1794028494999,
+        "starts_at": 1794030230943,
         "entered_line": "3 people entered.",
         "winners": 1,
         "can_end_now": false,
@@ -6158,7 +6171,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1794287696999,
+        "ended_at": 1794289432943,
         "won_line": "Won by Cy.",
         "reroll_title": "Draw a new winner for giveaway #10?",
         "reroll_default": "300000000000000003",
@@ -6187,7 +6200,7 @@
             "name": "Cy",
             "tag": "Claimed",
             "tone": "success",
-            "drawn_at": 1794291294999,
+            "drawn_at": 1794293030943,
             "can_reroll": false
           }
         ],
@@ -6209,21 +6222,21 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "tickets": 1,
-            "entered_at": 1794029514999
+            "entered_at": 1794031250943
           },
           {
             "id": "300000000000000207",
             "user_id": "300000000000000207",
             "name": "sable",
             "tickets": 1,
-            "entered_at": 1794030534999
+            "entered_at": 1794032270943
           },
           {
             "id": "300000000000000208",
             "user_id": "300000000000000208",
             "name": "wren",
             "tickets": 1,
-            "entered_at": 1794031554999
+            "entered_at": 1794033290943
           }
         ],
         "total": 3
@@ -6241,9 +6254,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000051",
-        "message_id": "1568856321871052809",
+        "message_id": "1568863602843058185",
         "host": "kai",
-        "starts_at": 1793845854999,
+        "starts_at": 1793847590943,
         "entered_line": "6 people entered.",
         "winners": 3,
         "can_end_now": false,
@@ -6253,7 +6266,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1794105056999,
+        "ended_at": 1794106792943,
         "won_line": "Won by bea, juno and pixel.",
         "reroll_title": "Draw a new winner for giveaway #9?",
         "reroll_choices": [
@@ -6289,7 +6302,7 @@
             "name": "bea",
             "tag": "Claimed",
             "tone": "success",
-            "drawn_at": 1794108654999,
+            "drawn_at": 1794110390943,
             "can_reroll": false
           },
           {
@@ -6299,7 +6312,7 @@
             "name": "juno",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1794108655999,
+            "drawn_at": 1794110391943,
             "can_reroll": false
           },
           {
@@ -6309,7 +6322,7 @@
             "name": "pixel",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1794108656999,
+            "drawn_at": 1794110392943,
             "can_reroll": false
           }
         ],
@@ -6331,42 +6344,42 @@
             "user_id": "300000000000000212",
             "name": "bea",
             "tickets": 1,
-            "entered_at": 1793846874999
+            "entered_at": 1793848610943
           },
           {
             "id": "300000000000000213",
             "user_id": "300000000000000213",
             "name": "juno",
             "tickets": 1,
-            "entered_at": 1793847894999
+            "entered_at": 1793849630943
           },
           {
             "id": "300000000000000214",
             "user_id": "300000000000000214",
             "name": "pixel",
             "tickets": 1,
-            "entered_at": 1793848914999
+            "entered_at": 1793850650943
           },
           {
             "id": "300000000000000215",
             "user_id": "300000000000000215",
             "name": "ivy",
             "tickets": 1,
-            "entered_at": 1793849934999
+            "entered_at": 1793851670943
           },
           {
             "id": "300000000000000208",
             "user_id": "300000000000000208",
             "name": "wren",
             "tickets": 1,
-            "entered_at": 1793850954999
+            "entered_at": 1793852690943
           },
           {
             "id": "300000000000000207",
             "user_id": "300000000000000207",
             "name": "sable",
             "tickets": 1,
-            "entered_at": 1793851974999
+            "entered_at": 1793853710943
           }
         ],
         "total": 6
@@ -6384,9 +6397,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000051",
-        "message_id": "1568131546131464200",
+        "message_id": "1568138827107663880",
         "host": "Ada",
-        "starts_at": 1793675514999,
+        "starts_at": 1793677250943,
         "entered_line": "4 people entered, with 6 entries.",
         "winners": 1,
         "can_end_now": false,
@@ -6396,7 +6409,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1793934716999,
+        "ended_at": 1793936452943,
         "ended_line": "Ended early by Ada.",
         "won_line": "Won by ash.",
         "reroll_title": "Draw a new winner for giveaway #8?",
@@ -6426,7 +6439,7 @@
             "name": "ash",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1793938314999,
+            "drawn_at": 1793940050943,
             "can_reroll": false
           }
         ],
@@ -6448,28 +6461,28 @@
             "user_id": "300000000000000211",
             "name": "ash",
             "tickets": 1,
-            "entered_at": 1793676534999
+            "entered_at": 1793678270943
           },
           {
             "id": "300000000000000212",
             "user_id": "300000000000000212",
             "name": "bea",
             "tickets": 1,
-            "entered_at": 1793677554999
+            "entered_at": 1793679290943
           },
           {
             "id": "300000000000000213",
             "user_id": "300000000000000213",
             "name": "juno",
             "tickets": 1,
-            "entered_at": 1793678574999
+            "entered_at": 1793680310943
           },
           {
             "id": "300000000000000002",
             "user_id": "300000000000000002",
             "name": "Bo",
             "tickets": 3,
-            "entered_at": 1793679594999
+            "entered_at": 1793681330943
           }
         ],
         "total": 4
@@ -6487,9 +6500,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000052",
-        "message_id": "1567406770400264199",
+        "message_id": "1567414051376463879",
         "host": "kai",
-        "starts_at": 1793505174999,
+        "starts_at": 1793506910943,
         "entered_line": "Nobody entered.",
         "winners": 1,
         "can_end_now": false,
@@ -6499,7 +6512,7 @@
         "can_cancel": false,
         "has_entries": false,
         "has_drawn": false,
-        "ended_at": 1793764376999,
+        "ended_at": 1793766112943,
         "won_line": "Nobody entered, so nobody won.",
         "reroll_choices": []
       }
@@ -6542,9 +6555,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000051",
-        "message_id": "1566681994660675590",
+        "message_id": "1566689275641069574",
         "host": "kai",
-        "starts_at": 1793334834999,
+        "starts_at": 1793336570943,
         "entered_line": "4 people entered.",
         "winners": 1,
         "can_end_now": false,
@@ -6554,7 +6567,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1793594756999,
+        "ended_at": 1793596492943,
         "won_line": "Won by quill.",
         "reroll_title": "Draw a new winner for giveaway #6?",
         "reroll_default": "300000000000000205",
@@ -6583,7 +6596,7 @@
             "name": "quill",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1793597634999,
+            "drawn_at": 1793599370943,
             "can_reroll": false
           }
         ],
@@ -6605,28 +6618,28 @@
             "user_id": "300000000000000205",
             "name": "quill",
             "tickets": 1,
-            "entered_at": 1793335854999
+            "entered_at": 1793337590943
           },
           {
             "id": "300000000000000215",
             "user_id": "300000000000000215",
             "name": "ivy",
             "tickets": 1,
-            "entered_at": 1793336874999
+            "entered_at": 1793338610943
           },
           {
             "id": "300000000000000216",
             "user_id": "300000000000000216",
             "name": "SirReginaldTheMagnificent of the Northern Realms",
             "tickets": 1,
-            "entered_at": 1793337894999
+            "entered_at": 1793339630943
           },
           {
             "id": "300000000000000003",
             "user_id": "300000000000000003",
             "name": "Cy",
             "tickets": 1,
-            "entered_at": 1793338914999
+            "entered_at": 1793340650943
           }
         ],
         "total": 4
@@ -6644,9 +6657,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000052",
-        "message_id": "1565957218921086981",
+        "message_id": "1565964499905675269",
         "host": "kai",
-        "starts_at": 1793164494999,
+        "starts_at": 1793166230943,
         "entered_line": "4 people entered.",
         "winners": 1,
         "can_end_now": false,
@@ -6656,7 +6669,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1793423696999,
+        "ended_at": 1793425432943,
         "won_line": "Won by dax.",
         "reroll_title": "Draw a new winner for giveaway #5?",
         "reroll_default": "300000000000000204",
@@ -6685,7 +6698,7 @@
             "name": "rook",
             "tag": "Skipped",
             "tone": "muted",
-            "drawn_at": 1793427294999,
+            "drawn_at": 1793429030943,
             "can_reroll": false,
             "reason_line": "Skipped: they had left the server."
           },
@@ -6696,7 +6709,7 @@
             "name": "dax",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1793427295999,
+            "drawn_at": 1793429031943,
             "can_reroll": false
           }
         ],
@@ -6718,28 +6731,28 @@
             "user_id": "300000000000000204",
             "name": "dax",
             "tickets": 1,
-            "entered_at": 1793165514999
+            "entered_at": 1793167250943
           },
           {
             "id": "300000000000000210",
             "user_id": "300000000000000210",
             "name": "rook",
             "tickets": 1,
-            "entered_at": 1793166534999
+            "entered_at": 1793168270943
           },
           {
             "id": "300000000000000213",
             "user_id": "300000000000000213",
             "name": "juno",
             "tickets": 1,
-            "entered_at": 1793167554999
+            "entered_at": 1793169290943
           },
           {
             "id": "300000000000000214",
             "user_id": "300000000000000214",
             "name": "pixel",
             "tickets": 1,
-            "entered_at": 1793168574999
+            "entered_at": 1793170310943
           }
         ],
         "total": 4
@@ -6757,9 +6770,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000051",
-        "message_id": "1565232443181498372",
+        "message_id": "1565239724170280964",
         "host": "kai",
-        "starts_at": 1792981854999,
+        "starts_at": 1792983590943,
         "entered_line": "5 people entered.",
         "winners": 1,
         "can_end_now": false,
@@ -6770,7 +6783,7 @@
         "has_entries": true,
         "has_drawn": true,
         "about": "A full-colour drawing of your character by **lumen**.",
-        "ended_at": 1793241056999,
+        "ended_at": 1793242792943,
         "won_line": "Won by tov.",
         "redraws_line": "Drawn again once because a winner didn't claim in time.",
         "reroll_title": "Draw a new winner for giveaway #4?",
@@ -6800,7 +6813,7 @@
             "name": "Cy",
             "tag": "Time ran out",
             "tone": "muted",
-            "drawn_at": 1793244654999,
+            "drawn_at": 1793246390943,
             "can_reroll": false,
             "reason_line": "Replaced by tov."
           },
@@ -6811,7 +6824,7 @@
             "name": "tov",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1793248255999,
+            "drawn_at": 1793249991943,
             "can_reroll": false
           }
         ],
@@ -6833,35 +6846,35 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "tickets": 1,
-            "entered_at": 1792982874999
+            "entered_at": 1792984610943
           },
           {
             "id": "300000000000000203",
             "user_id": "300000000000000203",
             "name": "tov",
             "tickets": 1,
-            "entered_at": 1792983894999
+            "entered_at": 1792985630943
           },
           {
             "id": "300000000000000204",
             "user_id": "300000000000000204",
             "name": "dax",
             "tickets": 1,
-            "entered_at": 1792984914999
+            "entered_at": 1792986650943
           },
           {
             "id": "300000000000000211",
             "user_id": "300000000000000211",
             "name": "ash",
             "tickets": 1,
-            "entered_at": 1792985934999
+            "entered_at": 1792987670943
           },
           {
             "id": "300000000000000212",
             "user_id": "300000000000000212",
             "name": "bea",
             "tickets": 1,
-            "entered_at": 1792986954999
+            "entered_at": 1792988690943
           }
         ],
         "total": 5
@@ -6879,9 +6892,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000051",
-        "message_id": "1564145279576309763",
+        "message_id": "1564152560565092355",
         "host": "kai",
-        "starts_at": 1792725114999,
+        "starts_at": 1792726850943,
         "entered_line": "7 people entered.",
         "winners": 2,
         "can_end_now": false,
@@ -6891,7 +6904,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1792984316999,
+        "ended_at": 1792986052943,
         "won_line": "Won by mika and noor.",
         "reroll_title": "Draw a new winner for giveaway #3?",
         "reroll_choices": [
@@ -6923,7 +6936,7 @@
             "name": "mika",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1792987914999,
+            "drawn_at": 1792989650943,
             "can_reroll": false
           },
           {
@@ -6933,7 +6946,7 @@
             "name": "noor",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1792987915999,
+            "drawn_at": 1792989651943,
             "can_reroll": false
           }
         ],
@@ -6955,49 +6968,49 @@
             "user_id": "300000000000000201",
             "name": "mika",
             "tickets": 1,
-            "entered_at": 1792726134999
+            "entered_at": 1792727870943
           },
           {
             "id": "300000000000000202",
             "user_id": "300000000000000202",
             "name": "noor",
             "tickets": 1,
-            "entered_at": 1792727154999
+            "entered_at": 1792728890943
           },
           {
             "id": "300000000000000203",
             "user_id": "300000000000000203",
             "name": "tov",
             "tickets": 1,
-            "entered_at": 1792728174999
+            "entered_at": 1792729910943
           },
           {
             "id": "300000000000000208",
             "user_id": "300000000000000208",
             "name": "wren",
             "tickets": 1,
-            "entered_at": 1792729194999
+            "entered_at": 1792730930943
           },
           {
             "id": "300000000000000209",
             "user_id": "300000000000000209",
             "name": "kato",
             "tickets": 1,
-            "entered_at": 1792730214999
+            "entered_at": 1792731950943
           },
           {
             "id": "300000000000000210",
             "user_id": "300000000000000210",
             "name": "rook",
             "tickets": 1,
-            "entered_at": 1792731234999
+            "entered_at": 1792732970943
           },
           {
             "id": "300000000000000003",
             "user_id": "300000000000000003",
             "name": "Cy",
             "tickets": 1,
-            "entered_at": 1792732254999
+            "entered_at": 1792733990943
           }
         ],
         "total": 7
@@ -7015,9 +7028,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000051",
-        "message_id": "1563420503832526850",
+        "message_id": "1563427784829698050",
         "host": "kai",
-        "starts_at": 1792554774999,
+        "starts_at": 1792556510943,
         "entered_line": "8 people entered, with 10 entries.",
         "winners": 1,
         "can_end_now": false,
@@ -7027,7 +7040,7 @@
         "can_cancel": false,
         "has_entries": true,
         "has_drawn": true,
-        "ended_at": 1792813976999,
+        "ended_at": 1792815712943,
         "won_line": "Won by Bo.",
         "reroll_title": "Draw a new winner for giveaway #2?",
         "reroll_default": "300000000000000002",
@@ -7056,7 +7069,7 @@
             "name": "Bo",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1792817574999,
+            "drawn_at": 1792819310943,
             "can_reroll": false
           }
         ],
@@ -7078,56 +7091,56 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "tickets": 3,
-            "entered_at": 1792555794999
+            "entered_at": 1792557530943
           },
           {
             "id": "300000000000000201",
             "user_id": "300000000000000201",
             "name": "mika",
             "tickets": 1,
-            "entered_at": 1792556814999
+            "entered_at": 1792558550943
           },
           {
             "id": "300000000000000202",
             "user_id": "300000000000000202",
             "name": "noor",
             "tickets": 1,
-            "entered_at": 1792557834999
+            "entered_at": 1792559570943
           },
           {
             "id": "300000000000000203",
             "user_id": "300000000000000203",
             "name": "tov",
             "tickets": 1,
-            "entered_at": 1792558854999
+            "entered_at": 1792560590943
           },
           {
             "id": "300000000000000204",
             "user_id": "300000000000000204",
             "name": "dax",
             "tickets": 1,
-            "entered_at": 1792559874999
+            "entered_at": 1792561610943
           },
           {
             "id": "300000000000000205",
             "user_id": "300000000000000205",
             "name": "quill",
             "tickets": 1,
-            "entered_at": 1792560894999
+            "entered_at": 1792562630943
           },
           {
             "id": "300000000000000206",
             "user_id": "300000000000000206",
             "name": "lumen",
             "tickets": 1,
-            "entered_at": 1792561914999
+            "entered_at": 1792563650943
           },
           {
             "id": "300000000000000207",
             "user_id": "300000000000000207",
             "name": "sable",
             "tickets": 1,
-            "entered_at": 1792562934999
+            "entered_at": 1792564670943
           }
         ],
         "total": 8
@@ -7145,9 +7158,9 @@
         "tag": "Ended",
         "tone": "default",
         "channel_id": "200000000000000051",
-        "message_id": "1556535134381932545",
+        "message_id": "1556542415379103745",
         "host": "kai",
-        "starts_at": 1790915634999,
+        "starts_at": 1790917370943,
         "entered_line": "5 people entered.",
         "winners": 1,
         "can_end_now": false,
@@ -7157,7 +7170,7 @@
         "can_cancel": false,
         "has_entries": false,
         "has_drawn": true,
-        "ended_at": 1791174836999,
+        "ended_at": 1791176572943,
         "won_line": "Won by mika.",
         "cleared_line": "Its entries were cleared 30 days after it ended, so it can't be drawn again.",
         "reroll_choices": []
@@ -7180,7 +7193,7 @@
             "name": "mika",
             "tag": "Won",
             "tone": "success",
-            "drawn_at": 1791178434999,
+            "drawn_at": 1791180170943,
             "can_reroll": false
           }
         ],
@@ -7232,7 +7245,7 @@
         "action": "end",
         "giveaway": 14
       },
-      "done": "Giveaway #14 ended. Won by ivy."
+      "done": "Giveaway #14 ended. Won by pixel."
     },
     {
       "method": "giveaways_run",
