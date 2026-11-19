@@ -19,6 +19,7 @@ import { Permissions } from "../src/discord/api.ts";
 import { DiscordRest, type RequestOptions } from "../src/discord/rest.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
 import { FakeRest, snowflake, type RecordedRequest } from "./discord/fakes.ts";
+import { resetDiscordGuard } from "../src/discord/invalid-requests.ts";
 
 const APP = "500000000000000001";
 const ME = "500000000000000009";
@@ -45,6 +46,8 @@ let messages: Set<string>;
 let override: ((req: RecordedRequest) => ReturnType<typeof fake.handler>) | null;
 
 beforeEach(async () => {
+  // A test's refusals aren't the next test's (invalid-requests.ts remembers them for the same request).
+  resetDiscordGuard();
   directory.actions.clear();
   await directory.guildInstalled(GUILD, "Cafe", { ownerId: OWNER });
   for (const user of [ANA, BO, CLOSED, ME, NOBODY]) await directory.recordChoice("mod1", user, Date.now());

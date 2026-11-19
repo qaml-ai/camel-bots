@@ -7,6 +7,7 @@ import { checkFiles } from "../src/discord/files.ts";
 import { notAddedChannel } from "../src/discord/manage.ts";
 import { DiscordApiError, DiscordRest } from "../src/discord/rest.ts";
 import { FakeRest, snowflake } from "./discord/fakes.ts";
+import { resetDiscordGuard } from "../src/discord/invalid-requests.ts";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000001";
@@ -25,6 +26,8 @@ await directory.bind("rex1", GUILD, [BOUND]);
 beforeEach(() => {
   fake.requests.length = 0;
   fake.handler = () => undefined;
+  // A test's refusals aren't the next test's (invalid-requests.ts remembers them for the same request).
+  resetDiscordGuard();
 });
 
 const messageEvent = (bot = "mochi1"): MessageEvent => ({
@@ -327,6 +330,8 @@ test("acted: set by a send, a reply or a reaction once Discord took it; not by a
   await assert.rejects(failed.reply(event, "hi"), /Missing Permissions/);
   assert.equal(failed.acted, false);
   fake.handler = () => undefined;
+  // The same reply would be refused at once for 30 s (invalid-requests.ts): past it.
+  resetDiscordGuard();
 
   const replier = make();
   await replier.reply(event, "hi");

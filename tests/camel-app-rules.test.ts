@@ -17,6 +17,7 @@ import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import { appNews, ownerNoticeDm } from "../src/ops/owner-notices.ts";
 import { classOf, digest, dmAlerts, notify, OpsWatcher, reconcile } from "../src/ops/watcher.ts";
 import { FakeRest, snowflake, until } from "./discord/fakes.ts";
+import { resetDiscordGuard } from "../src/discord/invalid-requests.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
@@ -42,6 +43,8 @@ const alerts: OutgoingMail[] = [];
 const mail = { from: "ops@example.test", to: ["team@example.test"], mailer: { async send(message: OutgoingMail) { alerts.push(message); } } };
 let first: PgBotDirectory, second: PgBotDirectory;
 beforeEach(async () => {
+  // A test's refusals aren't the next test's (invalid-requests.ts remembers them for the same request).
+  resetDiscordGuard();
   await db.query("truncate discord_actions, camel_rule_hits, bot_choosers, app_dm_stops, ops_events, ops_findings");
   await db.query("delete from ops_state where key = 'camel_app_dm_ceiling'");
   alerts.length = 0;
