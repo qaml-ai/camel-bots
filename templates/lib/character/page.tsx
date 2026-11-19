@@ -71,8 +71,9 @@ export default (
               hint="It answers every message in these. Pick a channel made for talking with it. New threads are added in Discord, with the bot's settings command." />
           </Form>
           <Form action={bot.method("character_set")} submit="Save quiet channels">
-            <Field name="character_quietChannels" label="Quiet channels" type="channel" multiple max={25}
-              default={bot.data("character_overview").quiet_channels} hint="It never speaks in these, even when someone talks to it." />
+            <Field name="character_quietChannels" label="Quiet channels" type="channel" multiple max={25} channelTypes={["text", "announcement", "voice", "stage", "thread"]}
+              default={bot.data("character_overview").quiet_channels}
+              hint="It never speaks in these, even when someone talks to it. New threads are added in Discord, with the bot's settings command." />
           </Form>
         </Section>
         <Section title="How it behaves">

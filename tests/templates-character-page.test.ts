@@ -63,7 +63,7 @@ test("every setting's Switch or Field holds its label and bounds exactly once, w
     starter: "It starts a conversation in its first chat channel when that channel has been quiet for hours in the daytime and people are around. Once a day at most.",
     pictures: "It makes a picture when someone asks for one. A few a day per person. Pictures follow the Content setting too.",
     chatChannels: "It answers every message in these. Pick a channel made for talking with it. New threads are added in Discord, with the bot's settings command.",
-    quietChannels: "It never speaks in these, even when someone talks to it.",
+    quietChannels: "It never speaks in these, even when someone talks to it. New threads are added in Discord, with the bot's settings command.",
     dailyReplies: "The most it answers in this server each day. After that it rests until its day starts over. The top of this page says when it's back. This saves the bot's AI budget.",
     joinIn: "How often it joins in without being asked, only in channels where someone talked to it today. Anyone can tell it to stop.",
     content: "What it may talk about and draw here. Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing and spooky stories, never anything sexual.",
@@ -79,6 +79,7 @@ test("every setting's Switch or Field holds its label and bounds exactly once, w
     if (setting.kind === "channels") {
       assert.equal(lit(control.p?.max), setting.max, name);
       if (name === "chatChannels") assert.deepEqual(lit(control.p?.channelTypes), SETTINGS.chatChannels.channelTypes, name);
+      else if (name === "quietChannels") assert.deepEqual(lit(control.p?.channelTypes), ["text", "announcement", "voice", "stage", "thread"], name);
       else assert.equal(control.p?.channelTypes, undefined, name);
     } else if (setting.kind === "number") assert.deepEqual([lit(control.p?.min), lit(control.p?.max)], [setting.min, setting.max]);
     else if (setting.kind === "text") assert.equal(lit(control.p?.max), setting.max);

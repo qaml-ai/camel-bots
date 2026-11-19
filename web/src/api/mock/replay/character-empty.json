@@ -1,6 +1,6 @@
 {
   "module": "character",
-  "recordedAt": 1795046763035,
+  "recordedAt": 1795048496394,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -46,7 +46,7 @@
       "character_forget"
     ],
     "configKeys": [],
-    "sourceHash": "a26a4e4a043a965c",
+    "sourceHash": "ece755f7331f1109",
     "root": {
       "t": "Page",
       "p": {
@@ -736,6 +736,15 @@
                             "max": {
                               "lit": 25
                             },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "announcement",
+                                "voice",
+                                "stage",
+                                "thread"
+                              ]
+                            },
                             "default": {
                               "data": 0,
                               "path": [
@@ -743,7 +752,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "It never speaks in these, even when someone talks to it."
+                              "lit": "It never speaks in these, even when someone talks to it. New threads are added in Discord, with the bot's settings command."
                             }
                           }
                         }

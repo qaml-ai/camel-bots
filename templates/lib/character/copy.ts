@@ -152,6 +152,8 @@ export const PAGE = {
 
   // Saying no
   reload: "That didn't work. Reload the page and try again.",
+  /** A channel that isn't one of this server's listed channels: on the page, a newly picked thread (a read it can't make). */
+  channelsNotListed: "Pick channels from this server's list. New threads are added in Discord, with the bot's settings command.",
   cantReadChannels: "The bot can't read this server's channels right now, so it can't save them. Try again later.",
   changed: "Something changed since you opened this. Open it again.",
   /** Forget everything when the count moved since the window opened (a note saved meanwhile): the new count, press again. */

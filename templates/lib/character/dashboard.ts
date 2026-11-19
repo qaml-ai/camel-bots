@@ -185,9 +185,13 @@ async function set(args: Args, who: PageCaller, ctx: Ctx, core: CharacterCore): 
     // The page shows cleaned text, so saving it untouched must keep the original setting.
     if (key === "serverNotes" && value === cleanText(before.serverNotes as string)) continue;
     // These handlers can exist without the page's pickers. Check new channels here; held ids need no read.
-    const checked = key === "chatChannels" || key === "quietChannels"
+    const channels = key === "chatChannels" || key === "quietChannels";
+    const checked = channels
       ? await core.checkSettingIn(guild, key, value).catch(() => who.refuse(PAGE.cantReadChannels))
       : core.checkSetting(key, value);
+    // Well-formed channels that aren't this server's listed ones: from the page, that's a newly picked thread, whose
+    // read the character can't make (neither `channels` nor `manageChannels`).
+    if (!checked.ok && channels && core.checkSetting(key, value).ok) who.refuse(PAGE.channelsNotListed);
     if (!checked.ok) who.refuse(safeWords(checked.words, PAGE.reload));
     await core.setSetting(guild, key, checked.value);
   }
