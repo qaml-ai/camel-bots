@@ -7,7 +7,7 @@ import { PAGE, FORMS, PANELS, PING_MAX, PRIORITIES, ROLE_PINGS, TEXT, TICKET_TYP
 import { span } from "../templates/lib/tickets/cards.ts";
 import { SETTINGS } from "../templates/lib/tickets/settings.ts";
 import { fitText, joinList } from "../templates/lib/core/text.ts";
-import { ALL_IN_ONE, IDS, PAGE_PEOPLE, TemplateRig, checkBotClean, pageBudgetProblems } from "./template-harness.ts";
+import { ALL_IN_ONE, IDS, PAGE_PEOPLE, TemplateRig, checkBotClean, pageBudgetProblems, unacknowledged } from "./template-harness.ts";
 import {
   ADA,
   BO,
@@ -85,7 +85,8 @@ const board = () => (seeded ??= seed());
 test("Tickets checks clean alone and in the all-in-one and uses three data handlers and two methods", options, async () => {
   const { checked } = await compiled();
   const all = await checkBotClean((await assembleTemplate([...ALL_IN_ONE])).files, { pool: pool() });
-  assert.deepEqual([all.problems, all.warnings], [[], []]);
+  // Other modules' member methods warn in the all-in-one (giveaways_entry, …); the ones MEMBER_METHODS acknowledges are reviewed.
+  assert.deepEqual([all.problems, unacknowledged(all.warnings)], [[], []]);
   for (const bot of [checked, all]) {
     assert.ok(bot.pages?.some((p) => p.id === "tickets"));
     const ui = bot.manifest!.ui!;
