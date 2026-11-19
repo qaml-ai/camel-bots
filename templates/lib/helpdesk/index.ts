@@ -84,7 +84,7 @@ export default defineModule({
     if (event.name === "notes") return notesCommand(guild, ctx, core);
     if (event.name === "import-notes") return importCommand(event, ctx, core);
     if (event.name === "export-notes") return exportCommand(event, ctx, core);
-    if (event.name === "unanswered") return void (await ctx.reply(await unansweredCard(ctx, guild, 0, await tipFor(ctx, core, guild))));
+    if (event.name === "unanswered") return void (await ctx.reply(await unansweredCard(ctx, core, guild, 0, await tipFor(ctx, core, guild))));
   },
 
   async interaction(event, ctx, core) {
@@ -97,7 +97,7 @@ export default defineModule({
     if (action === "card") return cardClick(event, ctx, core);
     if (action === "replace") return noteFormSent(event, ctx, core);
     if (action === "unans") {
-      if (event.message) await ctx.discord.edit(event.message.id, await unansweredCard(ctx, guild, pageOf(event.customId, "helpdesk:unans")));
+      if (event.message) await ctx.discord.edit(event.message.id, await unansweredCard(ctx, core, guild, pageOf(event.customId, "helpdesk:unans")));
       return;
     }
     if (action === "teach" || action === "dismiss") {
@@ -105,7 +105,7 @@ export default defineModule({
       if (!row) return void (await ctx.reply(privately(COPY.gone)));
       if (action === "teach") return void (await teach(event, ctx, core, row));
       await closeSameWording(ctx, guild, row.norm, "dismissed");
-      if (event.message) await ctx.discord.edit(event.message.id, await unansweredCard(ctx, guild, Number(page) || 0));
+      if (event.message) await ctx.discord.edit(event.message.id, await unansweredCard(ctx, core, guild, Number(page) || 0));
       return;
     }
     return notesClick(event, ctx, core);

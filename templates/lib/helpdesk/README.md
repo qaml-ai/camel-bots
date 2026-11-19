@@ -12,7 +12,10 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   asker, and pauses during core's raid mode.
 - **Threads.** In a help channel's threads, the bot answers only when it's mentioned. The message event doesn't say
   whether a thread is private, and a private thread's questions would otherwise be kept and shown to staff and managers
-  who can't see it. An addressed one takes the help channel's path (it's kept for staff when unanswered).
+  who can't see it. An addressed one takes the help channel's path (it's kept for staff when unanswered). Questions
+  kept quietly in a thread before this (under the thread's id), or in a channel that's no longer a help channel, are
+  left out of every list and count of kept questions (`SHOWN` in store.ts: the page, `faq unanswered`, the weekly
+  summary, the /settings lines) and of the page's actions by id, until they're deleted at 30 days.
 - **One check before, one after.** `ctx.decide` (check.ts) reads the notes (every note while they fit 24,000
   characters; else the 12 best by the word index, words.ts, and every title) and judges the message: thanks,
   didn't help, not a question, answered by a note, only the staff can do it, off-topic, or unknown. A written answer

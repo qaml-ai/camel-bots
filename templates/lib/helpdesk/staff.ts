@@ -158,7 +158,7 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
     const refused = await mayStaff(core, guild, event.user.id);
     if (refused) return void (await say(refused.text));
     if (action === "ping") return void (await say((await setPing(ctx, guild, event.user.id)) ? COPY.pingOn : COPY.pingOff));
-    return void (await ctx.reply({ ...(await unansweredCard(ctx, guild, 0)), ephemeral: true }));
+    return void (await ctx.reply({ ...(await unansweredCard(ctx, core, guild, 0)), ephemeral: true }));
   }
   // A card press without a message still refuses as gone; it must not become a page action.
   await workQuestion(ctx, core, guild, event.user, Number(id), action as QuestionAction, {
@@ -291,9 +291,9 @@ export async function weeklySummary(timer: Timer, ctx: Ctx, core: HelpdeskCore):
   const guild = timer.guild;
   await armWeekly(core, guild, Math.max(Date.now(), timer.due) + 60_000);
   const settings = await core.settings(guild);
-  const week = await weekCounts(ctx, guild);
+  const week = await weekCounts(ctx, guild, settings.helpChannels);
   if (settings.unknownToStaff !== "weekly" || !settings.staffChannel || !week.asked) return;
-  const top = (await unansweredGroups(ctx, guild, Date.now() - 7 * 86_400_000)).sort((a, b) => b.times - a.times).slice(0, 5);
+  const top = (await unansweredGroups(ctx, guild, Date.now() - 7 * 86_400_000, settings.helpChannels)).sort((a, b) => b.times - a.times).slice(0, 5);
   const asked = top.map(row => fillTemplate(COPY.weeklyLine, { question: unmentioned(fitText(row.text.replace(/\s+/g, " "), 100)), times: times(row.times) }));
   await core.post({ guild, channel: settings.staffChannel, purpose: "weekly" }, card({
     title: COPY.weeklyTitle,

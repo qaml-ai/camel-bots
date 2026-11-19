@@ -55,8 +55,8 @@ export function noteView(note: Note): LayoutMessage {
 }
 
 /** `faq unanswered`: the questions it couldn't answer in the last 30 days, five a page, each with Answer and Dismiss. */
-export async function unansweredCard(ctx: Ctx, guild: string, page: number, tip = ""): Promise<LayoutMessage> {
-  const groups = await unansweredGroups(ctx, guild, Date.now() - LIMITS.keepMs);
+export async function unansweredCard(ctx: Ctx, core: HelpdeskCore, guild: string, page: number, tip = ""): Promise<LayoutMessage> {
+  const groups = await unansweredGroups(ctx, guild, Date.now() - LIMITS.keepMs, (await core.settings(guild)).helpChannels);
   if (!groups.length) return card({ title: COPY.unansweredHeading, text: [COPY.unansweredEmpty, tip] });
   const pages = Math.ceil(groups.length / 5);
   const at = Math.min(Math.max(0, page), pages - 1);
@@ -92,7 +92,7 @@ export async function panelLines(ctx: Ctx, core: HelpdeskCore, guild: string, pa
   }
   const sources = [...parts.values()].map(part => fillTemplate(part.template, { n: part.n, channel: channelMention(part.channel) })).join(", ");
   const total = groups.reduce((sum, group) => sum + group.n, 0);
-  const week = await weekCounts(ctx, guild);
+  const week = await weekCounts(ctx, guild, (await core.settings(guild)).helpChannels);
   const lines = [
     total ? fillTemplate(COPY.panelNotes, { n: total, sources }) : named(core, COPY.panelNoNotes),
     fillTemplate(COPY.panelWeek, { a: week.answered, h: week.helpful, u: week.unhelpful, k: week.unanswered }),

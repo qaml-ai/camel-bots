@@ -6,7 +6,7 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { canonicalZone, fitText, isBusy, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, DAILY_ANSWERS, LIMITS, PAGE, ROLE_PINGS, STARTER_NOTES, TICKETS_TYPE } from "./config.ts";
 import { SETTINGS, type HelpdeskCore, type HelpdeskSettings } from "./settings.ts";
-import { askedPrivately, getNote, getQuestion, idList, readState, utcDay, weekCounts, type Note, type Question } from "./store.ts";
+import { SHOWN, askedPrivately, getNote, getQuestion, idList, readState, shownIn, shownRow, utcDay, weekCounts, type Note, type Question } from "./store.ts";
 import { addNotes, clean, deleteNote, editNote, ensureState } from "./notes.ts";
 import { mayStaff, recheckRequests, setPing, settingsChanged, workQuestion, type Refused } from "./staff.ts";
 import { importChannel, type Imported } from "./importer.ts";
@@ -228,16 +228,17 @@ function pausedUntil(now: number, zone: string): string {
 async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCore) {
   return guarded(who, async (who: PageCaller) => {
     const guild = who.guild.id, now = Date.now(), settings = await core.settings(guild), state = await readState(ctx, guild);
+    const shown = shownIn(settings.helpChannels);
     const [counts] = await ctx.sql.query<{ waiting: number; unanswered: number; unanswered_times: number }>(
       `select coalesce(sum(handed_at > 0 and handoff_at = 0 and card_done = 0), 0) as waiting,
        count(distinct case when status in ('unknown', 'unsure') and asked_at >= ? then norm end) as unanswered,
-       coalesce(sum(status in ('unknown', 'unsure') and asked_at >= ?), 0) as unanswered_times from helpdesk_questions where guild_id = ?`,
-      now - LIMITS.keepMs, now - LIMITS.keepMs, guild);
-    const week = await weekCounts(ctx, guild);
+       coalesce(sum(status in ('unknown', 'unsure') and asked_at >= ?), 0) as unanswered_times from helpdesk_questions where guild_id = ? and ${SHOWN}`,
+      now - LIMITS.keepMs, now - LIMITS.keepMs, guild, shown);
+    const week = await weekCounts(ctx, guild, settings.helpChannels);
     const [notes] = await ctx.sql.query<{ notes: number; flagged: number }>(
       "select count(*) as notes, coalesce(sum(unhelpful >= helpful + 3), 0) as flagged from helpdesk_notes where guild_id = ?", guild);
     const [used] = await ctx.sql.query<{ total: number }>(
-      "select count(distinct j.value) as total from helpdesk_questions q, json_each(q.notes) j where q.guild_id = ? and q.asked_at >= ?", guild, now - 7 * DAY);
+      `select count(distinct j.value) as total from helpdesk_questions q, json_each(q.notes) j where q.guild_id = ? and q.asked_at >= ? and ${SHOWN}`, guild, now - 7 * DAY, shown);
     const ping = await ctx.sql.query("select user_id from helpdesk_pings where guild_id = ? and user_id = ?", guild, who.user.id);
     const imported = await ctx.sql.query<{ source_channel: string; total: number }>(
       "select source_channel, count(*) as total from helpdesk_notes where guild_id = ? and source = 'import' group by source_channel", guild);
@@ -297,12 +298,14 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     const { limit, offset } = view === "rated" ? { limit: 3, offset: 0 } : pageOf(args, 10);
     const what = choice(args.what, ["all", "answered", "quoted", "unknown", "handed", "removed"], who);
     const rating = choice(args.rating, ["all", "helped", "unhelped", "none"], who);
-    const params: Array<string | number> = [guild];
+    // Every view leaves out questions kept quietly outside today's help channels (SHOWN in store.ts).
+    const shown = shownIn((await core.settings(guild)).helpChannels);
+    const params: Array<string | number> = [guild, shown];
     let from: string;
-    if (view === "waiting") from = `from helpdesk_questions where guild_id = ? and ${WAITING}`;
+    if (view === "waiting") from = `from helpdesk_questions where guild_id = ? and ${SHOWN} and ${WAITING}`;
     else if (view === "rated") {
       // Never a question asked privately: answered ones are counted, never listed.
-      from = `from helpdesk_questions where guild_id = ? and asked_at >= ? and rating = -1 and ${NOT_PRIVATE}
+      from = `from helpdesk_questions where guild_id = ? and ${SHOWN} and asked_at >= ? and rating = -1 and ${NOT_PRIVATE}
         and exists (select 1 from json_each(notes) where value = ?)`;
       params.push(now - LIMITS.keepMs, numberArg(args.note, who));
     } else {
@@ -310,9 +313,9 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
       if (view === "unanswered") {
         from = `from (select *, count(*) over (partition by norm) as times,
           row_number() over (partition by norm order by asked_at desc, id desc) as place
-          from helpdesk_questions where guild_id = ? and asked_at >= ? and ${OPEN}) where place = 1`;
+          from helpdesk_questions where guild_id = ? and ${SHOWN} and asked_at >= ? and ${OPEN}) where place = 1`;
       } else {
-        from = `from helpdesk_questions where guild_id = ? and asked_at >= ?
+        from = `from helpdesk_questions where guild_id = ? and ${SHOWN} and asked_at >= ?
           and (${NOT_PRIVATE} or ${OPEN} or handed_at > 0)`;
         if (what !== "all") from += ` and ${({ answered: "status = 'answered' and mode in ('notes', 'general')", quoted: "status = 'quoted'", unknown: OPEN, handed: "handed_at > 0", removed: "status = 'removed'" })[what]}`;
         if (rating !== "all") { from += " and rating = ?"; params.push({ helped: 1, unhelped: -1, none: 0 }[rating]); }
@@ -330,8 +333,8 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     const rows = await ctx.sql.query<Question & { times?: number }>(rowsSql, ...params, limit, offset);
     const norms = [...new Set(rows.filter(open).map(row => row.norm))];
     const same = view !== "unanswered" && norms.length ? await ctx.sql.query<{ norm: string; total: number }>(
-      `select norm, count(*) as total from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure')
-       and norm in (select value from json_each(?)) group by norm`, guild, JSON.stringify(norms)) : [];
+      `select norm, count(*) as total from helpdesk_questions where guild_id = ? and ${SHOWN} and status in ('unknown', 'unsure')
+       and norm in (select value from json_each(?)) group by norm`, guild, shown, JSON.stringify(norms)) : [];
     const byWording = new Map(same.map(row => [row.norm, row.total]));
     const ids = [...new Set(rows.filter(row => row.mode === "notes" || row.mode === "quote").flatMap(row => idList(row.notes)))];
     const sources = ids.length ? await ctx.sql.query<{ id: number; title: string }>(
@@ -381,7 +384,7 @@ function starterNotes(args: Args = {}) {
   return { rows: shown.slice((page - 1) * limit, page * limit).map(note => noteRowOf(note, 0)), total: shown.length };
 }
 
-async function notes(args: Args, who: PageCaller, ctx: Ctx, _core: HelpdeskCore) {
+async function notes(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCore) {
   return guarded(who, async (who: PageCaller) => {
     const guild = who.guild.id, q = searchArg(args, who), { limit, offset } = pageOf(args, 10);
     const source = choice(args.source, ["all", "staff", "import", "file", "setup", "tickets"], who);
@@ -404,8 +407,8 @@ async function notes(args: Args, who: PageCaller, ctx: Ctx, _core: HelpdeskCore)
     const rows = await ctx.sql.query<Note>(rowsSql, ...params, limit, offset);
     const recent = rows.length ? await ctx.sql.query<{ id: number; total: number }>(
       `select j.value as id, count(distinct q.id) as total from helpdesk_questions q, json_each(q.notes) j
-       where q.guild_id = ? and q.asked_at >= ? and j.value in (select value from json_each(?)) group by j.value`,
-      guild, Date.now() - 30 * DAY, JSON.stringify(rows.map(row => row.id))) : [];
+       where q.guild_id = ? and ${SHOWN} and q.asked_at >= ? and j.value in (select value from json_each(?)) group by j.value`,
+      guild, shownIn((await core.settings(guild)).helpChannels), Date.now() - 30 * DAY, JSON.stringify(rows.map(row => row.id))) : [];
     const uses = new Map(recent.map(row => [row.id, row.total]));
     return { rows: rows.map(row => noteRowOf(row, uses.get(row.id) ?? 0)), total: count!.total };
   });
@@ -426,7 +429,8 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
       return pageWords(on ? PAGE.done.pingOn : PAGE.done.pingOff);
     }
     const id = numberArg(args.question, who), row = await getQuestion(ctx, guild, id);
-    if (!row) who.refuse(PAGE.refusal.gone);
+    // A question the lists don't show (SHOWN) is gone here too: Teach would put its words in a note and in the answer.
+    if (!row || !shownRow(row, (await core.settings(guild)).helpChannels)) who.refuse(PAGE.refusal.gone);
     if (action === "take" || action === "done" || action === "answer") {
       if (!waiting(row)) who.refuse(PAGE.refusal.doneAlready);
       if (action === "take" && row.claimed_by) who.refuse(PAGE.refusal.claimed(nameOf(row.claimed_by) || PAGE.someone));
