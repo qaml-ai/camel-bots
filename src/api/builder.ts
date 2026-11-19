@@ -3274,7 +3274,7 @@ export class Builder {
       update_templates: tool({
         description: "Apply all pending template fixes together, and add the modules' dashboard pages template_updates lists that the owner wants (`pages`). Never overwrites the owner's edits. Call it for the owner's yes in the card, rather than asking in words; don't call it again after a decline. Checks before publishing and fails safe, keeping the bot as it was if checks fail; a page that fails them is left out and the fixes still go. Takes the bot's id (template_updates or list_bots).",
         input: schema.Object({ bot: botId,
-          pages: schema.Optional(schema.Array(schema.String(), { description: "The module ids of template_updates' pages.add the owner said yes to; [] for the fixes without any page. Left out: every page the update offers." })) }),
+          pages: schema.Optional(schema.Array(schema.String(), { description: "The module ids of template_updates' pages.add the owner said yes to; [] for the fixes without any page. Pass it whenever template_updates listed pages: a page the owner wasn't shown (a newer release since) is then not added. Left out: every page the update offers when it runs." })) }),
         needsApproval: true,
         timeoutMs: 120_000,
         execute: async (args, context) => {

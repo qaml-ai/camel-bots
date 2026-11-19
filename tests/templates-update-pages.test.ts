@@ -218,6 +218,22 @@ test("two modules with pages get both pages and one bot.ts edit; past a bot's te
   assert.deepEqual([...untouched(full), full.pages?.add, full.pages?.botTs, full.pages?.skipped.length], ["current", [], [], null, 2]);
 });
 
+test("a request adds only the pages the owner was shown and said yes to: one a newer release brings is not added, and the plan says so", async () => {
+  // template_updates showed moderation's page; by the click a release has brought pagedemo's too.
+  const fixture = twoPaged();
+  const ids = order(["moderation", "pagedemo"], fixture.catalog);
+  const { files } = await without(["moderation"]);
+  const bot = { ...files, "lib/pagedemo/index.ts": PAGEDEMO, "bot.ts": botTs(ids, false) };
+  const shown = asked(bot, { ...fixture, asked: ["moderation"] });
+  assert.equal(shown.state, "held");
+  assert.deepEqual(moves(shown), [["bot.ts", "export"], [PAGE, "page"]]);
+  assert.deepEqual(shown.pages, { add: [PAGE], botTs: "added", generated: true, skipped: [{ path: "ui/pagedemo.tsx", reason: "not_asked", why: PAGE_NOT_ASKED }] });
+  // A module id the plan doesn't offer (no page, or not installed) adds nothing and costs nothing.
+  assert.deepEqual(moves(asked(bot, { ...fixture, asked: ["moderation", "tickets", "ui/pagedemo.tsx"] })), moves(shown));
+  // Both said yes to: both, as with no list.
+  assert.deepEqual(moves(asked(bot, { ...fixture, asked: ["pagedemo", "moderation"] })), moves(asked(bot, fixture)));
+});
+
 test("a module whose code is the owner's gets no page, and the words name the file", async () => {
   const { files } = await without(["moderation"]);
   const path = "lib/moderation/index.ts";

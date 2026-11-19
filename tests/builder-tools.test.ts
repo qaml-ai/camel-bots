@@ -971,6 +971,13 @@ test("template update tools say which module pages an update adds, why any isn't
   assert.deepEqual(applied.mock.calls[1].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: [] }]);
   assert.equal(fixes.value.whatHappened, "The bot is live at version 6.");
   assert.deepEqual(fixes.value.pages, { added: [], notAdded: [{ module: "moderation", why: PAGE_NOT_ASKED }] });
+  // A page the click's plan has that template_updates didn't show: apply leaves it out, and the answer says so.
+  const later = { add: ["ui/moderation.tsx"], botTs: "added", skipped: [{ path: "ui/tickets.tsx", reason: "not_asked", why: PAGE_NOT_ASKED }] };
+  applied.mock.mockImplementation(async () => ({ status: "applied", row: { to_version: 8 }, plan: { pages: later } } as never));
+  const shown = await tool("update_templates", { bot, pages: ["moderation"] }, { key: "template-pages-shown", approvedBy: by });
+  assert.deepEqual(applied.mock.calls[2].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: ["moderation"] }]);
+  assert.deepEqual(shown.value.pages, { added: ["moderation"], notAdded: [{ module: "tickets", why: PAGE_NOT_ASKED }] });
+  assert.match(PAGE_NOT_ASKED, /isn't among the pages the owner said yes to, so it isn't added/);
   applied.mock.restore();
   // undo says the whole update goes, its fixes too.
   const undone = t.mock.method(updates, "undo", async () => ({ version: 7, restoredVersion: 3 } as never));
