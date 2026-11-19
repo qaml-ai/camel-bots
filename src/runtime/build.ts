@@ -17,7 +17,8 @@ import type { Job, Response } from "./typecheck-worker.ts";
 // workers at once, every CPU busy), its cold typecheck took 7.8-10.6 s and at most 208 MB of the worker's heap, and with
 // 25% more code 8.9-11.3 s and 239 MB: inside BUILD_LIMITS, time the closer. What stops a bigger bot is v8-exec's code
 // size (SANDBOX_LIMITS.codeCharacters, bundle.ts's loadCharacters): template modules are checked against it, less an
-// event's room, before they are written (src/templates/fit.ts), and that all-in-one fits with about 16K to spare.
+// event's room, before they are written (src/templates/fit.ts). With whitespace stripped (bundleMapped, 2026-11-18),
+// that all-in-one's load is 1,166,702 characters, about 285K under fit.ts's 1,452,000 (it was about 16K under unstripped).
 export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, totalBytes: 2.5 * 1024 * 1024, scriptBytes: 4 * 1024 * 1024 });
 
 /** A bot's code, as its bundle and typecheck take it: its files but its notes (.md) and its pages (ui/, compiled apart). */
