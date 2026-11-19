@@ -112,7 +112,8 @@ A page the bot never had (no file, and no record of one) is added on the owner's
 decision and undo as the move; every plan's `pages` says what a request would add. bot.ts is never made again, since
 it holds the bot's storage mode: it gets `UI_EXPORT` by one anchored edit (`uiExportEdit`: `Ui` in its one camel-bots
 type import, the export after its tools line), or already has it, or the page is not added and camel-builder gets the
-lines to add by hand. A page is not added either when the owner deleted it (a record and no file), lib/core after the
+lines to add by hand. A page is not added either when it was taken out after it was added (a record and no file; a
+rollback to a version from before its record takes the record too, as an undo does, so the page is offered again), lib/core after the
 move is older than `PAGES_CORE`, any of the module's or lib/core's code differs from the template's (compose.ts checks
 every page call), the bot would lose the Settings
 page it has with no page of its own (`manifest.config`), or the modules' page handlers (32 data and 32 methods) or the

@@ -87,6 +87,11 @@ export interface PlanInput {
   ownSettings?: boolean;
 }
 
+/**
+ * A page with a record and no file: taken out after it was added (a rollback to before that takes its record too, as
+ * an undo does: Bots.rollback), so it stays out.
+ */
+export const PAGE_TAKEN_OUT = "It was taken out of this bot after it was added, so an update doesn't add it again.";
 /** A page the owner didn't say yes to: it waits, and the next request offers it again. */
 export const PAGE_NOT_ASKED = "It isn't among the pages the owner said yes to, so it isn't added. template_updates offers it again.";
 /** A module's code, for the pages rule: what must be the template's for its page to be added. */
@@ -111,7 +116,7 @@ function planPages(input: PlanInput, after: Readonly<Record<string, string>>, in
   for (const id of installed) {
     const path = pagePath(id);
     if (!Object.hasOwn(latest, path) || Object.hasOwn(after, path)) continue;
-    if (recorded.has(path)) { skip(path, "deleted", "It was deleted from this bot, so it stays deleted."); continue; }
+    if (recorded.has(path)) { skip(path, "deleted", PAGE_TAKEN_OUT); continue; }
     if (core < PAGES_CORE) { skip(path, "core", `The bot's lib/core is version ${core}, older than pages need (version ${PAGES_CORE}).`); continue; }
     // lib/core's too: who may read and act through a page is checked there (compose.ts: uiFor, admit), not in the module.
     const code = (files: Readonly<Record<string, string>>) => Object.keys(files).filter(file => (file.startsWith(`lib/${id}/`) || file.startsWith("lib/core/")) && MODULE_CODE.test(file));

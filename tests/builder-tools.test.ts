@@ -13,7 +13,7 @@ import { Builder, resumeId, TEMPLATE_PAGES_THEN, TEMPLATE_PAGES_WHAT, TEMPLATE_U
 import { Bots, TEMPLATE, type BotsDeps } from "../src/api/bots.ts";
 import { assembleTemplate, readCatalog, templateFiles } from "../src/templates/assemble.ts";
 import { DASHBOARD_NEXT } from "../src/templates/draft.ts";
-import { PAGE_NOT_ASKED } from "../src/templates/update.ts";
+import { PAGE_NOT_ASKED, PAGE_TAKEN_OUT } from "../src/templates/update.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { DiscordApps, DiscordRest, PgBotDirectory, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
@@ -924,7 +924,7 @@ test("template update tools say which module pages an update adds, why any isn't
   const pages = {
     add: ["ui/moderation.tsx"], botTs: "added", generated: true,
     skipped: [{ path: "ui/tickets.tsx", reason: "bot_ts", why: "bot.ts has a ui export of its own.", add: how },
-      { path: "ui/welcome.tsx", reason: "deleted", why: "It was deleted from this bot, so it stays deleted." }],
+      { path: "ui/welcome.tsx", reason: "deleted", why: PAGE_TAKEN_OUT }],
   };
   const manifestChanges = { added: { ui: { data: ["moderation_cases"], methods: ["moderation_close"] } }, removed: {}, changed: {} };
   t.mock.method(updates, "preview", async () => ({
@@ -943,7 +943,7 @@ test("template update tools say which module pages an update adds, why any isn't
     add: ["moderation"],
     notAdded: [
       { module: "tickets", why: "bot.ts has a ui export of its own.", add: how, then: TEMPLATE_PAGES_THEN },
-      { module: "welcome", why: "It was deleted from this bot, so it stays deleted." },
+      { module: "welcome", why: PAGE_TAKEN_OUT },
     ],
     what: TEMPLATE_PAGES_WHAT,
   });

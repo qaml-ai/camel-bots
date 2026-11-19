@@ -25,7 +25,7 @@ import { readChangelog, type Changelog } from "../src/templates/changelog.ts";
 import { fileHash, readCopies } from "../src/templates/record.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { readReleasedUi } from "../src/templates/released-ui.ts";
-import { PAGE_NOT_ASKED, planUpdate, TemplateUpdates, type PlanInput, type TemplateUpdatesOptions, type UpdatePlan } from "../src/templates/update.ts";
+import { PAGE_NOT_ASKED, PAGE_TAKEN_OUT, planUpdate, TemplateUpdates, type PlanInput, type TemplateUpdatesOptions, type UpdatePlan } from "../src/templates/update.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { IDS, TemplateRig, type Run } from "./template-harness.ts";
@@ -155,7 +155,7 @@ test("a page the owner deleted is not added again, in either mode", async () => 
   for (const pages of [false, true]) {
     const planned = plan(files, { records, pages });
     assert.deepEqual(untouched(planned), ["current", []]);
-    assert.deepEqual(planned.pages, { add: [], botTs: null, skipped: [{ path: PAGE, reason: "deleted", why: "It was deleted from this bot, so it stays deleted." }] });
+    assert.deepEqual(planned.pages, { add: [], botTs: null, skipped: [{ path: PAGE, reason: "deleted", why: PAGE_TAKEN_OUT }] });
   }
 });
 
@@ -512,6 +512,35 @@ test("undo takes the page and the line out and the page is offered again; a page
   const kept = await w.service.plan(BOT, "request");
   assert.deepEqual([kept.state, kept.files], ["current", []]);
   assert.deepEqual(kept.pages?.skipped.map(skip => [skip.path, skip.reason]), [[PAGE, "deleted"]]);
+});
+
+test("a rollback to before the page was added takes its record, so it is offered again; a rollback to after the owner took it out keeps it out", options, async t => {
+  const { files } = await without(["moderation"]);
+  const w = await rig(t, files);
+  assert.equal((await request(w)).status, "applied");
+  // The owner publishes since, so undo refuses: they roll back from the versions list to the bot from before.
+  const edited = (text: string, note: string) => `${text}// ${note}\n`;
+  await w.save(BOT, { ...await w.liveFiles(), "bot.ts": edited((await w.liveFiles())["bot.ts"]!, "since") });
+  await w.bots.release(BOT, undefined, OWNER);
+  await assert.rejects(w.service.undo(BOT, OWNER), { code: "published_since" });
+  await w.bots.rollback(BOT, 1, OWNER);
+  assert.deepEqual(await w.liveFiles(), files);
+  assert.equal(PAGE in await w.copies(), false, "nobody deleted it: the rollback took the update's page out");
+  const offered = await w.service.plan(BOT, "request");
+  assert.deepEqual([offered.state, offered.pages?.add, offered.pages?.skipped], ["held", [PAGE], []]);
+
+  // Added again; the owner takes it out and publishes once more; a rollback to the version without it keeps it out.
+  assert.equal((await request(w)).status, "applied");
+  const { [PAGE]: _page, ...taken } = await w.liveFiles();
+  await w.save(BOT, taken);
+  await w.bots.release(BOT, undefined, OWNER);
+  const takenOut = await w.live();
+  await w.save(BOT, { ...taken, "bot.ts": edited(taken["bot.ts"]!, "later") });
+  await w.bots.release(BOT, undefined, OWNER);
+  await w.bots.rollback(BOT, takenOut, OWNER);
+  assert.ok(PAGE in await w.copies());
+  const kept = await w.service.plan(BOT, "request");
+  assert.deepEqual([kept.state, kept.pages?.add, kept.pages?.skipped], ["current", [], [{ path: PAGE, reason: "deleted", why: PAGE_TAKEN_OUT }]]);
 });
 
 /**
