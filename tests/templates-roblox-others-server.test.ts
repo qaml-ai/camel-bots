@@ -163,6 +163,31 @@ for (const storage of ["bot", "server"] as const) describe(`ranking in others' s
     } finally { rig.close(); }
   });
 
+  // README item 8: custom's roblox:set-rank, from a listener in that server's events or, with a database per server,
+  // its own work (core.eventGuild is the server there too).
+  test(`roblox:set-rank from custom ranks from that server's own events${storage === "server" ? " and its own work (its sweep)" : ""} in the owner's server, and never in others' servers`, options, async () => {
+    const { rig, roblox, seed } = await start();
+    try {
+      const ask = async (rank: string) => (JSON.parse(answer(await rig.command("probe bus", { what: "rank", who: seed.plain.id, rank }, { user: ada }))) as Array<{ ok: boolean; text?: string }>)[0];
+      const ownWork = async (rank: string) => {
+        ok(await rig.command("probe bus", { what: "sweep-rank", who: seed.plain.id, rank }, { user: ada }));
+        const run = ok(await rig.schedule("core:server-sweep", IDS.guildA));
+        return run.logs.find(line => line.includes("probe sweep-rank: "))?.replace(/^.*probe sweep-rank: /, "");
+      };
+      assert.equal((await ask("60"))?.ok, true, "a command in the owner's server");
+      assert.equal(roblox.rankOf(seed.plain.roblox, GROUP), 60);
+      if (storage === "server") {
+        assert.equal((JSON.parse((await ownWork("50"))!) as Array<{ ok: boolean }>)[0]?.ok, true, "the server's own sweep");
+        assert.equal(roblox.rankOf(seed.plain.roblox, GROUP), 50);
+      }
+      othersServer(rig, true);
+      const changes = roblox.changes.length;
+      assert.deepEqual(await ask("40"), { ok: false, text: LINE });
+      if (storage === "server") assert.equal(await ownWork("40"), JSON.stringify([{ ok: false, text: LINE }]));
+      assert.equal(roblox.changes.length, changes);
+    } finally { rig.close(); }
+  });
+
   test(`a pending application rank waits for an event in that server: ${storage === "bot" ? "the queue's check has no server and changes nothing, the member's own press ranks them" : "that server's own queued check ranks them"}`, options, async () => {
     const { rig, roblox, seed } = await start();
     try {

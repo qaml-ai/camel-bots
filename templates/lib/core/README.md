@@ -352,6 +352,10 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
   `pager(prefix, page, pages)` with `pageOf(customId, prefix)`, `idParts(customId)`, `fitMessage(message)`.
 - `core.timeLeft()` and `core.callsLeft()` are what an event has left to work with, in ms and in platform calls.
 - `core.id` is the module's id; `core.log(...)` logs with it.
+- `core.eventGuild` is the server of the event the handler runs in, or null: a message's, command's or click's server, a
+  page call's (the page's), a bus listener's (its emitter's event's); an alarm's (timers, queue items, the sweep) with
+  `storage: "server"` is that server's own work (`core:server-sweep` too), and null with one database for every server;
+  `core:sweep`, a DM, a webhook or a feed is null. It says where the event is, never whose data a call names.
 
 ## Rules every module keeps
 

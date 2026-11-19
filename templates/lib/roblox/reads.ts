@@ -55,20 +55,13 @@ export function othersServer(ctx: Ctx): boolean {
 export const rankingAllowed = (ctx: Ctx, guild: string) => !othersServer(ctx) || RANKING_SERVERS.includes(guild);
 
 /**
- * The server roblox's own handler is answering in this event (`eventIn`). Meant to last only the event: a bot's code
- * starts fresh each one, so it never carries over.
+ * The event's own server (core.eventGuild): a Discord event's there, a page call's, and with a database per server that
+ * server's own work (its timers, queue and sweep). Null with no server, and on a lib/core older than eventGuild
+ * (undefined there), so ranking fails closed.
  */
-const handled: { server: string | null } = { server: null };
-/**
- * Roblox's handlers say which server their event is in: a command, a button, a message, a join or a page call there,
- * and an accepted application (applications decides only on a reviewer's press in that server).
- */
-export function eventIn(guild: string | null | undefined): void { handled.server = guild || null; }
-
-/** The event's own server: core's word for it once core has one (`core.eventGuild`), else what roblox's handler said. Null with none. */
 export function eventServer(core: RobloxCore): string | null {
-  const said = (core as unknown as { eventGuild?: unknown }).eventGuild;
-  return typeof said === "string" ? said || null : said === null ? null : handled.server;
+  const guild: unknown = core.eventGuild;
+  return typeof guild === "string" && guild ? guild : null;
 }
 
 /**

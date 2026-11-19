@@ -40,6 +40,8 @@ export const PENDING_DAYS = 30;
 export const READBACK_HOLD = 10 * MINUTE;
 /** Between presses of Update, Done, whois and the rest, per person. */
 export const COOLDOWN_MS = 5_000;
+/** The page's Game saves, per presser: each changed Game asks Roblox for the game. */
+export const GAME_SAVE_MS = 30_000;
 /** A rank card works this long. */
 export const CARD_MS = 15 * MINUTE;
 /** The highest rank a module may set on the bus (roblox:set-rank): officer ranks are staff's to give on the rank card. */
@@ -634,6 +636,7 @@ export const PAGE = {
   /** The window showed another hold or Roblox account than the member has now. */
   changedSince: "Their account changed since you opened this. Open it again.",
   rankChangedSince: "Their rank changed since you opened this. Open it again.",
+  gameCooldown: (seconds: number) => `You saved the game a moment ago. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
   /** Post the game status didn't post because Roblox didn't answer about the game (busy, or the game is gone). */
   gameUnread: "The bot couldn't read the game from Roblox just now. Try again in a minute.",
   badSetting: (label: string) => `That value doesn't fit ${label}. Reload the page and try again.`,

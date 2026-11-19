@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RobloxGame } from "../src/app/roblox.ts";
 import { IDS, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
-import { ERLC_PLACE, PAGE, TEXT } from "../templates/lib/roblox/config.ts";
+import { ERLC_PLACE, GAME_SAVE_MS, PAGE, TEXT } from "../templates/lib/roblox/config.ts";
 import { ada, DAY, GROUP, held, HOUR, LOG, ok, pool, RANKS, robloxBot, ROLE, sent, server, setRoblox, skip, type FakeRoblox } from "./templates-roblox-rig.ts";
 import { formatDuration } from "../templates/lib/core/index.ts";
 import { validKeyName } from "../templates/lib/roblox/reads.ts";
@@ -232,6 +232,7 @@ const refusals: Refusal[] = [
   { name: "everyone: Discord busy", method: "update_everyone", args: () => ({}), words: PAGE.discordBusy, prepare: w => { w.rig.refusals.set("listMembers", "Discord rate limited this request (try it again later)"); } },
   // The window sent what it showed: the hold Let in anyway skips, and the Roblox account Change rank changes.
   { name: "let in: the hold changed since the window opened", method: "let_in", args: w => ({ member: w.seed.young.id, hold: "group" }), words: PAGE.changedSince },
+  { name: "let in: their Roblox account changed since the window opened", method: "let_in", args: w => ({ member: w.seed.young.id, hold: "young", roblox: w.seed.young.roblox + 1 }), words: PAGE.changedSince },
   { name: "rank: the account changed since the window opened", method: "rank", args: w => ({ ...rank(w), roblox: w.seed.plain.roblox + 1 }), words: PAGE.changedSince },
   { name: "rank: their link moved to another account since", method: "rank", args: w => ({ ...rank(w), roblox: w.seed.plain.roblox }), words: PAGE.changedSince,
     prepare: w => { w.roblox.account(7777, "NewAccount_1").link(w.seed.plain.id, 7777); } },
@@ -439,5 +440,25 @@ test("Change rank sends the rank the window showed; just after the bot's own cha
     assert.deepEqual([stale.outcome.ok, stale.outcome.reason, stale.outcome.error], [false, "refused", PAGE.rankChangedSince]);
     assert.equal(w.roblox.changes.length, changes);
     assert.equal(w.roblox.rankOf(w.seed.plain.roblox, GROUP), 10);
+  } finally { w.rig.close(); }
+});
+
+// Security round 3.
+test("the page's Game saves wait GAME_SAVE_MS per presser, as each changed Game asks Roblox for it; another manager can save", options, async () => {
+  const w = await start();
+  try {
+    gameFound(w.roblox);
+    done(await method(w, "settings", { action: "game", roblox_game: "6789", roblox_gameChannel: GAME_CHANNEL }), PAGE.saved);
+    const asked = w.roblox.calls.length, before = rows(w.rig);
+    const again = await method(w, "settings", { action: "game", roblox_game: "6790", roblox_gameChannel: GAME_CHANNEL });
+    assert.deepEqual([again.outcome.ok, again.outcome.reason], [false, "refused"]);
+    const seconds = Number(/in (\d+) seconds?\.$/.exec(again.outcome.error ?? "")?.[1]);
+    assert.ok(seconds >= 1 && seconds <= GAME_SAVE_MS / 1000, again.outcome.error);
+    assert.equal(again.outcome.error, PAGE.gameCooldown(seconds));
+    observedWords.add(PAGE.gameCooldown(seconds));
+    assert.equal(w.roblox.calls.length, asked, "Roblox is asked nothing");
+    assert.deepEqual(rows(w.rig), before);
+    // Another manager's save waits on their own presses only.
+    done(await method(w, "settings", { action: "game", roblox_game: "6789", roblox_gameChannel: GAME_CHANNEL }, "manager"), PAGE.saved);
   } finally { w.rig.close(); }
 });

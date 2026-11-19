@@ -176,12 +176,10 @@ export function specRoblox(): FakeRoblox {
  * A module that reads roblox's api and bus as another module would (core.module("roblox"), its events): `/probe read
  * <what> [who]` answers JSON, `/probe bus <what> [who] [rank] [server]` what the bus answered (`server`: ask about
  * another server than the command's). `/probe bus sweep-rank` asks roblox:set-rank from the next core:sweep instead,
- * an event with no server, and logs what it answered. The command says which server its event is in (eventIn), as
- * core will (core.eventGuild): roblox reads core's word first.
+ * an event with no server, and logs what it answered.
  */
 const PROBE = `import { defineModule } from "../core/index.ts";
 import { emitRoblox } from "../roblox/api.ts";
-import { eventIn } from "../roblox/reads.ts";
 export default defineModule({
   id: "probe", title: "Probe",
   manifest: { commands: [
@@ -209,7 +207,6 @@ export default defineModule({
     console.log("probe sweep-rank: " + JSON.stringify(await emitRoblox(core, "roblox:set-rank", { ...ask, reason: "a probe", from: "probe" })));
   },
   async command(event, ctx, core) {
-    eventIn(event.guild);
     const guild = event.options.server ? String(event.options.server) : event.guild ?? "";
     const api = core.module("roblox");
     const what = String(event.options.what), who = String(event.options.who ?? event.user.id);
