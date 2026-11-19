@@ -6,8 +6,8 @@ import type { AgentConfig, AgentEvent, Attachment, Ctx } from "camel-bots";
 import { isDayBudget, errorText, escapeMarkdown, fitText, isBusy, type Timer } from "../core/index.ts";
 import { COPY, LIMITS, PERSONA, ROLE_PINGS, THRESHOLDS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { agentKey, askedPrivately, bumpDay, bumpNotes, erasedLine, forgetQuestion, getNote, getQuestion, idList, notesById, oldestWaiting,
-  queuedEarlier, readState, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
+import { agentKey, askedPrivately, bumpDay, bumpNotes, cancelTurnTimers, erasedLine, forgetQuestion, getNote, getQuestion, idList, notesById, oldestWaiting,
+  queuedEarlier, readState, turnState, turnTimerKey, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
 import { answerMessage, refreshAnswer, staffEnding, staffWay, withoutRoleMentions } from "./answers.ts";
 import { postCard } from "./staff.ts";
 
@@ -56,7 +56,7 @@ export function turnText(input: TurnInput): { text: string; ids: number[] } {
   return { text: [...head, ...(blocks.length ? blocks : ["(none)"]), ...tail].join("\n"), ids };
 }
 
-export interface Prompt { text: string; images: Attachment[]; earlierId?: number }
+export interface Prompt { key: string; text: string; images: Attachment[]; earlierId: number }
 
 /** The daily limit field, with camel's words as a fallback on older platforms. */
 export const isBudget = (error: unknown) => isDayBudget(error, /^(?=[\s\S]*(?:budget|allowance))(?=[\s\S]*(?:today|daily|used|spent|run out|midnight))/i);
@@ -70,19 +70,19 @@ export async function pauseAi(ctx: Ctx): Promise<void> {
 
 /**
  * A public question waits in line when the bot's turn slots are full. A full line, a full key pool, a spent
- * budget or another send failure gets a fallback. Each retry uses the question's original key.
+ * budget or another send failure gets a fallback. A queued send keeps its key until its context changes.
  */
 export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id" | "user_id" | "user_name" | "status">, prompt: Prompt, privateAsk = false): Promise<"sent" | "waiting" | "full" | "keysFull" | "budget" | "failed"> {
-  const key = agentKey(guild, row.id, privateAsk);
-  const earlier = String(prompt.earlierId ?? 0);
-  const late = { guild, kind: "late", key: String(row.id) };
+  const { key, images, earlierId } = prompt;
+  const saved = JSON.stringify({ key, earlierId, ...(images.length ? { images } : {}) });
+  const late = { guild, kind: "late", key: turnTimerKey(row.id, key) };
   const forget = { guild, kind: "forget", key };
   await core.timers.set({ ...late, when: LIMITS.lateMs, data: key });
   try {
     // `user`: a turn the drain timer sends has no event user.
     await ctx.agent(key, AGENT_NAME).send(prompt.text, {
-      data: { q: String(row.id), guild, earlier }, user: { id: row.user_id, name: row.user_name },
-      ...(prompt.images.length ? { images: prompt.images } : {}), ...(privateAsk ? { stream: true } : {}),
+      data: { q: String(row.id), guild, earlier: String(earlierId) }, user: { id: row.user_id, name: row.user_name },
+      ...(images.length ? { images } : {}), ...(privateAsk ? { stream: true } : {}),
     });
   } catch (error) {
     const said = errorText(error);
@@ -103,15 +103,14 @@ export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row:
       const [line] = await ctx.sql.query<{ n: number }>("select count(*) as n from helpdesk_questions where status = 'waiting'");
       if (line!.n >= LIMITS.waiting) return "full";
       // Keep a reference to the earlier question. Its words may be erased before this turn gets a place.
-      await updateQuestion(ctx, guild, row.id, { status: "waiting", prompt: JSON.stringify({ images: prompt.images, earlierId: prompt.earlierId }) });
+      await updateQuestion(ctx, guild, row.id, { status: "waiting", prompt: saved });
     }
     await core.timers.set({ guild: "", kind: "drain", key: "line", when: LIMITS.drainMs, sooner: true });
     return "waiting";
   }
   // Arm cleanup even if no end event arrives. A successful retry replaces the failed send's cleanup.
   await core.timers.set({ ...forget, when: LIMITS.followUpMs });
-  // While answering, prompt holds just the id whose words actually went into this send. Zero means no earlier words.
-  await updateQuestion(ctx, guild, row.id, { status: "answering", prompt: earlier });
+  await updateQuestion(ctx, guild, row.id, { status: "answering", prompt: saved });
   return "sent";
 }
 
@@ -169,11 +168,11 @@ export const quoteText = (note: Note) => `**${escapeMarkdown(note.title)}**\n${w
  * written when it was sure and read it in full; otherwise "I couldn't write…", "I'm not sure…" or "I don't know…",
  * and in a help channel set to stay quiet the placeholder goes instead of the last two.
  */
-async function endWithout(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, why: "failed" | "stopped" | "refused" | "keysFull"): Promise<void> {
+async function endWithout(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, why: "failed" | "stopped" | "refused" | "keysFull"): Promise<string> {
   const settings = await core.settings(guild);
   const way = staffWay(core, settings, await readState(ctx, guild));
-  const canQuote = (why === "stopped" || why === "failed") && row.mode !== "private" && row.best && row.best_conf >= THRESHOLDS.quote;
-  const note = canQuote ? await getNote(ctx, guild, row.best) : null;
+  const canQuote = why === "keysFull" || (row.mode !== "private" && (why === "failed" || why === "stopped"));
+  const note = canQuote && row.best && row.best_conf >= THRESHOLDS.quote ? await getNote(ctx, guild, row.best) : null;
   const unknown = why === "refused" || why === "stopped";
   const quiet = !note && unknown && row.quiet === 1 && settings.whenUnknown === "quiet";
   const status = note ? "quoted" : why === "refused" ? "unknown" : "unsure";
@@ -183,20 +182,20 @@ async function endWithout(ctx: Ctx, core: HelpdeskCore, guild: string, row: Ques
   };
   const shown = {
     ...row, status, answer: note ? quoteText(note) : quiet ? "" : replies[why], notes: note ? JSON.stringify([note.id]) : row.notes,
-    mode: note ? "quote" : quiet ? "" : row.mode === "private" ? "private" : "reply",
+    mode: row.mode === "private" ? "private" : note ? "quote" : quiet ? "" : "reply",
   };
   // Quiet, its placeholder goes, and so does the row's link to it: the question stays on the unanswered list.
-  await updateQuestion(ctx, guild, row.id, { status, mode: shown.mode, answer: shown.answer, notes: shown.notes, prompt: "", ...(quiet ? { answer_id: "" } : {}) });
-  if (note) {
-    await forgetQuestion(ctx, core, guild, row);
-    await bumpNotes(ctx, guild, [note.id], "uses");
-  }
+  const key = turnState(row.prompt).key;
+  await updateQuestion(ctx, guild, row.id, { status, mode: shown.mode, answer: shown.answer, notes: shown.notes, prompt: key ? JSON.stringify({ key }) : "", ...(quiet ? { answer_id: "" } : {}) });
+  await forgetQuestion(ctx, core, guild, row);
+  if (note) await bumpNotes(ctx, guild, [note.id], "uses");
   await bumpDay(ctx, guild, note ? { quoted: 1, unsure: why === "stopped" ? 1 : 0 } : { [status]: 1 });
   if (row.mode !== "private" && row.answer_id) {
     await tidy(ctx, core, guild, row, quiet ? { message: row.answer_id, channel: row.channel_id } : null,
       quiet ? ctx.discord.delete(row.answer_id, row.channel_id) : ctx.discord.edit(row.answer_id, answerMessage(guild, shown, note ? [note] : [], way), row.channel_id));
   }
   if (!note && unknown && settings.unknownToStaff === "each") await postCard(ctx, core, guild, row.id, "unanswered", settings);
+  return note ? `${shown.answer}\n${COPY.quoted}` : shown.answer;
 }
 
 type Placeholder = { message: string; channel: string; changed?: boolean };
@@ -222,54 +221,53 @@ export async function eraseReply(ctx: Ctx, core: HelpdeskCore, guild: string, ro
 }
 
 /** A question whose turn won't come (an error, the line full): the best note as written, or "I couldn't write…". */
-export async function fallback(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, sent: "full" | "budget" | "failed" | "keysFull" = "failed"): Promise<void> {
+export async function fallback(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, sent: "full" | "budget" | "failed" | "keysFull" = "failed"): Promise<string | undefined> {
   const row = await getQuestion(ctx, guild, id);
-  if (row && (row.status === "answering" || row.status === "waiting")) await endWithout(ctx, core, guild, row, sent === "keysFull" ? sent : "failed");
+  if (row && (row.status === "answering" || row.status === "waiting")) return endWithout(ctx, core, guild, row, sent === "keysFull" ? sent : "failed");
 }
 
 /** A turn of the help desk's agent ended (`data.q` names its question): show the answer, then send the next in line. */
 export async function onAgentEnd(event: AgentEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   if (event.agent.name !== AGENT_NAME) return;
   const id = Number(event.data?.q);
-  const guild = event.data?.guild || event.guild;
-  if (id && guild) await finishTurn(event, ctx, core, guild, id);
+  const guild = event.data?.guild || event.guild || "";
+  const row = id && guild ? await getQuestion(ctx, guild, id) : null;
+  // A rollback can give the row number to a different question. Only the attempt saved on this row owns the result.
+  if (!row || row.status !== "answering" || turnState(row.prompt).key !== event.agent.key) {
+    // Bare timer keys from main are Discord member ids. Preserve the exact key even for a custom help desk send.
+    const key = event.agent.key.startsWith("hd-") ? event.agent.key : `key:${event.agent.key}`;
+    await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
+  } else if (!(await dropIfContextErased(ctx, core, guild, row, event.agent.key))) {
+    await core.timers.set({ guild, kind: "forget", key: event.agent.key, when: LIMITS.followUpMs });
+    if ((event.error?.limit === undefined ? event.error?.code === "budget" : event.error.limit === "day")
+      || (event.stoppedBy === undefined ? event.stopped === "budget" : event.stoppedBy === "day")) await pauseAi(ctx);
+    if (event.phase === "error" || event.stopped || !event.text.trim()) {
+      await core.timers.cancel({ guild, kind: "late", key: turnTimerKey(id, event.agent.key) });
+      await endWithout(ctx, core, guild, row, "failed");
+    } else await showAnswer(ctx, core, guild, row, event.text);
+  }
   await drain(ctx, core);
 }
 
-async function finishTurn(event: AgentEvent, ctx: Ctx, core: HelpdeskCore, guild: string, id: number): Promise<void> {
-  const row = await getQuestion(ctx, guild, id);
-  const forget = { guild, kind: "forget", key: event.agent.key };
-  if (!row || row.status !== "answering") {
-    // Older sends only armed cleanup here. Current sends already own a timer, which may even have finished.
-    if (event.data?.earlier === undefined) await core.timers.set({ ...forget, when: 0, sooner: true });
-    return;
-  }
-  if (await dropIfContextErased(ctx, core, guild, row, event.agent.key, event.data?.earlier)) return;
-  await core.timers.set({ ...forget, when: LIMITS.followUpMs });
-  if ((event.error?.limit === undefined ? event.error?.code === "budget" : event.error.limit === "day")
-    || (event.stoppedBy === undefined ? event.stopped === "budget" : event.stoppedBy === "day")) await pauseAi(ctx);
-  if (event.phase === "error" || event.stopped || !event.text.trim()) {
-    await core.timers.cancel({ guild, kind: "late", key: String(id) });
-    return endWithout(ctx, core, guild, row, "failed");
-  }
-  await showAnswer(ctx, core, guild, row, event.text);
-}
-
-/** A running turn read at most one earlier question. Read its erasure marker, even if its 30-minute window has passed. */
-async function dropIfContextErased(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question,
-  key = agentKey(guild, row.id, askedPrivately(row)), earlier = row.prompt): Promise<boolean> {
-  if (earlier === "0") return false;
-  const sourceId = Number(earlier);
-  const source = sourceId > 0 ? await getQuestion(ctx, guild, sourceId) : null;
+/** Check even after the context window expires. An intact public follow-up gets one fresh turn on its own words. */
+async function dropIfContextErased(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, key: string): Promise<boolean> {
+  const { earlierId, images } = turnState(row.prompt);
+  if (earlierId === 0) return false;
+  const source = earlierId ? await getQuestion(ctx, guild, earlierId) : null;
   if (source?.text && !erasedLine(source)) return false;
-  // A missing source was deleted. A turn already running at the update has no record of its source either.
-  const changed = source?.prompt === "edited";
-  await updateQuestion(ctx, guild, row.id, { status: "unknown", mode: row.mode === "private" ? "private" : "",
-    answer: "", answer_id: "", prompt: "" });
-  await core.timers.cancel({ guild, kind: "late", key: String(row.id) });
-  await core.timers.cancel({ guild, kind: "recheck", key: String(row.id) });
+  // The old key still contains the erased context even if its reset is delayed. The retry never uses that key.
   await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
-  if (row.answer_id && row.mode !== "private") await eraseReply(ctx, core, guild, row, changed);
+  await cancelTurnTimers(ctx, guild, row);
+  if (row.message_id && row.text && row.answer_id && !askedPrivately(row)) {
+    const [line] = await ctx.sql.query<{ n: number }>("select count(*) as n from helpdesk_questions where status = 'waiting'");
+    if (line!.n < LIMITS.waiting) {
+      const prompt = JSON.stringify({ key: agentKey(guild, row.message_id, "retry"), earlierId: 0, images });
+      await updateQuestion(ctx, guild, row.id, { status: "waiting", prompt, answer: "" });
+      await core.timers.set({ guild: "", kind: "drain", key: "line", when: 0, sooner: true });
+      return true;
+    }
+  }
+  await endWithout(ctx, core, guild, row, "failed");
   return true;
 }
 
@@ -279,6 +277,7 @@ async function dropIfContextErased(ctx: Ctx, core: HelpdeskCore, guild: string, 
  */
 async function showAnswer(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, text: string): Promise<void> {
   const { answer, used } = parseUsed(text, idList(row.notes));
+  const key = turnState(row.prompt).key!;
   // A private answer streamed already: its notes are those whose titles it named.
   const notes = (await notesById(ctx, guild, used)).filter(note => row.mode !== "private" || text.includes(note.title));
   let ended: "failed" | "refused" | "stopped" | null = null;
@@ -290,23 +289,38 @@ async function showAnswer(ctx: Ctx, core: HelpdeskCore, guild: string, row: Ques
     } catch (error) {
       if (isBusy(error)) {
         // Only the timer can read this draft. Pages, cards and handoffs read the published answer field.
-        await core.timers.set({ guild, kind: "recheck", key: String(row.id), when: 30_000, data: text });
+        await core.timers.set({ guild, kind: "recheck", key: turnTimerKey(row.id, key), when: 30_000, data: { key, text } });
         return;
       }
       if (isBudget(error)) await pauseAi(ctx);
       ended = "failed";
     }
   }
-  await core.timers.cancel({ guild, kind: "late", key: String(row.id) });
-  if (ended) return endWithout(ctx, core, guild, row, ended);
-  const shown = { ...row, status: "answered", answer: cleanAnswer(answer, notes), notes: JSON.stringify(notes.map(note => note.id)) };
-  await updateQuestion(ctx, guild, row.id, { status: shown.status, answer: shown.answer, notes: shown.notes, prompt: "", answered_at: Date.now() });
+  await core.timers.cancel({ guild, kind: "late", key: turnTimerKey(row.id, key) });
+  if (ended) await endWithout(ctx, core, guild, row, ended);
+  else await publishAnswer(ctx, core, guild, row, cleanAnswer(answer, notes), notes);
+}
+
+/** Keep a delayed edit in its timer until Discord accepts it. Every reader of the row still sees the placeholder. */
+async function publishAnswer(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, answer: string, notes: Note[]): Promise<void> {
+  const ids = notes.map(note => note.id), key = turnState(row.prompt).key!;
+  const shown = { ...row, status: "answered", answer, notes: JSON.stringify(ids) };
+  if (row.mode !== "private" && row.answer_id) {
+    const way = staffWay(core, await core.settings(guild), await readState(ctx, guild));
+    try {
+      await ctx.discord.edit(row.answer_id, answerMessage(guild, shown, notes, way), row.channel_id);
+    } catch (error) {
+      if (isBusy(error)) {
+        await core.timers.set({ guild, kind: "show", key: turnTimerKey(row.id, key), when: 30_000, data: { key, answer, ids } });
+        return;
+      }
+      unlessBusy("answer not shown")(error);
+    }
+  }
+  await updateQuestion(ctx, guild, row.id, { status: shown.status, answer, notes: shown.notes, prompt: JSON.stringify({ key }), answered_at: Date.now() });
   await forgetQuestion(ctx, core, guild, row);
-  await bumpNotes(ctx, guild, notes.map(note => note.id), "uses");
+  await bumpNotes(ctx, guild, ids, "uses");
   await bumpDay(ctx, guild, { written: 1 });
-  if (row.mode === "private" || !row.answer_id) return;
-  const way = staffWay(core, await core.settings(guild), await readState(ctx, guild));
-  await tidy(ctx, core, guild, row, null, ctx.discord.edit(row.answer_id, answerMessage(guild, shown, notes, way), row.channel_id));
 }
 
 /** Send the oldest question waiting in line, across every server: what happened ("none" when none waits). */
@@ -314,7 +328,7 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
   const next = await oldestWaiting(ctx);
   if (!next) return "none";
   // Older queued rows contain a prebuilt prompt with a copy of the earlier question. Rebuild those too.
-  const queued = JSON.parse(next.prompt || "{}") as Partial<Prompt>;
+  const queued = turnState(next.prompt);
   const guild = next.guild_id;
   const earlier = await queuedEarlier(ctx, next, queued.earlierId);
   const notes = await notesById(ctx, guild, idList(next.notes));
@@ -324,7 +338,8 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
     earlier, private: false,
   });
   if (next.notes !== JSON.stringify(ids)) await updateQuestion(ctx, guild, next.id, { notes: JSON.stringify(ids) });
-  const sent = await sendTurn(ctx, core, guild, next, { text, images: queued.images ?? [], earlierId: earlier ? queued.earlierId : undefined });
+  const key = queued.key ?? agentKey(guild, next.message_id, "message");
+  const sent = await sendTurn(ctx, core, guild, next, { key, text, images: queued.images ?? [], earlierId: earlier ? queued.earlierId! : 0 });
   if (sent !== "sent" && sent !== "waiting") await fallback(ctx, core, guild, next.id, sent);
   return sent;
 }
@@ -333,13 +348,13 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
 export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   if (timer.kind === "forget") {
     // Older forget timers kept just the member id and still own the old conversation.
-    const key = timer.key.startsWith("hd-") ? timer.key : `hd-${timer.guild}-${timer.key}`;
+    const key = timer.key.startsWith("key:") ? timer.key.slice(4) : timer.key.startsWith("hd-") ? timer.key : `hd-${timer.guild}-${timer.key}`;
     // Core reads a batch of due timers up front. Its drain can successfully retry a send before this same
     // batch reaches the refused attempt's cleanup. Preserve the new turn's deadline in that case.
     const [writing] = await ctx.sql.query<{ due: number }>(`select t.due from core_timers t join helpdesk_questions q
       on q.guild_id = t.guild and q.id = cast(t.key as integer) where t.module = 'helpdesk' and t.guild = ?
-      and t.kind = 'late' and t.key = ? and t.data = ? and q.status = 'answering'`,
-      timer.guild, key.slice(key.lastIndexOf("-") + 1), JSON.stringify(key));
+      and t.kind = 'late' and t.data = ? and q.status = 'answering'`,
+      timer.guild, JSON.stringify(key));
     if (writing && timer.due < writing.due) {
       await core.timers.set({ guild: timer.guild, kind: "forget", key: timer.key, when: new Date(writing.due - LIMITS.lateMs + LIMITS.followUpMs) });
       return;
@@ -356,16 +371,31 @@ export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
   }
   if (timer.kind === "show") {
     // An answer's last step Discord was too busy for: the row says what it shows. Busy again, core runs this once more.
-    const target = timer.data as Placeholder | null;
-    if (target) return void (await clearReply(ctx, target).catch(unlessBusy("placeholder not updated")));
-    const shown = await getQuestion(ctx, timer.guild, Number(timer.key));
+    const target = timer.data as Placeholder | { key: string; answer: string; ids: number[] } | null;
+    if (target && "message" in target) return void (await clearReply(ctx, target).catch(unlessBusy("placeholder not updated")));
+    const shown = await getQuestion(ctx, timer.guild, Number.parseInt(timer.key, 10));
+    if (target) {
+      if (shown?.status === "answering" && turnState(shown.prompt).key === target.key && !(await dropIfContextErased(ctx, core, timer.guild, shown, target.key))) {
+        await publishAnswer(ctx, core, timer.guild, shown, target.answer, await notesById(ctx, timer.guild, target.ids));
+      }
+      return;
+    }
+    // Older show timers carried no source. Never publish an untracked AI draft after the update.
+    if (shown && (shown.mode === "notes" || shown.mode === "general")) {
+      if (shown.status === "answered" && !shown.staff_answer && !erasedLine(shown) && !turnState(shown.prompt).key) {
+        await dropIfContextErased(ctx, core, timer.guild, shown, `hd-${timer.guild}-${shown.user_id}`);
+      }
+      return;
+    }
     if (shown) await refreshAnswer(ctx, timer.guild, shown, staffWay(core, await core.settings(timer.guild), await readState(ctx, timer.guild)));
     return;
   }
   if (timer.kind === "recheck") {
-    const waiting = await getQuestion(ctx, timer.guild, Number(timer.key));
-    if (waiting?.status === "answering" && !(await dropIfContextErased(ctx, core, timer.guild, waiting))) {
-      await showAnswer(ctx, core, timer.guild, waiting, typeof timer.data === "string" ? timer.data : waiting.answer);
+    const waiting = await getQuestion(ctx, timer.guild, Number.parseInt(timer.key, 10));
+    const draft = timer.data as { key: string; text: string } | null;
+    if (waiting?.status === "answering" && draft?.key && turnState(waiting.prompt).key === draft.key
+      && !(await dropIfContextErased(ctx, core, timer.guild, waiting, draft.key))) {
+      await showAnswer(ctx, core, timer.guild, waiting, draft.text);
     }
     return;
   }
@@ -375,8 +405,9 @@ export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
     return;
   }
   if (timer.kind !== "late") return;
-  const row = await getQuestion(ctx, timer.guild, Number(timer.key));
-  if (row?.status !== "answering") {
+  const row = await getQuestion(ctx, timer.guild, Number.parseInt(timer.key, 10));
+  const activeKey = row && turnState(row.prompt).key;
+  if (row?.status !== "answering" || (activeKey && activeKey !== timer.data)) {
     // Before sends armed their own cleanup, this could be the only record left of an erased turn whose end was lost.
     if (typeof timer.data === "string") await core.timers.set({ guild: timer.guild, kind: "forget", key: timer.data, when: 0, sooner: true });
     return;
@@ -384,5 +415,6 @@ export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
   const key = typeof timer.data === "string" ? timer.data : `hd-${timer.guild}-${row.user_id}`;
   if (await dropIfContextErased(ctx, core, timer.guild, row, key)) return;
   await ctx.agent(key, AGENT_NAME).stop().catch(() => undefined);
+  await core.timers.set({ guild: timer.guild, kind: "forget", key, when: 0, sooner: true });
   await endWithout(ctx, core, timer.guild, row, "failed");
 }

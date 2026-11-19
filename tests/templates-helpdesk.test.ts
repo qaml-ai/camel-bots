@@ -20,7 +20,7 @@ test.after(() => pool.close());
 const bo = { id: IDS.bo, name: "Bo" };
 const cy = { id: IDS.cy, name: "Cy" };
 const HELP = IDS.general, STAFF = IDS.levels, RULES = IDS.spam;
-const KEY = (question: number) => `hd-question-${IDS.guildA}-${question}`;
+const KEY = (message: string) => `hd-message-${IDS.guildA}-${message}`;
 
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.error}\n${run.logs.join("\n")}`);
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply");
@@ -112,7 +112,7 @@ test("1. answers in a help channel from a note, with its source and buttons; 26.
     assert.match(JSON.stringify(asked[0]!.state), /We're open 9 to 5 UTC, Monday to Friday\./);
     assert.equal(text(replies(run)[0]), "-# 🔎 Looking through the notes…");
     assert.equal(run.agentSends.length, 1);
-    assert.equal(run.agentSends[0]!.key, KEY(lastQuestion(rig).id));
+    assert.equal(run.agentSends[0]!.key, KEY(lastQuestion(rig).message_id));
     assert.match(run.agentSends[0]!.text, /\[1\] Opening hours/);
     assert.deepEqual(run.agentSends[0]!.options.user, bo);
     const placeholder = (replies(run)[0] as { id: string }).id;
@@ -517,7 +517,7 @@ test("23. the waiting line: past 4 turns a question waits, and the next turn's e
     const ended = await rig.agent({ text: "Yes, 9 to 5 UTC.\nNotes: 1" });
     ok(ended);
     assert.equal(ended.agentSends.length, 1);
-    assert.equal(ended.agentSends[0]!.key, KEY(questions(rig)[0]!.id));
+    assert.equal(ended.agentSends[0]!.key, KEY(questions(rig)[0]!.message_id));
     assert.deepEqual(ended.agentSends[0]!.options.user, bo);
     assert.equal(questions(rig)[0]!.status, "answering");
   } finally { rig.close(); }
@@ -534,8 +534,8 @@ test("24, 25. a follow-up question uses the earlier words; thanks reacts and rat
     const first = lastQuestion(rig);
     later(rig);
     const follow = await rig.message("and on weekends?", { user: bo, mentionsBot: true, replyTo: first.answer_id });
-    assert.equal(follow.agentSends[0]!.key, KEY(lastQuestion(rig).id));
-    assert.notEqual(follow.agentSends[0]!.key, KEY(first.id));
+    assert.equal(follow.agentSends[0]!.key, KEY(lastQuestion(rig).message_id));
+    assert.notEqual(follow.agentSends[0]!.key, KEY(first.message_id));
     assert.equal(asked.at(-1)!.state.earlier, "when are you open?");
     assert.ok("thanks" in asked.at(-1)!.questions);
     await rig.agent({ text: "We're closed on weekends.\nNotes: 1" });

@@ -1,6 +1,6 @@
 // The help desk's tables, and the queries most files share. Every key starts with guild_id; Discord ids are TEXT; times
 // are epoch ms. The word index (helpdesk_terms) is written by words.ts.
-import type { Ctx } from "camel-bots";
+import type { Attachment, Ctx } from "camel-bots";
 import { errorText, escapeMarkdown, fillTemplate, isBusy } from "../core/index.ts";
 import { COPY, LIMITS } from "./config.ts";
 import type { Asking } from "./ask.ts";
@@ -79,16 +79,39 @@ export const utcDay = (at = Date.now()) => new Date(at).toISOString().slice(0, 1
  */
 export const askedPrivately = (q: Pick<Question, "mode" | "message_id" | "channel_id">) =>
   q.mode === "private" || (q.message_id === "" && q.mode !== "agent" && q.channel_id !== "");
-export const agentKey = (guild: string, question: number, privately = false) =>
-  `hd-${privately ? "private-question" : "question"}-${guild}-${question}`;
+export const agentKey = (guild: string, origin: string, kind: "message" | "interaction" | "retry") =>
+  `hd-${kind}-${guild}-${origin}`;
+
+/** While queued or answering, keep references for this attempt. Older turns kept only the earlier row number. */
+export interface TurnState { key?: string; earlierId?: number; images?: Attachment[] }
+export function turnState(prompt: string): TurnState {
+  if (prompt.startsWith("{")) return JSON.parse(prompt) as TurnState;
+  return /^\d+$/.test(prompt) ? { earlierId: Number(prompt) } : {};
+}
+
+// Core can already have read a batch of timers when a clean retry starts. Give the retry its own timers.
+export const turnTimerKey = (id: number, key?: string) => key?.startsWith("hd-retry-") ? `${id}-retry` : String(id);
+
+export async function cancelTurnTimers(ctx: Ctx, guild: string, row: Question): Promise<void> {
+  await ctx.sql.exec(`delete from core_timers where module = 'helpdesk' and guild = ?
+    and kind in ('late', 'recheck', 'show') and key = ?`, guild, turnTimerKey(row.id, turnState(row.prompt).key));
+}
 
 /** Move an existing idle timer up on close. An older in-flight question first gets its timer here or at turn end. */
 export async function forgetQuestion(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question): Promise<void> {
-  const key = agentKey(guild, row.id, askedPrivately(row));
+  let key = turnState(row.prompt).key;
   if (row.status === "answering") {
-    await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
-    return;
+    if (!key) {
+      const [late] = await ctx.sql.query<{ data: string | null }>(
+        "select data from core_timers where module = 'helpdesk' and guild = ? and kind = 'late' and key = ?", guild, String(row.id));
+      if (late) key = late.data ? JSON.parse(late.data) as string : `hd-${guild}-${row.user_id}`;
+    }
+    if (key) {
+      await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
+      return;
+    }
   }
+  key ??= `hd-${askedPrivately(row) ? "private-question" : "question"}-${guild}-${row.id}`;
   const [timer] = await ctx.sql.query("select 1 from core_timers where module = 'helpdesk' and guild = ? and kind = 'forget' and key = ? and due > ?",
     guild, key, Date.now());
   if (timer) await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
@@ -112,7 +135,7 @@ export const helpRequest = (q: Pick<Question, "handed_at" | "handoff_at">) => q.
 export const waiting = (q: Question) => helpRequest(q) && q.card_done === 0;
 export const aiPending = (q: Question) => q.status === "waiting" || q.status === "answering";
 
-// A queued prompt is JSON. While answering, prompt names the earlier question used (0 for none). Once erased, it
+// A queued or active prompt names its conversation and earlier question (0 for none). Once erased, it
 // records why. The message id still identifies the public question on repeated events, even after its link is gone.
 export const erasedLine = (q: Question) => q.prompt === "deleted" ? COPY.deletedMessage : q.prompt === "edited" ? COPY.editedMessage : "";
 export const questionWords = (q: Question) => erasedLine(q) || q.text;
@@ -319,8 +342,8 @@ export interface NewQuestion {
 }
 
 /**
- * The next question's id: 1, 2, 3… per server, never used twice (a card in the help requests channel names its
- * question by id, so a deleted question's id must not come back). The server's state row must exist.
+ * The next question's number in this server. Deleting a committed question leaves the counter alone.
+ * Rolling back its event also rolls back the counter. The server's state row must exist.
  */
 export async function nextQuestionId(ctx: Ctx, guild: string): Promise<number> {
   const [next] = await ctx.sql.query<{ id: number }>("update helpdesk_state set next_question = next_question + 1 where guild_id = ? returning next_question - 1 as id", guild);
@@ -386,7 +409,8 @@ export function unansweredGroups(ctx: Ctx, guild: string, since: number, helpCha
 const SAME_OPEN = `guild_id = ? and ${WORDING} = ? and status in ('unknown', 'unsure') and ${SHOWN}`;
 const CLOSE_SQL = `update helpdesk_questions set status = ? where ${SAME_OPEN}`;
 const FORGET_SAME_SQL = `update core_timers set due = ? where module = 'helpdesk' and guild = ? and kind = 'forget' and due > ?
-  and key in (select (case when ${NOT_PRIVATE} then 'hd-question-' else 'hd-private-question-' end) || guild_id || '-' || id
+  and key in (select coalesce(case when json_valid(prompt) then json_extract(prompt, '$.key') end,
+    (case when ${NOT_PRIVATE} then 'hd-question-' else 'hd-private-question-' end) || guild_id || '-' || id)
   from helpdesk_questions where ${SAME_OPEN})`;
 
 /**

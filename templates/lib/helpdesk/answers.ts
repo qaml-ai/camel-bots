@@ -5,7 +5,7 @@ import type { Button, ContentMessage, Ctx, InteractionEvent, MessageDeletedEvent
 import { escapeMarkdown, fillTemplate, fitText, idParts, privately } from "../core/index.ts";
 import { COPY, LIMITS, ROLE_PINGS, TICKETS_TYPE } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { aiPending, bumpDay, bumpNotes, dropFinishedDeletion, erasedLine, forgetQuestion, getQuestion, idList, notesById, readState, replyBlock,
+import { aiPending, bumpDay, bumpNotes, cancelTurnTimers, dropFinishedDeletion, erasedLine, forgetQuestion, getQuestion, idList, notesById, readState, replyBlock,
   unlessBusy, updateQuestion, type Note, type Question, type QuestionChange, type State } from "./store.ts";
 import { learnWords } from "./words.ts";
 import { postCard } from "./staff.ts";
@@ -153,10 +153,7 @@ export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string,
     ...(deleted || pending ? { answer_id: "" } : {}), ...(pending ? { status: "unknown" } : {}) };
   await updateQuestion(ctx, guild, row.id, change);
   await forgetQuestion(ctx, core, guild, row);
-  if (row.status === "answering") {
-    await core.timers.cancel({ guild, kind: "late", key: String(row.id) });
-    await core.timers.cancel({ guild, kind: "recheck", key: String(row.id) });
-  }
+  if (row.status === "answering") await cancelTurnTimers(ctx, guild, row);
   if (deleted) await dropFinishedDeletion(ctx, guild, { ...row, ...change }, (await core.settings(guild)).helpChannels);
   if ((deleted || pending) && row.answer_id && !replyGone) await eraseReply(ctx, core, guild, row, !deleted);
 }
