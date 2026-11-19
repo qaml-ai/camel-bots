@@ -636,6 +636,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { apply = 0, notice = 0, nothing = 0 } = result.totals.byWouldDo;
     console.log(`Would apply: ${apply}; get a notice: ${notice}; nothing: ${nothing}.`);
     for (const [reason, count] of Object.entries(result.totals.byReason)) console.log(`  ${reason}: ${count}`);
+    const pages = Object.entries(result.totals.byPages);
+    if (pages.length) console.log(`Module pages an owner's request would add (bots): ${pages.map(([key, count]) => `${key} ${count}`).join(", ")}.`);
     for (const row of result.bots) {
       if (row.state === "current") continue;
       console.log(`@${row.name} ${row.bot}: ${row.wouldDo}; ${row.reasonCode}; fixes ${row.pending.map((fix: any) => fix.version).join(", ") || "none"}`);
