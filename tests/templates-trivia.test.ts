@@ -571,7 +571,7 @@ test("the games combo: grouped names, history and no other flags, the hot path, 
   try {
     const manifest = rig.version.manifest;
     assert.deepEqual((manifest.commands ?? []).filter(command => command.group).map(command => `${command.group} ${command.name}`).sort(),
-      ["count restore", "count stats", "fun coinflip", "fun pick", "fun roll", "trivia play", "trivia points", "trivia questions", "trivia scores", "trivia stop"]);
+      ["count restore", "count stats", "fun coinflip", "fun pick", "fun roll", "fun rolls", "trivia play", "trivia points", "trivia questions", "trivia scores", "trivia stop"]);
     assert.equal(manifest.history, true);
     for (const flag of ["edits", "messages", "moderation", "roles", "channels", "members", "manageChannels"] as const) assert.equal(manifest[flag], undefined, flag);
     // 49: a plain message in a channel with no round and no counting: core's two queries and trivia's one, no Discord call.

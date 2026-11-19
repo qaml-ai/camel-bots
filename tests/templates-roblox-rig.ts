@@ -174,7 +174,9 @@ export function specRoblox(): FakeRoblox {
 
 /**
  * A module that reads roblox's api and bus as another module would (core.module("roblox"), its events): `/probe read
- * <what> [who]` answers JSON, `/probe bus <what> [who] [rank]` what the bus answered.
+ * <what> [who]` answers JSON, `/probe bus <what> [who] [rank] [server]` what the bus answered (`server`: ask about
+ * another server than the command's). `/probe bus sweep-rank` asks roblox:set-rank from the next core:sweep instead,
+ * an event with no server, and logs what it answered.
  */
 const PROBE = `import { defineModule } from "../core/index.ts";
 import { emitRoblox } from "../roblox/api.ts";
@@ -186,9 +188,9 @@ export default defineModule({
       { name: "who", description: "A user, or ids separated by commas", type: "string" },
     ] },
     { name: "bus", group: "probe", description: "Ask roblox's bus", options: [
-      { name: "what", description: "rank, sync, verified, accepted", type: "string", required: true },
+      { name: "what", description: "rank, sync, verified, accepted, sweep-rank", type: "string", required: true },
       { name: "who", description: "A user", type: "string" }, { name: "rank", description: "A rank", type: "string" },
-      { name: "role", description: "A role id", type: "string" },
+      { name: "role", description: "A role id", type: "string" }, { name: "server", description: "Another server", type: "string" },
     ] },
   ] },
   // roblox:linked is roblox's own event (roblox/api.ts: core's Events has no entry yet), so it is read untyped here.
@@ -198,8 +200,14 @@ export default defineModule({
       await ctx.sql.exec("insert into probe_links (user_id, roblox_id, first, at) values (?, ?, ?, ?)", data.user.id, data.account.id, data.first ? 1 : 0, Date.now());
     },
   } as never,
+  async sweep(sweep, ctx, core) {
+    const ask = await ctx.shared.kv.get("probe-sweep-rank");
+    if (!ask) return;
+    await ctx.shared.kv.delete("probe-sweep-rank");
+    console.log("probe sweep-rank: " + JSON.stringify(await emitRoblox(core, "roblox:set-rank", { ...ask, reason: "a probe", from: "probe" })));
+  },
   async command(event, ctx, core) {
-    const guild = event.guild ?? "";
+    const guild = event.options.server ? String(event.options.server) : event.guild ?? "";
     const api = core.module("roblox");
     const what = String(event.options.what), who = String(event.options.who ?? event.user.id);
     const say = (value) => ctx.reply({ content: JSON.stringify(value === undefined ? null : value), ephemeral: true });
@@ -215,6 +223,7 @@ export default defineModule({
       if (what === "links") return say(await ctx.sql.query("select user_id, roblox_id, first from probe_links order by at"));
     }
     if (event.name === "bus") {
+      if (what === "sweep-rank") return say(await ctx.shared.kv.set("probe-sweep-rank", { guild, user: who, rank: String(event.options.rank), by: event.user.id }));
       if (what === "rank") return say(await emitRoblox(core, "roblox:set-rank", { guild, user: who, rank: String(event.options.rank), by: event.user.id, reason: "a probe", from: "probe" }));
       if (what === "sync") return say(await emitRoblox(core, "roblox:sync", { guild, user: who }));
       if (what === "verified") return say(await emitRoblox(core, "verification:verified", { guild, user: { id: who, name: "Someone" } }));
@@ -233,11 +242,19 @@ export default defineModule({
 /**
  * A bot of the roblox module, its probe, and (with `verification`) verification's double in front of it. `verifiedRole`:
  * the role its double says opens the server (VERIFIED, unless a test needs a role the test server has).
+ * Storage stays per-server unless requested; a shipped page also gets the bot's ui export.
  */
-export async function robloxBot(options: { verification?: boolean; verifiedRole?: string } = {}): Promise<{ rig: TemplateRig; roblox: FakeRoblox }> {
+export async function robloxBot(options: { verification?: boolean; verifiedRole?: string; storage?: "server" | "bot"; rankingServers?: readonly string[] } = {}): Promise<{ rig: TemplateRig; roblox: FakeRoblox }> {
   const { files, modules } = await assembleTemplate(["roblox"]);
-  const all: Record<string, string> = { ...files, "lib/probe/index.ts": PROBE, "bot.ts": botTs([...modules, "probe", ...(options.verification ? ["verification"] : [])]) };
+  const all: Record<string, string> = { ...files, "lib/probe/index.ts": PROBE,
+    "bot.ts": botTs([...modules, "probe", ...(options.verification ? ["verification"] : [])], Boolean(files["ui/roblox.tsx"]), options.storage ?? "server") };
   if (options.verification) all["lib/verification/index.ts"] = verification(options.verifiedRole ?? VERIFIED);
+  // The servers the owner allows ranking in although they didn't add the bot there, as camel-builder writes them.
+  if (options.rankingServers) {
+    const empty = "export const RANKING_SERVERS: readonly string[] = [];";
+    assert.ok(all["lib/roblox/config.ts"]?.includes(empty), "config.ts has RANKING_SERVERS");
+    all["lib/roblox/config.ts"] = all["lib/roblox/config.ts"]!.replace(empty, `export const RANKING_SERVERS: readonly string[] = ${JSON.stringify(options.rankingServers)};`);
+  }
   const rig = await TemplateRig.start(all, pool);
   const roblox = specRoblox();
   rig.roblox = roblox;

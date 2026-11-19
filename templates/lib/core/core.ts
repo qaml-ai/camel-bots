@@ -31,6 +31,7 @@ export function coreFor(s: Scope, module: AnyModule): Core<any> {
   const core: Core<any> = {
     id,
     storage: s.serverStorage ? "server" : "bot",
+    eventGuild: s.guild,
     settings: g => readSettings(s, module, guild(g)),
     setSetting: (g, key, value) => writeSetting(s, module, guild(g), key, value),
     checkSetting: (key, value) => checkSetting(settingOf(key), key, value) as never,

@@ -963,6 +963,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     readonly config: Readonly<ConfigValues>;
     /** The bot's current name on the shared app ("mochi" for /mochi end), or "" on its own app (/end). */
     readonly commandPrefix: string;
+    /** True when this server was reached through the bot's public link, or when the bot is on its own app and the server's Discord owner is not on the owner's side (the bot's owner or one of its editors). False with no server. Looked up only for code that names `othersServer`. */
+    readonly othersServer: boolean;
     webhooks: WebhookApi; crypto: WebhookCrypto;
     feeds: Feeds;
     /** Answer the event: a reply to a message, or the response to a command or component. */

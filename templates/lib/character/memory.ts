@@ -48,6 +48,21 @@ export async function whyNoMemory(ctx: Ctx, core: CharacterCore, guild: string, 
 const bumpNotes = (ctx: Ctx, guild: string | null, user: string) =>
   ctx.sql.exec("update character_people set notes_rev = notes_rev + 1 where user_id = ? and (? is null or guild_id = ? or guild_id = '')", user, guild, guild);
 
+/**
+ * Forget every note kept in one server (`guild` is a server's id, never "" or null: DMs and other servers keep theirs).
+ * About lines carry the notes again, here and in their DMs (on one database a DM uses every place's notes).
+ */
+export async function forgetServer(ctx: Ctx, guild: string): Promise<{ notes: number; people: number }> {
+  if (!guild) throw new Error("forgetServer needs a server");
+  const [kept] = await ctx.sql.query<{ notes: number; people: number }>(
+    "select count(*) as notes, count(distinct user_id) as people from character_notes where guild_id = ?", guild,
+  );
+  if (!kept?.notes) return { notes: 0, people: 0 };
+  await ctx.sql.exec("update character_people set notes_rev = notes_rev + 1 where (guild_id = ? or guild_id = '') and user_id in (select user_id from character_notes where guild_id = ?)", guild, guild);
+  const { changes } = await ctx.sql.exec("delete from character_notes where guild_id = ?", guild);
+  return { notes: changes, people: kept.people };
+}
+
 /** Save a note (not twice, the oldest going past the limit), unless memory is off for them here. */
 export async function saveNote(ctx: Ctx, core: CharacterCore, guild: string, user: string, name: string, text: string): Promise<Saved> {
   const why = await whyNoMemory(ctx, core, guild, user, name);

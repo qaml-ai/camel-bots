@@ -95,6 +95,12 @@ export interface Sweep { at: number; daily: boolean }
 export interface Core<S extends Settings = Settings> {
   /** The composed bot's storage mode. */
   readonly storage: "server" | "bot";
+  /**
+   * The server of the event this handler runs in, or null (README "Helpers"): a message's, command's or click's, a page
+   * call's, a bus listener's (its emitter's); an alarm's (timers, queue items, the sweep) is that server's own work with
+   * storage "server", null with "bot"; core:sweep, a DM, a webhook or a feed is null.
+   */
+  readonly eventGuild: string | null;
   /** The module's id. */
   readonly id: string;
   /** The module's settings in a server, defaults where nobody changed them (one query per event for every module). */
