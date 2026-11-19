@@ -1,0 +1,125 @@
+{
+  "v": 1,
+  "kit": 5,
+  "id": "data-zones",
+  "title": {
+    "lit": "Kit 5"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "server",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 5"
+      }
+    },
+    "c": [
+      {
+        "t": "Text",
+        "p": {
+          "format": {
+            "lit": "datetime"
+          },
+          "zone": {
+            "data": 0,
+            "path": [
+              "tz"
+            ]
+          }
+        },
+        "c": [
+          {
+            "data": 0,
+            "path": [
+              "at"
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Stat",
+        "p": {
+          "label": {
+            "lit": "When"
+          },
+          "value": {
+            "data": 0,
+            "path": [
+              "at"
+            ]
+          },
+          "format": {
+            "lit": "date"
+          },
+          "zone": {
+            "data": 0,
+            "path": [
+              "tz"
+            ]
+          }
+        }
+      },
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "at"
+              },
+              "label": {
+                "lit": "When"
+              },
+              "type": {
+                "lit": "datetime"
+              },
+              "zone": {
+                "data": 0,
+                "path": [
+                  "tz"
+                ]
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "other"
+              },
+              "label": {
+                "lit": "Other time"
+              },
+              "type": {
+                "lit": "date"
+              },
+              "default": {
+                "data": 0,
+                "path": [
+                  "at"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

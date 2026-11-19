@@ -330,8 +330,10 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await shot("33-panel-held");
       await page.keyboard.press("Escape");
       await expect(panelWindow).toBeVisible();
-      // Saved from the bar: everything works again, and Update posts the new title.
-      await windowBar.locator(".dash-save-do").click();
+      // Saved from the window's footer (kit 5: the Form's Save is there, so the bar has no second one): everything
+      // works again, and Update posts the new title.
+      await expect(windowBar.locator(".dash-save-do")).toHaveCount(0);
+      await panelWindow.locator(".dash-window-foot").getByRole("button", { name: "Save panel", exact: true }).click();
       await expect(page.locator('[data-sonner-toast][data-type="success"]', { hasText: "Saved. Press Update to show it in Discord." })).toBeVisible();
       await expect(windowBar).toHaveCount(0);
       await expect(panelWindow.getByLabel("Title", { exact: true })).toHaveValue("Pick your roles below");

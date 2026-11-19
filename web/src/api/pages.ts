@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PAGE_KIT, type PageTree } from "@shared/pages";
+import type { components } from "./openapi.gen";
 
 /**
  * What the web app asks of the pages routes (docs/design/pages.md §4, "API routes"; P4 builds them) and what comes
@@ -61,6 +62,13 @@ export interface BotPageView {
   /** Preview only: what the builder should fix (a missing field, a member method). */
   warnings?: string[];
   imageHost?: string;
+  /**
+   * Kit 5 (spec-pictures.md): false while the server keeps picture upload off (no bucket yet): a picture field says so
+   * and has no button. The tree may carry it instead (`tree.pictures`); either one off is off.
+   */
+  pictures?: boolean;
+  /** Kit 5: the host a picture's signed link loads from, and the only one (`tree.pictureHost` too). */
+  pictureHost?: string;
 }
 export const botPageViewSchema = z.object({
   tree: z.custom<PageTree>(value => typeof value === "object" && value !== null && (value as PageTree).v === 1),
@@ -68,6 +76,8 @@ export const botPageViewSchema = z.object({
   config: z.record(z.string(), z.unknown()),
   warnings: z.array(z.string()).optional(),
   imageHost: z.string().optional(),
+  pictures: z.boolean().optional().catch(undefined),
+  pictureHost: z.string().optional().catch(undefined),
 });
 
 /** What a failed fetch or method says. The bot's own message and the run id are for the owner. */
@@ -107,9 +117,17 @@ export const pageMentionsSchema = z.object({
   channels: z.record(z.string(), z.string().nullable()).optional().catch(undefined),
 });
 
-export type PageDataResult = { ok: true; value: unknown; mentions?: PageMentions } | { ok: false; error: PageError };
+/**
+ * Kit 5 (spec-pictures.md, "Page data answers"): fresh signed links for the picture ids in what a fetch answered, by
+ * id, which the server adds for this bot's and this server's pictures only. A link loads from the tree's picture host
+ * alone (pictures.tsx).
+ */
+export type PagePictureLinks = Record<string, string>;
+export const pagePictureLinksSchema = z.record(z.string(), z.string());
+
+export type PageDataResult = { ok: true; value: unknown; mentions?: PageMentions; pictures?: PagePictureLinks } | { ok: false; error: PageError };
 export const pageDataResultSchema = z.union([
-  z.object({ ok: z.literal(true), value: z.unknown(), mentions: pageMentionsSchema.optional().catch(undefined) }),
+  z.object({ ok: z.literal(true), value: z.unknown(), mentions: pageMentionsSchema.optional().catch(undefined), pictures: pagePictureLinksSchema.optional().catch(undefined) }),
   z.object({ ok: z.literal(false), error: pageErrorSchema }),
 ]);
 
@@ -122,6 +140,24 @@ export interface PageCallRequest extends PageScope {
 }
 export const pageCallResponseSchema = z.object({ ok: z.literal(true), result: z.unknown().optional() });
 export type PageCallResponse = z.infer<typeof pageCallResponseSchema>;
+
+/**
+ * Kit 5 (spec-pictures.md, "The route"): a picture a page's picture field uploaded for a bot in one server, redrawn
+ * and checked by the server, with a fresh signed link. The types are the server's own (openapi.gen.ts, PictureUpload
+ * and PictureList); the schemas read an answer by them, and openapi-check.ts proves the two agree.
+ */
+export type PagePicture = components["schemas"]["PictureUpload"];
+const pictureShape = { id: z.string(), width: z.number(), height: z.number(), url: z.string() };
+export const pagePictureSchema: z.ZodType<PagePicture> = z.object(pictureShape);
+/** `GET /api/servers/:guild/bots/:bot/pictures`: the server's pictures, newest first, and how many of its most it holds. */
+export type PagePictureList = components["schemas"]["PictureList"];
+export const pagePictureListSchema: z.ZodType<PagePictureList> = z.object({
+  pictures: z.array(z.object({ ...pictureShape, bytes: z.number(), at: z.string() })),
+  used: z.number(),
+  max: z.number(),
+});
+/** Where a picture is kept: a server (a live page), or the owner's test server (`preview`, whose id the page names too). */
+export interface PictureScope { guild: string; preview: boolean }
 
 /** A failed request, as the page shows it. */
 export function pageErrorOf(error: unknown): PageError {

@@ -893,6 +893,10 @@ export const configRoleSchema = z.object({ id: z.string(), name: z.string(), col
 export type ConfigChannel = z.infer<typeof configChannelSchema>;
 export type ConfigRole = z.infer<typeof configRoleSchema>;
 export const configChannelsSchema = z.object({ channels: z.array(configChannelSchema) });
+/** A server's active thread, as a page's channel field that takes threads offers it under `parent`, its channel (GET /api/servers/:guild/bots/:bot/threads). */
+export const configThreadSchema = z.object({ id: z.string(), name: z.string(), parent: z.string() });
+export type ConfigThread = z.infer<typeof configThreadSchema>;
+export const configThreadsSchema = z.object({ threads: z.array(configThreadSchema) });
 export const configRolesSchema = z.object({ roles: z.array(configRoleSchema) });
 /**
  * A server's member, as a page's member field offers one (kit 3): `GET /api/servers/:guild/bots/:bot/members?q=` and the

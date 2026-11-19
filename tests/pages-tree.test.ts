@@ -87,7 +87,7 @@ test("values resolve from settings, data results, and the row", () => {
 });
 
 test("the kit is 4 and the tree's version is still 1", () => {
-  assert.equal(PAGE_KIT, 4);
+  assert.equal(PAGE_KIT, 5);
   assert.equal(PAGE_TREE_VERSION, 1);
   // A page that uses nothing from kit 2 says nothing about a kit or an order.
   const page = tree(LEADERBOARD);

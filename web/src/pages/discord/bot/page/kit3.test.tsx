@@ -4,7 +4,7 @@ import type { PageNode } from "@shared/pages";
 import { pageErrorOf } from "@/api/pages";
 import { ApiError } from "@/api/types";
 import { GIVEAWAYS_TREE, kit3Book, kit3Call, kit3Data, searchKit3People, setKit3Lists, KIT3_PEOPLE } from "@/api/mock/pages-kit3-forms";
-import { pastedId, pastedOf } from "../config-pickers";
+import { channelChoices, pastedId, pastedOf } from "../config-pickers";
 import { fieldProblem, fieldsOf, formArgs, MOST_PICKS, pressEnded, problemOf, windowArgs, Words } from "./actions";
 import {
   addMonths, clockLabel, dayFrom, durationAmount, durationMs, durationOf, monthGrid, nextHalfHour, parseDay, parseTypedClock, readDuration, splitWall, unitWord, utcIso, wallFrom, weekStart,
@@ -298,6 +298,51 @@ describe("picker fields on the page", () => {
     expect(out).not.toContain("dash-pick-more");
     expect(out).toContain('<label class="dash-label" id=');
   });
+  it("offers the server's active threads under their channel only where the field's channelTypes name threads", () => {
+    const T1 = "910000000000000101", T2 = "910000000000000102", ELSEWHERE = "910000000000000199";
+    // The server sends only active threads (none archived), and only under channels its list has: T2's isn't here.
+    const threads = [{ id: T1, name: "plans", parent: C1 }, { id: T2, name: "lost", parent: ELSEWHERE }];
+    const plans = { id: T1, name: "plans", detail: null, kind: "thread", group: "Events" };
+    expect(channelChoices(LISTS.channels, ["text", "thread"], threads)).toEqual([{ id: C1, name: "giveaways", detail: null, kind: "text", group: "Events" }, plans]);
+    // Only under a channel the field offers: with threads alone, or kinds that leave its channel out, none is offered.
+    for (const kinds of [undefined, ["thread"], ["text"], ["voice", "thread"]]) expect(channelChoices(LISTS.channels, kinds, threads)!.map(choice => choice.id)).not.toContain(T1);
+    // A field asks for threads only when it takes them, and names a chosen one with the thread's mark.
+    const drawn = (p: Record<string, unknown>) => {
+      const asked: Array<boolean | undefined> = [];
+      const out = html({ tree: treeOf([form(field({ name: "c", label: "Chat in", type: "channel", default: T1, ...p }))]), pick: (_kind, _q, _ids, wanted) => { asked.push(wanted); return { ...LISTS, threads }; } });
+      return { out, asked: [...new Set(asked)] };
+    };
+    const taking = drawn({ channelTypes: ["text", "thread"] });
+    expect(taking.asked).toEqual([true]);
+    expect(taking.out).toMatch(/lucide-message-square dash-pick-hash"[^>]*>(?:(?!<\/svg>).)*<\/svg><span class="dash-pick-name">plans<\/span>/s);
+    for (const p of [{}, { channelTypes: ["text"] }]) {
+      const plain = drawn(p);
+      expect(plain.asked).toEqual([false]);
+      expect(plain.out).toContain('<span class="dash-pick-gone">Unknown channel</span>');
+    }
+  });
+  it("never sets a thread in under another channel: a forum's post or a news channel's thread is offered only with its own channel (code review M2)", () => {
+    const GENERAL = "910000000000000201", IDEAS = "910000000000000202", NEWS = "910000000000000203", TALK = "910000000000000204";
+    const channels = [{ id: GENERAL, name: "general", kind: "text" as const, category: "Chat" }, { id: IDEAS, name: "ideas", kind: "forum" as const, category: "Chat" },
+      { id: NEWS, name: "news", kind: "announcement" as const, category: "Chat" }, { id: TALK, name: "talk", kind: "text" as const, category: "Chat" }];
+    const threads = [{ id: "910000000000000211", name: "bug report", parent: IDEAS }, { id: "910000000000000212", name: "launch", parent: NEWS },
+      { id: "910000000000000213", name: "plans", parent: GENERAL }, { id: "910000000000000214", name: "later", parent: TALK }];
+    const parentOf = new Map(threads.map(thread => [thread.id, thread.parent]));
+    for (const kinds of [["text", "thread"], ["text", "thread", "voice"], ["forum", "thread"], ["text", "forum", "announcement", "thread"], ["thread"]]) {
+      const lines = channelChoices(channels, kinds, threads)!;
+      // Each thread follows its own channel, or a thread of that same channel.
+      lines.forEach((line, i) => {
+        if (line.kind !== "thread") return;
+        const above = lines.slice(0, i).reverse().find(other => other.kind !== "thread");
+        expect(above?.id, `${line.name} with ${kinds.join(",")}`).toBe(parentOf.get(line.id));
+      });
+      const offered = new Set(lines.filter(line => line.kind !== "thread").map(line => line.id));
+      expect(lines.filter(line => line.kind === "thread").map(line => line.id)).toEqual(threads.filter(thread => offered.has(thread.parent)).sort((a, b) =>
+        channels.findIndex(channel => channel.id === a.parent) - channels.findIndex(channel => channel.id === b.parent)).map(thread => thread.id));
+    }
+    // The review's case: Chat channels take text, threads and voice. The forum's post and the news thread aren't offered.
+    expect(channelChoices(channels, ["text", "thread", "voice"], threads)!.map(line => line.name)).toEqual(["general", "plans", "talk", "later"]);
+  });
   it("says what to pick with nothing chosen, and never shows a bare id: one nobody can name is unknown", () => {
     const out = draw([field({ name: "c", label: "Post it in", type: "channel" }), field({ name: "m", label: "Host", type: "member" }), field({ name: "r", label: "Roles", type: "role", multiple: true })]);
     expect(out).toContain('<span class="dash-pick-none">Pick a channel</span>');
@@ -363,10 +408,10 @@ describe("done words (docs/design/pages.md, Done words)", () => {
     let checks = 0;
     const said: string[] = [];
     pressEnded({ outcome: "ok", done: "Banned. Told them by DM." }, true, host, words => said.push(words), () => checks++);
-    expect(toastSuccess).toHaveBeenCalledWith("mochi says", { description: "Banned. Told them by DM.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } });
+    expect(toastSuccess).toHaveBeenCalledWith("mochi says", expect.objectContaining({ description: "Banned. Told them by DM.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } }));
     // Whoever pressed is told even when the button has gone (its row left the list); only the check needs the button.
     pressEnded({ outcome: "ok", done: "Gone." }, false, host, words => said.push(words), () => checks++);
-    expect(toastSuccess).toHaveBeenLastCalledWith("mochi says", { description: "Gone.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } });
+    expect(toastSuccess).toHaveBeenLastCalledWith("mochi says", expect.objectContaining({ description: "Gone.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } }));
     // A method that says nothing: no toast and no check, as before kit 3.
     pressEnded({ outcome: "ok" }, true, host, words => said.push(words), () => checks++);
     expect(toastSuccess).toHaveBeenCalledTimes(2);
@@ -376,10 +421,10 @@ describe("done words (docs/design/pages.md, Done words)", () => {
     expect(said).toEqual(["You need Ban Members."]);
     expect(toastError).not.toHaveBeenCalled();
   });
-  it("leave the button its size: its check takes the words' place, and the words stay its name", () => {
+  it("show a check before the words, which stay (round 5, critic 2: never a bare green box)", () => {
     const shown = renderToStaticMarkup(<Words busy={false} done>Save</Words>);
-    expect(shown).toContain('<span class="opacity-0">Save</span>');
-    expect(shown).toContain("dash-btn-done");
+    expect(shown).toMatch(/^<svg[^>]*dash-btn-done[^>]*>.*<\/svg><span>Save<\/span>$/);
+    expect(shown).not.toContain("opacity-0");
     expect(renderToStaticMarkup(<Words busy={false}>Save</Words>)).toBe("<span>Save</span>");
     // While a call runs, the dots, not the check.
     expect(renderToStaticMarkup(<Words busy done>Save</Words>)).not.toContain("dash-btn-done");

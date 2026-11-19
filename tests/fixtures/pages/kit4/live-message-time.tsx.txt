@@ -1,0 +1,9 @@
+import { Page, Stat, Form, Field, FieldList, Message, bot } from "@camel/ui";
+export default <Page title="Preview time" access="member">
+  <Stat label="Saved time" value={bot.data("preview").at} />
+  <Form action={bot.method("save")}>
+    <Field name="text" label="Text" type="text" default="Hello" />
+    <FieldList name="rows" label="Rows"><Field name="label" label="Label" type="text" /></FieldList>
+    <Message of={bot.data("preview")} live time={bot.data("preview").at} />
+  </Form>
+</Page>;

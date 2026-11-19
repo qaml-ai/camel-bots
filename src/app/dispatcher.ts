@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
-import { DiscordBotHost, HostError, PAGE_LOOKUP_SHARE, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, addressedOnly, pageRetryAfterMs, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
 import { TurnExpired, type BotDatabase, type PageCallRecord } from "../storage/bot-database.ts";
 import { limitHit } from "../ops/limit-hits.ts";
@@ -33,6 +33,8 @@ import type { CopySource, ServerCopies, ServerCopy } from "./server-copy.ts";
 import type { TestServerCounter, TestServerKind } from "./test-server-counts.ts";
 import { botPermissions, grantUrl } from "../discord/install.ts";
 import { PreviewServer } from "./preview-server.ts";
+import { ServerCommands } from "../discord/server-commands.ts";
+import { PreviewServerCommands } from "./preview-server-commands.ts";
 import { previewLayout, previewSent } from "./preview-runs.ts";
 import { PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE } from "../api/bots.ts";
 import { PreviewSchedules } from "./preview-schedules.ts";
@@ -111,9 +113,10 @@ export function eventLane(event: BotEvent): "interactive" | "background" | "barr
 const SHED_KINDS: readonly string[] = ["message", "reaction", "member", "audit", "messageEdited", "messageDeleted"];
 
 /**
- * Whether a new gateway event is shed, given the bot's waiting events (`waiting`) and how many of them are interactive
- * (`interactive`): background work past BACKLOG_CAP; a message addressed to the bot only past ADDRESSED_CAP of its own
- * lane, never for background work queued ahead of it.
+ * Whether a new gateway event is shed, given the bot's own waiting events (`waiting`: `ownBacklog`) and how many of them
+ * are interactive (`interactive`): background work past BACKLOG_CAP; a message addressed to the bot only past
+ * ADDRESSED_CAP of its own lane, never for background work queued ahead of it. Page calls waiting aren't counted: a
+ * burst of page reads never makes the bot drop its own events.
  */
 export function shedAtBacklog(event: BotEvent, waiting: number, interactive = 0): boolean {
   if (!SHED_KINDS.includes(event.kind)) return false;
@@ -123,12 +126,31 @@ export function shedAtBacklog(event: BotEvent, waiting: number, interactive = 0)
 }
 
 /**
- * How long a moderation action past its rate may wait now, given the bot's waiting events (`waiting`) and how many of
- * them are background work (ms). It holds its bot's turn, in any lane: so none while a person or an agent waits behind
- * it, and not long while its bot is backlogged. It fails, saying so, and the bot can try again.
+ * How long a moderation action past its rate may wait now, given the bot's own waiting events (`waiting`: `ownBacklog`)
+ * and how many of them are background work (ms). It holds its bot's turn, in any lane: so none while a person or an
+ * agent waits behind it, and not long while its bot is backlogged. It fails, saying so, and the bot can try again.
  */
 export function moderationWaitAllowed(waiting: number, background: number): number {
   return waiting > background ? 0 : waiting >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity;
+}
+
+/**
+ * The bot's own events waiting for its turn: its backlog less the page calls waiting (StorageTurns and BotDatabase
+ * `pages`). Only these decide its shedding (`shedAtBacklog`), BACKLOGGED and its moderation waits, so page calls, however
+ * many wait, never drop its events or cut their waits short. Page calls are bounded by their own limits instead
+ * (PageGuard, PAGE_LIMITS.queuedPerBot, their deadline).
+ */
+export function ownBacklog(turns: { backlog: number; pages: number }): number {
+  return Math.max(0, turns.backlog - turns.pages);
+}
+
+/**
+ * Whether a page call's failure is its share's own refusal, left uncaught: its host refused one of its actions for the
+ * share (`pastShare`), and the handler's error is those words (PAGE_BUSY, as the sandbox names an error: "Error: …").
+ * A handler that caught the refusal and then failed for its own bug is that bug, recorded as any other.
+ */
+export function pageBusy(outcome: EventOutcome, pastShare: boolean): boolean {
+  return pastShare && !outcome.ok && outcome.reason === "code" && !outcome.platform && outcome.error?.split("\n", 1)[0] === `Error: ${PAGE_BUSY}`;
 }
 
 /** A forward to the owner that got no good answer: refused there, or ownership moved under it. It may not have run. */
@@ -165,6 +187,7 @@ export interface DispatcherOptions {
    * moderation breaker's limits (src/discord/breaker.ts).
    */
   discord: {
+    pictures?: DiscordHostOptions["pictures"];
     rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter;
     /** `joinLimiter`: its people added to servers; `authorizations`: people's authorizations of own apps (both own apps' only). */
     joinLimiter?: SendLimiter; authorizations?: DiscordHostOptions["authorizations"];
@@ -343,6 +366,8 @@ export async function pageClaim(database: BotDatabase, version: Pick<BotVersion,
       // The bot's own no (call.refuse) is answered again in the same words, cleaned again; any other failure as before.
       const words = known.result?.startsWith(REFUSED) ? refusalWords(known.result.slice(REFUSED.length)) : null;
       if (words !== null) return answer({ ok: false, reason: "refused", error: words, replayed: true });
+      // A call told the bot was busy is told so again.
+      if (known.result?.startsWith(BUSY)) return answer({ ok: false, reason: "page_calls_queued", error: known.result.slice(BUSY.length), replayed: true });
       return answer({ ok: false, reason: "code", error: known.result ?? "The method failed", replayed: true });
     }
     return answer({ ok: false, reason: "outcome_unknown", error: "This call started but its result was not saved (it may still be running, or it was cut off): check the page's data before trying it again" });
@@ -353,7 +378,7 @@ export async function pageClaim(database: BotDatabase, version: Pick<BotVersion,
     // Nothing ran. If the record landed after all, a retry finds it started: outcome_unknown, never a second run.
     return answer({ ok: false, reason: "host", error: `The call could not be recorded, so it did not run: ${(error as Error).message}` });
   }
-  try { await database.beginEvent("barrier", { deadline: pageDeadline(event) }); }
+  try { await database.beginEvent("barrier", { deadline: pageDeadline(event), page: true }); }
   catch (error) {
     if (!(error instanceof TurnExpired)) throw error;
     // The claim is durable, but the method never ran. Keep a definite failure for retries.
@@ -373,15 +398,18 @@ export async function pageClaim(database: BotDatabase, version: Pick<BotVersion,
  * retry can never read a crash as a refusal.
  */
 const REFUSED = "refused\n";
+/** As REFUSED, for a call told the bot was busy (`pageBusy`): a retry with its id is told so again, not a failure. */
+const BUSY = "page_calls_queued\n";
 const keptFailure = (outcome: EventOutcome) => {
   const text = outcome.error ?? "The method failed";
-  return (outcome.reason === "refused" && outcome.error ? REFUSED + text : text.startsWith(REFUSED) ? ` ${text}` : text).slice(0, 2000);
+  const marker = outcome.reason === "refused" && outcome.error ? REFUSED : outcome.reason === "page_calls_queued" ? BUSY : "";
+  return (marker ? marker + text : text.startsWith(REFUSED) || text.startsWith(BUSY) ? ` ${text}` : text).slice(0, 2000);
 };
 
 /** Record a failure in its own turn; the caller must not hold an open event. */
 async function recordPageFailure(database: BotDatabase, claimed: PageCallRecord, outcome: EventOutcome): Promise<void> {
   try {
-    await database.beginEvent("barrier");
+    await database.beginEvent("barrier", { page: true });
     await database.commitEvent({ page: { ...claimed, state: "failed", result: keptFailure(outcome) } });
   } catch (error) { console.error(JSON.stringify({ type: "page_call_record_failed", bot: database.bot, error: (error as Error).message })); }
 }
@@ -521,10 +549,10 @@ export class Dispatcher {
   /**
    * Resolve a displayed user through the bot's own Discord host (and its installation). A page's lookups (names,
    * mentions, member picks) count in the bot's action window on this node, but only while it is under half full
-   * (PAGE_LOOKUP_SHARE): the bot's own events always keep the other half, in every server. That half is one for all of
-   * a public bot's other servers (its `<bot>:public` key, docs/design/pages.md §10). The lookups of one call or fetch
-   * (one `event`) read the bot's release and its other servers (bot_public_servers) once, together: the consent stays
-   * that one event's, as every host's does.
+   * (PAGE_LOOKUP_SHARE, as its calls' own actions: `pageShare`): the bot's own events always keep the other half, in
+   * every server. That half is one for all of a public bot's other servers (its `<bot>:public` key, docs/design/pages.md
+   * §10). The lookups of one call or fetch (one `event`) read the bot's release and its other servers
+   * (bot_public_servers) once, together: the consent stays that one event's, as every host's does.
    */
   async pageMember(event: PageEvent, manifest: BotManifest, user: string): Promise<string | null> {
     if (event.call.preview) return Object.values(PREVIEW_PEOPLE).find(person => person.id === user)?.name ?? null;
@@ -540,9 +568,18 @@ export class Dispatcher {
       read.catch(() => { if (this.pageLookups.get(event) === read) this.pageLookups.delete(event); });
     }
     const { metadata, consent } = await read;
-    const share = { most: Math.floor(this.options.discord.limiter.limit * PAGE_LOOKUP_SHARE), name: "page_lookups" };
-    const { host } = await this.discordHost(event, manifest, [], clock, undefined, undefined, metadata?.hasOtherServers === true, metadata?.publicLinkOn === true, share, consent);
+    const { host } = await this.discordHost(event, manifest, [], clock, undefined, undefined, metadata?.hasOtherServers === true, metadata?.publicLinkOn === true, this.pageShare("page_lookups"), consent);
     return (await host.fetchMember(event.guild, user))?.name ?? null;
+  }
+
+  /**
+   * Pages' share of the bot's action window (PAGE_LOOKUP_SHARE of SendLimiter's 200 per 10 s: 100), for a page's
+   * lookups and its calls' own actions alike: one of them takes room only while the window, the bot's own events'
+   * actions included, holds fewer than that. So all of a bot's pages together, whoever has them open, fill at most half,
+   * and its own events always keep the rest. Its refusals count as the limit `name`.
+   */
+  private pageShare(name: string): NonNullable<DiscordHostOptions["share"]> {
+    return { most: Math.floor(this.options.discord.limiter.limit * PAGE_LOOKUP_SHARE), name };
   }
 
   /** Set by the page API on every web node; called after queueing, before dedupe or bot code. */
@@ -753,18 +790,19 @@ export class Dispatcher {
     // A create past the bot's rate waits for room until shortly before the handler is stopped.
     const deadline = () => clock.callEnd();
     const modals = Object.keys(manifest.modals ?? {});
+    const serverCommands = new ServerCommands(this.options.db);
     // Its moderation and role actions go in its logs, with the handler's own, and so does what the host did other than
     // asked so the event could go on (as warnings).
     const log = (message: string, level: "info" | "warn" = "info") => { logs.push({ level, message: `camel: ${message}`, at: Date.now() }); };
     if (!app) {
       // On the shared app, its DM messages start with its name line, have its button, and are counted.
       const inDms = { ...(profile ? this.inDms(profile) : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
-      return { host: new DiscordBotHost({ ...this.options.discord, publicLinkOn, publicConsent: consent ?? (hasOtherServers ? await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") : undefined), event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}), ...inDms }), shared: true };
+      return { host: new DiscordBotHost({ ...this.options.discord, publicLinkOn, publicConsent: consent ?? (hasOtherServers ? await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") : undefined), event, capabilities, modals, serverCommands, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}), ...inDms }), shared: true };
     }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
     const { personas: _, ...shared } = this.options.discord;
-    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}) }), shared: false };
+    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, serverCommands, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}) }), shared: false };
   }
 
   /**
@@ -873,7 +911,7 @@ export class Dispatcher {
   private async runUncapped(event: BotEvent, place?: Place): Promise<Dispatched> {
     const database = await this.options.store.open(event.bot);
     const backlog = this.storageTurns.get(event.bot) ?? database;
-    if (shedAtBacklog(event, backlog.backlog, backlog.waitingIn("interactive"))) {
+    if (shedAtBacklog(event, ownBacklog(backlog), backlog.waitingIn("interactive", { pages: false }))) {
       // Counting it must not turn the shed into a retry: a raid's database hiccup would re-send what was shed.
       await this.options.db.query(`insert into bot_overloads (bot) values ($1)
         on conflict (bot) do update set
@@ -929,7 +967,7 @@ export class Dispatcher {
     if (event.kind === "message" && !metadata.handlers) void this.learnHandlers(version);
     const hostLogs: EventOutcome["logs"] = [];
     // A background event's Discord calls don't wait long on a rate limit while its bot is backlogged.
-    const rateWaitMs = eventLane(event) === "background" ? () => backlog.backlog >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity : undefined;
+    const rateWaitMs = eventLane(event) === "background" ? () => ownBacklog(backlog) >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity : undefined;
     // Its time counts from its turn. A background event stops waiting on slow calls while its bot's others wait, as its
     // Discord calls do on a rate limit: a flood's events go by at the usual pace. So does any event on a draining node,
     // which Fargate stops 120 s after the drain began.
@@ -937,10 +975,13 @@ export class Dispatcher {
       wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.wallMs,
       maxMs: event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.waitingWallMs,
       ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}),
-      mayWait: () => event.kind !== "page" && !this.draining && (eventLane(event) !== "background" || backlog.backlog < BACKLOGGED),
+      mayWait: () => event.kind !== "page" && !this.draining && (eventLane(event) !== "background" || ownBacklog(backlog) < BACKLOGGED),
     });
-    const moderationWaitMs = () => moderationWaitAllowed(backlog.backlog, backlog.waitingIn("background"));
-    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs, metadata.hasOtherServers === true, metadata.publicLinkOn === true);
+    const moderationWaitMs = () => moderationWaitAllowed(ownBacklog(backlog), backlog.waitingIn("background"));
+    // A page call's Discord actions, as its lookups, take room only while the bot's window is under half full: however
+    // many people loop a page's reads and presses, the bot's own events keep the other half.
+    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs, metadata.hasOtherServers === true, metadata.publicLinkOn === true,
+      event.kind === "page" ? this.pageShare("page_actions") : undefined);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again. One whose
     // handler failed on the platform's side (the sandbox or host, its writes not saved by us, Postgres refusing a host
@@ -1007,9 +1048,10 @@ export class Dispatcher {
     const asked = Date.now();
     if (place) await place.ready;
     const waiting = backlog.queued;
-    const turn = queue ? queue.enter(eventLane(event), event.kind === "page" ? pageDeadline(event) : undefined) : null;
+    // A page call's turn is counted apart (`ownBacklog`).
+    const turn = queue ? queue.enter(eventLane(event), event.kind === "page" ? pageDeadline(event) : undefined, event.kind === "page") : null;
     // Legacy bots still enter their database queue here, before letting the next arrival through.
-    const databaseTurn = !queue ? database.beginEvent(eventLane(event), { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}) }) : null;
+    const databaseTurn = !queue ? database.beginEvent(eventLane(event), { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event), page: true } : {}) }) : null;
     place?.go();
     let releaseTurn: (() => void) | undefined;
     try {
@@ -1053,7 +1095,7 @@ export class Dispatcher {
         host.shared = { sql: stores.sharedSql(database) };
         try { await stores.prepare(database); }
         catch (error) { if (error instanceof MigrationError) error.version = version; throw error; }
-        await database.beginEvent(eventLane(event), { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}) });
+        await database.beginEvent(eventLane(event), { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event), page: true } : {}) });
       }
     if (event.kind === "page") {
       const denied = await this.pageAuthorization(event, Date.now() - asked);
@@ -1105,6 +1147,12 @@ export class Dispatcher {
       await stores.abort();
       throw error;
     }
+    // A page call whose handler failed with its share's refusal is told the bot is busy, as when too many page calls
+    // wait (page_calls_queued: 429): its bot's own events came first, its code didn't fail. It may ask again once what
+    // refused has room (`busyMs`), held to 1 to 10 s: the share's and the slice's windows are 10 s.
+    if (event.kind === "page" && pageBusy(outcome, discord.pastShare)) {
+      outcome = { ...outcome, reason: "page_calls_queued", retryAfterMs: pageRetryAfterMs(discord.busyMs ?? 0) };
+    }
     try { if (await stores.finish(outcome.ok)) worked = true; }
     catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }
     if (pageRead(event)) database.abortEvent();
@@ -1135,8 +1183,9 @@ export class Dispatcher {
     // A page's reads come at page-load and refresh rates: only a failed one is recorded, as every method call is.
     // The bot's own no (call.refuse) is neither a failure nor work done: it leaves no row, so nothing that counts
     // failures (alerts, error rates, self-heal) or successes can count it, and its words stay out of Postgres. Nor
-    // does a viewer's call that its `input` refused ("request"): a member sending bad args is not the bot failing.
-    const quiet = event.kind === "page" && (outcome.reason === "refused" || outcome.reason === "request");
+    // does a viewer's call that its `input` refused ("request"): a member sending bad args is not the bot failing. Nor
+    // one told the bot is busy ("page_calls_queued"): `limit_hit` `page_actions` and `page_lookups` count those.
+    const quiet = event.kind === "page" && (outcome.reason === "refused" || outcome.reason === "request" || outcome.reason === "page_calls_queued");
     if (!quiet && (!pageRead(event) || !outcome.ok)) await this.record(version, event, outcome, acted, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     // A person's DM it ran on: failed, or nothing posted (heard).
     if (!outcome.ok) await this.countDm(event, "failed", shared);
@@ -1426,7 +1475,12 @@ export class Dispatcher {
     // says when it can't read replies: the draft's `dmChat`, else as the live bot.
     const profile = await directory.bot(bot).catch(() => null);
     const reads = profile && !profile.app ? request.manifest.dmChat ?? await directory.dmChats(bot).catch(() => true) : true;
+    const serverForms = generation !== undefined && event.guild ? (await new PreviewServerCommands(this.options.db).read(bot, generation, event.guild)).forms : {};
     const discord = new RecordingDiscordHost(event, {
+      serverModalNames: Object.keys(serverForms),
+      commandPrefix: profile?.app ? "" : profile?.name ?? "",
+      ...(generation !== undefined ? { serverCommands: new PreviewServerCommands(this.options.db).writer(bot, generation, request.manifest) } : {}),
+      pictures: this.options.discord.pictures,
       ...(count ? { caught: count } : {}),
       ...(profile && !profile.app ? { dmLine: nameLine(profile, reads) } : {}), ...(profile?.app ? { ownApp: true } : {}),
       ...(server ? { server } : {}),
@@ -1442,9 +1496,9 @@ export class Dispatcher {
     let costUsd = 0;
     const payer = { bot, preview: { owner: request.owner ?? "" }, spent: (usd: number) => { costUsd += usd; } };
     const host: BotHost = {
-      // Previews show commands under the bot's name, as on the shared app.
+      // Match the live app's spelling in previews too.
       config: () => new BotConfig(this.options.db).snapshot(bot, previewConfigScope(request.preview?.generation ?? 0), request.manifest.config, event.guild),
-      commandPrefix: async () => profile?.name ?? "",
+      commandPrefix: async () => profile?.app ? "" : profile?.name ?? "",
       discord,
       sql: database.sql,
       shared: { sql: stores.sharedSql(database) },

@@ -1,0 +1,4 @@
+import { Page, Section, Text, Stat, List, Table, Window, Form, Field, FieldList, Submit, Button, Switch, Tag, Message, Modal, bot, config } from "@camel/ui";
+export default <Page title="Kit 5">
+<Button action={bot.method("save")} label="Save" confirm="Save this time?"><Field name="at" label="When" type="datetime" default={bot.data("server").at} zone={bot.data("server").tz} /></Button>
+</Page>;

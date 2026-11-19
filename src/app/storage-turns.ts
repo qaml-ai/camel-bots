@@ -2,21 +2,24 @@ import { TurnExpired } from "../storage/bot-database.ts";
 
 type Lane = "interactive" | "background" | "barrier";
 
-/** A bot's event queue across its databases. Matches BotDatabase's priority and deadline rules. */
+/** A bot's event queue across its databases. Matches BotDatabase's priority, deadline and page counting rules. */
 export class StorageTurns {
   users = 0;
   private count = 0;
-  private readonly waiting: Array<{ lane: Lane; start: () => void }> = [];
+  private readonly waiting: Array<{ lane: Lane; page: boolean; start: () => void }> = [];
   get queued() { return this.count; }
   get backlog() { return Math.max(0, this.count - 1); }
-  waitingIn(lane: Lane) { return this.waiting.filter(turn => turn.lane === lane).length; }
+  /** Page calls waiting (`enter`'s `page`): in `backlog` too, but not the bot's own waits (BotDatabase.pages). */
+  get pages() { return this.waiting.filter(turn => turn.page).length; }
+  /** Waiting in `lane`; without page calls when `pages` is false. */
+  waitingIn(lane: Lane, { pages = true } = {}) { return this.waiting.filter(turn => turn.lane === lane && (pages || !turn.page)).length; }
 
-  async enter(lane: Lane, deadline?: number): Promise<() => void> {
+  async enter(lane: Lane, deadline?: number, page = false): Promise<() => void> {
     if (deadline !== undefined && deadline <= Date.now()) throw new TurnExpired();
     const previous = this.count++;
     if (previous) await new Promise<void>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const turn = { lane, start: () => { clearTimeout(timer); resolve(); } };
+      const turn = { lane, page, start: () => { clearTimeout(timer); resolve(); } };
       this.waiting.push(turn);
       if (deadline !== undefined) timer = setTimeout(() => {
         const index = this.waiting.indexOf(turn);

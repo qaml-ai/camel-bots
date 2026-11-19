@@ -200,7 +200,11 @@ test("a data handler only reads: every write, AI, fetch, feed, webhook, schedule
   const discord = (await call("data", "probe", { what: "discordWrites" })).result as Record<string, string>;
   // Every one of ctx.discord's writes, by name.
   assert.ok(Object.keys(discord).length >= 40, `${Object.keys(discord).length} writes tried`);
-  for (const [name, said] of Object.entries(discord)) assert.match(said, new RegExp(`${REFUSED}$`), `ctx.discord.${name}`);
+  for (const [name, said] of Object.entries(discord)) {
+    if (name === "setServerCommands" || name === "setServerForms") {
+      assert.equal(said, `${name} works only in a dashboard action a server manager runs (ui.methods).`);
+    } else assert.match(said, new RegExp(`${REFUSED}$`), `ctx.discord.${name}`);
+  }
   // The host saw none of it, not even a secret's name; the database holds what it did before.
   assert.deepEqual(calls, []);
   assert.deepEqual(await notes(), ["first"]);
