@@ -1007,7 +1007,7 @@ test("three refused staff posts show one plain problem with its channel under Ne
       id: "staff",
       channel: STAFF,
       at: stored.at,
-      text: "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there.",
+      text: "The bot can't post in the channel. Its role needs Send Messages and Embed Links there.",
     },
   ]);
   plain(problems[0].text);
@@ -1025,8 +1025,8 @@ for (const storage of ["bot", "server"] as const)
       ["panel", "invalid", detail, PAGE.problemInvalid],
       ["remind", "not_added", `The bot isn't added to <#${STAFF}>. Add it there, or pick another channel.`,
         "The bot isn't added to the channel. Add it there, or pick another channel."],
-      ["staff", "no_permission", `The bot can't post in <#${STAFF}>: its role needs Send Messages (and Embed Links) there.`,
-        "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there."],
+      ["staff", "no_permission", `The bot can't post in <#${STAFF}>. Its role needs Send Messages and Embed Links there.`,
+        "The bot can't post in the channel. Its role needs Send Messages and Embed Links there."],
       ["faq", "no_access", `The bot can't see <#${STAFF}>: its role needs View Chan\u061cnel there.`,
         "The bot can't see the channel: its role needs View Channel there."],
       ["transcript", "gone", `<#${STAFF}> was deleted. Pick another channel.`, "The channel was deleted. Pick another channel."],

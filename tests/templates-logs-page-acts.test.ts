@@ -286,7 +286,7 @@ test("Recheck for an unknown purpose or without a server log leaves the waiting 
     for (const purpose of ["unrelated", "log"]) {
       if (purpose === "log") setModule(rig, "logs", { logChannel: null });
       stop(rig, purpose, LOG);
-      const run = await recheck(rig, purpose, "Cleared: the bot tries again now.");
+      const run = await recheck(rig, purpose, "Cleared. The bot tries again now.");
       assert.deepEqual(posts(run), []);
       assert.deepEqual(stateOf(rig).buffer, before);
       assert.deepEqual(rig.query("select purpose from core_problems"), []);
