@@ -292,11 +292,11 @@ test("8, 9, 10, 11. rating, didn't help, Ask the staff, a staff answer back to t
     const refused = await submit(rig, `helpdesk:card:answer:${second.id}`, { modal: "helpdesk-reply", fields: { answer: "No." }, user: bo, messageId: cardId, channel: STAFF });
     assert.equal(text(replies(refused)[0]), "Only staff can do this.");
     const staffAnswer = await submit(rig, `helpdesk:card:answer:${second.id}`, {
-      modal: "helpdesk-reply", fields: { answer: "Use /verify in #verify." }, checked: { save: true }, user: cy, messageId: cardId, channel: STAFF,
+      modal: "helpdesk-reply", fields: { answer: "Use /verify in #verify.", title: "Verification" }, checked: { save: true }, user: cy, messageId: cardId, channel: STAFF,
     });
     ok(staffAnswer);
     const [posted] = sends(staffAnswer, HELP);
-    assert.equal(text(posted), `<@${IDS.bo}>, Cy answered your question.\n> the verify button is greyed out\nUse /verify in #verify.`);
+    assert.equal(text(posted), `<@${IDS.bo}>, Cy answered your question.\nUse /verify in #verify.`);
     const cardNow = text(edits(staffAnswer)[0]);
     assert.match(cardNow, /-# Answered by Cy\.\n-# Saved as a note\./);
     assert.ok(notes(rig).some(found => found.body === "Use /verify in #verify."));
@@ -400,7 +400,7 @@ test("15. day one with no notes: two questions, no button, listed; taught, the n
     const taught = await submit(rig, String(answer!.customId), { modal: "helpdesk-teach", fields: { answer: "It's play.example.net.", title: "" }, checked: { tell: true } });
     ok(taught);
     assert.equal(notes(rig)[0]!.title, "what's the server IP?");
-    assert.match(text(sends(taught, HELP)[0]), new RegExp(`^<@${IDS.bo}>, the staff added an answer to your question\\.\\n> what's the server IP\\?\\nIt's play\\.example\\.net\\.$`));
+    assert.equal(text(sends(taught, HELP)[0]), `<@${IDS.bo}>, the staff added an answer to your question.\nIt's play.example.net.`);
     assert.match(text(replies(taught)[0]), /^Saved \*\*what's the server IP\?\*\*\. I'll answer from it from now on\./);
     assert.equal(lastQuestion(rig).status, "answered");
     await rig.message("mochi, what's the server IP?", { user: bo, mentionsBot: true });

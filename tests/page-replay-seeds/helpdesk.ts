@@ -25,6 +25,10 @@ const replay: ReplaySeed = {
       refund("dax", "My refund still hasn't come after a week. Who do I ask?", 26 * HOUR),
     ] });
     ok(await act(rig, "question", { action: "check", question: refunds.questions[1] }, "manager"));
+    // The month's other askers rotate by day of week. Keep this pictured question Noor's in every recording.
+    const noor = by("noor");
+    rig.exec("update helpdesk_questions set user_id = ?, user_name = ? where guild_id = ? and id = ?", noor.id, noor.name, IDS.guildA, seed.distress);
+    ok(await act(rig, "question", { action: "check", question: seed.distress }, "manager"));
     // The newest question was answered from a note, so the Questions tab's first window shows "From the notes".
     writeRows(rig, IDS.guildA, { questions: [{
       text: "How do I verify on my phone?", user_id: by("wren").id, user_name: "wren", asked_at: Date.now(), status: "answered", mode: "notes",

@@ -77,6 +77,9 @@ export const utcDay = (at = Date.now()) => new Date(at).toISOString().slice(0, 1
  */
 export const askedPrivately = (q: Pick<Question, "mode" | "message_id" | "channel_id">) =>
   q.mode === "private" || (q.message_id === "" && q.mode !== "agent" && q.channel_id !== "");
+/** The SQL counterpart to askedPrivately, and the part of a shown row that a follow-up mark may surface. */
+export const NOT_PRIVATE = "mode != 'private' and not (message_id = '' and mode != 'agent' and channel_id != '')";
+export const MARKED_ROW = `id in (select value from json_each(?)) and asked_at >= ? and ${NOT_PRIVATE}`;
 /**
  * Every reader that lists or counts kept questions takes this condition, with today's help channels bound as JSON
  * (`shownIn`): never a question kept quietly outside a help channel. Before a help channel's threads stopped counting
@@ -165,13 +168,14 @@ export async function questionChecks(ctx: Ctx, guild: string): Promise<Record<st
 export const checkedIds = (checks: Record<string, string>) => JSON.stringify(Object.keys(checks).map(Number));
 
 /** Set a mark, or clear it with an empty user id. A repeated press keeps the first marker. */
-export async function setQuestionCheck(ctx: Ctx, guild: string, id: number, by: string): Promise<boolean> {
+export async function setQuestionCheck(ctx: Ctx, guild: string, id: number, by: string, helpChannels: readonly string[]): Promise<boolean> {
   const checks = await questionChecks(ctx, guild);
   if (Boolean(checks[id]) === Boolean(by)) return true;
   delete checks[id];
-  // A sweep may have removed questions since the last write. Only live ids count towards the cap.
+  // A channel can leave the help desk or a question can age out before the daily sweep.
   const kept = await ctx.sql.query<{ id: number }>(
-    "select id from helpdesk_questions where guild_id = ? and id in (select value from json_each(?))", guild, checkedIds(checks));
+    `select id from helpdesk_questions where guild_id = ? and ${SHOWN} and ${MARKED_ROW}`,
+    guild, shownIn(helpChannels), checkedIds(checks), Date.now() - LIMITS.keepMs);
   if (by && kept.length >= LIMITS.markedQuestions) return false;
   const next = Object.fromEntries(kept.map(row => [row.id, checks[row.id]!]));
   if (by) next[id] = by;

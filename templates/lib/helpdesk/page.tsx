@@ -41,7 +41,6 @@ export default (
               <DiscordLink channel={row.channel_id} message={row.message_id} label="Go to the question" when={row.message_id} />
               <Text size="sm" tone="muted" when={row.stands_line}>{row.stands_line}</Text>
               <Text size="sm" tone="muted" format="user" when={row.checked}>Marked by {row.checked_by}.</Text>
-              <Button action={bot.method("helpdesk_question")} args={{ action: "take", question: row.id }} label="I'll take it" when={row.can_take} />
               <Button action={bot.method("helpdesk_question")} args={{ action: "answer", question: row.id }} label="Answer" when={row.can_answer}
                 confirm="I'll post it where they asked, and mention them." submit="Post the answer">
                 <Text title>Answer their question</Text>
@@ -51,9 +50,12 @@ export default (
                 <Field name="answer" label="Your answer" type="text" multiline max={1500} required />
                 <Field name="save" label="Save it as a note for everyone" type="boolean" default={false}
                   hint="Everyone can get a note's answer, so leave out anything private." />
+                <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }} required
+                  hint="What the note answers, in a few words." />
               </Button>
-              <Button action={bot.method("helpdesk_question")} args={{ action: "done", question: row.id }} label="Done" when={row.can_done} />
               <Button action={bot.method("helpdesk_question")} args={{ action: "uncheck", question: row.id }} label="Clear the mark" when={row.can_uncheck} />
+              <Button action={bot.method("helpdesk_question")} args={{ action: "take", question: row.id }} label="I'll take it" when={row.can_take} />
+              <Button action={bot.method("helpdesk_question")} args={{ action: "done", question: row.id }} label="Done" when={row.can_done} />
             </Section>
           )}
         </List>
@@ -74,7 +76,7 @@ export default (
               <Text size="sm" tone="muted" format="channel" when={row.channel_id}>{row.channel_id}</Text>
               <Text size="sm" tone="muted" when={row.where_line}>{row.where_line}</Text>
               <Text size="sm" tone="muted" when={row.times_line}>{row.times_line}</Text>
-              <Button action={bot.method("helpdesk_question")} args={{ action: "teach", question: row.id }} label="Teach me the answer"
+              <Button action={bot.method("helpdesk_question")} args={{ action: "teach", question: row.id }} label="Teach me the answer" when={row.can_teach}
                 confirm="Write the answer they needed." submit="Save the answer">
                 <Text title>Teach me the answer</Text>
                 <Text when={row.text}>“{row.text}”</Text>
@@ -89,7 +91,7 @@ export default (
                 <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok}
                   hint="I'll mention them where they asked, and nobody else." />
               </Button>
-              <Button action={bot.method("helpdesk_question")} args={{ action: "dismiss", question: row.id }} label="Dismiss"
+              <Button action={bot.method("helpdesk_question")} args={{ action: "dismiss", question: row.id }} label="Dismiss" when={row.can_dismiss}
                 confirm="It leaves the list, and nobody is told." submit="Dismiss">
                 <Text title>Dismiss this question?</Text>
                 <Text when={row.dismiss_line}>{row.dismiss_line}</Text>
@@ -178,13 +180,12 @@ export default (
               <Person name={row.name} time={row.at} />
               <Tag text={row.tag} tone={row.tone} />
               <Tag text={row.rating_tag} tone={row.rating_tone} when={row.rating_tag} />
+              <Tag text="Check on them" tone="warning" when={row.checked} />
               <Text quote when={row.text}>{row.text}</Text>
               <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
               <Text size="sm" tone="muted" format="channel" when={row.channel_id}>{row.channel_id}</Text>
               <Text size="sm" tone="muted" when={row.where_line}>{row.where_line}</Text>
-              <Text size="sm" tone="muted" when={row.can_check}>Puts this question in Waiting so someone on staff follows up.</Text>
-              <Button action={bot.method("helpdesk_question")} args={{ action: "check", question: row.id }} label="Check on them" when={row.can_check} />
-              <Button action={bot.method("helpdesk_question")} args={{ action: "uncheck", question: row.id }} label="Clear the mark" when={row.can_uncheck} />
+              <Text size="sm" tone="muted" format="user" when={row.checked}>Marked by {row.checked_by}.</Text>
             </Section>
           )}
         </List>
@@ -283,10 +284,8 @@ export default (
           </Section>
           <Text size="sm" tone="muted" when={row.times_line}>{row.times_line}</Text>
           <Text tone="muted" when={row.missing_line}>{row.missing_line}</Text>
-          <Text size="sm" tone="muted" when={row.can_check}>Puts this question in Waiting so someone on staff follows up.</Text>
           <Button action={bot.method("helpdesk_question")} args={{ action: "check", question: row.id }} label="Check on them" when={row.can_check} />
-          <Button action={bot.method("helpdesk_question")} args={{ action: "uncheck", question: row.id }} label="Clear the mark" when={row.can_uncheck} />
-          <Button action={bot.method("helpdesk_question")} args={{ action: "take", question: row.id }} label="I'll take it" when={row.can_take} />
+          <Text size="sm" tone="muted" when={row.can_check}>Puts it in Waiting with a tag until someone on staff answers it. It pings nobody, so if it's urgent, reach out to them yourself.</Text>
           <Button action={bot.method("helpdesk_question")} args={{ action: "answer", question: row.id }} label="Answer" when={row.can_answer}
             confirm="I'll post it where they asked, and mention them." submit="Post the answer">
             <Text title>Answer their question</Text>
@@ -296,7 +295,11 @@ export default (
             <Field name="answer" label="Your answer" type="text" multiline max={1500} required />
             <Field name="save" label="Save it as a note for everyone" type="boolean" default={false}
               hint="Everyone can get a note's answer, so leave out anything private." />
+            <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }} required
+              hint="What the note answers, in a few words." />
           </Button>
+          <Button action={bot.method("helpdesk_question")} args={{ action: "uncheck", question: row.id }} label="Clear the mark" when={row.can_uncheck} />
+          <Button action={bot.method("helpdesk_question")} args={{ action: "take", question: row.id }} label="I'll take it" when={row.can_take} />
           <Button action={bot.method("helpdesk_question")} args={{ action: "done", question: row.id }} label="Done" when={row.can_done} />
           <Button action={bot.method("helpdesk_question")} args={{ action: "teach", question: row.id }} label="Teach me the answer" when={row.can_teach}
             confirm="Write the answer they needed." submit="Save the answer">

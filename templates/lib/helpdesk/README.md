@@ -36,9 +36,11 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   Replace, Remove, their pages), checks the presser at each press (`staffPress`: a staff role, the server's owner, or
   Manage Server as the press carries it, and on those replies Manage Messages too, which the commands take; never timed
   out), before anything is read, shown or written; so does `faq note`'s own form. The cards' work, `faq unanswered`'s
-  Answer and Dismiss and the page's all go through `workQuestion`, which checks the question's state now: one already
-  answered, dismissed, done or taken is said so, never answered twice. A question the
-  lists hide (`SHOWN`) is gone to the cards too, and Dismiss and Teach close only the shown ones worded the same way. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
+  Answer and Dismiss and the page's all go through `workQuestion`, which checks the question again on each press.
+  Staff may follow up on an AI answer. Once the card records a staff answer or the bot adds one to its reply,
+  marking the question again lets staff track a follow-up in Discord. A second Answer is refused.
+  A question the lists hide (`SHOWN`) is gone to the cards too, and Dismiss and Teach close only the shown ones
+  worded the same way. Ping me puts staff on the ping list. Ping a role (off until `ROLE_PINGS`) pings a role.
 - **Notes.** `faq note` (a form), `faq notes` (see, Replace, Remove), `faq import-notes` (a channel, which then stays in
   sync, or a .txt/.md file), `faq export-notes`, and Teach me the answer on `faq unanswered`. Embeds are read as text.
   A file's note of the same title (any case) changes in place, so export, edit and import again never makes doubles;
@@ -87,13 +89,17 @@ The page calls the answers the AI writes "AI answers", and a note sent as writte
 
 - **Waiting** includes open help requests and questions a manager marked **Check on them**. The tile and tab count
   each question once. Oldest comes first, by hand-off time for requests or by question time otherwise.
-  A marked row and its window show who marked it. Answer posts where the person asked and mentions them.
-  I'll take it and Done belong to open requests. With tickets (`TICKETS_TYPE`) most requests are tickets.
+  A marked row and its window show who marked it. If the marker has left, the page shows their Discord ID.
+  Answer posts where the person asked and mentions them.
+  A staff member can answer a marked question after Teach's seven-day tell limit because it is their own follow-up.
+  I'll take it claims a marked question or an open request. Done finishes an open request. With tickets
+  (`TICKETS_TYPE`) most requests are tickets.
 - **Couldn't answer**: one row per wording, newest first, 30 days, how many times it was asked in the row's small
   line; Teach me the answer (the question in quotation marks, whose it is and how often it was asked; Save it as a
   note for everyone, on; the note's title; Tell the person who asked, within 7 days, in their channel: only this
   row's asker, as a card's Teach tells only its own question's, and the switch's hint says so; with no switch, why
-  nobody can be told), Dismiss (every question worded the same).
+  nobody can be told), Dismiss (every question worded the same). Marking and clearing belong to individual
+  questions in the Questions and Waiting tabs.
 - **Notes**: Notes, Used this week (of the notes), Rated down; Add notes (up to 10 at once); From channels (Import a
   channel, each synced channel's Import again and Stop following, and a line naming `faq import-notes` and
   `faq export-notes` for files, which stay in Discord); every note (From, Show, Order filters; Most used puts the notes
@@ -106,9 +112,11 @@ The page calls the answers the AI writes "AI answers", and a note sent as writte
   every question, newest first, with What happened and Rating filters. A private question (`faq ask`) is listed only
   while it is unanswered or went to the staff; answered ones are counted, never listed. A mention in a question reads
   "someone", "a role" or "a channel", and a Discord time is written out in the server's time zone; the question
-  window shows it whole, as their message. Managers can mark a listed question for follow-up unless it was asked
-  privately. They can clear the mark from the row, its window or Waiting. The mark stays on the manager page. An answer delivered to the
-  person clears it, including Teach with a successful tell. Dismiss, Done and saving a note alone keep it.
+  window shows it whole, as their message. The rows open the question window. A marked row shows the tag and who
+  marked it. Managers can mark questions from the last 30 days in their Questions or Waiting window. Private asks
+  and questions the AI is still answering are excluded. Managers can clear a mark there or on the Waiting row. The mark stays on the manager
+  page. An answer delivered to the person clears it, including Teach with a successful tell. Dismiss, Done and
+  saving a note alone keep it.
 - **Settings**: Where I answer, How I answer, Help requests, Staff and time zone (the server's staff roles and time
   zone, shared by every part of the bot). The tone (`PERSONA`) stays in code.
 
@@ -120,6 +128,12 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
 
 Privacy and safety on the page and the cards (security round 1):
 
+- Answer and Teach's tell mention the asker in the original channel and post the staff's answer. The SDK's
+  `discord.send` has no reply reference, so both omit the question text. A message edit updates the kept question
+  and its wording group. A deletion removes the row. Even if staff answer before the deletion event arrives, the
+  post contains no copy of the deleted message.
+- When Answer saves a note, the page shows its title before submission. Staff can edit the suggested title. The
+  help request card asks whoever ticks Save to supply a title.
 - A question asked privately (`faq ask`, by its mode or its shape: `askedPrivately` in `store.ts`) is never answered
   back, told, or put in a note in its own words. Teach for it has Save it as a note off to start, no title from their
   words, no "other ways people ask", and nobody told; with Save off, or no title of the staff's own, it is refused and
@@ -175,6 +189,7 @@ Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
   `tell`, `on`. The card's I'll take it, Done, Answer, Teach me the answer, Dismiss and Ping me, through `workQuestion`
   and `setPing`. The question's state is read again first (taken, done, answered or dismissed since: refused). A page
   press edits the question's newest card in the help requests channel when it is the card the action belongs to.
+  Answering a marked question with an open “I couldn't answer” card closes that card and removes its buttons.
   Check and uncheck only change the server's marks. Both require a shown question that wasn't asked privately.
   Teach with the note off answers without one and says so; with the note off and nobody to tell, it is refused. A
   question asked privately: see Privacy above.
@@ -219,7 +234,8 @@ staff pressed with tickets, `handed_at` is it handed over), `helpdesk_pings`, `h
 today, and when they were told they had asked too much; swept daily), `helpdesk_days` (180 days). Question numbers
 (`next_question`) are never used twice, so an old card can't act on a newer question. kv:
 `helpdesk:sync:<guild>:<channel>` (who is trusted in a synced channel) and `helpdesk:checks:<guild>` (question id to
-the user id of the manager who marked it, up to 200 per server). Each write drops ids of deleted questions.
+the user id of the manager who marked it, up to 200 per server). Each write drops deleted, hidden, private and
+expired questions before counting the marks.
 Timers: `forget` (a conversation idle 30
 minutes), `late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
 answer's last edit or delete Discord was too busy for), `drain` (the waiting line), `card` (a help request or "couldn't

@@ -15,6 +15,7 @@ import { panelLines, unansweredCard } from "./views.ts";
 import { helpdeskApi } from "./api.ts";
 import { TOOLS } from "./tools.ts";
 import { dashboardUi } from "./dashboard.ts";
+import { normalize } from "./words.ts";
 
 const STAFF = { requires: ["manageMessages" as const], ephemeral: true };
 const COMMANDS: Command[] = [
@@ -41,6 +42,7 @@ const FORMS: Record<string, Modal> = {
   "helpdesk-reply": { title: "Answer the question", fields: [
     { id: "answer", label: "Your answer", style: "paragraph", max: LIMITS.noteChars, required: true, description: "I'll post it in their channel and mention them." },
     { type: "checkbox", id: "save", label: "Save it as a note for everyone", default: false },
+    { id: "title", label: "Note title", style: "short", max: 100, required: false, description: "If you save a note, give it a title." },
   ] },
   "helpdesk-teach": { title: "Teach me the answer", fields: [
     { id: "answer", label: "The answer", style: "paragraph", max: LIMITS.noteChars, required: true },
@@ -124,7 +126,13 @@ export default defineModule({
   // A ticket opened from Ask the staff's button: the question it carries is with the staff now.
   on: { "tickets:opened": (data, ctx, core) => ticketOpened(data.guild, data.ticket.opener, ctx, core) },
 
-  messageEdited: (event, ctx, core) => syncEdited(event, ctx, core),
+  async messageEdited(event, ctx, core) {
+    if (!event.guild) return;
+    const { id, content } = event.message;
+    await ctx.sql.exec("update helpdesk_questions set text = ?, norm = ? where guild_id = ? and channel_id = ? and message_id = ?",
+      content, normalize(content), event.guild, event.channel, id);
+    await syncEdited(event, ctx, core);
+  },
 
   async messageDeleted(event, ctx, core) {
     await syncDeleted(event, ctx, core);

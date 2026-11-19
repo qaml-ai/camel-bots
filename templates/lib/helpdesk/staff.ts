@@ -25,7 +25,7 @@ export type Actor = { id: string; name: string };
  * unsaved, untitled: Teach on a question asked privately, with no note asked for, or no title of the staff's own.
  * done: a help request that's done (or went to a ticket). claimed: Take on a request someone has already.
  */
-export type Why = "staff" | "timedOut" | "gone" | "handled" | "done" | "claimed" | "cap" | "nothing" | "unsaved" | "untitled";
+export type Why = "staff" | "timedOut" | "gone" | "handled" | "done" | "claimed" | "cap" | "nothing" | "unsaved" | "untitled" | "noteNeedsTitle";
 export type Refused = { ok: false; why: Why; text: string };
 /** Done (`text`: what the card or command says to the presser, "" for nothing), or refused (`text`: the card's words). */
 export type Result<T = unknown> = ({ ok: true; text: string } & T) | Refused;
@@ -81,6 +81,13 @@ const DOWN: readonly string[] = ["stopped", "not_added", "no_permission", "no_ac
 export const quoted = (text: string) => unmentioned(text).split("\n").map(line => `> ${line}`).join("\n");
 /** Staff can answer back in the question's channel: not a private question (by its mode or its shape), nor a voice call's. */
 const canAnswer = (row: Question) => !askedPrivately(row) && row.channel_id !== "" && row.user_id !== "";
+
+/** A staff answer to this person. An AI answer or a note saved for the same wording also sets status to answered. */
+export function staffAnswered(row: Question): boolean {
+  const [before = "", after = ""] = COPY.answeredBy.replace(/^-# /, "").split("{staff}");
+  return Boolean(row.staff_answer) || (JSON.parse(row.card_lines || "[]") as string[]).some(line =>
+    line.replace(/^-# /, "").startsWith(before) && line.endsWith(after));
+}
 
 /** Where a question was asked, as a card's small line. */
 function whereLine(core: HelpdeskCore, guild: string, row: Question): string {
@@ -194,7 +201,7 @@ export type Worked = { posted?: boolean; saved?: boolean; told?: boolean; title?
 export async function workQuestion(
   ctx: Ctx, core: HelpdeskCore, guild: string, actor: Actor, id: number, action: QuestionAction,
   work: { answer?: string; save?: boolean; title?: string; tell?: boolean },
-  options: { pressed?: string; manager?: boolean; answerMarked?: boolean; say?: (text: string) => Promise<unknown> } = {},
+  options: { pressed?: string; manager?: boolean; marked?: boolean; say?: (text: string) => Promise<unknown> } = {},
 ): Promise<Result<Worked>> {
   /**
    * Set once a post Discord can't take back has gone out (an answer, or a tell). From then on Discord being busy never
@@ -208,7 +215,7 @@ export async function workQuestion(
     if (message) await core.timers.set({ guild, kind: "redraw", key: `${id}-${message}`, when: 30_000 });
   };
   const finish = async (result: Result<Worked>): Promise<Result<Worked>> => {
-    if (delivered) await setQuestionCheck(ctx, guild, id, "");
+    if (delivered) await setQuestionCheck(ctx, guild, id, "", helpChannels);
     if (result.text && options.say) await options.say(result.text).catch(afterPost("private reply", ""));
     return result;
   };
@@ -229,13 +236,15 @@ export async function workQuestion(
   // dismiss or take it twice. The page can also answer a question explicitly marked for follow-up in this call's server.
   if (action === "teach" || action === "dismiss") {
     if (row.status !== "unknown" && row.status !== "unsure") return finish(refuse("handled", COPY.handledAlready));
-  } else if (!(action === "answer" && options.answerMarked)) {
-    if (!(row.handed_at > 0 && row.handoff_at === 0 && row.card_done === 0)) return finish(refuse("done", COPY.doneAlready));
+  } else {
+    const followUp = options.marked && (action === "take" || action === "answer");
+    if (!followUp && !(row.handed_at > 0 && row.handoff_at === 0 && row.card_done === 0)) return finish(refuse("done", COPY.doneAlready));
     if (action === "take" && row.claimed_by) return finish(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
     // Answer needs it still unanswered, as Teach and Dismiss do: no second mention or note for one question.
-    if (action === "answer" && row.status === "answered") return finish(refuse("handled", COPY.handledAlready));
+    if (action === "answer" && (staffAnswered(row) || (!followUp && row.status === "answered"))) return finish(refuse("handled", COPY.handledAlready));
   }
-  const fits = kind === (action === "teach" || action === "dismiss" ? "unanswered" : "request");
+  const closesUnanswered = options.marked && action === "answer" && kind === "unanswered" && !row.card_done;
+  const fits = closesUnanswered || kind === (action === "teach" || action === "dismiss" ? "unanswered" : "request");
   const staff = escapeMarkdown(actor.name);
   const lines = JSON.parse(row.card_lines || "[]") as string[];
   /** The card with more lines (and changes), saved, then shown. */
@@ -250,7 +259,7 @@ export async function workQuestion(
     }
   };
   if (action === "take") {
-    await update(row.claimed_by ? [] : [fillTemplate(COPY.onIt, { staff })], row.claimed_by ? {} : { claimed_by: actor.name });
+    await update([fillTemplate(COPY.onIt, { staff })], { claimed_by: actor.name });
     return { ok: true, text: "" };
   }
   if (action === "done") {
@@ -275,16 +284,19 @@ export async function workQuestion(
   // (it was only mentioned there), added to its own reply there. Ticked, it's saved as a note too.
   const answer = (work.answer ?? "").trim();
   if (!answer) return refuse("nothing", "");
+  const title = work.title?.trim() ?? "";
+  if (work.save && !title) return finish(refuse("noteNeedsTitle", COPY.noteNeedsTitle));
   const saved = work.save === true
-    && (await saveNote(ctx, guild, { title: row.text, body: answer, also: row.text, source: "staff", author: actor })) !== null;
+    && (await saveNote(ctx, guild, { title, body: answer, also: row.text, source: "staff", author: actor })) !== null;
   if (saved) await closeSameWording(ctx, guild, row.norm, "answered", helpChannels);
-  const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
+  const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${answer}`;
   // Posted before the card says "Answered by": Discord too busy for the post stops the event with the card as it was.
   delivered = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
     unlessBusy("staff answer not posted")(error);
     return false;
   });
-  await update([fillTemplate(COPY.answeredBy, { staff }), ...(saved ? [COPY.savedAsNote] : [])], { status: "answered" });
+  await update([fillTemplate(COPY.answeredBy, { staff }), ...(saved ? [COPY.savedAsNote] : [])],
+    { status: "answered", ...(closesUnanswered ? { card_done: 1 } : {}) });
   if (delivered) return finish({ ok: true, text: "", posted: true, saved });
   const where = channelMention(row.channel_id);
   if (!row.answer_id) return finish({ ok: true, text: fillTemplate(COPY.couldntReach, { channel: where }), posted: false, saved, fallback: "none" });

@@ -11,8 +11,9 @@ import { SETTINGS } from "../templates/lib/helpdesk/settings.ts";
 import { dashboardUi } from "../templates/lib/helpdesk/dashboard.ts";
 import { askedPrivately, type Note, type Question } from "../templates/lib/helpdesk/store.ts";
 import { checkBotClean, IDS, pageBudgetProblems, type TemplateRig } from "./template-harness.ts";
+import busyReplay from "./page-replay-seeds/helpdesk.ts";
 import {
-  ASKER, DAY, FAQ, HELP, KAI, RULES, STAFF, alsoVerify, distressWords, freshWords, isoDay, oldWords, pool, privateWords,
+  ASKER, BO, DAY, FAQ, HELP, KAI, RULES, STAFF, alsoVerify, distressWords, freshWords, isoDay, oldWords, pool, privateWords,
   ok, read, refusalOf, requestProblem, seedBusy, setGeneralSettings, setSettings, skip, start, writeRows, type Answer, type Args,
 } from "./templates-helpdesk-page-rig.ts";
 
@@ -59,8 +60,8 @@ test("the compiled page has its tab and note-window fetches, four methods and th
   const tree = [...nodes(page.root)];
   const counts: Record<string, number> = {};
   for (const node of tree) counts[node.t] = (counts[node.t] ?? 0) + 1;
-  assert.deepEqual(counts, { Page: 1, Section: 35, Text: 81, Button: 21, Chart: 1, DiscordLink: 3, Field: 34, FieldList: 1, Form: 7,
-    List: 5, Person: 7, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 5, Window: 2 });
+  assert.deepEqual(counts, { Page: 1, Section: 35, Text: 81, Button: 19, Chart: 1, DiscordLink: 3, Field: 36, FieldList: 1, Form: 7,
+    List: 5, Person: 7, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 6, Window: 2 });
   assert.deepEqual(page.data.slice(0, -1).map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, literal(v)]))]), fetches);
   assert.deepEqual(page.data.at(-1), { name: "helpdesk_questions", args: { view: { lit: "rated" }, note: { row: ["id"] } } });
   const methods = ["helpdesk_add", "helpdesk_note", "helpdesk_question", "helpdesk_settings"];
@@ -86,35 +87,59 @@ test("the compiled page has its tab and note-window fetches, four methods and th
 test("follow-up buttons, warning tags and the marker's name are bound inside the existing rows and window", options, async () => {
   const page = (await compiled()).pages!.find(p => p.id === "helpdesk")!;
   const tree = [...nodes(page.root)];
-  const tabRow = (title: string) => [...nodes(tree.find(n => n.t === "Tab" && literal(n.p?.title) === title)!)]
-    .find(n => n.t === "List")!.row!;
+  const tabRow = (title: string) => {
+    const tab = tree.find(n => n.t === "Tab" && literal(n.p?.title) === title)!;
+    const list = [...nodes(tab)].find(n => n.t === "List")!;
+    assert.equal(literal(list.p?.opens), "question");
+    return list.row!;
+  };
   const question = tree.find(n => n.t === "Window" && literal(n.p?.id) === "question")!.row!;
   const waiting = tabRow("Waiting"), all = tabRow("Questions");
   const count = { data: 0, path: ["waiting"] };
   assert.deepEqual(tree.find(n => n.t === "Stat" && literal(n.p?.label) === "Waiting for staff")!.p?.value, count);
   assert.deepEqual(tree.find(n => n.t === "Tab" && literal(n.p?.title) === "Waiting")!.p?.count, count);
-  const named = await formatPageUsers([page], "helpdesk_questions", { rows: [{ checked_by: IDS.bo }] }, new Map(), async id => id === IDS.bo ? "Bo" : null);
-  const [row] = (named as { rows: Array<{ checked_by: string }> }).rows;
+  const named = await formatPageUsers([page], "helpdesk_questions", { rows: [{ checked_by: IDS.bo }, { checked_by: IDS.cy }] },
+    new Map(), async id => id === IDS.bo ? "Bo" : null);
+  const { rows } = named as { rows: Array<{ checked_by: string }> };
+  const hint = "Puts it in Waiting with a tag until someone on staff answers it. It pings nobody, so if it's urgent, reach out to them yourself.";
   for (const part of [waiting, all, question]) {
     const children = part.c!.filter(isPageNode);
     const button = (label: string) => children.find(n => n.t === "Button" && literal(n.p?.label) === label)!;
+    const buttons = children.filter(n => n.t === "Button");
+    if (part === all) assert.deepEqual(buttons, []);
+    else {
+      const firstAction = part === question ? children.findLastIndex(n => n.t !== "Button") + 1 : children.indexOf(buttons[0]!);
+      assert.deepEqual(children.slice(firstAction, firstAction + 2).map(n => literal(n.p?.label)), ["Answer", "Clear the mark"]);
+    }
     for (const [action, label] of [["uncheck", "Clear the mark"], ["check", "Check on them"]] as const) {
-      if (action === "check" && part === waiting) continue;
       const b = button(label);
+      if (part === all || (part === waiting && action === "check")) { assert.equal(b, undefined); continue; }
       assert.deepEqual([literal(b.p?.action), b.p?.args, b.p?.when],
         ["helpdesk_question", { args: { action: { lit: action }, question: { row: ["id"] } } }, { row: ["can_" + action] }]);
     }
-    if (part !== waiting) {
-      const help = children.find(n => n.t === "Text" && n.c?.some(c => !isPageNode(c) && literal(c) === "Puts this question in Waiting so someone on staff follows up."));
+    const help = children.find(n => n.t === "Text" && n.c?.some(c => !isPageNode(c) && literal(c) === hint));
+    if (part === question) {
       assert.deepEqual(help?.p?.when, { row: ["can_check"] });
-    }
-    if (part !== all) {
-      const tag = children.find(n => n.t === "Tag" && literal(n.p?.text) === "Check on them")!;
-      assert.deepEqual([literal(tag.p?.tone), tag.p?.when], ["warning", { row: ["checked"] }]);
-      const by = children.find(n => n.t === "Text" && n.c?.some(c => !isPageNode(c) && "row" in c && c.row[0] === "checked_by"))!;
-      assert.deepEqual(by.p?.when, { row: ["checked"] });
-      assert.equal(by.c!.map(c => !isPageNode(c) && resolveValue(c, { row })).join(""), "Marked by @Bo.");
-    }
+      assert.equal(children[children.indexOf(button("Check on them")) + 1], help);
+    } else assert.equal(help, undefined);
+    const tag = children.find(n => n.t === "Tag" && literal(n.p?.text) === "Check on them")!;
+    assert.deepEqual([literal(tag.p?.tone), tag.p?.when], ["warning", { row: ["checked"] }]);
+    const by = children.find(n => n.t === "Text" && n.c?.some(c => !isPageNode(c) && "row" in c && c.row[0] === "checked_by"))!;
+    assert.deepEqual(by.p?.when, { row: ["checked"] });
+    assert.deepEqual(rows.map(row => by.c!.map(c => !isPageNode(c) && resolveValue(c, { row })).join("")),
+      ["Marked by @Bo.", `Marked by ${IDS.cy}.`]);
+  }
+  const wordingButtons = tabRow("Couldn't answer").c!.filter(isPageNode).filter(n => n.t === "Button");
+  assert.deepEqual(wordingButtons.map(n => [literal(n.p?.label), n.p?.when]),
+    [["Teach me the answer", { row: ["can_teach"] }], ["Dismiss", { row: ["can_dismiss"] }]]);
+});
+
+test("the busy replay shows Noor's marked question in Questions and Waiting to another manager", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  await busyReplay.seed(rig);
+  for (const view of ["all", "waiting"]) {
+    const row = (await read(rig, "questions", { view })).rows.find((r: Answer) => r.text === distressWords);
+    assert.deepEqual([row?.name, row?.checked, row?.checked_by, row?.can_uncheck], ["noor", true, BO.id, true]);
   }
 });
 
@@ -167,6 +192,11 @@ test("the page binds the AI bar, staff form and question windows to their displa
   const question = part("Window", "id", "question");
   const buttons = tree.filter(n => n.t === "Button" && ["Answer", "Teach me the answer"].includes(String(literal(n.p?.label))));
   assert.equal(buttons.length, 4);
+  for (const button of buttons.filter(n => literal(n.p?.label) === "Answer")) {
+    const title = [...nodes(button)].find(n => n.t === "Field" && literal(n.p?.name) === "title")!;
+    assert.deepEqual([literal(title.p?.label), title.p?.default, literal(title.p?.showIf), literal(title.p?.required)],
+      ["Note title", { row: ["title_default"] }, { key: "save", equals: true }, true]);
+  }
   for (const key of ["text", "spoiler_text"]) {
     const bound = { row: [key] };
     const textIn = (children: PageNode["c"]) => children?.filter(isPageNode).find(n => n.t === "Text" && n.p?.when && "row" in n.p.when && n.p.when.row[0] === key);
@@ -253,7 +283,7 @@ test("unanswered groups show their newest question, the number Teach and Dismiss
     const q = question(rig, group.at(-1)!), n = group.length;
     assert.ok(n > 1);
     // The count is the row's small line (one tag per row); Teach tells only this row's asker, and says so.
-    assert.deepEqual(rows[i], { ...unmarked, id: q.id, at: q.asked_at, name: q.user_name, text: q.text, title_default: q.text, tag: PAGE.tag[q.status], tone: "warning",
+    assert.deepEqual(rows[i], { ...unmarked, can_check: false, id: q.id, at: q.asked_at, name: q.user_name, text: q.text, title_default: q.text, tag: PAGE.tag[q.status], tone: "warning",
       said: PAGE.quiet, times: n, times_line: PAGE.timesLine(n), channel_id: HELP, message_id: q.message_id,
       can_take: false, can_done: false, can_answer: false, can_teach: true, can_dismiss: true, tell_ok: i !== 2, save_default: true,
       teach_line: PAGE.teachLine(n, q.user_name), dismiss_line: PAGE.dismissLine(n), ...(i === 2 ? { tell_why: PAGE.tellOld } : {}) });

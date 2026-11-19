@@ -7,7 +7,7 @@ import type { HelpdeskCore } from "./settings.ts";
 import { askedPrivately, closeSameWording, getNote, readState, refreshCounts, unlessBusy, type Question, type State } from "./store.ts";
 import { indexNote } from "./words.ts";
 import { named, notesCard, noteView } from "./views.ts";
-import { armWeekly, quoted, refuse, type Actor, type Result } from "./staff.ts";
+import { armWeekly, refuse, type Actor, type Result } from "./staff.ts";
 import { parseFile } from "./importer.ts";
 
 export interface NoteInput {
@@ -191,7 +191,7 @@ export async function teachQuestion(
   const same = await closeSameWording(ctx, guild, row.norm, "answered", (await core.settings(guild)).helpChannels);
   let told = false;
   if (work.tell !== false && Date.now() - row.asked_at < LIMITS.tellMs && !secret && row.channel_id && row.user_id) {
-    const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
+    const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${answer}`;
     told = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
       unlessBusy(`couldn't tell ${row.user_id}`)(error);
       return false;

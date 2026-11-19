@@ -144,6 +144,7 @@ export const COPY = {
   gone: "That question isn't here any more.",
   /** A stale list, card or page pressed after someone else acted (staff.ts workQuestion). */
   handledAlready: "Someone answered or dismissed this question already.",
+  noteNeedsTitle: "Write a note title before saving it.",
   doneAlready: "This request is done already.",
   claimedAlready: "{staff} is on it already.",
 
@@ -372,13 +373,16 @@ export const PAGE = {
   tellNowhere: "They asked in a voice call, so there's nowhere to tell them.",
   answerPrivate: (ask: string) => `They asked privately with ${ask}, so I can't answer where they asked. Reach them in a ticket or by DM.`,
   answerVoice: "They asked in a voice call, so there's nowhere to post an answer.",
+  staffAnsweredAlready: "Staff answered it already. Follow up with them in Discord, then clear the mark.",
 
   // What a press did.
   done: {
     take: "You're on it.",
     done: "Marked done.",
     check: "Marked. It's in Waiting now.",
-    uncheck: "Mark cleared.",
+    uncheck: "Mark cleared. It's out of Waiting.",
+    uncheckRequest: "Mark cleared. It's still waiting as a help request.",
+    markCleared: "The mark is cleared.",
     posted: (name: string) => `I posted your answer where ${name} asked, and mentioned them.`,
     postedInReply: "I couldn't post where they asked, so I added your answer to my reply there.",
     notPosted: (name: string) => `I couldn't post your answer where they asked, or add it to my reply. Send it to ${name} yourself.`,
@@ -413,6 +417,9 @@ export const PAGE = {
   refusal: {
     gone: "That question isn't here any more. Reload the page.",
     checksFull: "Too many questions are marked already. Clear some first.",
+    answering: "The AI is still answering it. Try again in a moment.",
+    checkOld: "It's older than 30 days, so it can't be marked.",
+    answeredAlready: "This question was answered already.",
     noteGone: "That note isn't here any more. Reload the page.",
     reload: "This page changed. Reload it and try again.",
     staff: "Only staff can do this.",

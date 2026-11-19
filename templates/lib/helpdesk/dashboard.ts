@@ -6,9 +6,9 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { canonicalZone, fitText, isBusy, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, DAILY_ANSWERS, LIMITS, PAGE, ROLE_PINGS, STARTER_NOTES, TICKETS_TYPE } from "./config.ts";
 import { SETTINGS, type HelpdeskCore, type HelpdeskSettings } from "./settings.ts";
-import { SHOWN, askedPrivately, checkedIds, getNote, getQuestion, idList, questionChecks, readState, setQuestionCheck, shownIn, shownRow, utcDay, weekCounts, type Note, type Question } from "./store.ts";
+import { MARKED_ROW, NOT_PRIVATE, SHOWN, askedPrivately, checkedIds, getNote, getQuestion, idList, questionChecks, readState, setQuestionCheck, shownIn, shownRow, utcDay, weekCounts, type Note, type Question } from "./store.ts";
 import { addNotes, clean, deleteNote, editNote, ensureState } from "./notes.ts";
-import { mayStaff, recheckRequests, setPing, settingsChanged, workQuestion, type Refused } from "./staff.ts";
+import { mayStaff, recheckRequests, setPing, settingsChanged, staffAnswered, workQuestion, type Refused } from "./staff.ts";
 import { importChannel, type Imported } from "./importer.ts";
 import { aiPaused } from "./agent.ts";
 
@@ -48,10 +48,8 @@ const open = (q: Question) => q.status === "unknown" || q.status === "unsure";
 const canAnswer = (q: Question) => !askedPrivately(q) && q.channel_id !== "" && q.user_id !== "";
 const tellOk = (q: Question, now: number) => now - q.asked_at < LIMITS.tellMs && canAnswer(q);
 const WAITING = "handed_at > 0 and handoff_at = 0 and card_done = 0";
-const WAITING_OR_CHECKED = `(${WAITING} or id in (select value from json_each(?)))`;
+const WAITING_OR_CHECKED = `(${WAITING} or (${MARKED_ROW}))`;
 const QUESTION_ACTIONS = ["take", "done", "answer", "teach", "dismiss", "ping", "check", "uncheck"] as const;
-/** Not asked privately (askedPrivately in store.ts, by its mode or its shape), in SQL. */
-const NOT_PRIVATE = "mode != 'private' and not (message_id = '' and mode != 'agent' and channel_id != '')";
 const OPEN = "status in ('unknown', 'unsure')";
 // The reads of kept questions below, made of fixed pieces only: SHOWN (store.ts) is fixed text with its own `?`.
 const COUNTS_SQL = `select coalesce(sum(${WAITING_OR_CHECKED}), 0) as waiting,
@@ -128,6 +126,7 @@ function refused(who: PageCaller, result: Refused, note = false): never {
     case "nothing": return who.refuse(PAGE.refusal.writeAnswer);
     case "unsaved": return who.refuse(PAGE.refusal.privateUnsaved);
     case "untitled": return who.refuse(PAGE.refusal.privateUntitled);
+    case "noteNeedsTitle": return who.refuse(COPY.noteNeedsTitle);
   }
 }
 
@@ -171,10 +170,11 @@ function standsLine(q: Question): string {
   return kept.length < lines.length ? ["…", ...kept].join(" ") : kept.join(" ");
 }
 
-function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: number, titles: Map<number, string>, zone: string, checkedBy: string): Row {
+function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: number, titles: Map<number, string>, zone: string, checkedBy: string, markWindow: boolean): Row {
   const isPrivate = askedPrivately(q), voice = q.channel_id === "", waits = waiting(q), unanswered = open(q);
-  // The question window offers Answer for a marked follow-up. The Couldn't answer tab can still work the wording as a group.
-  const checked = Boolean(checkedBy), teachOrDismiss = unanswered && (waits || !checked);
+  const recent = q.asked_at >= now - LIMITS.keepMs;
+  const checked = !isPrivate && recent && Boolean(checkedBy);
+  const answered = staffAnswered(q);
   const tell = tellOk(q, now), ask = `/${core.command("ask")}`;
   const text = fitText(plainOf(q.text, zone), ROW_TEXT), stands = standsLine(q);
   const tag = q.status === "waiting" || q.status === "answering" ? "answering"
@@ -184,9 +184,11 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
   const row: Row = {
     id: q.id, at: q.asked_at, name: voice ? PAGE.someoneInVoice : nameOf(q.user_name) || PAGE.someone,
     said: fitText(tidy(q.answer || (q.quiet ? PAGE.quiet : COPY.iDidntKnow)), ROW_TEXT), tag: PAGE.tag[tag]!, tone,
-    checked, checked_by: checkedBy, can_check: !isPrivate && !checked, can_uncheck: !isPrivate && checked,
-    tell_ok: tell, can_take: waits && !q.claimed_by, can_answer: (waits || checked) && canAnswer(q), can_done: waits,
-    can_teach: teachOrDismiss, can_dismiss: teachOrDismiss, save_default: !isPrivate,
+    checked, checked_by: checked ? checkedBy : "", can_check: markWindow && !checked && !isPrivate && recent && q.status !== "answering",
+    can_uncheck: markWindow && checked,
+    tell_ok: tell, can_take: (waits || checked) && !q.claimed_by,
+    can_answer: (waits || checked) && canAnswer(q) && !answered && (checked || q.status !== "answered"), can_done: waits,
+    can_teach: unanswered, can_dismiss: unanswered, save_default: !isPrivate,
   };
   if (text) row[q.text.includes("||") ? "spoiler_text" : "text"] = text;
   if (q.rating) {
@@ -205,7 +207,8 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
   const answer = fitText(tidy(q.staff_answer), ROW_TEXT);
   if (answer) row.staff_answer = answer;
   if (times > 1) Object.assign(row, { times, times_line: PAGE.timesLine(times) });
-  if ((waits || checked) && !canAnswer(q)) row.missing_line = isPrivate ? PAGE.answerPrivate(ask) : PAGE.answerVoice;
+  if (checked && answered) row.missing_line = PAGE.staffAnsweredAlready;
+  else if ((waits || checked) && !canAnswer(q)) row.missing_line = isPrivate ? PAGE.answerPrivate(ask) : PAGE.answerVoice;
   // A question asked privately never lends its words to a note: no title from them, and Save starts off.
   const title = isPrivate ? "" : plainOf(clean({ title: q.text, body: "" }).title, zone);
   if (title) row.title_default = title;
@@ -245,8 +248,9 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
   return guarded(who, async (who: PageCaller) => {
     const guild = who.guild.id, now = Date.now(), settings = await core.settings(guild), state = await readState(ctx, guild);
     const shown = shownIn(settings.helpChannels);
+    const since = now - LIMITS.keepMs;
     const [counts] = await ctx.sql.query<{ waiting: number; unanswered: number; unanswered_times: number }>(
-      COUNTS_SQL, checkedIds(await questionChecks(ctx, guild)), now - LIMITS.keepMs, now - LIMITS.keepMs, guild, shown);
+      COUNTS_SQL, checkedIds(await questionChecks(ctx, guild)), since, since, since, guild, shown);
     const week = await weekCounts(ctx, guild, settings.helpChannels);
     const [notes] = await ctx.sql.query<{ notes: number; flagged: number }>(
       "select count(*) as notes, coalesce(sum(unhelpful >= helpful + 3), 0) as flagged from helpdesk_notes where guild_id = ?", guild);
@@ -317,7 +321,7 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     let from: string;
     if (view === "waiting") {
       from = `from helpdesk_questions where guild_id = ? and ${SHOWN} and ${WAITING_OR_CHECKED}`;
-      params.push(checkedIds(checks));
+      params.push(checkedIds(checks), now - LIMITS.keepMs);
     } else if (view === "rated") {
       // Never a question asked privately: answered ones are counted, never listed.
       from = `from helpdesk_questions where guild_id = ? and ${SHOWN} and asked_at >= ? and rating = -1 and ${NOT_PRIVATE}
@@ -355,7 +359,8 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     const titles = new Map(sources.map(row => [row.id, plainOf(row.title)]));
     // Times members wrote as Discord chips read in the server's own zone (one read of General's setting).
     const zone = await core.timezone(guild);
-    return { rows: rows.map(row => questionRowOf(row, core, now, open(row) ? row.times ?? byWording.get(row.norm) ?? 1 : 1, titles, zone, checks[row.id] ?? "")), total: count!.total };
+    return { rows: rows.map(row => questionRowOf(row, core, now, open(row) ? row.times ?? byWording.get(row.norm) ?? 1 : 1,
+      titles, zone, checks[row.id] ?? "", view === "all" || view === "waiting")), total: count!.total };
   });
 }
 
@@ -441,16 +446,24 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     }
     const id = numberArg(args.question, who), row = await getQuestion(ctx, guild, id);
     // A question the lists don't show (SHOWN) is gone here too: Teach would put its words in a note and in the answer.
-    if (!row || !shownRow(row, (await core.settings(guild)).helpChannels)) who.refuse(PAGE.refusal.gone);
+    const { helpChannels } = await core.settings(guild);
+    if (!row || !shownRow(row, helpChannels)) who.refuse(PAGE.refusal.gone);
+    const recent = row.asked_at >= Date.now() - LIMITS.keepMs;
     if (action === "check" || action === "uncheck") {
       if (askedPrivately(row)) who.refuse(PAGE.refusal.gone);
-      if (!(await setQuestionCheck(ctx, guild, id, action === "check" ? who.user.id : ""))) who.refuse(PAGE.refusal.checksFull);
-      return pageWords(PAGE.done[action]);
+      if (action === "check" && !recent) who.refuse(PAGE.refusal.checkOld);
+      if (action === "check" && row.status === "answering") who.refuse(PAGE.refusal.answering);
+      if (!(await setQuestionCheck(ctx, guild, id, action === "check" ? who.user.id : "", helpChannels))) who.refuse(PAGE.refusal.checksFull);
+      return pageWords(action === "uncheck" && waiting(row) ? PAGE.done.uncheckRequest : PAGE.done[action]);
     }
     // The question's state (answered, dismissed, done, taken) is workQuestion's to check, for the cards and lists too;
     // the form's own checks below are for a question still in that state, so a stale one hears that first.
-    const answerMarked = action === "answer" && Boolean((await questionChecks(ctx, guild))[id]);
-    const current = action === "teach" || action === "dismiss" ? open(row) : waiting(row) || answerMarked;
+    const marked = (action === "answer" || action === "take") && recent && !askedPrivately(row) && Boolean((await questionChecks(ctx, guild))[id]);
+    if (action === "answer" && recent && !askedPrivately(row) && staffAnswered(row)) {
+      if (marked) who.refuse(PAGE.staffAnsweredAlready);
+      if (!row.handed_at) who.refuse(PAGE.refusal.answeredAlready);
+    }
+    const current = action === "teach" || action === "dismiss" ? open(row) : waiting(row) || marked;
     if (current && action === "answer" && !canAnswer(row)) who.refuse(askedPrivately(row) ? PAGE.answerPrivate(`/${core.command("ask")}`) : PAGE.answerVoice);
     if (current && (action === "answer" || action === "teach") && !answer) who.refuse(PAGE.refusal.writeAnswer);
     if (current && action === "teach" && askedPrivately(row)) {
@@ -462,7 +475,7 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     if (current && action === "teach" && save === false && (tell === false || !tellOk(row, Date.now()))) who.refuse(PAGE.refusal.nothingToDo);
     // Told only where the page's own check allows it (the plain function checks the mode alone).
     const told = tell !== false && tellOk(row, Date.now());
-    const result = await workQuestion(ctx, core, guild, who.user, id, action, { answer, save, title, tell: told }, { manager, answerMarked });
+    const result = await workQuestion(ctx, core, guild, who.user, id, action, { answer, save, title, tell: told }, { manager, marked });
     if (!result.ok && result.why === "claimed") who.refuse(PAGE.refusal.claimed(nameOf(row.claimed_by) || PAGE.someone));
     if (!result.ok) refused(who, result);
     const name = nameOf(row.user_name) || PAGE.them;
@@ -476,7 +489,7 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
       return pageWords(result.told ? PAGE.done.told(name) : PAGE.done.answeredOnly, untold, PAGE.done.noNote);
     }
     const words = result.posted ? PAGE.done.posted(name) : result.fallback === "reply" ? PAGE.done.postedInReply : PAGE.done.notPosted(name);
-    return pageWords(words, result.saved ? PAGE.done.savedToo : "");
+    return pageWords(words, result.saved ? PAGE.done.savedToo : "", marked && (result.posted || result.fallback === "reply") ? PAGE.done.markCleared : "");
   });
 }
 
