@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { pageCachedNames, pageOfferedArgs } from "../src/api/page-fields.ts";
 import { PageRoutes } from "../src/api/page-routes.ts";
 import { compilePages } from "../src/api/pages.ts";
-import type { PageTree } from "../src/shared/pages/tree.ts";
+import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
 import type { BotManifest } from "../src/types.ts";
 
 /**
@@ -285,6 +285,47 @@ test("a read runs only as a page fetches it: in a when, a label, a live Message 
     assert.deepEqual(await generated.read("stats", {}, scope), { ok: false, error: missing });
   }
   assert.equal(generated.state.runs.length, 0);
+});
+
+test("a Button arg and a picker Field of one name: every call gets the Field's check, whichever way it's sent", async () => {
+  // Hand-made trees, as a stored or edited version can hold them: the compiler refuses this pair (field_arg_clash).
+  let hash = 0;
+  const tree = (id: string, access: Access, ...c: PageNode[]): PageTree => ({ v: 1, kit: 3, id, title: { lit: id }, access, refresh: "off", data: [],
+    methods: ["save"], configKeys: [], sourceHash: `clash-${id}-${++hash}`, root: { t: "Page", c } });
+  const button: PageNode = { t: "Button", p: { action: { lit: "save" }, label: { lit: "Use this channel" }, args: { args: { channel: { lit: C } } } } };
+  const form: PageNode = { t: "Form", p: { action: { lit: "save" } }, c: [
+    { t: "Field", p: { name: { lit: "channel" }, label: { lit: "Channel" }, type: { lit: "channel" } } },
+    { t: "Field", p: { name: { lit: "note" }, label: { lit: "Note" }, type: { lit: "text" } } },
+  ] };
+  const pickedWrong = (error: any) => error.status === 400 && error.code === "field_invalid" && error.field === "channel";
+  // One page holding both. The server can't tell which offering sent `channel`, so both get the Field's check.
+  const one = serving([tree("index", "guildAdmin", button, form)], { save: "guildAdmin" });
+  assert.deepEqual([...pageOfferedArgs([tree("index", "guildAdmin", button, form)], "method", "save")].sort(), ["channel", "note"]);
+  for (const { rights, scope } of [{ rights: "manager" as const, scope: {} }, { rights: "owner" as const, scope: { preview: true, as: "admin" } }]) {
+    one.state.rights = rights;
+    for (const args of [{ channel: OTHER }, { channel: "#general" }, { channel: OTHER, note: "Hi" }]) await assert.rejects(one.call("save", args, scope), pickedWrong, JSON.stringify(args));
+    assert.equal(one.state.runs.length, 0);
+    assert.deepEqual(await one.call("save", { channel: C }, scope), ok);
+    assert.deepEqual(await one.call("save", { channel: C, note: "Hi" }, scope), ok);
+    assert.deepEqual(one.state.runs.splice(0).map(([, , args]) => args), [{ channel: C }, { channel: C, note: "Hi" }]);
+  }
+  // The Button on a member page, the Form on a staff one: a member sending `channel` the Button's way is refused (a
+  // server picker is a manager's), and a manager still gets the Field's check.
+  const two = serving([tree("index", "member", button), tree("staff", "guildAdmin", form)], { save: "member" });
+  for (const scope of [{}, { preview: true, as: "member" }]) {
+    two.state.rights = Object.keys(scope).length ? "owner" : "member";
+    await assert.rejects(two.call("save", { channel: C }, scope), (error: any) => error.status === 403 && error.code === "page_forbidden");
+  }
+  two.state.rights = "manager";
+  await assert.rejects(two.call("save", { channel: OTHER }), pickedWrong);
+  assert.deepEqual(await two.call("save", { channel: C }), ok);
+  assert.equal(two.state.runs.length, 1);
+  // Without the picker Field anywhere, `channel` is a plain arg, never looked at: the module checks it itself
+  // (checkSettingIn; ruling A stays suspended, thread A's ruling 5).
+  const plain = serving([tree("index", "guildAdmin", button)], { save: "guildAdmin" });
+  plain.state.rights = "manager";
+  assert.deepEqual(await plain.call("save", { channel: OTHER }), ok);
+  assert.deepEqual(plain.state.runs, [["method", "save", { channel: OTHER }]]);
 });
 
 test("moderation's page (version 20): every call its replay recorded, through the page API, as its staff", async () => {
