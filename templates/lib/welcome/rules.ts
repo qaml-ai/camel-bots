@@ -94,7 +94,7 @@ async function giveAgreeRole(ctx: Ctx, core: WelcomeCore, guild: string, person:
 
 // ---- Staff: the rules panel (setup's 📜 Rules) ----
 
-const WHEN_LABELS: Record<When, string> = {
+export const WHEN_LABELS: Record<When, string> = {
   auto: "Automatic (recommended)", join: "As soon as they join", rules: "Once they agree to the rules", verified: "Once verification lets them in",
 };
 
@@ -128,22 +128,41 @@ export async function rulesClick(event: InteractionEvent, ctx: Ctx, core: Welcom
   const { rules } = await getState(ctx, guild);
   const picked = Number(event.values?.[0]);
   const typed = (event.fields?.rule ?? "").trim().replace(/\s+/g, " ");
-  if (action === "role") {
-    const { kept, said } = await checkPicks(ctx, core, guild, event.user.id, event.values ?? [], "agree");
-    await core.setSetting(guild, "agreeRole", kept[0] ?? null);
-    return said.join(" ") || "Saved.";
-  }
-  if (action === "when") {
-    const when = event.values?.[0] ?? "";
-    if (Object.hasOwn(WHEN_LABELS, when)) await core.setSetting(guild, "when", when as When);
-    return "Saved.";
-  }
+  if (action === "role") return (await saveAgreeRole(ctx, core, guild, event.user.id, event.values ?? [])).text;
+  if (action === "when") return saveWhen(ctx, core, guild, event.values?.[0] ?? "");
   const [next, notice] = ruleChange(action, rules, picked, typed);
   if (next !== rules) {
     await setState(ctx, guild, { rules: next });
     await refreshStart(ctx, core, guild);
   }
   return notice;
+}
+
+/** The agreeing role, checked against the acting member's role order and this bot's gates. */
+export async function saveAgreeRole(ctx: Ctx, core: WelcomeCore, guild: string, actor: string, picks: readonly string[]): Promise<{ kept: string[]; said: string[]; text: string }> {
+  const { kept, said } = await checkPicks(ctx, core, guild, actor, picks, "agree");
+  await core.setSetting(guild, "agreeRole", kept[0] ?? null);
+  return { kept, said, text: said.join(" ") || "Saved." };
+}
+
+/** A known welcome timing; callers choose which of these makes sense in their server. */
+export async function saveWhen(_ctx: Ctx, core: WelcomeCore, guild: string, when: string): Promise<string> {
+  if (Object.hasOwn(WHEN_LABELS, when)) await core.setSetting(guild, "when", when as When);
+  return "Saved.";
+}
+
+/** A complete rule list, with the same words and bounds as the rules form. */
+export async function saveRules(ctx: Ctx, core: WelcomeCore, guild: string, rules: readonly string[], options: { refresh?: boolean } = {}): Promise<{ ok: boolean; text: string }> {
+  const next = rules.map(rule => rule.trim().replace(/\s+/g, " "));
+  if (next.some(rule => !rule)) return { ok: false, text: "A rule needs some words." };
+  if (next.some(rule => rule.length > RULE_MAX)) return { ok: false, text: `A rule is ${RULE_MAX} characters at most.` };
+  if (next.length > MAX_RULES) return { ok: false, text: `That's ${MAX_RULES} rules, the most there can be.` };
+  const current = (await getState(ctx, guild)).rules;
+  if (next.length !== current.length || next.some((rule, index) => rule !== current[index])) {
+    await setState(ctx, guild, { rules: next });
+  }
+  if (options.refresh !== false) await refreshStart(ctx, core, guild);
+  return { ok: true, text: "Saved." };
 }
 
 /** The rules after one change, and what to say (the same list back when nothing changes). */

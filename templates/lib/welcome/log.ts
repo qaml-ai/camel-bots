@@ -94,13 +94,18 @@ async function mayName(ctx: Ctx, core: WelcomeCore, guild: string, user: string,
 
 /** "Welcome them by name" on a hidden name's line: staff only; posts their normal card (pinging them once). */
 export async function welcomeByName(event: InteractionEvent, ctx: Ctx, core: WelcomeCore, user: string): Promise<void> {
-  const guild = event.guild!;
-  const presser = await core.member(guild, event.user.id);
+  const { text } = await nameThem(ctx, core, event.guild!, event.user.id, user);
+  await kept(() => ctx.reply(privately(text)));
+}
+
+/** Staff's check and welcome, shared by callers that already know the server and acting user. */
+export async function nameThem(ctx: Ctx, core: WelcomeCore, guild: string, presser: string, user: string): Promise<{ ok: boolean; text: string }> {
+  const member = await core.member(guild, presser);
   const join = await getJoin(ctx, guild, user);
-  const refused = !(await mayName(ctx, core, guild, event.user.id, presser?.roles ?? [])) ? COPY.staffOnly
+  const refused = !(await mayName(ctx, core, guild, presser, member?.roles ?? [])) ? COPY.staffOnly
     : !join ? "That was too long ago to change now."
     : join.left_at !== null ? "They left, so there's nobody to welcome now."
     : join.state !== "hidden" ? "They've been welcomed by name already." : "";
   if (!refused && join) await welcome(ctx, core, guild, { id: user, name: join.name, avatar: join.avatar }, join.joined_at, { named: true });
-  await kept(() => ctx.reply(privately(refused || "Done. I welcomed them by name.")));
+  return { ok: !refused, text: refused || "Done. I welcomed them by name." };
 }

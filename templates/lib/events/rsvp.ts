@@ -2,7 +2,7 @@
 // spots with a waiting list that moves up, Who's going, and the host's buttons there (ping everyone going, change,
 // move, cancel, stop repeating, post the card again). Also `upcoming` and `manage`.
 import type { Ctx, InteractionEvent, Message, Row } from "camel-bots";
-import { COLORS, channelMention, idParts, privately, timestamp, userMention, zonedParts } from "../core/index.ts";
+import { COLORS, channelMention, idParts, privately, timestamp, userMention, zonedParts, type When } from "../core/index.ts";
 import { PING_COOLDOWN, TEXT } from "./config.ts";
 import { REMINDER_TIMES, type EventsCore } from "./settings.ts";
 import { getDraft, getEvent, patchEvent, rsvps, saveDraft, setRsvp, updateDraft, type EventRow, type Rsvp } from "./store.ts";
@@ -18,32 +18,38 @@ export async function rsvpClick(event: InteractionEvent, ctx: Ctx, core: EventsC
   const answer = (text: string) => ctx.reply(privately(text));
   if (!found) return void (await answer(TEXT.over));
   if (status === "who") return void (await ctx.reply(await whoCard(ctx, core, found, user, 0, false)));
-  if (found.state === "ended" || found.state === "cancelled") return void (await answer(found.state === "ended" ? TEXT.over : TEXT.wasCancelled));
+  await answer((await answerEvent(ctx, core, found, user, event.user.name, status === "going" || status === "maybe" ? status : "no", event.message?.id)).said);
+}
+
+/** An answer: keep the waiting list in order, edit the card and return the private words. */
+export async function answerEvent(ctx: Ctx, core: EventsCore, found: EventRow, user: string, name: string, status: "going" | "maybe" | "no", via?: string): Promise<{ said: string; now?: Rsvp["status"]; changed: boolean }> {
+  const guild = found.guild_id;
+  if (found.state === "ended" || found.state === "cancelled") return { said: found.state === "ended" ? TEXT.over : TEXT.wasCancelled, changed: false };
   const people = await rsvps(ctx, guild, found.id);
   const [mine] = await ctx.sql.query<Rsvp>("select user_id, name, status, at, went from events_rsvps where guild_id = ? and event_id = ? and user_id = ?", guild, found.id, user);
   let now: Rsvp["status"], said: string;
   if (status === "going") {
-    if (mine?.status === "going") return void (await answer(TEXT.already));
+    if (mine?.status === "going") return { said: TEXT.already, changed: false };
     const counts = await ctx.sql.query<{ status: string; n: number }>("select status, count(*) as n from events_rsvps where guild_id = ? and event_id = ? group by status", guild, found.id);
     if (mine?.status === "waiting") {
       const [{ n } = { n: 0 }] = await ctx.sql.query<{ n: number }>("select count(*) as n from events_rsvps where guild_id = ? and event_id = ? and status = 'waiting' and (at < ? or (at = ? and user_id <= ?))", guild, found.id, mine.at, mine.at, user);
-      return void (await answer(say(TEXT.full, { n })));
+      return { said: say(TEXT.full, { n }), changed: false };
     }
     now = found.spots && (counts.find(row => row.status === "going")?.n ?? 0) >= found.spots ? "waiting" : "going";
     const last = (REMINDER_TIMES[found.remind] ?? []).at(-1);
     said = now === "waiting" ? say(TEXT.full, { n: (counts.find(row => row.status === "waiting")?.n ?? 0) + 1 })
       : found.remind === "none" || last === undefined || Date.now() >= found.starts_at - last ? TEXT.youGoingQuiet : say(TEXT.youGoing, { remind: (TEXT.remindChoices[found.remind] ?? "").replace(/ before$/, "") });
   } else [now, said] = status === "maybe" ? ["maybe", TEXT.markedMaybe] : ["no", TEXT.notGoing];
-  await setRsvp(ctx, guild, found.id, user, event.user.name, now);
-  const after = people.filter(person => person.user_id !== user).concat({ user_id: user, name: event.user.name, status: now, at: Date.now(), went: mine?.went || (now === "going" ? 1 : 0) });
+  await setRsvp(ctx, guild, found.id, user, name, now);
+  const after = people.filter(person => person.user_id !== user).concat({ user_id: user, name, status: now, at: Date.now(), went: mine?.went || (now === "going" ? 1 : 0) });
   // Someone going left: the first on the waiting list is in.
   if (mine?.status === "going" && now !== "going") {
     const going = after.filter(person => person.status === "going").length;
     await moveUp(ctx, core, found, after, found.spots === null ? 1 : found.spots - going);
   }
-  if (now === "going" && !mine?.went) await core.emit("events:going", { guild, event: found.id, title: found.title, user, name: event.user.name });
-  await edit(ctx, core, found, after, event.message?.id);
-  await answer(said);
+  if (now === "going" && !mine?.went) await core.emit("events:going", { guild, event: found.id, title: found.title, user, name });
+  await edit(ctx, core, found, after, via);
+  return { said, now, changed: true };
 }
 
 /** Free spots go to the waiting list, first come first served; each is pinged in the event's channel. */
@@ -118,34 +124,20 @@ export async function hostClick(event: InteractionEvent, ctx: Ctx, core: EventsC
   const id = `events:h:${found.id}`, tail = staff === "s" ? ":s" : "";
   if (action === "ping") {
     const message = (event.fields?.message ?? "").trim().replace(/<@&\d+>/g, "@role");
-    const ms = await core.cooldown(guild, String(found.id), "ping", PING_COOLDOWN);
-    if (ms) return void (await ctx.reply(panel(`${say(TEXT.pingWait, { when: timestamp(Date.now() + ms, "R") })}\n\`\`\`\n${message}\n\`\`\``)));
-    const [{ n } = { n: 0 }] = await ctx.sql.query<{ n: number }>("select count(*) as n from events_rsvps where guild_id = ? and event_id = ? and status = 'going'", guild, found.id);
-    if (!n) return void (await answer(TEXT.nobodyGoing));
-    await pingGoing(ctx, core, found, `${say(TEXT.fromHost, { title: found.title })}\n${message}`, true);
-    return void (await answer(TEXT.pinged));
+    const result = await pingEvent(ctx, core, found, message);
+    if (result.wait) return void (await ctx.reply(panel(`${result.text}\n\`\`\`\n${message}\n\`\`\``)));
+    return void (await answer(result.text));
   }
   if (action === "resume") return void (await answer((await resumeEvent(ctx, core, guild, found.id)) || TEXT.changed));
   if (action === "repost") return void (await answer(await repostEvent(ctx, core, found)));
-  if (action === "stop") {
-    await patchEvent(ctx, guild, found.id, { rule: null });
-    await edit(ctx, core, { ...found, rule: null });
-    return void (await answer(say(TEXT.wontRepeat, { title: found.title, when: timestamp(found.starts_at, "F") })));
-  }
+  if (action === "stop") return void (await answer(await cancelEvent(ctx, core, found, "stop")));
   if (action === "cancel") {
     const choices = found.rule ? [button(`${id}:cancel1${tail}`, TEXT.cancelThis, "danger"), button(`${id}:cancelall${tail}`, TEXT.cancelStop, "danger")] : [button(`${id}:cancel1${tail}`, TEXT.cancelIt, "danger")];
     return void (await ctx.reply(panel(say(TEXT.confirmCancel, { title: found.title, when: timestamp(found.starts_at, "F") }), [row(...choices, button(`${id}:keep${tail}`, TEXT.keepIt))])));
   }
   if (action === "keep") return void (await show(event, ctx, await whoCard(ctx, core, found, event.user.id, 0, staff === "s")));
   if (action === "cancel1" || action === "cancelall") {
-    const cancelled: EventRow = { ...found, state: "cancelled", rule: action === "cancelall" ? null : found.rule };
-    await patchEvent(ctx, guild, found.id, { state: "cancelled", rule: cancelled.rule, ...(!cancelled.rule ? { next_step: null, next_at: null } : {}) });
-    // Cancelling only this one still posts next week's card on time, at its end.
-    if (cancelled.rule) await arm(ctx, core, cancelled);
-    else await core.timers.cancel({ guild, kind: "event", key: String(found.id) });
-    await pingGoing(ctx, core, cancelled, say(TEXT.isCancelled, { title: found.title }));
-    await edit(ctx, core, cancelled);
-    return void (await show(event, ctx, panel(TEXT.cancelled)));
+    return void (await show(event, ctx, panel(await cancelEvent(ctx, core, found, action === "cancelall" ? "all" : "this"))));
   }
   if (action === "change") {
     // A new time on a weekly event: only this one, or every week from now on?
@@ -155,6 +147,36 @@ export async function hostClick(event: InteractionEvent, ctx: Ctx, core: EventsC
     }
     await answer(await applyChange(ctx, core, found, event.fields, false));
   }
+}
+
+/** Ping everyone going, keeping role mentions quiet and the event's shared cooldown. */
+export async function pingEvent(ctx: Ctx, core: EventsCore, found: EventRow, message: string): Promise<{ ok: boolean; text: string; wait?: number }> {
+  const guild = found.guild_id;
+  message = message.trim().replace(/<@&\d+>/g, "@role");
+  const ms = await core.cooldown(guild, String(found.id), "ping", PING_COOLDOWN);
+  if (ms) return { ok: false, text: say(TEXT.pingWait, { when: timestamp(Date.now() + ms, "R") }), wait: ms };
+  const [{ n } = { n: 0 }] = await ctx.sql.query<{ n: number }>("select count(*) as n from events_rsvps where guild_id = ? and event_id = ? and status = 'going'", guild, found.id);
+  if (!n) return { ok: false, text: TEXT.nobodyGoing };
+  await pingGoing(ctx, core, found, `${say(TEXT.fromHost, { title: found.title })}\n${message}`, true);
+  return { ok: true, text: TEXT.pinged };
+}
+
+/** Cancel this event, the series, or just the repeats after this one. */
+export async function cancelEvent(ctx: Ctx, core: EventsCore, found: EventRow, what: "this" | "all" | "stop"): Promise<string> {
+  const guild = found.guild_id;
+  if (what === "stop") {
+    await patchEvent(ctx, guild, found.id, { rule: null });
+    await edit(ctx, core, { ...found, rule: null });
+    return say(TEXT.wontRepeat, { title: found.title, when: timestamp(found.starts_at, "F") });
+  }
+  const cancelled: EventRow = { ...found, state: "cancelled", rule: what === "all" ? null : found.rule };
+  await patchEvent(ctx, guild, found.id, { state: "cancelled", rule: cancelled.rule, ...(!cancelled.rule ? { next_step: null, next_at: null } : {}) });
+  // Cancelling only this one still posts next week's card on time, at its end.
+  if (cancelled.rule) await arm(ctx, core, cancelled);
+  else await core.timers.cancel({ guild, kind: "event", key: String(found.id) });
+  await pingGoing(ctx, core, cancelled, say(TEXT.isCancelled, { title: found.title }));
+  await edit(ctx, core, cancelled);
+  return TEXT.cancelled;
 }
 
 /** Only this one, or Every week (`events:m:<draft>:<which>`). */
@@ -169,16 +191,31 @@ export async function moveClick(event: InteractionEvent, ctx: Ctx, core: EventsC
   await show(event, ctx, panel(found ? await applyChange(ctx, core, found, draft.fields, which === "all" && !!found.rule && JSON.parse(found.rule).days.length === 1) : TEXT.over));
 }
 
-/** A change: words, place and spots (raised: the waiting list moves up), and a new time (those going are pinged). */
+/** A change form's words and typed time, resolved before anything is saved. */
 async function applyChange(ctx: Ctx, core: EventsCore, found: EventRow, f: Record<string, string> | undefined, everyWeek: boolean): Promise<string> {
-  const updated: EventRow = {
-    ...found, title: quietTitle(keepOr(f?.title, found.title).slice(0, 100)) || found.title, place: keepOr(f?.where, found.place).slice(0, 100),
-    details: keepOr(f?.details, found.details).slice(0, 1_000), spots: spotsOf(f?.spots, found.spots), updated_at: Date.now(),
+  const values: ChangeValues = {
+    title: keepOr(f?.title, found.title), place: keepOr(f?.where, found.place), details: keepOr(f?.details, found.details), spots: spotsOf(f?.spots, found.spots),
   };
   if (f?.when?.trim()) {
     // Read in the server's zone now, so a move takes its current time zone.
     const { when, error } = readEventTime(f.when.trim(), await core.timezone(found.guild_id));
     if (!when) return error!;
+    values.when = when;
+  }
+  return changeEvent(ctx, core, found, values, everyWeek);
+}
+
+/** Undefined keeps a field; empty place/details removes it, and null spots means no limit. */
+export interface ChangeValues { title?: string; place?: string; details?: string; spots?: number | null; when?: When }
+
+/** A change: words, place and spots (raised: the waiting list moves up), and a new time (those going are pinged). */
+export async function changeEvent(ctx: Ctx, core: EventsCore, found: EventRow, values: ChangeValues, everyWeek: boolean): Promise<string> {
+  const updated: EventRow = {
+    ...found, title: quietTitle((values.title ?? found.title).slice(0, 100)) || found.title, place: (values.place ?? found.place).slice(0, 100),
+    details: (values.details ?? found.details).slice(0, 1_000), spots: values.spots === undefined ? found.spots : values.spots, updated_at: Date.now(),
+  };
+  const { when } = values;
+  if (when) {
     Object.assign(updated, { starts_at: when.at, ends_at: when.at + (when.length ?? found.ends_at - found.starts_at), zone: when.zone });
     if (found.state === "live" && when.at > Date.now()) updated.state = "scheduled";
     if (found.rule && !everyWeek) { updated.series_at ??= found.starts_at; updated.series_zone ??= found.zone; updated.series_len ??= found.ends_at - found.starts_at; }
