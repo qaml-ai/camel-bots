@@ -97,7 +97,9 @@ async function useChannel(ctx: Ctx, core: TicketsCore, guild: string, channel: s
 
 /** Make one for me: a private #ticket-staff for Ticket staff and the presser, which the bot owns (so it can always post). */
 async function makeStaffChannel(ctx: Ctx, core: TicketsCore, guild: string, user: string): Promise<View> {
-  const roles = (await core.settings(guild)).staffRoles;
+  const s = await core.settings(guild), roles = s.staffRoles;
+  // Only while there's none: a second press (a double click, or the card open twice) never makes another.
+  if (s.logChannel) return { notice: fill(TEXT.staffChannelAlready, { channel: channelMention(s.logChannel) }) };
   const made = await ctx.discord.createChannel({ name: "ticket-staff", members: [user], roles: roles.slice(0, 24), topic: TEXT.staffTopic }).then(found => found.id, errorText);
   if (!/^\d+$/.test(made)) return { notice: fill(TEXT.cantAddOther, { why: made }) };
   await core.setSetting(guild, "logChannel", made);

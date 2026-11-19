@@ -104,8 +104,11 @@ export async function setupPick(event: InteractionEvent, ctx: Ctx, core: AppsCor
     position.giveRoles = values;
     await savePosition(ctx, guild, position);
   } else if (action === "setup-reviewers") {
-    await core.setSetting(guild, "reviewerRoles", values);
-    await letReviewersIn(ctx, core, guild, values);
+    // As /settings and the page check Reviewer roles: this server's, never @everyone or a bot's or an integration's.
+    const check = await core.checkSettingIn(guild, "reviewerRoles", values);
+    if (!check.ok) return tell(ctx, check.words);
+    await core.setSetting(guild, "reviewerRoles", check.value as string[]);
+    await letReviewersIn(ctx, core, guild, check.value as string[]);
   } else if (values[0]) {
     await core.setSetting(guild, "reviewChannel", values[0]);
     await postMissingCards(ctx, core, guild);

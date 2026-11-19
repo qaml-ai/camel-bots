@@ -23,8 +23,9 @@ export type Actor = { id: string; name: string };
  * Why not. staff: not staff here. timedOut: Discord has them timed out. gone: no such question or note in this server.
  * handled: someone did it first, or a newer card took over. cap: the server is at its notes cap. nothing: nothing to do.
  * unsaved, untitled: Teach on a question asked privately, with no note asked for, or no title of the staff's own.
+ * done: a help request that's done (or went to a ticket). claimed: Take on a request someone has already.
  */
-export type Why = "staff" | "timedOut" | "gone" | "handled" | "cap" | "nothing" | "unsaved" | "untitled";
+export type Why = "staff" | "timedOut" | "gone" | "handled" | "done" | "claimed" | "cap" | "nothing" | "unsaved" | "untitled";
 export type Refused = { ok: false; why: Why; text: string };
 /** Done (`text`: what the card or command says to the presser, "" for nothing), or refused (`text`: the card's words). */
 export type Result<T = unknown> = ({ ok: true; text: string } & T) | Refused;
@@ -215,6 +216,14 @@ export async function workQuestion(
   const row = await getQuestion(ctx, guild, id), helpChannels = (await core.settings(guild)).helpChannels;
   // A question the lists don't show (SHOWN) is gone here too, card or page: Teach would put its words in a note.
   if (!row || !shownRow(row, helpChannels)) return say(refuse("gone", COPY.gone));
+  // The question's state now, whoever presses (a card, `faq unanswered`'s list, the page): a stale one can't answer,
+  // dismiss or take it twice. Teach and Dismiss need it still unanswered; Take, Done and Answer a request still open.
+  if (action === "teach" || action === "dismiss") {
+    if (row.status !== "unknown" && row.status !== "unsure") return say(refuse("handled", COPY.handledAlready));
+  } else {
+    if (!(row.handed_at > 0 && row.handoff_at === 0 && row.card_done === 0)) return say(refuse("done", COPY.doneAlready));
+    if (action === "take" && row.claimed_by) return say(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
+  }
   const cards = cardsOf(row);
   const pressed = options.pressed;
   // The card must be one of this question's own (an old card never acts on another question).

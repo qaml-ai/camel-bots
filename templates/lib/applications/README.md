@@ -8,7 +8,9 @@ answer one question at a time in a private thread, and hear the result there. Re
 
 - `apply post-panel` posts the panel. With no review channel set, the bot makes a private `#staff-applications` for the
   reviewers (`MAKE_REVIEW_CHANNEL` in `config.ts`). Whoever posted it goes on the ping list, and reviews until reviewer
-  or staff roles are set. The private setup card picks the role Staff gives, who reviews, and the review channel.
+  or staff roles are set. The private setup card picks the role Staff gives, who reviews (Reviewer roles, checked as
+  /settings checks them: `core.checkSettingIn`), and the review channel. `/apply records`' Post again is a reviewer's
+  and never while timed out, as on the page.
 - **Apply** checks who may apply (`eligibility.ts`), then opens a private thread in the panel's channel. Questions come
   one at a time (`thread.ts`). Answers save as they go. Before Send, any answer changes by replying to its question,
   pressing another choice, editing the message (read back at the check card and at Send: `reread.ts`), or Change an
