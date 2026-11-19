@@ -42,7 +42,7 @@ import type { PreviewFiles } from "./preview-files.ts";
 import { Feeds } from "./feeds.ts";
 import type { Schedules } from "./schedules.ts";
 import { previewTwitchHost, type Twitch } from "./twitch.ts";
-import type { Versions, VersionMetadata } from "./versions.ts";
+import { readsOthersServer, type Versions, type VersionMetadata } from "./versions.ts";
 import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
 import { INBOX_LIMITS } from "./inbox.ts";
 import { BotOrder, type Place } from "./bot-order.ts";
@@ -1007,7 +1007,9 @@ export class Dispatcher {
     };
     // ctx.othersServer: whether the event's server is someone else's, read with the team-block check in its turn
     // (below): one of the bot's other servers (bot_public_servers), or, on its own app, a stranger's (strangerSql).
-    // A shared-app bot with no other servers, or an event with no server: false, and nothing read.
+    // Only for code that names it, in a server: else it is false and costs nothing (a shared-app bot with no other
+    // servers reads nothing either).
+    const readsOthers = !!event.guild && readsOthersServer(version);
     let othersServer = false;
     const host: BotHost = {
       config: () => new BotConfig(this.options.db).snapshot(event.bot, "live", version.manifest.config, event.guild, true),
@@ -1062,24 +1064,27 @@ export class Dispatcher {
       throw error;
     }
     try {
-      // Events may have waited in the queue since the route check. A team block wins before their handler starts. The
-      // same statement says whether the event's server is someone else's (ctx.othersServer): it runs for an own app's
-      // event in a server too, which is its one more read per event. A failed read fails the event, as before.
-      if (metadata.hasOtherServers || metadata.publicBlocked || (!shared && event.guild)) {
-        const { rows: [other] } = await this.options.db.query<{ added: boolean; stranger: boolean; blocked: boolean }>(`select
-          exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2) as added,
-          ${strangerSql("$1", "$2")},
+      // Events may have waited in the queue since the route check. A team block wins before their handler starts. For
+      // code that names ctx.othersServer, the same statement says whether the event's server is someone else's: it
+      // runs for such an own app's event in a server too, its one more read per event, and a failed read fails the
+      // event (a one-database bot's turn, begun already, is ended first). Other bots' events read nothing more.
+      if (metadata.hasOtherServers || metadata.publicBlocked || (readsOthers && !shared)) {
+        const read = this.options.db.query<{ added?: boolean; stranger?: boolean; blocked: boolean }>(`select
+          ${readsOthers ? `exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2) as added, ${strangerSql("$1", "$2")},` : ""}
           exists (select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
             and (exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2)
               or exists (select 1 from bot_public_blocks s where s.bot = $1 and s.guild = $2 and s.blocked_by = 'team')
               or ($2::text is null and $3::text is not null and not exists (select 1 from app_bots b where b.bot = $1 and b.owner = $3)
                 and not exists (select 1 from bot_collaborators c where c.bot = $1 and c.person = $3)))) as blocked`, [event.bot, event.guild, "user" in event ? event.user?.id ?? null : null]);
+        let other: { added?: boolean; stranger?: boolean; blocked: boolean } | undefined;
+        try { ({ rows: [other] } = await read); }
+        catch (error) { if (!queue) database.abortEvent(); throw error; }
         if (other?.blocked) {
           if (!queue) database.abortEvent();
           return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
         }
-        // strangerSql counts a missing app_guilds row as a stranger's, so a server is needed first.
-        othersServer = !!event.guild && (other?.added === true || other?.stranger === true);
+        // strangerSql counts a missing app_guilds row as a stranger's, so a server is needed first (readsOthers).
+        othersServer = readsOthers && (other?.added === true || other?.stranger === true);
       }
       if (queue) {
         const legacy = Promise.allSettled([...(this.legacyStorageTurns.get(event.bot) ?? [])]);
