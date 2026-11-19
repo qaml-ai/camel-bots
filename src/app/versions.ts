@@ -101,7 +101,9 @@ export class Versions {
     const load = this.get(bot, version).then(value => {
       if (!value) return null;
       freeze(value);
-      const bytes = 2 * (value.script.length + (value.sourceMap?.length ?? 0) + JSON.stringify(value.manifest).length + (value.pages ? JSON.stringify(value.pages).length : 0));
+      // The source map counts twice: its text, and the runs it is parsed to once an error is mapped, which live as long
+      // as this object (src/runtime/source-map.ts: 12 bytes a run, about what a run takes as UTF-16 text).
+      const bytes = 2 * (value.script.length + 2 * (value.sourceMap?.length ?? 0) + JSON.stringify(value.manifest).length + (value.pages ? JSON.stringify(value.pages).length : 0));
       if (bytes <= this.maxBytes) {
         while (this.bundles.size && (this.bytes + bytes > this.maxBytes || this.bundles.size >= 256)) {
           const [oldest, entry] = this.bundles.entries().next().value!;

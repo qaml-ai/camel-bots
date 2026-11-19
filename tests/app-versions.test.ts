@@ -92,10 +92,14 @@ test("a version keeps its script's source map beside the script, read back with 
   const plain = await versions.create("mapped", "the script", {});
   assert.equal(plain.sourceMap, undefined);
   assert.equal(Object.hasOwn((await versions.get("mapped", plain.version))!, "sourceMap"), false);
-  // The cache counts the map's characters with the script's: 2 bytes each, so a bundle whose map is past the room isn't kept.
+  // The cache counts the map twice with the script (2 bytes a character): its text, and what it is parsed to.
   const tight = new Versions(db, 2 * ("the script".length + "{}".length) + 1);
   assert.equal(await tight.shared("mapped", plain.version), await tight.shared("mapped", plain.version), "the plain one fits and is kept");
   assert.notEqual(await tight.shared("mapped", made.version), await tight.shared("mapped", made.version), "its map makes it too big to keep");
+  const textOnly = new Versions(db, 2 * ("the script".length + map.length + "{}".length));
+  assert.notEqual(await textOnly.shared("mapped", made.version), await textOnly.shared("mapped", made.version), "room for its text alone is not room for it");
+  const room = new Versions(db, 2 * ("the script".length + 2 * map.length + "{}".length));
+  assert.equal(await room.shared("mapped", made.version), await room.shared("mapped", made.version), "room for its text and its parsed runs keeps it");
 });
 
 
