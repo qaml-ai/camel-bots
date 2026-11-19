@@ -413,6 +413,61 @@ const settingsPanel = async (rig: TemplateRig) => rig.lastMessageId(await rig.co
 const nextDue = (rig: TemplateRig, kind: string) => rig.query<{ due: number }>("select due from core_timers where module = 'trivia' and kind = ?", kind)[0]?.due;
 const postsDaily = (day: number) => (run: Run) => sends(run).some(send => textOf(send.message).includes(`Day ${day} ·`));
 
+const CANT_SEE = "I can't see this channel, so I can't run trivia here. Ask staff to let me see it, or start it in a channel I can see.";
+const reads = (runs: Run[]) => runs.flatMap(run => run.calls.filter(call => call.method === "fetchMessages"));
+
+test("trivia play in a channel Discord won't let the bot read asks Discord once in 10 minutes: free checks come first, the refusal is remembered per channel, and the mark runs out", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["trivia"], pool);
+  try {
+    // Hidden from the bot. Before, every play read the channel, the refusal was swallowed and a round began.
+    rig.refusals.set(`fetchMessages:${IDS.general}`, "the bot's Discord app can't see that channel (it needs View Channel there)");
+    const hidden = [await rig.command("trivia play", {}, { user: bo }), await rig.command("trivia play", {}, { user: cy }), await rig.command("trivia play", { topic: "movies" }, { user: bo })];
+    for (const play of hidden) assert.equal(reply(play), CANT_SEE);
+    assert.equal(reads(hidden).length, 1, "Discord is asked once");
+    assert.equal(roundRow(rig), undefined, "no round begins");
+    const mark = `trivia:unseen:${IDS.guildA}:${IDS.general}`;
+    assert.equal(rig.query("select key from kv where key = ?", mark).length, 1, "the channel is marked");
+    // Another channel is its own: read once, and a round already on there is answered before any read.
+    const levels = await rig.command("trivia play", {}, { user: bo, channel: IDS.levels });
+    assert.match(reply(levels), /## Mixed trivia/);
+    assert.equal(reads([levels]).length, 1);
+    const on = await rig.command("trivia play", {}, { user: cy, channel: IDS.levels });
+    assert.equal(reply(on), "A round is already on here. It ends after question 10.");
+    assert.deepEqual(reads([on]), [], "no read for a round already on");
+    // An AI round past the day's rounds is answered before the read too.
+    setTrivia(rig, { aiRounds: 0 });
+    const ai = await rig.command("trivia play", { topic: "rivers" }, { user: bo, channel: IDS.spam });
+    assert.equal(reply(ai), "AI rounds are off in this server. Pick a category instead.");
+    assert.deepEqual(reads([ai]), []);
+    // Ten minutes on, the mark has run out: asked again, and a channel the bot can see now starts a round.
+    rig.exec("update kv set value = ? where key = ?", JSON.stringify(Date.now() - 11 * 60_000), mark);
+    rig.refusals.delete(`fetchMessages:${IDS.general}`);
+    const back = await rig.command("trivia play", {}, { user: bo });
+    assert.match(reply(back), /## Mixed trivia/);
+    assert.equal(reads([back]).length, 1);
+    assert.equal(rig.query("select key from kv where key = ?", mark).length, 0, "the old mark is gone");
+  } finally { rig.close(); }
+});
+
+test("a topic the AI refuses is one of the day's AI rounds, taken before the check: the same topic again and again asks the AI only until the day's rounds are used", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(["trivia"], pool);
+  let asked = 0;
+  rig.decide = (async (request: never) => { asked++; return decideWith(0.1)(request); }) as never;
+  try {
+    ok(await rig.command("trivia scores"));
+    setTrivia(rig, { aiRounds: 3 });
+    const said: string[] = [];
+    for (let i = 0; i < 6; i++) said.push(reply(await rig.command("trivia play", { topic: "something rude" }, { user: bo })));
+    assert.deepEqual(said, [
+      ...Array(3).fill("I can't make questions about that topic. Try another one."),
+      ...Array(3).fill("This server has used its 3 AI rounds for today. Pick a category instead, or try again tomorrow."),
+    ]);
+    assert.equal(asked, 3, "the AI is asked once per AI round of the day, never past them");
+    assert.equal(rig.query<{ n: number }>("select coalesce(sum(ai_rounds), 0) as n from trivia_usage where guild_id = ?", IDS.guildA)[0]!.n, 3);
+    assert.equal(roundRow(rig), undefined, "no round");
+  } finally { rig.close(); }
+});
+
 test("the daily question: armed by /settings, one try, streaks, yesterday closed, Notify me, the time zone (scenarios 28-32)", { skip, timeout: 120_000 }, async () => {
   const rig = await TemplateRig.start(["trivia"], pool);
   try {

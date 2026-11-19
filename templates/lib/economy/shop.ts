@@ -420,8 +420,9 @@ async function undoGrant(h: Here, user: string, item: number, from: number): Pro
 }
 
 /**
- * A queued role change (a grant that hit the rate limit, a take-back). A take-back is takeBack: tried once, Discord's
- * wait aside. A grant gets three tries, a marked role none; a grant that never goes is given back.
+ * A queued role change (a grant that hit the rate limit, a take-back). Each is tried once, Discord's wait aside: a
+ * take-back is takeBack, and a grant Discord refuses is final on that try, as a take-back's refusal is (a marked role
+ * isn't tried at all). A grant that never goes is given back.
  */
 export async function roleJob(job: Job, ctx: Ctx, core: EconomyCore): Promise<void> {
   const change = job.data as { user: string; role: string; add: boolean; item?: number; from?: number };
@@ -437,12 +438,13 @@ export async function roleJob(job: Job, ctx: Ctx, core: EconomyCore): Promise<vo
     if (refusedNow) throw new RoleRefused("refused lately");
     await ctx.discord.addRole(job.guild, change.user, change.role, { reason: "Economy: bought in the shop" });
   } catch (error) {
-    const said = errorText(error), none = gone(said);
-    // A refusal that isn't about the member marks the role, so the retry below and every buy for 10 minutes don't ask again.
-    if (!none && !refusedNow && !isBusy(error)) await ctx.kv.set(refusedKey(job.guild, change.role), Date.now());
-    // Busy is retried by the queue without counting a try; anything else is tried, then given up on. A member who left,
-    // or a role that is gone, or one refused lately, is nothing to wait for.
-    if (!none && !refusedNow && (isBusy(error) || job.tries < 2)) throw error;
+    // Busy waits: the queue tries again without counting a try.
+    if (!refusedNow && isBusy(error)) throw error;
+    // Anything else is final on this try, as a take-back's refusal is: throwing for a retry would undo the mark with the
+    // job's other writes. A refusal that isn't about the member marks the role, so no other queued grant of it and no
+    // buy asks Discord for 10 minutes. A member who left, or a role that is gone, is nothing to mark.
+    const none = gone(errorText(error));
+    if (!none && !refusedNow) await ctx.kv.set(refusedKey(job.guild, change.role), Date.now());
     // A grant that never went: every purchase of it comes back, and the report says why. A job from before the purchase
     // line was kept with it gives back its last purchase.
     if (change.item) await undoGrant(await here(ctx, core, job.guild), change.user, change.item, change.from || (await lastBought(ctx, job.guild, change.user, change.item)));

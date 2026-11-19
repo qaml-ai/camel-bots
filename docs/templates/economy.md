@@ -367,9 +367,9 @@ Under 🪙 1,000 and under half their balance, it just goes:
 > 💸 Bo sent **🪙 500** to @Ana. "for the raffle"
 
 Otherwise a private confirm first: `Send 🪙 5,000 to Ana? You'll have 🪙 1,200 left.` [Send 🪙 5,000] [Cancel]. The
-confirm works once; after it the public line is posted in the channel and the confirm then says `Sent.` Ana is pinged
-(a user mention), so she knows. A line that can't be posted undoes the gift: the coins stay with the sender, and the
-confirm still asks.
+confirm works once; after it the public line is the click's own reply (it needs no permission in the channel) and the
+confirm then says `Sent.` Ana is pinged (a user mention), so she knows. If even that reply can't go, the gift stands and
+the confirm says Ana wasn't told; it is used either way, so a refused line is never asked again.
 
 Refusals (private), checked in this order:
 - `You can't send coins to yourself.` · `Bots don't have coins.` · `Send at least 🪙 1.`

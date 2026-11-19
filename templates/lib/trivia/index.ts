@@ -71,7 +71,8 @@ export default defineModule({
   // staff: `trivia stop` lets the server's staff roles stop any round. timezone: the daily question and the week.
   staff: true,
   timezone: true,
-  // `history`: `trivia play` checks the bot is added to the channel (a one-message read) before a round begins.
+  // `history`: `trivia play` checks the bot is added to the channel and can see it (a one-message read, a refusal
+  // remembered 10 minutes) before a round begins.
   // `roles` only for the weekly champion role, which is off (TRIVIA_CHAMPION in config.ts).
   manifest: { history: true, ...(TRIVIA_CHAMPION ? { roles: true } : {}), commands: COMMANDS, modals: MODALS },
   // The dashboard page's reads and actions (dashboard.ts; the page is ui/trivia.tsx). Members read the leaderboard, their

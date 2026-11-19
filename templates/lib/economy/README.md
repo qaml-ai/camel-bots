@@ -259,6 +259,12 @@ the end of `MIGRATIONS` in `store.ts`.
   `economy:refused:<guild>:<role>` key, 10 minutes), and shows "I can't take back" in /settings. While the role is
   marked, no take-back asks Discord: its row stays for the sweep, and the problem is written only if none shows. So
   a reset of 50 shop roles Discord won't take asks Discord once.
+- A queued grant (`roleJob` in `shop.ts`) is asked once too. Discord saying wait leaves it queued; any other refusal
+  is final on that try (a retry's throw would undo the mark): the role is marked, every purchase it waited for is
+  given back, and "I can't give" shows in /settings. A grant of a marked role isn't asked for, so 100 queued grants of
+  a role Discord won't give ask Discord once.
+- The `/coins give` confirm's public line is the click's own answer (`ctx.reply`), which needs no permission in the
+  channel. If it still can't go, the gift stands and the confirm says so: a confirm is never pressed twice.
 - Bots, DMs and other bots' messages earn nothing; a person's message addressed to another camel bot still does.
 - Nothing is stored about chat but a 32-bit hash of the last paid message. Notes on gifts and staff reasons are kept
   with their log lines (180 days).

@@ -210,7 +210,13 @@ until a pool runs out), `trivia_benched`, `trivia_reports`, `trivia_rounds` (one
 
 A message in a channel with no typed question open costs one query here, and no Discord call. A typed guess adds a
 read and an insert. AI: a topic round is about $0.002 (two batches of 7 and their checks); a judged guess about
-$0.00001. Caps per server a day: 20 AI rounds, 2,000 AI checks. When the AI budget runs out, AI rounds are off for the
-day, typed answers are judged by code alone, and nothing fails.
+$0.00001. Caps per server a day: 20 AI rounds, 2,000 AI checks. A new topic's check (one `ctx.decide`) is one of the
+day's AI rounds, taken before it is asked, so a refused topic counts as a played one does; a check that couldn't run
+gives it back. When the AI budget runs out, AI rounds are off for the day, typed answers are judged by code alone, and
+nothing fails.
 
-Permissions: `history` (the check that the bot is added to a channel). The champion role adds `roles`.
+Permissions: `history` (the check that the bot is added to a channel). `trivia play` makes every check that asks
+nobody first (a round on here, three in the server, AI rounds left, questions to play), then reads one message of the
+channel, then checks a new AI topic. A channel Discord won't let the bot read is marked in kv
+(`trivia:unseen:<guild>:<channel>`, the time): for 10 minutes (`UNSEEN_MS` in `rounds.ts`) `trivia play` there says
+"I can't see this channel" without asking Discord again. The champion role adds `roles`.

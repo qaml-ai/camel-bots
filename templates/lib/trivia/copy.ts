@@ -18,6 +18,7 @@ export const COPY = {
   inServers: "Trivia is played in servers.",
   onlyIn: (channels: string) => `Trivia rounds are played in ${channels}.`,
   notAdded: "I'm not added to this channel, so I can't run trivia here. Ask staff to add me, or start it in a channel I'm in.",
+  cantSee: "I can't see this channel, so I can't run trivia here. Ask staff to let me see it, or start it in a channel I can see.",
   alreadyOn: (total: number) => `A round is already on here. It ends after question ${total}.`,
   away: "This round stopped because I was away for a bit. Points so far are kept.",
   threeOn: "Three rounds are already on in this server. Join one, or wait for one to end.",
