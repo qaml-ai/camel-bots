@@ -39,7 +39,8 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   Answer and Dismiss and the page's all go through `workQuestion`, which checks the question again on each press.
   Staff may follow up on a finished AI answer. When Answer reaches the person, or Teach tells them, the question
   keeps a delivery receipt in `staff_answer`. If the bot added the answer to its own reply, the answer block is the
-  receipt. Marking that question again lets staff track a follow-up in Discord. A second Answer is refused.
+  receipt. Marking that question again lets staff track a follow-up in Discord. The page refuses a second Answer
+  through the mark. If the member then asks for staff, the new help request has its own Answer.
   Older rows can have a card line as their only record of a direct post. Delivery on those rows is unknown.
   A Teach that saved a note and told nobody puts “Done by {staff}.” on the card. Staff can still follow up.
   A question the lists hide (`SHOWN`) is gone to the cards too, and Dismiss and Teach close only the shown ones

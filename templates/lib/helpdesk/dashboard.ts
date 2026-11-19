@@ -178,7 +178,8 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
   const recent = q.asked_at >= now - LIMITS.keepMs;
   const checked = !isPrivate && recent && Boolean(checkedBy);
   const followUp = checked && markWindow;
-  const answered = staffAnswered(q);
+  const markedAnswer = followUp && !helpRequest(q);
+  const answered = markedAnswer ? staffAnswered(q) : q.status === "answered";
   const tell = tellOk(q, now), ask = `/${core.command("ask")}`;
   const text = fitText(plainOf(questionWords(q), zone), ROW_TEXT), stands = standsLine(q, checked);
   const tag = aiPending(q) ? "answering"
@@ -191,7 +192,7 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
     checked, checked_by: checked ? checkedBy : "", can_check: markWindow && !checked && !isPrivate && recent && !aiPending(q),
     can_uncheck: markWindow && checked,
     tell_ok: tell, can_take: (waits || followUp) && !q.claimed_by,
-    can_answer: (waits || followUp) && !aiPending(q) && canAnswer(q) && !answered && (followUp || q.status !== "answered"), can_done: waits,
+    can_answer: (waits || markedAnswer) && !aiPending(q) && canAnswer(q) && !answered, can_done: waits,
     can_teach: unanswered, can_dismiss: unanswered, save_default: !isPrivate,
   };
   if (text) row[q.text.includes("||") ? "spoiler_text" : "text"] = text;
@@ -211,7 +212,7 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
   const answer = fitText(tidy(replyBlock(q)), ROW_TEXT);
   if (answer) row.staff_answer = answer;
   if (times > 1) Object.assign(row, { times, times_line: PAGE.timesLine(times) });
-  if (followUp && answered) row.missing_line = PAGE.staffAnsweredAlready;
+  if (markedAnswer && answered) row.missing_line = PAGE.staffAnsweredAlready;
   else if ((waits || followUp) && !canAnswer(q)) row.missing_line = isPrivate ? PAGE.answerPrivate(ask) : PAGE.answerVoice;
   // A question asked privately never lends its words to a note: no title from them, and Save starts off.
   const title = isPrivate ? "" : plainOf(clean({ title: q.text, body: "" }).title, zone);
@@ -464,13 +465,13 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     // The question's state (answered, dismissed, done, taken) is workQuestion's to check, for the cards and lists too;
     // the form's own checks below are for a question still in that state, so a stale one hears that first.
     const marked = (action === "answer" || action === "take" || action === "done") && recent && !askedPrivately(row) && Boolean((await questionChecks(ctx, guild))[id]);
+    const followUp = marked && (action === "take" || (action === "answer" && !helpRequest(row)));
     if (action === "answer" && aiPending(row)) who.refuse(PAGE.refusal.answering);
-    if (action === "answer" && recent && !askedPrivately(row) && staffAnswered(row)) {
-      if (marked) who.refuse(PAGE.staffAnsweredAlready);
-      if (!helpRequest(row)) who.refuse(PAGE.refusal.answeredAlready);
+    if (action === "answer" && !helpRequest(row) && recent && !askedPrivately(row) && staffAnswered(row)) {
+      who.refuse(marked ? PAGE.staffAnsweredAlready : PAGE.refusal.answeredAlready);
     }
     if ((action === "answer" || action === "take") && !marked && !helpRequest(row)) who.refuse(PAGE.refusal.leftWaiting);
-    const current = action === "teach" || action === "dismiss" ? open(row) : waiting(row) || marked;
+    const current = action === "teach" || action === "dismiss" ? open(row) : waiting(row) || followUp;
     if (current && action === "answer" && !canAnswer(row)) who.refuse(askedPrivately(row) ? PAGE.answerPrivate(`/${core.command("ask")}`) : PAGE.answerVoice);
     if (current && (action === "answer" || action === "teach") && !answer) who.refuse(PAGE.refusal.writeAnswer);
     if (current && action === "teach" && askedPrivately(row)) {
@@ -482,7 +483,7 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     if (current && action === "teach" && save === false && (tell === false || !tellOk(row, Date.now()))) who.refuse(PAGE.refusal.nothingToDo);
     // Told only where the page's own check allows it (the plain function checks the mode alone).
     const told = tell !== false && tellOk(row, Date.now());
-    const result = await workQuestion(ctx, core, guild, who.user, id, action, { answer, save, title, tell: told }, { manager, marked });
+    const result = await workQuestion(ctx, core, guild, who.user, id, action, { answer, save, title, tell: told }, { manager, followUp });
     if (!result.ok && result.why === "claimed") who.refuse(PAGE.refusal.claimed(nameOf(row.claimed_by) || PAGE.someone));
     if (!result.ok) refused(who, result);
     const name = nameOf(row.user_name) || PAGE.them;

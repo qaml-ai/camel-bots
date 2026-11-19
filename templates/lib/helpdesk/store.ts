@@ -194,8 +194,11 @@ export async function setQuestionCheck(ctx: Ctx, guild: string, row: Question, b
   delete checks[id];
   // A channel can leave the help desk or a question can age out before the daily sweep.
   const kept = await ctx.sql.query<{ id: number }>(
-    `select id from helpdesk_questions where guild_id = ? and ${SHOWN} and ${MARKED_ROW}`,
-    guild, shownIn(helpChannels), checkedIds(checks), Date.now() - LIMITS.keepMs);
+    `select id from helpdesk_questions where guild_id = ?
+     and not (quiet = ? and channel_id not in (select value from json_each(?)))
+     and id in (select value from json_each(?)) and asked_at >= ?
+     and mode != ? and not (message_id = ? and mode != ? and channel_id != ?)`,
+    guild, 1, shownIn(helpChannels), checkedIds(checks), Date.now() - LIMITS.keepMs, "private", "", "agent", "");
   if (by && kept.length >= LIMITS.markedQuestions) return false;
   const next = Object.fromEntries(kept.map(row => [row.id, checks[row.id]!]));
   if (by) next[id] = by;
@@ -212,8 +215,9 @@ export async function setQuestionCheck(ctx: Ctx, guild: string, row: Question, b
       from json_each(?) j where guild_id = ? and helpdesk_questions.id = json_extract(j.value, '$[0]')`, JSON.stringify(claims), guild);
   }
   if (pruned.length) {
-    await ctx.sql.exec(`delete from helpdesk_questions where guild_id = ? and prompt = 'deleted' and not (${WAITING}) and id in (select value from json_each(?))`,
-      guild, JSON.stringify(pruned));
+    await ctx.sql.exec(`delete from helpdesk_questions where guild_id = ? and prompt = ?
+      and not (handed_at > ? and handoff_at = ? and card_done = ?) and id in (select value from json_each(?))`,
+      guild, "deleted", 0, 0, 0, JSON.stringify(pruned));
   }
   return true;
 }

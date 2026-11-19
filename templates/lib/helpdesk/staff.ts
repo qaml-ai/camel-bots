@@ -101,7 +101,7 @@ function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: Car
     ? [button(`teach:${row.id}`, COPY.answer, "primary", teachForm(row)), button(`dismiss:${row.id}`, COPY.dismiss, "secondary")]
     : [
       ...(row.claimed_by ? [] : [button(`take:${row.id}`, COPY.take, "primary")]),
-      ...(canAnswer(row) && !aiPending(row) && !staffAnswered(row) ? [button(`answer:${row.id}`, COPY.answer, "secondary", "helpdesk-reply")] : []),
+      ...(canAnswer(row) ? [button(`answer:${row.id}`, COPY.answer, "secondary", "helpdesk-reply")] : []),
       button(`done:${row.id}`, COPY.done, "success"),
     ];
   return { layout: [{ type: "container", accentColor: row.card_done ? COLORS.muted : COLORS.brand, components: [
@@ -195,7 +195,7 @@ export type Worked = { posted?: boolean; saved?: boolean; told?: boolean; title?
 export async function workQuestion(
   ctx: Ctx, core: HelpdeskCore, guild: string, actor: Actor, id: number, action: QuestionAction,
   work: { answer?: string; save?: boolean; title?: string; tell?: boolean },
-  options: { pressed?: string; manager?: boolean; marked?: boolean; say?: (text: string) => Promise<unknown> } = {},
+  options: { pressed?: string; manager?: boolean; followUp?: boolean; say?: (text: string) => Promise<unknown> } = {},
 ): Promise<Result<Worked>> {
   /**
    * Set once a post Discord can't take back has gone out (an answer, or a tell). From then on Discord being busy never
@@ -231,13 +231,12 @@ export async function workQuestion(
     if (row.status !== "unknown" && row.status !== "unsure") return finish(refuse("handled", COPY.handledAlready));
   } else {
     if (action === "answer" && aiPending(row)) return finish(refuse("answering", PAGE.refusal.answering));
-    const followUp = options.marked && (action === "take" || action === "answer");
-    if (!followUp && !waiting(row)) return finish(refuse("done", COPY.doneAlready));
+    if (!options.followUp && !waiting(row)) return finish(refuse("done", COPY.doneAlready));
     if (action === "take" && row.claimed_by) return finish(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
-    // Answer needs it still unanswered, as Teach and Dismiss do: no second mention or note for one question.
-    if (action === "answer" && (staffAnswered(row) || (!followUp && row.status === "answered"))) return finish(refuse("handled", COPY.handledAlready));
+    // A new help request starts with status "handed", even if Teach previously reached the asker.
+    if (action === "answer" && (options.followUp ? staffAnswered(row) : row.status === "answered")) return finish(refuse("handled", COPY.handledAlready));
   }
-  const closesUnanswered = options.marked && action === "answer" && kind === "unanswered" && !row.card_done;
+  const closesUnanswered = options.followUp && action === "answer" && kind === "unanswered" && !row.card_done;
   const fits = closesUnanswered || kind === (action === "teach" || action === "dismiss" ? "unanswered" : "request");
   const staff = escapeMarkdown(actor.name);
   /** The card with more lines (and changes), saved, then shown. */

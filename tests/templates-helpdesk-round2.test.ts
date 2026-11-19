@@ -3,16 +3,11 @@
 // owns the server. #general is the help channel, #levels the help requests channel, #spam the rules channel.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo } from "../src/types.ts";
 import { components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
-
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
-test.after(() => pool.close());
+import { cardPress, pool, skip } from "./templates-helpdesk-page-rig.ts";
 
 const bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
 const HELP = IDS.general, STAFF = IDS.levels;
@@ -78,7 +73,7 @@ for (const first of ["dismiss", "teach"] as const) {
       const card = sends(asked, STAFF).find(action => /couldn't answer/.test(text(action))) as { id: string };
       const q = questions(rig).at(-1)!;
       if (first === "dismiss") ok(await rig.click(`helpdesk:card:dismiss:${q.id}`, { user: cy, channel: STAFF, messageId: card.id }));
-      else ok(await rig.click(`helpdesk:card:teach:${q.id}`, { user: cy, channel: STAFF, messageId: card.id, modal: "helpdesk-teach",
+      else ok(await cardPress(rig, `helpdesk:card:teach:${q.id}`, card.id, cy, { modal: "helpdesk-teach",
         fields: { answer: "Dogs on leads are fine.", title: "Dogs at the meetup" }, checked: { tell: false } }));
       const answerId = rig.query<{ answer_id: string }>("select answer_id from helpdesk_questions where id = ?", q.id)[0]!.answer_id;
       const pressed = await rig.click(`helpdesk:staff:${q.id}`, { user: bo, messageId: answerId });

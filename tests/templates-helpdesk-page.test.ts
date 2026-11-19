@@ -68,7 +68,7 @@ test("the compiled page has its tab and note-window fetches, four methods and th
   assert.deepEqual([...page.methods].sort(), methods);
   const ui = bot.manifest!.ui!;
   for (const form of ["helpdesk-teach", "helpdesk-teach-private"]) {
-    const title = bot.manifest!.modals![form]!.fields.find(field => field.id === "title");
+    const title = bot.manifest!.modals![form]!.fields.find(field => "id" in field && field.id === "title");
     assert.ok(title && "required" in title && title.required, form);
   }
   assert.deepEqual(Object.keys(ui.data).sort(), ["helpdesk_notes", "helpdesk_overview", "helpdesk_questions"]);

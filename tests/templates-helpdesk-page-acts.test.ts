@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { COPY, LIMITS, PAGE } from "../templates/lib/helpdesk/config.ts";
-import { MARKED_ROW, SHOWN, type Question } from "../templates/lib/helpdesk/store.ts";
+import type { Question } from "../templates/lib/helpdesk/store.ts";
 import { BOT, components, IDS, PAGE_PEOPLE, textOf, type Run, type TemplateRig } from "./template-harness.ts";
 import {
   ADA, ASKER, BO, CY, DAY, DEE, FAQ, HELP, KAI, RULES, STAFF, TIMED_OUT, act, cardPress, doneOf, emptyDay, isoDay, liveQuestion, liveWords, ok, read, refusalOf, requestProblem,
@@ -330,10 +330,10 @@ for (const storage of ["bot", "server"] as const) {
     const retried = await rig.alarm();
     ok(retried!);
     const card = posted(retried!).find(a => a.channel === STAFF)!;
-    assert.ok(!components(card.message).some(b => b.label === "Answer"));
+    assert.ok(components(card.message).some(b => b.label === "Answer"));
     assert.deepEqual(JSON.parse(questions(rig)[0]!.card_lines), [`-# ${name} is on it.`]);
     await mark();
-    await no(rig, "question", reply, PAGE.staffAnsweredAlready);
+    await no(rig, "question", reply, PAGE.refusal.handled);
     setStaff(rig, CY);
     const stale = await cardPress(rig, `helpdesk:card:answer:${row.id}`, card.id, CY, { modal: "helpdesk-reply", fields: { answer } });
     ok(stale);
@@ -607,8 +607,9 @@ for (const storage of ["bot", "server"] as const) {
     await check(ids[0]);
     const first199 = Object.fromEntries(ids.slice(0, 199).map(id => [id, ADA.id]));
     rig.execIn(guild, "update kv set value = ? where key = ?", JSON.stringify(first199), `helpdesk:checks:${guild}`);
-    const capped = await check(ids[199]);
-    assert.ok(capped.sql.some(sql => sql.includes(SHOWN) && sql.includes(MARKED_ROW)), "pruning uses the same visibility and age rules as Waiting");
+    await check(ids[199]);
+    assert.deepEqual(storedChecks(rig), { ...first199, [ids[199]]: ADA.id });
+    assert.equal((await read(rig, "overview")).waiting, 200);
     await no(rig, "question", { action: "check", question: ids[200] }, "Too many questions are marked already. Clear some first.");
     assert.equal(Object.keys(storedChecks(rig)).length, 200);
     await done(rig, "question", { action: "uncheck", question: ids[199] }, PAGE.done.uncheck);
@@ -1012,6 +1013,24 @@ for (const storage of ["bot", "server"] as const) test(`a stale faq unanswered l
   assert.equal(refusalOf(await act(rig, "question", { action: "teach", question: a.id, answer: "Page answer.", save: true, tell: true }, "manager")), PAGE.refusal.handled);
   assert.equal(refusalOf(await act(rig, "question", { action: "dismiss", question: a.id }, "manager")), PAGE.refusal.handled);
   assert.equal(snapshot(rig), before);
+});
+
+for (const side of ["card", "page"] as const) test(`after Teach tells the asker, staff can answer a new help request from the ${side}`, options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const { row } = await liveQuestion(rig, "unanswered");
+  postInHelp(await done(rig, "question", { action: "teach", question: row.id, answer, save: false, tell: true }, PAGE.done.told(ASKER.name) + " " + PAGE.done.noNote));
+  const passed = await rig.click(`helpdesk:staff:${row.id}`, { user: ASKER, channel: HELP, messageId: row.answer_id });
+  ok(passed);
+  const card = posted(passed).find(a => a.channel === STAFF)!;
+  const button = `helpdesk:card:answer:${row.id}`;
+  assert.ok(components(card.message).some(b => b.customId === button));
+  await done(rig, "question", { action: "check", question: row.id }, PAGE.done.check);
+  const [request] = (await read(rig, "questions", { view: "waiting" })).rows;
+  assert.deepEqual([request.checked, request.can_answer, request.missing_line], [true, true, undefined]);
+  const run = side === "card" ? await cardPress(rig, button, card.id, ADA, { modal: "helpdesk-reply", fields: { answer } })
+    : await done(rig, "question", { action: "answer", question: row.id, answer }, PAGE.done.posted(ASKER.name) + " " + PAGE.done.markCleared);
+  ok(run); postInHelp(run);
+  assert.deepEqual(storedChecks(rig), {});
 });
 
 test("Answer on a help request needs the question still unanswered: a second Answer, card or page, posts and saves nothing", options, async t => {
