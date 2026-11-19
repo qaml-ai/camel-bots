@@ -1,6 +1,6 @@
 {
   "module": "character",
-  "recordedAt": 1795048496394,
+  "recordedAt": 1795050148467,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -46,7 +46,7 @@
       "character_forget"
     ],
     "configKeys": [],
-    "sourceHash": "ece755f7331f1109",
+    "sourceHash": "45aea5ef84b2decc",
     "root": {
       "t": "Page",
       "p": {
@@ -742,6 +742,9 @@
                                 "announcement",
                                 "voice",
                                 "stage",
+                                "forum",
+                                "media",
+                                "category",
                                 "thread"
                               ]
                             },
