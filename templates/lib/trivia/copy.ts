@@ -41,7 +41,8 @@ export const COPY = {
   aiFailed: (topic: string) => `I couldn't write good questions about “${topic}” this time, so this round uses Mixed questions.`,
   aiShort: (count: number) => `I could only write ${count} good questions about that, so this round has ${count}.`,
   repeats: (category: string) => `You've seen every ${category} question I have, so some repeat now. A topic gets you fresh ones.`,
-  cantPost: (problem: string) => `I can't post in this channel. ${problem}`,
+  // Plain words only: the lobby is public, so a refusal's own text (Discord's or camel's) never reaches it.
+  cantPost: "I can't post in this channel, so the round ended. Staff can check my permissions here in /settings.",
 
   // Stopping
   onlyStarter: (starter: string, total: number) => `Only ${starter}, staff or the server's owner can stop this round. It ends after question ${total}, or by itself when nobody answers.`,

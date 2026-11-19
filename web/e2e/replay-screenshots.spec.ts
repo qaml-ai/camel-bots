@@ -170,9 +170,29 @@ test.describe("pictures of a recorded page", () => {
           await picture();
           await page.setViewportSize(normal(width));
         };
+        /** The page grown until nothing on it scrolls (up to 12,000px), so a tall page's picture is whole, not cut at its first height. */
+        const grow = async () => {
+          for (let n = 0; n < 4; n++) {
+            const height = page.viewportSize()?.height ?? normal(width).height;
+            const extra = await page.locator("body").evaluate(el => Math.max(0, ...[el, ...el.querySelectorAll("*")].filter(one => /auto|scroll/.test(getComputedStyle(one).overflowY)).map(one => one.scrollHeight - one.clientHeight)));
+            if (extra <= 1 || height >= 12_000) break;
+            await page.setViewportSize({ width, height: Math.min(12_000, height + extra + 8) });
+            await page.waitForTimeout(250);
+          }
+        };
         /** A confirm window, pictured, then closed with Escape. */
         const confirm = async (button: Locator, name: string, what: string) => {
-          if (!(await button.count())) return;
+          // A button inside a closed fold isn't drawn until the fold opens: open the closed folds until it shows. One
+          // that never shows is left out (isEnabled would wait for it until the test's timeout).
+          // Only the folds where the button lives: an open Window's, else the active tab's (never a fold behind a window).
+          const dialogs = page.getByRole("dialog");
+          const holder = (await dialogs.count()) ? dialogs.last() : page.locator('.dash-tab-panel[data-state="active"]').or(page.locator("body")).first();
+          const closedHeads = holder.locator('.dash-fold-head[aria-expanded="false"]');
+          for (let n = 0; n < 20 && !(await button.count()) && (await closedHeads.count()); n++) await press(closedHeads.first(), "a fold's header");
+          if (!(await button.count())) {
+            console.log(`replay pictures: ${what}: its button isn't on the page, so it isn't pictured`);
+            return;
+          }
           // A disabled button never opens its window, and a click on it would wait for it: pictured closed.
           if (!(await button.isEnabled())) {
             await button.scrollIntoViewIfNeeded();
@@ -181,7 +201,8 @@ test.describe("pictures of a recorded page", () => {
           }
           await press(button, `the ${name} button`);
           const asks = page.getByRole("alertdialog");
-          await expect(asks).toBeVisible();
+          // A busy sprite can take longer than expect's 5 s to draw it (seen once at 1100 fr; the rerun passed).
+          await expect(asks).toBeVisible({ timeout: 15_000 });
           await still(asks);
           await whole(asks, () => shot(name, what));
           await page.keyboard.press("Escape");
@@ -201,7 +222,7 @@ test.describe("pictures of a recorded page", () => {
           await still(scope);
           await page.waitForTimeout(400);
           const picture = () => shot(name, `${what}, every fold open`);
-          await (inWindow ? whole(scope, picture) : picture());
+          await (inWindow ? whole(scope, picture) : grow().then(picture));
           const open = scope.locator('.dash-fold-head[aria-expanded="true"]');
           for (let n = 0; n < 60 && (await open.count()); n++) await press(open.last(), "a fold's header");
         };
@@ -228,6 +249,7 @@ test.describe("pictures of a recorded page", () => {
           }
           await loaded(panel);
           await page.waitForTimeout(400);
+          await grow();
           await shot(slug(part.name), `the ${part.name} tab, whole`);
           await folds(panel, `${slug(part.name)}-folds-open`, `the ${part.name} tab, whole`);
           await page.setViewportSize(normal(width));

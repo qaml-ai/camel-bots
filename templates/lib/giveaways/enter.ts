@@ -105,7 +105,8 @@ export async function leaveClick(event: InteractionEvent, ctx: Ctx, core: Giveaw
 /**
  * The post's entry count after a change: edited at once when it was last edited REFRESH_MS ago or more (or shows no
  * entries yet, its first), else once by a `refresh` timer at that time (`sooner`: more presses never push it later).
- * An edit Discord refused counts as one tried (`shown_at` moves), so a rush doesn't retry it on every press.
+ * An edit Discord refused counts as one tried (`shown_at` moves), so a rush doesn't retry it on every press, and it
+ * marks the channel (editPost): for 10 minutes no post there is edited, so the count waits and Join and Leave go on.
  */
 export async function showCount(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, now: number): Promise<void> {
   const tried = g.shown_entries > 0 || g.shown_at > g.starts_at;

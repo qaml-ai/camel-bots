@@ -5,7 +5,7 @@
 // /settings after MAX_TRIES failed runs. The draw is seeded (draw.ts), so a run that has to be redone, or goes on after
 // a stop, names the same winners. Also here: `end`, `reroll`, cancelling, a deleted post, and the purge.
 import type { CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
-import { card, errorText, escapeMarkdown, isBusy, privately, userMention } from "../core/index.ts";
+import { card, classifyRefusal, errorText, escapeMarkdown, isBusy, privately, userMention } from "../core/index.ts";
 import { BUSY_RETRY_MS, BUSY_WARN_MS, ENTRIES_KEPT_MS, GIVEAWAYS_DM, LOG, MAX_ROUND_SKIPS, MAX_SKIPS, MAX_TRIES, PICKS_PER_RUN, RETRY_MS, SHORT_RETRY_MS, SHORT_RUN_MS, TEXT } from "./config.ts";
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import {
@@ -241,18 +241,32 @@ async function announceStep(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: Givea
 
 const GONE = /\(1000[38]\)|Unknown (Message|Channel)|doesn't exist any more/;
 
+/** How long a channel where Discord refused to edit a giveaway's post is left alone: no post there is edited till then. */
+export const REFUSED_MS = 10 * 60_000;
+const refusedKey = (g: Pick<Giveaway, "guild_id" | "channel_id">) => `giveaways:refused:${g.guild_id}:${g.channel_id}`;
+
 /**
  * Edit the giveaway's post: "gone" when it (or its channel) was deleted, "busy" when Discord or camel said wait (a rate
- * cap: the edit is worth trying again); other refusals are logged and left ("failed").
+ * cap: the edit is worth trying again); other refusals are logged and left ("failed"). A refusal also marks the channel
+ * in kv (`giveaways:refused:<guild>:<channel>`, the time it refused), and for REFUSED_MS every edit of a post there is
+ * "failed" at once, without asking Discord: the count after a Join or Leave, the refresh timer, a round's post step
+ * (a reroll's too) and a cancel. So 25 giveaways in a channel hidden from the bot ask once per 10 minutes, however
+ * often people press Join and Leave, which still work. The mark only runs out.
  */
 export async function editPost(ctx: Ctx, core: GiveawaysCore, g: Giveaway, message: Message): Promise<"ok" | "gone" | "busy" | "failed"> {
+  const marked = await ctx.kv.get<number>(refusedKey(g));
+  if (typeof marked === "number" && Date.now() - marked < REFUSED_MS) return "failed";
   try {
     await ctx.discord.edit(g.message_id, message, g.channel_id);
     return "ok";
   } catch (error) {
-    core.log(`couldn't edit giveaway #${g.number}'s post: ${errorText(error)}`);
+    const text = errorText(error);
+    core.log(`couldn't edit giveaway #${g.number}'s post: ${text}`);
     if (isBusy(error)) return "busy";
-    return GONE.test(errorText(error)) ? "gone" : "failed";
+    if (GONE.test(text)) return "gone";
+    // Over what one event may do (its 200 Discord actions) is no refusal: a later event edits it.
+    if (classifyRefusal(text) !== "busy") await ctx.kv.set(refusedKey(g), Date.now());
+    return "failed";
   }
 }
 
@@ -347,17 +361,21 @@ export async function startRedraw(ctx: Ctx, core: GiveawaysCore, g: Giveaway, ol
 /**
  * A reroll, as `reroll` does and the dashboard: one new winner, drawn at random, in place of `member` (a current
  * winner), or of the only winner; with no member and places still empty (the draw found fewer than asked, or stopped
- * at its skip cap), it draws for the empty places instead. What it came to, for each caller's words.
+ * at its skip cap), it draws for the empty places instead. What it came to, for each caller's words. `waiting`: the
+ * press named a winner as waiting to claim (the dashboard's Reroll on their row, from a window that may be old): one
+ * who claimed since stays a winner ("claimedSince"), and so does one whose time to claim ran out ("timeUp"), which the
+ * claim timer handles. Reroll a winner and the command replace a claimed winner on purpose.
  */
 export type Reroll =
   | { kind: "drawing" | "notEnded" | "cleared" | "didntWin" | "nobodyNew" | "noWinnerToReplace" | "drawingNew" }
   | { kind: "pickOne"; winners: number }
+  | { kind: "claimedSince" | "timeUp"; old: Winner }
   | { kind: "drew"; fresh: Winner; old: Winner }
   | { kind: "noNewWinner"; old: Winner; stopped: boolean }
   | { kind: "drewFree"; fresh: Winner[]; stopped: boolean }
   | { kind: "nobodyElse"; stopped: boolean };
 
-export async function rerollGiveaway(ctx: Ctx, core: GiveawaysCore, g: Giveaway, by: string, member: string | null): Promise<Reroll> {
+export async function rerollGiveaway(ctx: Ctx, core: GiveawaysCore, g: Giveaway, by: string, member: string | null, waiting = false): Promise<Reroll> {
   if (g.step !== "") return { kind: "drawing" };
   if (g.status === "running") return { kind: "notEnded" };
   if (Date.now() > g.ends_at + ENTRIES_KEPT_MS) return { kind: "cleared" };
@@ -366,6 +384,8 @@ export async function rerollGiveaway(ctx: Ctx, core: GiveawaysCore, g: Giveaway,
   if (!member && winners.length < g.winners) return rerollEmptyPlaces(ctx, core, g, by);
   const old = member ? winners.find(w => w.user_id === member) : winners.length === 1 ? winners[0] : undefined;
   if (!old) return { kind: "pickOne", winners: winners.length };
+  if (waiting && old.status === "claimed") return { kind: "claimedSince", old };
+  if (waiting && (old.claim_by === null || old.claim_by < Date.now())) return { kind: "timeUp", old };
   if (!(await poolTickets(ctx, g))) return { kind: "nobodyNew" };
   if ((await startRedraw(ctx, core, g, [old.user_id], "replaced", by)) !== "done") return { kind: "drawingNew" };
   const fresh = (await winnersOf(ctx, g)).find(w => w.replaces === old.user_id);

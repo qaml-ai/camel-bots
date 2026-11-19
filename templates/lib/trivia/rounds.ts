@@ -338,7 +338,7 @@ export async function askNext(ctx: Ctx, core: TriviaCore, guild: string, channel
     if (posted.problem === "busy") return void (await askLater(ctx, core, round, step));
     await ctx.sql.exec("delete from trivia_rounds where guild_id = ? and channel_id = ?", guild, channel);
     await clearChannel(ctx, guild, channel);
-    if (round.lobby_id) await ctx.discord.edit(round.lobby_id, card({ text: COPY.cantPost(posted.text) }), channel).catch(() => undefined);
+    if (round.lobby_id) await ctx.discord.edit(round.lobby_id, card({ text: COPY.cantPost }), channel).catch(() => undefined);
     return;
   }
   const askedAt = idTime(posted.id, now);

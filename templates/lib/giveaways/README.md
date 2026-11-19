@@ -12,7 +12,10 @@ docs/templates/giveaways.md.
 - **Join** (`enter.ts`) is one read (the giveaway with their entry), the rules (`rules.ts`; the member is read only
   when a role rule, time in the server, blocked roles or extra-entry roles need it; account age is read from the user
   id), one insert, one counter update and a private reply. The post's entry count is edited at once while it's quiet,
-  else by one `refresh` timer at most every 10 seconds.
+  else by one `refresh` timer at most every 10 seconds. When Discord refuses to edit a post (the bot can't see its
+  channel, say), the channel is marked in kv for 10 minutes (`giveaways:refused:<guild>:<channel>`, the time): the
+  count, the refresh, a round's post step (a reroll's too) and a cancel edit no post there and ask Discord nothing,
+  as if refused again. Join and Leave still work; only the post waits. The mark only runs out.
 - **The end** (`finish.ts`, `runRound`): every draw is a round (1 is the end; a reroll or an unclaimed prize starts
   the next), run in saved steps: draw, post, commit, announce, log. Each run sets its retry first (the `end` timer, 2
   minutes on), stops early when the event is short of time or has picked 100 people (`PICKS_PER_RUN`: a run may make
@@ -168,8 +171,10 @@ refusal is `who.refuse` with `PAGE` words; done answers `{ done }`):
   `startGiveaway`; Runs for from 1 minute to 60 days; Post in, else the Giveaway channel, where the presser must view
   and send); `end` is `/end` (`endGiveaway`, which also finishes a stuck draw; when the draw finds the post deleted it
   cancels the giveaway, and End answers that in done words, so the cancel stays); `reroll` is `/reroll`
-  (`rerollGiveaway`: Reroll a winner sends `member`, a current winner, as Reroll on a waiting winner's row does; Draw
-  for the empty places sends `empty: true`
+  (`rerollGiveaway`: Reroll a winner sends `member`, a current winner; Reroll on a waiting winner's row sends
+  `member` and `waiting: true`, refused when that winner claimed since the window loaded or their time to claim ran
+  out (Reroll a winner and `/reroll` can still replace a claimed winner, on purpose); Draw for the empty places sends
+  `empty: true`
   instead, `drawEmptyPlaces`, which is refused when no place is empty any more and never replaces a winner);
   `cancel` is the confirm card's Cancel giveaway (`cancelNow`, which keeps who cancelled in `ended_by`).
 - `giveaways_settings` (`needs: ["manageServer"]`): the fields `giveaways_channel giveaways_log_channel

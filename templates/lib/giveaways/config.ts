@@ -447,6 +447,9 @@ export const PAGE = {
   noEmpty: "There are no empty places left. Someone already drew for them.",
   postDeleted: "Its post was deleted, so the giveaway was cancelled.",
   notAWinner: "They aren't one of its winners any more. Reload the page and pick again.",
+  /** Reroll on a waiting winner's row, pressed after they claimed (the window was older), or after their time ran out. */
+  claimedSince: (name: string) => `${name} claimed their prize already, so they stay a winner.`,
+  timeUpSince: (name: string) => `${name}'s time to claim ran out. Reload the page to see where it stands.`,
   pickWinner: "Pick which winner to replace.",
   isCancelled: TEXT.isCancelled,
   cancelEnded: (n: number) => `Giveaway #${n} has ended already. To change a winner, press Reroll a winner.`,

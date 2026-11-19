@@ -276,6 +276,34 @@ test("Reroll and /giveaway reroll replace tov and can draw for an empty place wi
   }
 });
 
+test("Reroll on a waiting winner's row, pressed from a window loaded before they claimed, is refused and they stay a winner; so is one whose time ran out; Reroll a winner still replaces them", options, async t => {
+  const { rig } = await busyServer(t);
+  const [key] = rig.query<Giveaway>("select * from giveaways_giveaways where guild_id = ? and number = 18", GUILD);
+  // mika entered the game key too and was never drawn, so someone new can be drawn.
+  rig.exec("insert into giveaways_entries (guild_id, number, user_id, name, tickets, entered_at) values (?, 18, ?, ?, 1, ?)", GUILD, P.mika.id, P.mika.name, key!.ends_at - 1_000);
+  // Staff open #18's window: Bo and Cy are waiting to claim, each with Reroll on their row.
+  const drawn = ok(await rig.pageAs("owner", "data", "giveaways_admin", { view: "drawn", giveaway: 18, page: 1, limit: 10 })).outcome.result as { rows: Array<Record<string, unknown>> };
+  assert.deepEqual(drawn.rows.map(row => [row.name, row.tag, row.can_reroll]), [["Bo", "Waiting to claim", true], ["Cy", "Waiting to claim", true]]);
+  // Cy claims meanwhile. Staff press Reroll on Cy's row as the window still shows it: refused, and nothing changes.
+  ok(await rig.click("giveaways:claim:18", { user: CY, channel: CHANNELS.giveaways }));
+  const before = rowsAfter(rig, 18);
+  const stale = await manage(rig, { action: "reroll", giveaway: 18, member: CY.id, waiting: true });
+  refused(stale, "Cy claimed their prize already, so they stay a winner.");
+  assert.deepEqual(stale.actions, []);
+  assert.deepEqual(rowsAfter(rig, 18), before);
+  // Bo's time to claim runs out before the claim timer has run: Reroll on his row is refused too, and he isn't replaced.
+  rig.exec("update giveaways_winners set claim_by = ? where guild_id = ? and number = 18 and user_id = ?", Date.now() - 1_000, GUILD, BO.id);
+  const late = rowsAfter(rig, 18);
+  refused(await manage(rig, { action: "reroll", giveaway: 18, member: BO.id, waiting: true }), "Bo's time to claim ran out. Reload the page to see where it stands.");
+  assert.deepEqual(rowsAfter(rig, 18), late);
+  // `waiting` goes only with a winner named: never with Draw for the empty places.
+  refused(await manage(rig, { action: "reroll", giveaway: 18, empty: true, waiting: true }), "That didn't work. Reload the page and try again.");
+  // Reroll a winner (the pick, no `waiting`) still replaces a winner who claimed, on purpose.
+  const picked = await manage(rig, { action: "reroll", giveaway: 18, member: CY.id });
+  done(picked, "Drew mika in place of Cy.");
+  assert.equal(winners(rig, 18).find(w => w.user_id === CY.id)?.status, "replaced");
+});
+
 test("Cancel and the confirmation card drop the entries, edit the post and tell staff who cancelled", options, async t => {
   const { page, card } = await twins(t);
   const ask = ok(await card.command("giveaway cancel", { giveaway: 14 }));

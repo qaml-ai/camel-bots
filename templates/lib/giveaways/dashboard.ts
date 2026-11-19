@@ -647,16 +647,19 @@ async function run(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
   }
   const member = args.member === undefined ? null : idArg(args.member, who);
   // Draw for the empty places says so (`empty`), and never replaces a winner: from a window that wasn't read again,
-  // after someone already drew for them, it is refused. Reroll a winner always names the winner it replaces.
-  if (args.empty === true && member) who.refuse(PAGE.reload);
+  // after someone already drew for them, it is refused. Reroll a winner always names the winner it replaces. Reroll on
+  // a waiting winner's row says so too (`waiting`): a winner who claimed since, or whose time ran out, stays.
+  if (args.empty === true && (member || args.waiting === true)) who.refuse(PAGE.reload);
   if (args.empty !== true && !member) who.refuse(PAGE.pickWinner);
-  const done = args.empty === true ? await drawEmptyPlaces(ctx, core, g, by) : await rerollGiveaway(ctx, core, g, by, member);
+  const done = args.empty === true ? await drawEmptyPlaces(ctx, core, g, by) : await rerollGiveaway(ctx, core, g, by, member, args.waiting === true);
   switch (done.kind) {
     case "drawing": return who.refuse(PAGE.stillBeing(number));
     case "notEnded": return who.refuse(PAGE.notEnded(number));
     case "cleared": return who.refuse(PAGE.cleared(lengthWords(ENTRIES_KEPT_MS)));
     case "didntWin": return who.refuse(PAGE.notAWinner);
     case "pickOne": return who.refuse(PAGE.pickWinner);
+    case "claimedSince": return who.refuse(PAGE.claimedSince(nameOf(done.old.name)));
+    case "timeUp": return who.refuse(PAGE.timeUpSince(nameOf(done.old.name)));
     case "nobodyNew": return who.refuse(PAGE.nobodyNew);
     case "noWinnerToReplace": return who.refuse(PAGE.noWinnerToReplace(number));
     case "noEmpty": return who.refuse(PAGE.noEmpty);
@@ -813,7 +816,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   },
   methods: {
     entry: { needs: [], output: done, run: entry, input: object({ action: oneOf("join", "leave", "claim"), giveaway }) },
-    run: { needs, output: done, run, input: object({ action: oneOf("start", "end", "reroll", "cancel"), giveaway, member: id, empty: boolean, ...startFields }, ["action"]) },
+    run: { needs, output: done, run, input: object({ action: oneOf("start", "end", "reroll", "cancel"), giveaway, member: id, empty: boolean, waiting: boolean, ...startFields }, ["action"]) },
     settings: { needs, output: done, run: saveSettings, input: object(settingsInput, []) },
   },
 };

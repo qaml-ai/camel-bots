@@ -285,7 +285,7 @@ export default (
                   </Section>
                   <Text size="sm" tone="muted" when={row.reason_line}>{row.reason_line}</Text>
                   <Text size="sm" tone="warning" when={row.warn_line}>{row.warn_line}</Text>
-                  <Button action={bot.method("giveaways_run")} args={{ action: "reroll", giveaway: row.number, member: row.user_id }} label="Reroll"
+                  <Button action={bot.method("giveaways_run")} args={{ action: "reroll", giveaway: row.number, member: row.user_id, waiting: true }} label="Reroll"
                     when={row.can_reroll} confirm="They lose the prize. A new winner is drawn at random from the people never drawn." submit="Draw someone else">
                     <Text title>{row.reroll_title}</Text>
                   </Button>
