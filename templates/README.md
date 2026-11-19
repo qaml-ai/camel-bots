@@ -128,7 +128,7 @@ again if a later publish brings the old files back, and a check that stopped on 
 normal rollback and also refuses a dirty draft. It restores the old original hashes for future template versions.
 
 Checks share the normal release's bundle and typecheck. They also check all files against `BUNDLE_LIMITS`: 200 files,
-256 KB each, 2 MB of sources, and a 4 MB bundle. Lint warnings do not prevent a release. A per-bot advisory lock
+256 KB each, 2.5 MiB of sources, and a 4 MB bundle. Lint warnings do not prevent a release. A per-bot advisory lock
 serializes updates and undo; the publisher also compares the live version before replacing it.
 
 Two existing APIs limit the guarantees. camelRun's restore has no expected-sequence condition, so an edit between

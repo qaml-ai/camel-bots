@@ -4,7 +4,9 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { assembleTemplate, botTs, isOffered, mergeNotes, offeredCatalog, readCatalog, templateFiles, type CatalogEntry } from "../src/templates/assemble.ts";
-import { builds, BUNDLE_LIMITS } from "../src/runtime/build.ts";
+import { SANDBOX_LIMITS } from "../src/runtime/codemode.ts";
+import { EVENT_RESERVE, FIT_LIMITS, FORMS_ALREADY, largest, loadSize, templateForms, TOO_BIG_ALREADY } from "../src/templates/fit.ts";
+import { ALL_IN_ONE } from "./template-harness.ts";
 import { isStarter, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../src/templates/draft.ts";
 import { pagedTemplates } from "./templates-pages-rig.ts";
 
@@ -12,8 +14,7 @@ import { pagedTemplates } from "./templates-pages-rig.ts";
 // false). The test of what the builder is refused hides three on purpose.
 const everything = readCatalog().map(({ offered: _, ...entry }): CatalogEntry => entry);
 const plan = (files: Record<string, string>, ids: string[]) => planTemplate(files, ids, { starter: TEMPLATE, catalog: everything });
-// The script limit is 4 MB and the heaviest real combination is about 1.1 MB, so the refusal is proved with a smaller limit
-// instead: the same code path, a size the tests can reach in a second.
+// With `limit`, the load's size limit is a smaller one: a refusal just past a bot's own size, by the same code path.
 const planOver = (files: Record<string, string>, ids: string[], limit: number) => planTemplate(files, ids, { starter: TEMPLATE, catalog: everything, limit });
 const core = () => templateFiles("core");
 const UNOFFERED = ["announce", "events", "leveling"];
@@ -180,56 +181,118 @@ test("use_template's description is the catalog, one line each, with when to use
   assert.ok(templateToolDescription(catalog).length < 900);
 });
 
-// ---- The bundle limit: refused before anything is written ----
+// ---- Too big to load, or too many forms: refused before anything is written (src/templates/fit.ts) ----
 
 const HEAVY = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
-const bundled = async (files: Record<string, string>) => Buffer.byteLength(await builds.bundle(Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md"))), "bot.ts"));
-const commas = (n: number) => n.toLocaleString("en-US");
+/** Real modules whose code together is past what v8-exec takes, within every file limit: measured 1,518,352 characters on 2026-11-18. */
+const BIG = ["moderation", "trivia", "roblox", "applications", "tickets", "verification", "helpdesk", "welcome"];
+const refusal = (planned: Promise<unknown>) => planned.then(() => assert.fail("planned"), (error: Error) => error.message);
+/** What each module adds to the load, about: bundled alone with core, less core alone (as the refusal weighs them). */
+async function sizes(ids: string[]) {
+  const core = (await loadSize((await assembleTemplate([])).files))!;
+  return Object.fromEntries(await Promise.all(ids.map(async id => [id, (await loadSize((await assembleTemplate([id])).files))! - core] as const)));
+}
 
-test("a bot that would bundle past the script limit is refused before any write, with the total and what the modules weigh", async () => {
-  const made = await assembleTemplate(HEAVY);
-  // Every size check on the files passes (file count, each file, their total): only the bundle is over.
+test("modules too big to load together are refused before any write, in plain words naming the two that add the most", async () => {
+  const made = await assembleTemplate(BIG);
+  // Every size check on the files passes (file count, each file, their total): only the load is past its limit.
   assert.deepEqual(made.problems, []);
-  const total = await bundled(made.files);
-  const limit = Math.round(total * 0.75);
-  assert.ok(total > limit, `${total} bytes`);
-  const refused = await planOver({ "bot.ts": TEMPLATE }, HEAVY, limit).then(() => assert.fail("planned"), (error: Error) => error.message);
-  assert.match(refused, new RegExp(`^With these modules the bot would bundle to ${commas(total)} bytes, over the ${commas(limit)} a bot's script may be: check would fail after the files are written\\. Nothing is written\\. `));
-  assert.match(refused, new RegExp(`Drop modules that weigh at least ${commas(total - limit)} bytes between them\\. They weigh about: `));
-  // The weights, largest first, one for each module asked for.
-  const weights = [...refused.matchAll(/(\w+) \((\d+) KB\)/g)].map(([, id, kb]) => [id!, Number(kb)] as const);
-  assert.deepEqual(weights.map(([id]) => id).sort(), [...HEAVY].sort());
-  assert.deepEqual(weights.map(([, kb]) => kb), weights.map(([, kb]) => kb).sort((a, b) => b - a));
-  assert.ok(weights[0]![1] > 150, JSON.stringify(weights));
-  // Dropping the largest is what the message asks for, and what the remaining set bundles decides: the weights are each
-  // module alone with core, so the sum is close to, not exactly, the difference the message promises.
-  const left = HEAVY.filter(id => id !== weights[0]![0]);
-  const leftBytes = await bundled((await assembleTemplate(left)).files);
-  assert.ok(leftBytes < total, `${leftBytes} of ${total}`);
-  assert.equal((await planOver({ "bot.ts": TEMPLATE }, left, leftBytes)).mode, "new");
+  const size = (await loadSize(made.files))!;
+  assert.ok(size > FIT_LIMITS.characters, `${size} characters: the test needs these modules past v8-exec's ${FIT_LIMITS.characters}`);
+  const words = await refusal(plan({ "bot.ts": TEMPLATE }, BIG));
+  const named = largest(await sizes(BIG));
+  assert.equal(words, `These modules are too big for one bot together, so nothing was written. Drop ${named[0]} or ${named[1]}, the largest, or pick fewer.`);
+  assert.doesNotMatch(words, /\d|:/, "no numbers and no colon joins");
+});
+
+test("a set just within the load's limit plans, and one character less refuses it", async () => {
+  const size = (await loadSize((await assembleTemplate(ALL_IN_ONE)).files))!;
+  assert.equal((await planOver({ "bot.ts": TEMPLATE }, [...ALL_IN_ONE], size)).mode, "new");
+  assert.match(await refusal(planOver({ "bot.ts": TEMPLATE }, [...ALL_IN_ONE], size - 1)), /^These modules are too big for one bot together, so nothing was written\. Drop \w+ or \w+, the largest, or pick fewer\.$/);
+  // And at the real limit, main's all-in-one plans with room: 25 forms, the most a bot may have.
+  assert.equal((await templateForms(ALL_IN_ONE))!.total, FIT_LIMITS.forms);
+  assert.equal((await plan({ "bot.ts": TEMPLATE }, [...ALL_IN_ONE])).mode, "new");
+});
+
+test("the load's limit keeps room for an event: a bot v8-exec would still load, within that room of its line, is refused", async () => {
+  assert.equal(EVENT_RESERVE, 48_000);
+  assert.equal(FIT_LIMITS.characters, SANDBOX_LIMITS.codeCharacters - EVENT_RESERVE);
+  // A bot of its own with big strings (200,000 characters a file, within a file's limit), sized so that with dice it
+  // comes to 40,000 characters inside the reserve: past the fit line, short of v8-exec's.
+  const own = (n: number): Record<string, string> => {
+    const parts = Array.from({ length: Math.ceil(n / 200_000) }, (_, at) => `export const big${at} = "${"x".repeat(Math.min(200_000, n - at * 200_000))}";\n`);
+    return {
+      ...Object.fromEntries(parts.map((text, at) => [`big${at}.ts`, text])),
+      "bot.ts": `${parts.map((_, at) => `import { big${at} } from "./big${at}.ts";`).join("\n")}\nexport default { async message() { return [${parts.map((_, at) => `big${at}`).join(", ")}].length; } };\n`,
+    };
+  };
+  const sized = async (n: number) => { const files = own(n); return (await loadSize({ ...(await assembleTemplate(["dice"])).files, ...files, "bot.ts": `${files["bot.ts"]}import "./lib/dice/index.ts";\n` }))!; };
+  const base = await sized(0);
+  const n = FIT_LIMITS.characters + 40_000 - base;
+  const total = await sized(n);
+  assert.ok(total > FIT_LIMITS.characters && total < SANDBOX_LIMITS.codeCharacters, `${total} characters`);
+  assert.equal(await refusal(plan(own(n), ["dice"])), TOO_BIG_ALREADY);
+});
+
+test("modules with more forms together than a bot may have are refused in words of their own, naming the two with the most", async () => {
+  const made = await assembleTemplate(HEAVY);
+  assert.deepEqual(made.problems, []);
+  // The heaviest real set loads (its code is within v8-exec's limit) but has more named modals than Discord forms allow us.
+  assert.ok((await loadSize(made.files))! <= FIT_LIMITS.characters);
+  const forms = (await templateForms(made.modules))!;
+  assert.ok(forms.total > FIT_LIMITS.forms, `${forms.total} forms`);
+  const named = largest(forms.byModule);
+  assert.deepEqual(named, ["moderation", "tickets"], JSON.stringify(forms.byModule));
+  assert.equal(await refusal(plan({ "bot.ts": TEMPLATE }, HEAVY)), "These modules have too many forms for one bot together, so nothing was written. Drop moderation or tickets, which have the most, or pick fewer.");
 });
 
 test("added to a bot, modules that would take it past the limit are refused too: with bot.ts generated, and with bot.ts the builder changed", async () => {
   const base = await assembleTemplate(["moderation", "welcome", "tickets"]);
   const more = ["giveaways", "character", "helpdesk", "trivia", "voice"];
-  const limit = Math.round((await bundled(base.files)) * 0.9);
-  const refusal = (files: Record<string, string>) => planOver(files, more, limit).then(() => assert.fail("planned"), (error: Error) => error.message);
-  const generated = await refusal(base.files);
-  assert.match(generated, /^With these modules the bot would bundle to [\d,]+ bytes, over the [\d,]+ a bot's script may be: check would fail after the files are written\. Nothing is written\. /);
+  const limit = Math.round((await loadSize(base.files))! * 1.1);
+  const named = largest(await sizes(more));
+  const words = `These modules would make the bot too big, so nothing was added. Drop ${named[0]} or ${named[1]}, the largest, or add fewer.`;
   // Only the modules being added are named: the others are in the bot already.
-  assert.deepEqual([...generated.matchAll(/(\w+) \(\d+ KB\)/g)].map(match => match[1]).sort(), [...more].sort());
-  const own = await refusal({ ...base.files, "bot.ts": `${base.files["bot.ts"]}\n// the builder's own change\n` });
-  assert.match(own, /^With these modules the bot would bundle to [\d,]+ bytes, over the [\d,]+ /);
+  assert.equal(await refusal(planOver(base.files, more, limit)), words);
+  assert.equal(await refusal(planOver({ ...base.files, "bot.ts": `${base.files["bot.ts"]}\n// the builder's own change\n` }, more, limit)), words);
   // One module more, within the limit, still plans; and the modules a bot has already add nothing.
   assert.deepEqual((await plan(base.files, ["dice"])).added, ["dice"]);
   assert.deepEqual((await plan(base.files, ["tickets"])).added, []);
+  // Forms the same way: the bot has moderation's and tickets', and welcome's would take it past.
+  const forms = await assembleTemplate(["moderation", "tickets", "trivia", "helpdesk"]);
+  assert.ok((await templateForms(forms.modules))!.total + 5 > FIT_LIMITS.forms);
+  assert.equal(await refusal(plan(forms.files, ["welcome", "applications"])), "These modules would give the bot too many forms, so nothing was added. Drop applications or welcome, which have the most, or add fewer.");
+});
+
+test("added to a bot, its own forms count with the templates': its live version's names, as liveForms reads them", async () => {
+  const base = await assembleTemplate(["moderation", "tickets"]);
+  const theirs = (await templateForms(base.modules))!.names;
+  // The live version has the templates' forms and enough of its own to make 24: trivia's three would make 27.
+  const live = [...theirs, ...Array.from({ length: 24 - theirs.length }, (_, n) => `own-${n}`)];
+  assert.equal(new Set(live).size, 24, JSON.stringify(theirs));
+  assert.equal((await templateForms(["trivia"]))!.byModule.trivia, 3);
+  const withLive = (ids: string[], forms: string[]) => planTemplate(base.files, ids, { starter: TEMPLATE, catalog: everything, liveForms: forms });
+  assert.deepEqual((await withLive(["trivia"], theirs)).added, ["trivia"], "the templates' forms alone fit");
+  assert.equal(await refusal(withLive(["trivia"], live)), "These modules would give the bot too many forms, so nothing was added. Drop trivia, which has the most, or add fewer.");
+  // Past the limit whichever module is added, as a bot can't be live (its check would fail), the words say so.
+  assert.equal(await refusal(withLive(["dice"], [...live, "own-6", "own-7"])), FORMS_ALREADY);
+  assert.equal(FORMS_ALREADY, "This bot has too many forms already, so nothing was added. It needs fewer forms of its own before more modules fit.");
+});
+
+test("the forms' line is 25: a bot that comes to 25 takes the module, and one that comes to 26 doesn't", async () => {
+  const base = await assembleTemplate(["moderation", "tickets"]);
+  const theirs = (await templateForms(base.modules))!.names;
+  const own = (count: number) => [...theirs, ...Array.from({ length: count - theirs.length }, (_, n) => `own-${n}`)];
+  const withLive = (forms: string[]) => planTemplate(base.files, ["dice"], { starter: TEMPLATE, catalog: everything, liveForms: forms });
+  assert.equal(FIT_LIMITS.forms, 25);
+  assert.deepEqual((await withLive(own(25))).added, ["dice"]);
+  assert.equal(await refusal(withLive(own(26))), FORMS_ALREADY);
 });
 
 test("a bot whose own code is already past the limit is told to shorten it, as dropping modules would not help", async () => {
   const big = (n: number) => `export const data${n} = [${Array.from({ length: 9_000 }, (_, i) => `"${n}-${i}-padding-padding"`).join(", ")}];\n`;
   const own: Record<string, string> = Object.fromEntries([0, 1, 2, 3, 4].map(n => [`big${n}.ts`, big(n)]));
   own["bot.ts"] = `${[0, 1, 2, 3, 4].map(n => `import { data${n} } from "./big${n}.ts";`).join("\n")}\nexport const all = [${[0, 1, 2, 3, 4].map(n => `data${n}`).join(", ")}];\nexport default { async message() {} };\n`;
-  const refused = await planOver(own, ["dice"], 512 * 1024).then(() => assert.fail("planned"), (error: Error) => error.message);
-  assert.match(refused, /^With these modules the bot would bundle to [\d,]+ bytes, over the 524,288 /);
-  assert.match(refused, /They weigh about: dice \(\d+ KB\)\. Without all of them the bot is still about [\d,]+ bytes: its own code needs to be shorter\.$/);
+  assert.equal(await refusal(planOver(own, ["dice"], 512 * 1024)), TOO_BIG_ALREADY);
+  assert.equal(TOO_BIG_ALREADY, "This bot is too big already, so nothing was added. Its own code needs to get smaller before more modules fit.");
 });

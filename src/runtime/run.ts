@@ -92,13 +92,9 @@ export function refusalWords(value: unknown): string | null {
   return line.length > PAGE_TREE_LIMITS.refusalCharacters ? `${line.slice(0, PAGE_TREE_LIMITS.refusalCharacters - 1).join("").trimEnd()}…` : text;
 }
 
-/**
- * Load a bot's script in a fresh v8-exec process and call one handler (or, with `handler` null, describe it: its
- * manifest, which of HANDLERS it has, and its default export's other functions).
- */
-export async function execute(options: {
+/** What one run of a bot's script is: its script, event and handler, limits, and what the prelude is handed besides. */
+export interface ScriptRun {
   script: string; event: unknown; handler: HandlerName | null; limits: EventLimits;
-  bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
   /** ctx.secrets: each name's stand-in (src/runtime/secrets.ts), never its value. */
   secrets?: Record<string, string>;
   commandPrefix?: string;
@@ -109,11 +105,27 @@ export async function execute(options: {
   readOnly?: boolean;
   /** The shared SQL host is a different database from the event SQL host. */
   separateSharedStorage?: boolean;
+}
+
+/**
+ * The code v8-exec runs for one run: the prelude, called with the script and the rest as JSON literals. Its length is
+ * what SANDBOX_LIMITS.codeCharacters (codemode.ts) bounds, so a script too long for it can't load or run at all.
+ */
+export function sandboxCode(run: ScriptRun): string {
+  return `return (\n${PRELUDE}\n)(${[run.event ?? null, run.script, run.handler, { ...run.limits, logLength: EVENT_LIMITS.logLength, readOnly: run.readOnly === true, separateSharedStorage: run.separateSharedStorage === true }, HANDLERS, run.secrets ?? {}, run.commandPrefix ?? "", run.config ?? {}, run.othersServer === true].map(literal).join(", ")});`;
+}
+
+/**
+ * Load a bot's script in a fresh v8-exec process and call one handler (or, with `handler` null, describe it: its
+ * manifest, which of HANDLERS it has, and its default export's other functions).
+ */
+export async function execute(options: ScriptRun & {
+  bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
   /** The event's time, when it can grow past `limits.wallMs`. */
   clock?: EventClock;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength, readOnly: options.readOnly === true, separateSharedStorage: options.separateSharedStorage === true }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? "", options.config ?? {}, options.othersServer === true].map(literal).join(", ")});`;
+  const code = sandboxCode(options);
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
   const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === "page" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;

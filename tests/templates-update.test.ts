@@ -14,11 +14,12 @@ import { assembleTemplate, botTs, TEMPLATES, templateFiles } from "../src/templa
 import { readChangelog, templatesVersion, type Changelog } from "../src/templates/changelog.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { fileHash, readCopies, recordCopies } from "../src/templates/record.ts";
+import { UPDATE_WAITS } from "../src/templates/fit.ts";
 import { SHARED_SKIP, TemplateUpdates, type TemplateUpdatesOptions } from "../src/templates/update.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-import { IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
+import { ALL_IN_ONE, IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
 import { PLAIN } from "./templates-pages-rig.ts";
 import { currentRelease } from "../scripts/templates-released.ts";
 
@@ -471,6 +472,61 @@ test("a bot of a module that gets a page later: an automatic update moves the mo
   assert.deepEqual(live, { ...files, "lib/plain/index.ts": LATER });
 });
 
+test("an update that would take a bot past 25 forms waits whole, held: its safety fix stays pending, its row is recorded, and the sweep isn't done with it", options, async t => {
+  // The all-in-one template has exactly 25 forms (named modals), the most a bot may have. Release 2 is a safety fix to
+  // moderation that adds one more: applied, the bot would fail its check, so the update waits whole (src/templates/fit.ts).
+  const index = templateFiles("moderation")["lib/moderation/index.ts"]!;
+  const more = index.replace("const MODALS: Record<string, Modal> = {", 'const MODALS: Record<string, Modal> = {\n  "moderation-extra": { title: "One more form", fields: [reason] },');
+  assert.notEqual(more, index);
+  const { files } = await assembleTemplate(ALL_IN_ONE);
+  const w = await rig(t, { files, config: synthetic({ "lib/moderation/index.ts": more }) });
+  assert.equal(Object.keys((await w.db.query("select manifest from bot_versions where bot = $1", [BOT])).rows[0].manifest.modals).length, 25);
+
+  const preview = await w.service.preview(BOT);
+  assert.equal(preview.tooBig, "forms");
+  assert.equal(preview.reason, UPDATE_WAITS.forms);
+  assert.equal(UPDATE_WAITS.forms, "This update would give the bot too many forms, so it's waiting. Ask camel-builder to drop a module you don't use, then update.");
+  assert.deepEqual(preview.pending.map(fix => [fix.version, fix.kind]), [[2, "safety"]]);
+  // The ops dry run says what the sweep will do: hold it and tell the owner, not apply it.
+  const [dry] = (await w.service.dryRun({ bot: BOT })).bots;
+  assert.deepEqual([dry!.wouldDo, dry!.reasonCode, dry!.why], ["notice", "too_big", UPDATE_WAITS.forms]);
+
+  const [swept] = await w.service.sweep();
+  assert.equal(swept!.status, "held");
+  assert.equal(swept!.reasonCode, "too_big");
+  assert.equal(await w.live(), 1, "nothing moved");
+  assert.equal((await w.liveFiles())["lib/moderation/index.ts"], index);
+  const [row] = await w.rows();
+  assert.deepEqual([row.mode, row.status, row.fixes, row.reason, row.detail.reasonCode, row.detail.limit], ["auto", "held", [2], UPDATE_WAITS.forms, "too_big", "forms"]);
+  assert.ok(row.files.includes("lib/moderation/index.ts"));
+  // What owner-notices tells from (tests/templates-update-notices.test.ts): an automatic held row with a safety fix.
+  assert.equal(row.notified_at, null);
+  // The sweep marks it waiting, not current, and the fix is still pending for the owner's request.
+  const { rows: [check] } = await w.db.query("select state from template_update_checks where bot = $1", [BOT]);
+  assert.equal(check.state, "too_big");
+  assert.deepEqual((await w.service.plan(BOT)).pending.map(fix => fix.version), [2]);
+  assert.deepEqual(await w.service.sweep(), [], "decided: the sweep doesn't apply it again");
+  // On request, the same: held, in words, and the bot stays as it is.
+  const asked = await w.service.apply(BOT, { mode: "request", user: OWNER });
+  assert.deepEqual([asked.status, asked.reasonCode, asked.reason], ["held", "too_big", UPDATE_WAITS.forms]);
+  assert.equal(await w.live(), 1);
+});
+
+test("an automatic update that won't fit is held, never failed: normal fixes alone stay held for the owner, and a request says why", options, async t => {
+  // The same 26th form, in a normal release: the automatic sweep holds it for the owner as any normal fix, before the
+  // size of it is looked at, and the owner's request is held as too big, in the same words.
+  const index = templateFiles("moderation")["lib/moderation/index.ts"]!;
+  const more = index.replace("const MODALS: Record<string, Modal> = {", 'const MODALS: Record<string, Modal> = {\n  "moderation-extra": { title: "One more form", fields: [reason] },');
+  const { files } = await assembleTemplate(ALL_IN_ONE);
+  const w = await rig(t, { files, config: synthetic({ "lib/moderation/index.ts": more }, "normal") });
+  const auto = await w.service.apply(BOT, { mode: "auto" });
+  assert.deepEqual([auto.status, auto.reasonCode], ["held", "normal_fix"]);
+  const asked = await w.service.apply(BOT, { mode: "request", user: OWNER });
+  assert.deepEqual([asked.status, asked.reasonCode, asked.reason], ["held", "too_big", UPDATE_WAITS.forms]);
+  assert.equal(await w.live(), 1);
+  assert.ok((await w.rows()).every(row => row.status !== "failed"), JSON.stringify((await w.rows()).map(row => row.status)));
+});
+
 test("two concurrent sweeps make one release", options, async t => {
   const w = await rig(t);
   const other = w.makeService();
@@ -549,7 +605,8 @@ test("dryRun and the ops route page three bots two at a time without writes or l
   const query = w.db.query.bind(w.db), statements: string[] = [];
   w.db.query = ((...args: unknown[]) => { statements.push(String(args[0])); return (query as (...args: unknown[]) => unknown)(...args); }) as typeof w.db.query;
   t.after(() => { w.db.query = query; });
-  const plans = t.mock.method(w.service, "plan");
+  // The dry run reads each bot as apply does (load, then fit's bundle for one that would move).
+  const plans = t.mock.method(w.service as unknown as { load(bot: string, mode: string): Promise<unknown> }, "load");
   const handler = opsHandler({ db: w.db, token: "test-ops", templateUpdates: w.service });
   const page = async (params: string) => {
     const response = await handler(new Request(`https://bots.example/ops/template-updates?${params}`, { headers: { authorization: "Bearer test-ops" } }));
@@ -579,9 +636,9 @@ test("dryRun and the ops route page three bots two at a time without writes or l
 
 test("a bot's files past their total, or its bundle past the script limit, fail before a snapshot, version, or publish", options, async t => {
   const { files } = await assembleTemplate([]);
-  // Each file is legal, and the sources are past the 2 MB they may add up to: no bundle of a bot that big is possible.
+  // Each file is legal, and the sources are past the 2.5 MiB they may add up to: no bundle of a bot that big is possible.
   const parts: Record<string, string> = {};
-  for (let n = 0; n < 9; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(250_000)}';\n`;
+  for (let n = 0; n < 11; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(250_000)}';\n`;
   const imports = Object.keys(parts).map((_, n) => `import { large${n} } from './large${n}.ts';`).join("\n");
   parts[PANEL] = `${imports}\n${files[PANEL]}\nconsole.log(${Object.keys(parts).filter(path => path !== PANEL).map((_, n) => `large${n}`).join(", ")});\n`;
   assert.ok(Object.values(parts).every(text => Buffer.byteLength(text) < BUNDLE_LIMITS.fileBytes));

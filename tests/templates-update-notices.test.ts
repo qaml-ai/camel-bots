@@ -24,11 +24,12 @@ const words: Record<TemplateUpdateNoticeKind, string> = {
   "manifest-changed": `There is a safety fix for your bot @tea_bot. ${sum} It changes what the bot is allowed to do, so we didn't apply it by ourselves. Ask camel-builder to “update @tea_bot” to see everything that changes and say yes.`,
   "draft-waiting": `There is a safety fix for your bot @tea_bot. ${sum} Your bot has work in progress (changes you haven't published, or camel-builder has it open), so we haven't touched anything. Once that's done we'll apply it, or ask camel-builder to “update @tea_bot”.`,
   failed: "We tried to update your bot @tea_bot with a safety fix, but the new version didn't pass our checks, so we left your bot exactly as it was. It keeps working as before. We've noted what went wrong and will look into it.",
+  "too-big": `There is a safety fix for your bot @tea_bot. ${sum} With it, the bot would be too big to run, so it's waiting. Ask camel-builder to drop a module you don't use, then “update @tea_bot”.`,
 };
 const subjects: Record<TemplateUpdateNoticeKind, string> = {
   applied: "@tea_bot got a safety fix", blocked: "A safety fix is waiting for @tea_bot", held: "A safety fix is waiting for @tea_bot",
   "manifest-changed": "A safety fix is waiting for @tea_bot",
-  "draft-waiting": "A safety fix is ready for @tea_bot", failed: "We couldn't update @tea_bot",
+  "draft-waiting": "A safety fix is ready for @tea_bot", failed: "We couldn't update @tea_bot", "too-big": "A safety fix is waiting for @tea_bot",
 };
 
 test("each template notice uses the owner's words, safety summaries first, the bot page and the existing opt-out", () => {
@@ -191,6 +192,22 @@ test("a block with only normal fixes is silent; a block including a safety fix t
   assert.equal(w.dms.length, 1);
   assert.equal(w.mail.length, 1);
   assert.match(w.mail[0].text!, /We never overwrite your edits/);
+});
+
+test("an update held as too big tells the owner only with a safety fix, in its own words, never that checks failed", async t => {
+  const w = await rig(t);
+  const normal = await w.row("held", { reasonCode: "too_big", fixes: [3] });
+  const safety = await w.row("held", { reasonCode: "too_big", fixes: [2, 3] });
+  assert.equal(await w.notices.deliverTemplateUpdates(), 2);
+  assert.ok((await w.read(normal.id)).notified_at);
+  assert.equal((await w.read(normal.id)).notice, null);
+  assert.equal((await w.read(safety.id)).notice, "dm: sent, email: sent");
+  assert.equal(w.mail.length, 1);
+  assert.match(w.mail[0].text!, /With it, the bot would be too big to run, so it's waiting\. Ask camel-builder to drop a module you don't use, then “update /);
+  assert.doesNotMatch(w.mail[0].text!, /didn't pass our checks|look into it/);
+  // A row held for forms says so (its detail's limit, update.ts).
+  const forms = templateUpdateNotice({ kind: "too-big", bot: "b1", botName: "tea_bot", fixes, files: [], from: 7, to: 8, limit: "forms" }, publicUrl);
+  assert.match(forms.text, /With it, the bot would have more forms than a bot can have, so it's waiting\./);
 });
 
 test("one round tries at most ten template notices and leaves the rest pending", async t => {

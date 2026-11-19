@@ -22,7 +22,7 @@ import type { PageTree } from "../src/shared/pages/tree.ts";
 import { commandCharacters, commandPath, COMMAND_LIMITS, COMMAND_PERMISSION_BITS, deniedCommand, findCommand } from "../src/discord/commands.ts";
 import { interactionPermissions } from "../src/discord/manage.ts";
 import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } from "../src/runtime/index.ts";
-import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
+import { BUNDLE_LIMITS, codeOf } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import { assembleTemplate, TEMPLATES } from "../src/templates/assemble.ts";
 import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, Feeds, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue, TwitchHost } from "../src/types.ts";
@@ -56,9 +56,6 @@ export const IDS = {
 export const OWNER = IDS.ada;
 const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.cy]: "Cy" };
 const permissionBits = (permissions: CommandPermission[]) => permissions.reduce((all, permission) => all | COMMAND_PERMISSION_BITS[permission], 0n);
-/** A bot's code as check bundles and typechecks it (src/api/bots.ts, codeOf): not its notes, and not its pages. */
-const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
-
 /**
  * Who a module's page data and methods are tried as (`rig.pageAs`). `rights` is what camel says of them, `holds` what
  * Discord says they hold in `guild` (null: not in that server; "all": the server's owner). The two differ on purpose:
