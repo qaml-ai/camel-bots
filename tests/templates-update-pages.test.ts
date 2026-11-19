@@ -229,11 +229,20 @@ test("a module whose code is the owner's gets no page, and the words name the fi
   assert.deepEqual(asked({ ...files, "lib/moderation/README.md": "mine" }, { records }).pages?.add, [PAGE]);
 });
 
-test("a bot whose lib/core is still from before pages after the move gets no page", async () => {
+test("a bot whose lib/core is still older than PAGES_CORE after the move (a 5 between pages and core 6) gets no page", async () => {
   const { files } = await without(["moderation"]);
-  const planned = asked({ ...files, [VERSION_TS]: `export const CORE_VERSION = ${PAGES_CORE - 1};\n` }, { records: recordsOf(files) });
+  const five = `export const CORE_VERSION = ${PAGES_CORE - 1};\n`;
+  // The owner's own version.ts (no fix since its base changed it): it stays, so the page waits.
+  const planned = asked({ ...files, [VERSION_TS]: five }, { records: recordsOf(files) });
   assert.deepEqual(untouched(planned), ["current", []]);
-  assert.deepEqual(planned.pages?.skipped, [{ path: PAGE, reason: "core", why: `The bot's lib/core is version ${PAGES_CORE - 1}, from before pages (they need version ${PAGES_CORE}).` }]);
+  assert.deepEqual(planned.pages?.skipped, [{ path: PAGE, reason: "core", why: `The bot's lib/core is version ${PAGES_CORE - 1}, older than pages need (version ${PAGES_CORE}).` }]);
+  // The copy it was given at release 23, before core 6: the request moves lib/core first, and the page comes with it.
+  const given = recordsOf(files).map(record => record.path === VERSION_TS ? { path: VERSION_TS, hash: fileHash(five), version: 23 } : record);
+  const moved = asked({ ...files, [VERSION_TS]: five }, { records: given });
+  assert.equal(moved.state, "held");
+  assert.deepEqual(moves(moved), [["bot.ts", "export"], [VERSION_TS, "update"], [PAGE, "page"]]);
+  assert.deepEqual(moved.pages, { add: [PAGE], botTs: "added", generated: true, skipped: [] });
+  assert.deepEqual(moves(plan({ ...files, [VERSION_TS]: five }, { records: given })), [[VERSION_TS, "update"]], "automatic: the code alone");
 });
 
 test("a bot from before pages gets lib/core and the page in one request; an automatic plan moves the code alone", async () => {

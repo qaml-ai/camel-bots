@@ -104,7 +104,7 @@ function planPages(input: PlanInput, after: Readonly<Record<string, string>>, in
     const path = pagePath(id);
     if (!Object.hasOwn(latest, path) || Object.hasOwn(after, path)) continue;
     if (recorded.has(path)) { skip(path, "deleted", "It was deleted from this bot, so it stays deleted."); continue; }
-    if (core < PAGES_CORE) { skip(path, "core", `The bot's lib/core is version ${core}, from before pages (they need version ${PAGES_CORE}).`); continue; }
+    if (core < PAGES_CORE) { skip(path, "core", `The bot's lib/core is version ${core}, older than pages need (version ${PAGES_CORE}).`); continue; }
     const code = (files: Readonly<Record<string, string>>) => Object.keys(files).filter(file => file.startsWith(`lib/${id}/`) && MODULE_CODE.test(file));
     const own = [...new Set([...code(latest), ...code(after)])].sort().find(file => after[file] !== latest[file]);
     if (own) { skip(path, "own_code", `${own} is this bot's own version, so the ${id} dashboard page isn't added: the page is made for the template's code.`); continue; }
