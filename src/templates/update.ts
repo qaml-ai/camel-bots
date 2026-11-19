@@ -562,10 +562,13 @@ export class TemplateUpdates {
     return this.record(plan, mode, status, reasonCode, reason, { problems: error instanceof ApiError ? error.problems ?? null : null });
   }
 
-  /** `pages`: on request, the module ids whose pages the owner said yes to ([] for the fixes alone; absent: all). */
+  /**
+   * `pages`: on request, the module ids whose pages the owner said yes to. Only those are added: absent or [], the fixes
+   * go alone, as update_templates sends it, so no caller adds a page nobody named.
+   */
   async apply(bot: string, options: { mode: UpdateMode; user?: string; pages?: readonly string[] }): Promise<ApplyResult> {
     return this.locked(bot, async (): Promise<ApplyResult> => {
-      const loaded = await this.load(bot, options.mode, options.pages);
+      const loaded = await this.load(bot, options.mode, options.pages ?? []);
       const { live, sources } = loaded;
       let { plan } = loaded;
       if (options.mode === "request" && options.user !== live.owner) throw notFound(`No bot ${bot}`);

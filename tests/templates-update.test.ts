@@ -200,7 +200,7 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   const current = (await assembleTemplate(["helpdesk", "character"])).files;
   const w = await rig(t, { files: old, real: true });
   const plan = await w.service.plan(BOT);
-  // Code a module gained since v1 is added; its page isn't, as bot.ts (not an update's to change) would have to export it.
+  // Code a module gained since v1 is added; its page isn't: a request adds a page only when it names it (pages).
   const added = Object.keys(current).filter(path => !Object.hasOwn(old, path) && !path.startsWith("ui/"));
   assert.deepEqual(plan.files.map(file => file.path), [...Object.keys(old).filter(path => path !== "bot.ts" && old[path] !== current[path]), ...added].sort());
   // Every file the templates still have is an update; the ones they removed since (crisis.ts) go from the bot.

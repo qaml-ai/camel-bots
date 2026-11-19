@@ -491,7 +491,8 @@ async function rig(t: TestContext, files: Record<string, string>, config: Config
   const copies = async () => Object.fromEntries((await readCopies(db, BOT)).map(copy => [copy.path, [copy.hash, copy.version]]));
   return { db, drafts, versions, bots, service: makeService(), makeService, save, live, liveFiles, manifest, rows, count, copies };
 }
-const request = (w: { service: TemplateUpdates }) => w.service.apply(BOT, { mode: "request", user: OWNER });
+/** The owner's request for its fixes and moderation's page, named as update_templates names it. */
+const request = (w: { service: TemplateUpdates }) => w.service.apply(BOT, { mode: "request", user: OWNER, pages: ["moderation"] });
 
 /** A templates folder of the real tree with these bot files changed (a page by its bot path), as release 2 after it. */
 function synthetic(changes: Record<string, string>, kind: "safety" | "normal" = "safety", data = false): Config {
