@@ -187,6 +187,31 @@ test("a stack is cut at whole lines, so no place is cut short", { skip, timeout:
   } finally { rig.close(); }
 });
 
+test("text cut short ends in \"…\": one stack line past 4,000 characters, and a line the bot wrote itself, so no half place is mapped", { skip, timeout: 60_000 }, async () => {
+  const name = `long${"x".repeat(5000)}`;
+  // The bot's own text, sized so the cut falls in a place's column: "(bot.js:3:1234567)" would be cut to "(bot.js:3:123".
+  const prefix = 4000 - "\n    at f (bot.js:3:".length - 3;
+  const rig = await TemplateRig.start({
+    "bot.ts": `function ${name}(): never { throw new Error("long"); }\n` +
+      `export default { async message(event: { message: { content: string } }) {\n` +
+      `  if (event.message.content === "raw") { (globalThis as unknown as { text(value: string): void }).text("y".repeat(${prefix}) + "\\n    at f (bot.js:3:1234567)"); return; }\n` +
+      `  ${name}();\n} };\n`,
+  }, pool);
+  try {
+    const { error } = (await rig.message("long")).outcome;
+    const [first, stack] = error!.split("\n");
+    assert.equal(first, "Error: long");
+    assert.equal(stack!.length, 4000);
+    assert.ok(stack!.startsWith(`    at ${name.slice(0, 100)}`) && stack!.endsWith("…"), "the one line, cut with an ellipsis");
+    const raw = await rig.message("raw");
+    assert.equal(raw.outcome.ok, true, raw.outcome.error);
+    const line = raw.logs.find(entry => entry.startsWith("info: yyy"));
+    assert.ok(line, raw.logs.join("\n"));
+    assert.ok(line.endsWith("(bot.js:3:123…"), `kept as written, cut, never read as a place: ${line.slice(-40)}`);
+    assert.equal(line.length, "info: ".length + 4001);
+  } finally { rig.close(); }
+});
+
 test("the map never reaches bot code: not in what v8-exec is sent, nor anywhere the bot can look", { skip, timeout: 60_000 }, async () => {
   const sent: string[] = [];
   // Every message to the sandbox (the code, tool answers): what bot code could ever see.

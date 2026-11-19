@@ -221,7 +221,8 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor;
   const { result } = await execute({
     ...loadRun(script), bridge: { names: [], call: async () => null }, ...(options.pool ? { pool: options.pool } : {}),
   }).catch(error => { throw problem("The bot does not load", errorText(error)); });
-  if (!result.ok) throw problem("The bot does not load", mapStack(`${result.error.message}${result.error.stack ? `\n${result.error.stack}` : ""}`, options));
+  // The stack's places, as an event's error maps them (run.ts); the message is the bot's own words, cut with no "…".
+  if (!result.ok) throw problem("The bot does not load", `${result.error.message}${result.error.stack ? `\n${mapStack(result.error.stack, options)}` : ""}`);
   // Its other functions are the bot's own business: the runtime never calls them. (Lists, whatever the sandbox returned.)
   const listed: unknown[] = Array.isArray(result.handlers) ? result.handlers : [];
   const handlers = HANDLERS.filter(name => listed.includes(name));
