@@ -10,7 +10,7 @@ import { ApiError } from "../src/api/http.ts";
 import { Versions } from "../src/app/versions.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { builds, BUNDLE_LIMITS } from "../src/runtime/build.ts";
-import { assembleTemplate, botTs, TEMPLATES, templateFiles } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs, pagePath, TEMPLATES, templateFiles, templateModule } from "../src/templates/assemble.ts";
 import { readChangelog, templatesVersion, type Changelog } from "../src/templates/changelog.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { fileHash, readCopies, recordCopies } from "../src/templates/record.ts";
@@ -31,9 +31,10 @@ const OWNER = "template-update-owner";
 const BOT = "template-update-bot";
 const V1_FIXTURES = new URL("./fixtures/templates-v1/", import.meta.url);
 const v1Paths = readdirSync(V1_FIXTURES, { recursive: true, encoding: "utf8" }).filter(path => path.endsWith(".txt")).map(path => path.slice(0, -4)).sort();
+const v1Modules = new Set(v1Paths.map(path => path.split("/")[1]!));
 
 async function v1(modules: string[] = []) {
-  const { files } = await assembleTemplate(modules);
+  const { files, modules: order } = await assembleTemplate(modules);
   for (const path of v1Paths) {
     // A v1 snapshot can hold a file the templates have removed since (character's crisis.ts): it belongs to a module
     // this bot has, so it goes in even when the current set has no such file.
@@ -41,8 +42,12 @@ async function v1(modules: string[] = []) {
     if (!Object.hasOwn(files, path) && module !== "core" && !modules.includes(module)) continue;
     files[path] = readFileSync(new URL(`${path}.txt`, V1_FIXTURES), "utf8");
   }
-  // A historical bot must use the historical composer signature and module types.
-  files["bot.ts"] = files["bot.ts"]!.replace(', { storage: "server" }', '');
+  // A v1 bot had only what version 1 released: a module whose code is its v1 fixture goes without today's later files,
+  // such as its dashboard page (ui/<id>.tsx) and the page handlers' code, which that fixture code doesn't have.
+  const released1 = readReleased().versions[1]!;
+  for (const path of Object.keys(files)) if (v1Modules.has(templateModule(path) ?? "") && !Object.hasOwn(released1, path)) delete files[path];
+  // A historical bot must use the historical composer signature and module types, and exports `ui` only for a page left.
+  files["bot.ts"] = botTs(order, order.some(id => Object.hasOwn(files, pagePath(id))), "bot");
   return files;
 }
 
@@ -159,7 +164,8 @@ test("the /settings fix denies a non-staff press only after a legacy bot is upda
   assert.equal(before.outcome.ok, true, before.outcome.error);
   assert.ok(before.actions.some(action => action.type === "edit"));
   assert.match(JSON.stringify(runtime.query("select * from core_settings")), /America\/New_York/);
-  assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
+  // Asked for: the help desk's newer form (helpdesk-teach-private) changes the manifest, which holds an automatic update.
+  assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).status, "applied");
   await runtime.update(await w.liveFiles());
   const settings = runtime.query("select * from core_settings");
   const after = await click();
@@ -170,7 +176,8 @@ test("the /settings fix denies a non-staff press only after a legacy bot is upda
 });
 
 test("a shared bot's update is skipped with its reason, never written, and applied once it is unshared", options, async t => {
-  const w = await rig(t, { files: await v1(["helpdesk"]) });
+  // The core-only v1 bot: a help desk's update changes its manifest (a newer form), which holds an automatic update.
+  const w = await rig(t);
   const before = await w.counts();
   const files = await w.liveFiles();
   // Shared (src/api/sharing.ts): its manager agent alone writes its draft, and an automatic update has nobody to brief it for.
@@ -193,9 +200,12 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   const current = (await assembleTemplate(["helpdesk", "character"])).files;
   const w = await rig(t, { files: old, real: true });
   const plan = await w.service.plan(BOT);
-  assert.deepEqual(plan.files.map(file => file.path), Object.keys(old).filter(path => path !== "bot.ts" && old[path] !== current[path]).sort());
-  // Every file the templates still have is an update; the ones they removed since (crisis.ts) go from the bot.
-  assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]), [["lib/character/crisis.ts", "removed"], ["lib/helpdesk/crisis.ts", "removed"]]);
+  // Files released since are added, but not the page: it needs bot.ts's `ui` export, which an update never writes.
+  const page = pagePath("helpdesk");
+  assert.deepEqual(plan.files.map(file => file.path), Object.keys({ ...old, ...current }).filter(path => path !== "bot.ts" && path !== page && old[path] !== current[path]).sort());
+  // Every file the templates still have is an update; the ones they removed since (crisis.ts) go from the bot, and the
+  // page handlers' code (dashboard.ts) is added.
+  assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]), [["lib/character/crisis.ts", "removed"], ["lib/helpdesk/crisis.ts", "removed"], ["lib/helpdesk/dashboard.ts", "add"]]);
   // Which entries are pending is the product's arithmetic over what the bot has; the fixtures' own derivation broke as soon
   // as a later release touched core for a module this bot does not have. The state below is what this test is for.
   assert.ok(plan.pending.length > 0, "the v1 character is behind");
