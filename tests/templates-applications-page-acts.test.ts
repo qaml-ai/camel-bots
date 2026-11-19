@@ -468,6 +468,36 @@ test("/apply records' Post again refuses a timed-out reviewer, as the page does"
   } finally { rig.close(); }
 });
 
+test("The review channel the bot made follows who reviews, in and out, from the setup card and the page; a busy Discord follows by timer", options, async t => {
+  const { rig, posted, review } = await server();
+  discordDirectory(t, [review]);
+  try {
+    const card = rig.lastMessageId(posted), made = rig.query<{ made_channel: string }>("select made_channel from applications_state where guild_id = ?", G)[0]!.made_channel;
+    assert.equal(made, review, "post-panel made the review channel, for General's staff role");
+    const perms = (run: Run) => run.calls.filter(call => call.method === "setPermissions").map(call => [call.args[0], (call.args[1] as { role?: string }).role, call.args[2] === null ? "out" : "in"]);
+    const pick = (values: string[]) => rig.click("applications:setup-reviewers", { messageId: card, values, user: ada });
+    const member = await pick([MEMBER]);
+    ok(member);
+    assert.deepEqual(perms(member), [[made, MEMBER, "in"], [made, IDS.roleA, "out"]]);
+    const moderator = await pick([MODERATOR]);
+    ok(moderator);
+    assert.deepEqual(perms(moderator), [[made, MODERATOR, "in"], [made, MEMBER, "out"]]);
+    // Emptied on the page: General's staff roles review again, so they're let back in.
+    const emptied = await pageAs(rig, "owner", "method", "settings", { part: "reviewing", applications_reviewerRoles: [], applications_reviewChannel: review });
+    assert.equal(doneOf(emptied), PAGE.done.saved);
+    assert.deepEqual(perms(emptied), [[made, IDS.roleA, "in"], [made, MODERATOR, "out"]]);
+    // Busy: the change is kept, and the channel follows by the `sync` timer.
+    rig.refusals.set("setPermissions", "slow down: a bot can make 200 Discord actions per 10 s");
+    const busy = await pick([MEMBER]);
+    ok(busy);
+    assert.deepEqual(JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild=? and module='applications'", G)[0]!.value).reviewerRoles, [MEMBER]);
+    assert.equal(rig.query("select key from core_timers where module = 'applications' and kind = 'sync'").length, 1);
+    rig.refusals.delete("setPermissions");
+    const later = await fire(rig, "sync");
+    assert.deepEqual(perms(later), [[made, MEMBER, "in"], [made, IDS.roleA, "out"]]);
+  } finally { rig.close(); }
+});
+
 test("The setup card's Who reviews saves Reviewer roles as /settings checks them: never @everyone or a bot's or an integration's", options, async t => {
   const { rig, posted } = await server();
   discordDirectory(t);

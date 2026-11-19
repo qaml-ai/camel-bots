@@ -515,6 +515,37 @@ test("S7. Ticket staff from the setup card: a busy Discord keeps the change and 
   } finally { rig.close(); }
 });
 
+test("S7. a busy Discord at the setup card's redraw never undoes what Discord kept: Ticket staff stays saved, a made channel stays made", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { card, state } = await madeStaffChannel(rig);
+    const saved = () => JSON.parse(rig.query<{ value: string }>("select value from core_settings where module = 'tickets'")[0]!.value);
+    // The staff channel follows (Member in, roleA out); then Discord says wait at the card's redraw.
+    rig.refusals.set("getServer", BUSY);
+    const roles = await rig.click("tickets:setup:roles", { messageId: card, values: [MEMBER_ROLE] });
+    ok(roles);
+    assert.deepEqual(called(roles, "setPermissions").map(call => [call.args[1], call.args[2] === null]), [[{ role: MEMBER_ROLE }, false], [{ role: IDS.roleA }, true]]);
+    assert.deepEqual([saved().staffRoles, state()], [[MEMBER_ROLE], [MEMBER_ROLE]]);
+    rig.refusals.delete("getServer");
+  } finally { rig.close(); }
+  const fresh = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { run } = await panel(fresh);
+    const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
+    set(fresh, { staffRoles: [IDS.roleA] });
+    fresh.refusals.set("getServer", BUSY);
+    const made = await fresh.click("tickets:setup:make", { messageId: card });
+    ok(made);
+    const channel = madeIn(made);
+    const kept = JSON.parse(fresh.query<{ value: string }>("select value from core_settings where module = 'tickets'")[0]!.value);
+    assert.equal(kept.logChannel, channel, "the channel Discord made is the staff channel");
+    fresh.refusals.delete("getServer");
+    const again = await fresh.click("tickets:setup:make", { messageId: card });
+    ok(again);
+    assert.deepEqual(called(again, "createChannel"), [], "a second press makes no second channel");
+  } finally { fresh.close(); }
+});
+
 test("S7. Ticket staff changed on the /settings page while Discord is busy: the change is kept (a hook's busy isn't retried by core), and the staff channel follows a minute later", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {

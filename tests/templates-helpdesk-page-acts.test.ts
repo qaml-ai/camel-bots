@@ -531,6 +531,27 @@ for (const storage of ["bot", "server"] as const) test(`a stale faq unanswered l
   assert.equal(snapshot(rig), before);
 });
 
+test("Answer on a help request needs the question still unanswered: a second Answer, card or page, posts and saves nothing", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  setStaff(rig, DEE);
+  rig.roles.set(BO.id, new Set([IDS.roleA]));
+  const { row: q, card } = await liveQuestion(rig, "request");
+  const reply = (answer: string) => ({ modal: "helpdesk-reply", fields: { answer }, checked: { save: true } });
+  const staffNotes = () => rig.query<{ body: string }>("select body from helpdesk_notes where guild_id = ? and source = 'staff' order by id", guild).map(n => n.body);
+  const first = await cardPress(rig, `helpdesk:card:answer:${q.id}`, card, DEE, reply("Yes, one friend each."));
+  ok(first);
+  assert.equal(first.actions.filter(action => action.type === "send" && action.channel === HELP).length, 1);
+  assert.deepEqual([questions(rig).find(row => row.id === q.id)!.status, staffNotes()], ["answered", ["Yes, one friend each."]]);
+  const before = snapshot(rig);
+  const second = await cardPress(rig, `helpdesk:card:answer:${q.id}`, card, BO, reply("No guests this time."));
+  ok(second);
+  assert.equal(replied(second), COPY.handledAlready);
+  assert.deepEqual(second.actions.filter(action => action.type === "send"), []);
+  assert.equal(snapshot(rig), before);
+  assert.equal(refusalOf(await act(rig, "question", { action: "answer", question: q.id, answer: "Page answer.", save: false }, "manager")), PAGE.refusal.handled);
+  assert.equal(snapshot(rig), before);
+});
+
 test("faq note's own form checks the presser at the submit: Manage Messages on it counts, never while timed out", options, async t => {
   const rig = await start(); t.after(() => rig.close());
   const submit = (body: string) => (rig as unknown as { run(event: unknown): Promise<Run> }).run({
