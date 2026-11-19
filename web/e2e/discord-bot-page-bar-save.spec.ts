@@ -63,7 +63,7 @@ test("shots: one and two changed Forms, their Saves on screen and scrolled away"
   await scrollTo(save(page, "Save"), "centre");
   await shot("1", "one-form-save-visible");
   // 5: leaving with the change unsaved: the press is held back and the bar turns red.
-  await page.getByRole("navigation").getByRole("button", { name: /^Support/ }).first().click();
+  await page.getByRole("button", { name: /^(Admins only )?Support/ }).or(page.getByRole("tab", { name: /^(Admins only )?Support/ })).first().click();
   await expect(page.locator(".dash-save-box")).toHaveAttribute("data-asked", "");
   await shot("5", "held");
   await page.waitForTimeout(1600);
