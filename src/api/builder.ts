@@ -2,6 +2,7 @@ import { FREE_TIER } from "../shared/free-tier.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { FREE_CREDIT_DAYS, REWARDS } from "../shared/rewards.ts";
 import { createHash, randomBytes } from "node:crypto";
+import { setTimeout as pause } from "node:timers/promises";
 import { Agents, InputRequired, publishTool, schema, tool, type ProjectFile, type ProjectVersion, type Project, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
@@ -620,6 +621,10 @@ function capped<T extends { problems: unknown[]; ignored?: string[] }>(result: T
  * (`bot`, `heal`), or a shared bot's manager agent (`bot`, and `brief`, whose person is `owner`).
  */
 type Actor = { owner: string; agent: string; v2?: true; bot?: string; heal?: { volume: string }; brief?: string };
+const BUILDER_ADMISSION_WAIT_MS = 15_000;
+
+const builderMoving = () => new ApiError(503, "builder_moving", "Your builder is moving. Try again shortly.", undefined, 2);
+
 type BuilderRoute = { runtime: "v1" | "hold" | "v2"; agent: string; v2_agent: string | null };
 type BuilderV2Entry = { client: BuilderV2; chat: AgentHandler };
 
@@ -741,10 +746,29 @@ export class Builder {
     return { client, chat };
   }
 
-  private async ownerRoute(owner: string, sql: Sql | Db = this.config.db) {
+  private async readOwnerRoute(owner: string, sql: Sql | Db = this.config.db) {
     const { rows: [row] } = await sql.query<BuilderRoute>("select runtime, agent, v2_agent from builder_agents where owner = $1", [owner]);
-    if (row?.runtime === "hold") throw new ApiError(503, "builder_moving", "Your builder is moving. Try again shortly.");
     return row;
+  }
+
+  private async ownerRoute(owner: string, sql?: Sql) {
+    const row = await this.readOwnerRoute(owner, sql);
+    if (row?.runtime === "hold") throw builderMoving();
+    return row;
+  }
+
+  /** Keep the incoming request intact across a short migration hold. Wait between checks without holding a database connection or owner lock. */
+  async waitForAdmission(owner: string, signal?: AbortSignal) {
+    const deadline = performance.now() + BUILDER_ADMISSION_WAIT_MS;
+    let delay = 100;
+    while (true) {
+      signal?.throwIfAborted();
+      if ((await this.readOwnerRoute(owner))?.runtime !== "hold") return;
+      const left = deadline - performance.now();
+      if (left <= 0) throw builderMoving();
+      await pause(Math.min(left, delay), undefined, { signal });
+      delay = Math.min(1_000, delay * 2);
+    }
   }
 
   private v2Config(owner: string, row: BuilderRoute): BuilderV2Config {
@@ -818,6 +842,7 @@ export class Builder {
 
   async handleChat(request: Request, owner?: string): Promise<Response> {
     const path = new URL(request.url).pathname;
+    if (owner && (request.method === "POST" || path === CHAT_PATH)) await this.waitForAdmission(owner, request.signal);
     const v2 = owner ? await this.activeV2(owner, path === CHAT_PATH && (request.method === "POST" || request.method === "GET")) : undefined;
     if (owner && v2) {
       if (path === CHAT_PATH + "/v2-file" && request.method === "GET") {
@@ -1855,8 +1880,8 @@ export class Builder {
   }
 
   /** Bytes written into the agent's own workspace, in `folder`, under a name of their own: the path the agent sees. */
-  private async intoWorkspace(agent: string, folder: string, name: string, data: Uint8Array, contentType: string): Promise<string> {
-    const v2 = await this.v2ForAgent(agent);
+  private async intoWorkspace(agent: string, folder: string, name: string, data: Uint8Array, contentType: string, destination?: BuilderV2 | null): Promise<string> {
+    const v2 = destination === undefined ? await this.v2ForAgent(agent) : destination;
     if (v2) return (await v2.upload(folder, name, data, contentType)).path;
     const mount = (await this.agents.runtime.mounts(agent)).find(entry => entry.path === WORKSPACE);
     if (!mount) throw new Error("No workspace to save into");
@@ -1874,10 +1899,19 @@ export class Builder {
     if (!file.data.byteLength) throw new ApiError(400, "invalid_request", "The file is empty");
     if (file.data.byteLength > PICTURE_LIMITS.fileBytes) throw new ApiError(413, "file_too_large", `A file is ${sizeText(PICTURE_LIMITS.fileBytes)} at most, as on Discord`);
     await assertAccountNotBanned(this.config.db, owner);
+    await this.waitForAdmission(owner);
     const agent = await this.ensureAgent(owner);
     const contentType = fileType(file.data, file.contentType);
     const name = file.name.replace(/[\\/\u0000-\u001f]+/g, "_").slice(0, 100) || "file";
-    const path = await this.intoWorkspace(agent, PICTURE_LIMITS.uploads, name, file.data, contentType);
+    const path = await this.forOwner(owner, async sql => {
+      const route = await this.ownerRoute(owner, sql);
+      if (!route) throw notFound();
+      const v2 = route.runtime === "v2" ? this.v2Config(owner, route) : undefined;
+      const publicAgent = v2?.legacyAgentId ?? v2?.agentId ?? route.agent;
+      if (publicAgent !== agent) throw new ApiError(409, "builder_moved", "Your builder moved. Attach the file again.");
+      const destination = v2 ? new BuilderV2(v2, this.config.camelRun.fetch ?? fetch) : null;
+      return this.intoWorkspace(agent, PICTURE_LIMITS.uploads, name, file.data, contentType, destination);
+    });
     return { path, name, contentType, size: file.data.byteLength };
   }
 
