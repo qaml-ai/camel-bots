@@ -236,12 +236,10 @@ unset op
   used, from the same budget), logged as `ai_model_fallback`. Agents have no fallback: their turns fail on `BOT_MODEL`.
   Unset, a failed run fails the call. Bots that still pass `ctx.ai({ model })` or a manifest agent `model` release fine:
   check, save and publish warn that it's ignored, and nodes log `ai_model_ignored` once per bot and place.
-- **camel-builder's model**: `BUILDER_MODEL` (set in `var.app_env`'s default: `azure/gpt-6.2-sol`),
-  a camelRun model id for camel-builder and its workers. `BUILDER_THINKING` (set in `var.app_env`'s default: `low`)
-  controls the v1 builder's and its workers' thinking level. Accepted levels are `off`, `minimal`, `low`, `medium`,
-  `high`, `xhigh`, and `max`. The v2 builder uses the model's CamelRun default. Either setting changes like `BOT_MODEL`
-  (a PR, then an apply, which rolls it out). The first node to use the v1 definition publishes a revision that camelRun
-  applies to the live v1 builders.
+- **camel-builder's model**. `BUILDER_V2_MODEL` sets the model for new native v2 builders (`azure/gpt-6.2-sol`).
+  When unset, it uses `BUILDER_MODEL`. CamelRun defaults GPT-6.2 Sol to low reasoning. The legacy builder and its
+  workers keep `BUILDER_MODEL=openrouter/meta/muse-ember` and `BUILDER_THINKING=high` while v1 drains. A PR and apply
+  roll out these settings like `BOT_MODEL`. Existing v2 builders take the new model through a separate idle update.
 - **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the
   tenant's entry in camelRun's tenants secret (`camelai/agent-runtime/tenants`). `camel-bots` sets none of them, so
   the runtime's defaults apply, and tenants in the file are exempt from the self-serve usage tiers.

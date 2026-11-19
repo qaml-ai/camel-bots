@@ -187,7 +187,7 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
   };
   const app = () => new Builder({
     db: pool(), bots: {} as never, auth: {} as never, credits: {} as never,
-    publicUrl, model: "azure/gpt-6.2-sol", thinking: "low",
+    publicUrl, model: "openrouter/meta/muse-ember", thinking: "high", v2Model: "azure/gpt-6.2-sol",
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2 },
     v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey }, v2New: true,
   });
