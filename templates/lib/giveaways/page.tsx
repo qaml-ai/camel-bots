@@ -3,10 +3,10 @@ import { Page, Section, Text, Stat, Tabs, Tab, Table, List, Form, Field, Button,
 export default (
   <Page title="Giveaways" access="member" refresh="off" order={22}>
     <Section columns={4}>
-      <Stat label="Running now" value={bot.data("giveaways_board").running_count} format="number" />
-      <Stat label="Giveaways you're in" value={bot.data("giveaways_board").mine} format="number" />
-      <Stat label="Prizes to claim" value={bot.data("giveaways_board").to_claim} format="number" />
-      <Stat label="Prizes won" value={bot.data("giveaways_board").wins} format="number" />
+      <Stat label="Running now" value={bot.data("giveaways_board").running_count} format="number" icon="gift" />
+      <Stat label="Giveaways you're in" value={bot.data("giveaways_board").mine} format="number" icon="ticket" />
+      <Stat label="Prizes to claim" value={bot.data("giveaways_board").to_claim} format="number" icon="hourglass" />
+      <Stat label="Prizes won" value={bot.data("giveaways_board").wins} format="number" icon="trophy" />
     </Section>
 
     <Section tone="warning" when={bot.data("giveaways_board").to_claim}>
@@ -84,7 +84,7 @@ export default (
                 <Text format="relative">{row.ends_at}</Text>
               </Section>
               <Section title="Claim by" fact when={row.claim_by}>
-                <Text format="relative">{row.claim_by}</Text>
+                <Text format="datetime">{row.claim_by}</Text>
               </Section>
               <Section title="Drawn" fact when={row.drawn_at}>
                 <Text format="date">{row.drawn_at}</Text>
@@ -101,7 +101,7 @@ export default (
 
       <Tab title="Results">
         <List of={bot.data("giveaways_board", { view: "ended" }).rows} paged limit={10} opens="results"
-          search="Search by prize or number" empty="No ended giveaways to show. They show up here once their winners are drawn.">
+          search="Search by prize" empty="No ended giveaways to show. They show up here once their winners are drawn.">
           {(row) => (
             <Section title={row.prize}>
               <Text>{row.won_line}</Text>
@@ -128,11 +128,10 @@ export default (
       </Tab>
 
       <Tab title="Manage">
-        <Section columns={4}>
-          <Stat label="Running" value={bot.data("giveaways_admin").running} format="number" />
-          <Stat label="Entered so far" value={bot.data("giveaways_admin").entries} format="number" hint="In the giveaways running now." />
-          <Stat label="Ended this week" value={bot.data("giveaways_admin").ended_week} format="number" />
-          <Stat label="Waiting to be claimed" value={bot.data("giveaways_admin").waiting} format="number" />
+        <Section columns={3}>
+          <Stat label="Entered so far" value={bot.data("giveaways_admin").entries} format="number" hint="In the giveaways running now." icon="users" />
+          <Stat label="Ended this week" value={bot.data("giveaways_admin").ended_week} format="number" icon="calendar" />
+          <Stat label="Winners yet to claim" value={bot.data("giveaways_admin").waiting} format="number" icon="hourglass" />
         </Section>
         <Text tone="muted">{bot.data("giveaways_admin").who_line}</Text>
         <Table of={bot.data("giveaways_admin", { view: "list" }).rows} paged limit={10} opens="giveaway"
@@ -142,10 +141,10 @@ export default (
             { label: "Ended", value: "ended" }, { label: "Cancelled", value: "cancelled" }] }]}
           columns={[
             { key: "title", label: "Giveaway" },
-            { key: "channel_id", label: "Channel", format: "channel" },
             { key: "tag", label: "Status", tag: "tone" },
             { key: "at", label: "Ends or ended", format: "relative" },
             { key: "entries", label: "Entered", format: "number" },
+            { key: "channel_id", label: "Channel", format: "channel" },
           ]}
           empty="No giveaways to show. Start one in the Start tab." />
       </Tab>
@@ -253,7 +252,7 @@ export default (
             confirm="The bot runs the draw again now, from where it stopped." submit="Finish the draw">
             <Text title>{bot.data("giveaways_admin", { view: "one", giveaway: row.number }).finish_title}</Text>
           </Button>
-          <Button action={bot.method("giveaways_run")} args={{ action: "reroll", giveaway: row.number }} label="Reroll a winner"
+          <Button action={bot.method("giveaways_run")} args={{ action: "reroll", giveaway: row.number }} label="Reroll a winner" tone="danger"
             when={bot.data("giveaways_admin", { view: "one", giveaway: row.number }).can_reroll}
             confirm="The winner you pick loses the prize. A new one is drawn at random from the people never drawn." submit="Draw a new winner">
             <Text title>{bot.data("giveaways_admin", { view: "one", giveaway: row.number }).reroll_title}</Text>
@@ -285,9 +284,10 @@ export default (
                   </Section>
                   <Text size="sm" tone="muted" when={row.reason_line}>{row.reason_line}</Text>
                   <Text size="sm" tone="warning" when={row.warn_line}>{row.warn_line}</Text>
-                  <Button action={bot.method("giveaways_run")} args={{ action: "reroll", giveaway: row.number, member: row.user_id, waiting: true }} label="Reroll"
+                  <Button action={bot.method("giveaways_run")} args={{ action: "reroll", giveaway: row.number, member: row.user_id, waiting: true }} label="Reroll" tone="danger"
                     when={row.can_reroll} confirm="They lose the prize. A new winner is drawn at random from the people never drawn." submit="Draw someone else">
                     <Text title>{row.reroll_title}</Text>
+                    <Text>{row.reroll_line}</Text>
                   </Button>
                 </Section>
               )}

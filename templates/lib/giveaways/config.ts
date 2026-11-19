@@ -323,9 +323,15 @@ export const PAGE = {
   replaced: "Staff drew a new winner in your place.",
   claimLabel: "Claim prize",
   ticketLabel: BUTTONS.getPrize.label,
-  /** The notice at the top: the prize soonest to run out (`left`: the time left to claim it, in words), and how many more wait in Yours. */
+  /**
+   * The notice at the top: the prize soonest to run out (`left`: the time left to claim it, rounded down, as "over 28
+   * hours"; Yours shows the exact Claim by), and how many more wait in Yours.
+   */
   claimNotice: (prize: string, ticket: boolean, more: number, left: string) =>
-    `You won ${prize}! ${ticket ? "Press Get your prize to open a ticket with the staff." : `Claim it within ${left}.`}${more ? ` You have ${more} more to claim in Yours.` : ""}`,
+    `You won ${prize}! ${ticket ? "Press Get your prize to open a ticket with the staff." : `You have ${left} left to claim it.`}${more ? ` You have ${more} more to claim in Yours.` : ""}`,
+  /** The time left to claim, rounded down: "over 28 hours", or under a minute at the very end. */
+  over: (time: string) => `over ${time}`,
+  underAMinute: "under a minute",
 
   // Results
   enteredAll: (n: number, tickets: number) => (n ? `${people(n)} entered${tickets !== n ? `, with ${entries(tickets)}` : ""}.` : "Nobody entered."),
@@ -336,6 +342,9 @@ export const PAGE = {
   nobodyCould: "Nobody who entered could win.",
   drawStopped: TEXT.drawStopped,
   youWon: "You won this one.",
+  /** The person viewing, among a giveaway's winners (named first): "Won by you and Cy.", and at the start of a fact or line. */
+  you: "you",
+  youStart: "You",
   youWereIn: TEXT.youWereIn,
   youWerent: TEXT.youWerent,
   claimedBy: (names: string[]) => (names.length === 1 ? `${names[0]} claimed it.` : `${joinList(names)} claimed theirs.`),
@@ -375,7 +384,7 @@ export const PAGE = {
   claim: { notWinner: TEXT.notWinner, claimed: TEXT.claimedAlready, drawing: TEXT.stillDrawing, replaced: TEXT.claimReplaced, over: TEXT.claimOver },
 
   // Manage
-  whoLine: "On this page, people with Manage Server run giveaways. In Discord, the owner and the staff roles on the General page of /settings do.",
+  whoLine: "On this page, anyone with Manage Server can run giveaways. In Discord, the server owner and the staff roles set in /settings can.",
   status: { running: "Running", drawing: "Drawing", ended: "Ended", cancelled: "Cancelled", waiting: "Waiting to claim" },
   title: (n: number, prize: string) => `#${n} · ${prize}`,
   cancelledBy: (by: string) => `Cancelled by ${by}.`,
@@ -391,6 +400,8 @@ export const PAGE = {
   /** Reroll on one winner's row in Who was drawn (a winner who hasn't claimed yet). */
   rerollOne: (name: string) => `Draw someone else in place of ${name}?`,
   rerollLine: "The winner you pick loses the prize. A new one is drawn at random from the people never drawn.",
+  /** Reroll on a waiting winner's row: the time they still have, rounded down (`left`: "over 28 hours"). */
+  rerollWait: (name: string, left: string) => `${name} still has ${left} to claim it.`,
   emptyTitle: (n: number) => `Draw for giveaway #${n}'s empty places?`,
   emptyLine: (n: number) => `${n === 1 ? "1 place is" : `${n} places are`} empty. The bot draws a winner for each from the people never drawn.`,
   drawn: { won: "Won", claimed: "Claimed", replaced: "Replaced", expired: "Time ran out", skipped: "Skipped", waiting: "Waiting to claim" } as Readonly<Record<string, string>>,
@@ -404,9 +415,9 @@ export const PAGE = {
     [account ? `Their Discord account is ${account} old.` : "", joined ? `They joined the server ${joined} ago.` : "", "Check before handing out the prize."].filter(Boolean).join(" "),
   /** Who was drawn, with GIVEAWAYS_DM on: the DM goes later, through the queue, and Camel's app may refuse it (camel-app-rules.md). */
   dmLine: "The bot also DMs each winner when it's allowed to. If a DM can't go, the winner still finds the news in the channel.",
-  /** What only the bot's owner changes (config.ts), through camel-builder. */
+  /** What only the bot's owner changes (config.ts), through camel-builder. Staff read it too, so it names the owner. */
   ownerLine: (dm: boolean, pings: boolean) =>
-    `To ${[dm ? "" : "DM winners", pings ? "" : "ping a role when a giveaway starts"].filter(Boolean).join(" or ")}, the bot's owner asks camel-builder.`,
+    `The bot doesn't ${[dm ? "" : "DM winners", pings ? "" : "ping a role when a giveaway starts"].filter(Boolean).join(" or ")}. The bot's owner can ask camel-builder to turn that on.`,
 
   // Start, End, Reroll, Cancel from the page
   previewPrize: "Your prize",

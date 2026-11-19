@@ -65,7 +65,7 @@ test("the giveaways bot checks cleanly and its compiled page has 172 parts, ten 
   assert.deepEqual([page.access, lit(page.title), page.refresh, page.order, page.kit], ["member", "Giveaways", "off", 22, 4]);
   const counts: Record<string, number> = {};
   for (const node of nodes(page.root)) counts[node.t] = (counts[node.t] ?? 0) + 1;
-  assert.deepEqual(counts, { Page: 1, Section: 36, Stat: 8, Text: 71, Button: 11, Tabs: 1, Tab: 6, List: 6, Tag: 4,
+  assert.deepEqual(counts, { Page: 1, Section: 36, Stat: 7, Text: 72, Button: 11, Tabs: 1, Tab: 6, List: 6, Tag: 4,
     DiscordLink: 4, Form: 2, Field: 16, Message: 2, Table: 2, Window: 2 });
   assert.equal(Object.values(counts).reduce((sum, n) => sum + n, 0), 172);
   assert.deepEqual(fetchPlan(page), fetches);
@@ -301,8 +301,9 @@ test("Running shows a member the giveaways in the two channels with the newest o
   } finally { rig.exec("update giveaways_giveaways set role_id = null where guild_id = ? and number = 17", GUILD); }
 
   assert.deepEqual([cy.to_claim, cy.claim_giveaway, cy.claim_label, cy.wins, cy.mine], [1, 18, "Claim prize", 3, 2]);
-  // The time left to claim, rounded down: the draw was moments ago, with 2 days to claim.
-  assert.equal(cy.claim_line, "You won Mystery game key! Claim it within 47 hours.");
+  // The time left to claim, rounded down and said as "over", so it never says more than Claim by: the draw was moments
+  // ago, with 2 days to claim.
+  assert.equal(cy.claim_line, "You won Mystery game key! You have over 47 hours left to claim it.");
   const steam = findRow(cy.running, 14);
   assert.deepEqual([steam.in, steam.can_join, steam.can_leave, steam.chance_line], [true, false, true, "Your chance so far is about 1 in 4."]);
   const print = findRow(cy.running, 17);
@@ -360,19 +361,25 @@ test("Results pages and searches the draw history, and tells each viewer what ha
     assert.equal(result(6).late_line, "The bot couldn't run when this was due, so the draw was 12 minutes late. Entries closed on time.");
     assert.equal(result(7).won_line, "Nobody entered, so nobody won.");
     assert.equal(result(8).ended_line, "Ended early by Ada.");
-    // A row says what happened to their entry only when they won or were in; "You didn't enter" is the window's.
+    // A row says what happened to their entry only when they were in and didn't win: a win is in the won line ("you"),
+    // and the window says "You won this one." in green. "You didn't enter" is the window's.
     for (const n of [19, 18, 10, 3, 6]) {
-      const won = [19, 18, 10].includes(n), cy = won ? "You won this one." : "You were in.";
+      const won = [19, 18, 10].includes(n);
       const row = result(n);
       if (viewer === "owner") {
         assert.deepEqual([row.your_line, row.you_won_line, row.you_in_line, row.out_line], [undefined, undefined, undefined, "You didn't enter this one."]);
       } else {
-        assert.deepEqual([row.your_line, row.you_won_line, row.you_in_line, row.out_line], [cy, won ? cy : undefined, won ? undefined : cy, undefined]);
+        assert.deepEqual([row.your_line, row.you_won_line, row.you_in_line, row.out_line],
+          won ? [undefined, "You won this one.", undefined, undefined] : ["You were in.", undefined, "You were in.", undefined]);
       }
     }
     for (const key of ["your_line", "out_line"]) assert.ok(!Object.hasOwn(result(1), key));
+    // The person viewing is "you", named first, in the won line, the window's Won by fact and the claimed line.
+    const cy = viewer === "member";
+    assert.deepEqual([result(18).won_line, result(18).winner_names], cy ? ["Won by you and Bo.", "You and Bo"] : ["Won by Bo and Cy.", "Bo and Cy"]);
+    assert.deepEqual([result(19).won_line, result(19).claimed_line], cy ? ["Won by you.", "You claimed it."] : ["Won by Cy.", "Cy claimed it."]);
     // The window's facts, and nobody entering said once.
-    assert.deepEqual([result(18).winner_names, result(18).entered_fact, result(18).host], ["Bo and Cy", "2 people, with 4 entries", "Ada"]);
+    assert.deepEqual([result(18).entered_fact, result(18).host], ["2 people, with 4 entries", "Ada"]);
     assert.deepEqual([result(7).nobody_line, result(7).entered_fact, Object.hasOwn(result(7), "entered_line"), Object.hasOwn(result(7), "winner_names")],
       ["Nobody entered, so nobody won.", "Nobody", false, false]);
   }
@@ -384,7 +391,7 @@ test("Manage counts the server, filters all twenty giveaways, and shows the sett
   assert.deepEqual([admin.running, admin.entries, admin.ended_week, admin.waiting], [5, 22, 3, 2]);
   assert.deepEqual(admin.settings, { ...defaultSettings, channel: CHANNELS.giveaways, log_channel: CHANNELS.log,
     claim_time: 2 * DAY, bonus_entries: 2, blocked_roles: [ROLES.muted], bonus_roles: [ROLES.booster] });
-  assert.equal(admin.owner_line, "To DM winners or ping a role when a giveaway starts, the bot's owner asks camel-builder.");
+  assert.equal(admin.owner_line, "The bot doesn't DM winners or ping a role when a giveaway starts. The bot's owner can ask camel-builder to turn that on.");
   const list = async (args: Args) => {
     const answer = await staffRead(rig, "admin", { view: "list", ...firstPage, ...args });
     for (const row of rows(answer)) {
@@ -452,15 +459,19 @@ test("the draw lists skips and replacements in order, and entries page and searc
     assert.deepEqual(await drawn(n, 2), { rows: [], total: 2 });
   }
   // Bo and Cy haven't claimed the game key: each row says until when, and offers Reroll once someone new can be drawn.
-  const waiting = async () => rows(await drawn(18)).map(r => [r.name, r.tag, r.tone, typeof r.claim_by === "number" && r.claim_by > Date.now(), r.can_reroll, r.reroll_title, r.number]);
-  assert.deepEqual(await waiting(), [["Bo", "Waiting to claim", "warning", true, false, undefined, 18], ["Cy", "Waiting to claim", "warning", true, false, undefined, 18]]);
+  // The confirm says how long they still have, rounded down (the draw was moments ago, with 2 days to claim).
+  const waiting = async () => rows(await drawn(18)).map(r => [r.name, r.tag, r.tone, typeof r.claim_by === "number" && r.claim_by > Date.now(), r.can_reroll, r.reroll_title, r.reroll_line, r.number]);
+  assert.deepEqual(await waiting(), [["Bo", "Waiting to claim", "warning", true, false, undefined, undefined, 18], ["Cy", "Waiting to claim", "warning", true, false, undefined, undefined, 18]]);
   const [key] = rig.query<Giveaway>("select * from giveaways_giveaways where guild_id = ? and number = 18", GUILD);
   rig.exec("insert into giveaways_entries (guild_id, number, user_id, name, tickets, entered_at) values (?, 18, ?, ?, 1, ?)", GUILD, P.mika.id, P.mika.name, key!.ends_at - 1_000);
   try {
     assert.deepEqual(await waiting(), [
-      ["Bo", "Waiting to claim", "warning", true, true, "Draw someone else in place of Bo?", 18],
-      ["Cy", "Waiting to claim", "warning", true, true, "Draw someone else in place of Cy?", 18],
+      ["Bo", "Waiting to claim", "warning", true, true, "Draw someone else in place of Bo?", "Bo still has over 47 hours to claim it.", 18],
+      ["Cy", "Waiting to claim", "warning", true, true, "Draw someone else in place of Cy?", "Cy still has over 47 hours to claim it.", 18],
     ]);
+    // Each has Reroll on their own row, so the window's Reroll a winner isn't offered: one Reroll per winner.
+    const window = await staffRead(rig, "admin", { view: "one", giveaway: 18 });
+    assert.deepEqual([window.can_reroll, window.reroll_choices, Object.hasOwn(window, "reroll_title")], [false, [], false]);
   } finally { rig.exec("delete from giveaways_entries where guild_id = ? and number = 18 and user_id = ?", GUILD, P.mika.id); }
   const entries = (args: Args) => staffRead(rig, "admin", { view: "entries", giveaway: 13, ...firstPage, ...args });
   const first = await entries({});

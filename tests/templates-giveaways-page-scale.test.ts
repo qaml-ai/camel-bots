@@ -176,7 +176,7 @@ async function boardReads(read: Read, cy: boolean) {
     for (const n of [1, 2]) await page(read, board, { view: "ended" }, n, limit, shownResults);
   }
   const [found] = await page(read, board, { view: "ended", q: "anniversary" }, 1, 25, [DRAW]);
-  assert.equal(found!.won_line, "Won by Cy.");
+  assert.equal(found!.won_line, cy ? "Won by you." : "Won by Cy.");
   assert.match(found!.skipped_line ?? "", /^2,000 people drawn were skipped\./);
 }
 

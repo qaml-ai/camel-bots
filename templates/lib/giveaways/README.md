@@ -76,25 +76,28 @@ fixed word in them is bound to Manage Server's data, so a member's page has no t
   works: the draw, and the server's rules (account age, time in the server, roles that can't enter, extra entries,
   time to claim).
 - **Yours** (a red count of prizes to claim): their running entries and their wins, prizes to claim first, 10 a page,
-  with Claim prize or Leave giveaway. A Leave on a card whose giveaway ended meanwhile (the page doesn't refresh) says
+  with Claim by (the exact date and time, as the giveaway window shows it) and Claim prize, or Leave giveaway. The
+  notice at the top gives the time left, rounded down and said as "over 28 hours", so it never contradicts the date. A Leave on a card whose giveaway ended meanwhile (the page doesn't refresh) says
   it ended to someone who is in it, and "You're not in that giveaway." to anyone else.
-- **Results**: settled giveaways, newest first, 10 a page, searched by prize or number. A row is three lines at most:
-  the prize, who won, and one small line (when it ended, how many entered, and what happened to their entry only when
-  they won or were in). A row opens Results, a window drawn from the row alone (no fetch): their own result first, the
+- **Results**: settled giveaways, newest first, 10 a page, searched by prize (or number, which members never see). A
+  row is three lines at most: the prize, who won ("you" for the person viewing, named first: "Won by you and Cy."), and
+  one small line (when it ended, how many entered, and "You were in." when they were in and didn't win). A row opens Results, a window drawn from the row alone (no fetch): their own result first, the
   facts (Won by, Entered, Hosted by, Drawn), then claims, redraws, skips, late draws, early ends and "You didn't enter
   this one.", as the Results card says them.
 - **Start**: the start form (prize, about, Runs for, winners, Post in, Only this role can enter) beside a live preview
   of the post, drawn by `runningPost`, the code that posts it.
-- **Manage**: four tiles (Running, Entered so far, Ended this week, Waiting to be claimed) and every giveaway in a
-  table (search, a Show filter): those with a winner waiting to claim first (Waiting to claim, the soonest deadline
+- **Manage**: three tiles (Entered so far, Ended this week, Winners yet to claim) and every giveaway in a table
+  (search, a Show filter; the columns Giveaway, Status, Ends or ended, Entered and Channel, so a phone shows Status
+  beside the pinned first column): those with a winner waiting to claim first (Waiting to claim, the soonest deadline
   first), then the running ones by end time, then the rest, newest first. A row opens the giveaway window: its facts,
-  End giveaway now (Finish the draw for a stuck one), Reroll a winner (a pick of the current winners), Draw for the
+  End giveaway now (Finish the draw for a stuck one), Reroll a winner (a pick of the current winners who have no Reroll
+  on their own row: those who claimed, or any winner when there's no time to claim; so each winner has one), Draw for the
   empty places, Cancel giveaway (its confirm says "Call it off", as the page's own Cancel sits beside it), Who was
   drawn (with why each was skipped, a warning for new accounts, and for a winner who hasn't claimed yet Waiting to
-  claim, Claim by and Reroll) and the entries (gone 30 days after the end, which `cleared_line` says).
+  claim, Claim by and Reroll, whose confirm says how long they still have to claim) and the entries (gone 30 days after the end, which `cleared_line` says).
 - **Settings**: the module's settings, as /settings has them, beside a live preview of the winners' announcement
   (Winner message and Time to claim a prize as the form holds them). Bot-wide switches (`GIVEAWAYS_DM`, `ROLE_PINGS`)
-  are not on it: `owner_line` says the bot's owner asks camel-builder.
+  are not on it: `owner_line` says what is off, and that the bot's owner can ask camel-builder to turn it on.
 
 Who sees what. A member sees a giveaway in Running and Results only in a channel Discord says they can view: the list
 takes the distinct channels of the giveaways it would show (2 at most, `VIEW_CHANNELS`, by their newest giveaway: the
@@ -145,10 +148,11 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   and `total`. One: the facts (`number prize tag tone channel_id message_id host starts_at ends_at? ended_at? about?
   role_id? level? winners entered_line`), the lines (`ended_line won_line redraws_line draw_line cleared_line
   dm_line`, each when it applies), `can_end_now can_finish can_reroll can_draw_empty can_cancel has_entries
-  has_drawn`, the windows' titles and lines, and `reroll_choices` (`{ label, value }`, the current winners) with
+  has_drawn`, the windows' titles and lines, and `reroll_choices` (`{ label, value }`, the current winners not waiting
+  to claim) with
   `reroll_default` when there is one. Drawn: `rows` (`id user_id number name tag tone drawn_at claim_by? can_reroll
-  reroll_title? reason_line? warn_line?`; `claim_by` for a winner waiting to claim, `can_reroll` while someone new
-  can be drawn).
+  reroll_title? reroll_line? reason_line? warn_line?`; `claim_by` for a winner waiting to claim, `can_reroll` while
+  someone new can be drawn, `reroll_line` the time they still have).
   Entries: `rows` (`id user_id name tickets entered_at`) and `total`, searched by name or user ID.
 - `giveaways_preview` (`needs: ["manageServer"]`): Start's fields as the form holds them (`prize about winners
   giveaways_runs_for giveaways_post_channel giveaways_only_role level`). `layout`: the post as `runningPost` draws it

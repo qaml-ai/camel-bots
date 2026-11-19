@@ -90,11 +90,13 @@ function waitWords(ms: number): string {
   return plural(Math.max(1, Math.ceil(ms / MINUTE)), "minute");
 }
 
-/** The time left before a deadline, rounded down so it is never later than it is: "2 days", "28 hours", "40 minutes". */
+/**
+ * The time left before a deadline, rounded down and said with "over", so it never says more time than the deadline's
+ * exact date shows (Claim by): "over 2 days", "over 28 hours", "over 40 minutes", "under a minute".
+ */
 function leftWords(ms: number): string {
-  if (ms >= 2 * DAY) return plural(Math.floor(ms / DAY), "day");
-  if (ms >= HOUR) return plural(Math.floor(ms / HOUR), "hour");
-  return plural(Math.max(1, Math.floor(ms / MINUTE)), "minute");
+  if (ms < MINUTE) return PAGE.underAMinute;
+  return PAGE.over(ms >= 2 * DAY ? plural(Math.floor(ms / DAY), "day") : ms >= HOUR ? plural(Math.floor(ms / HOUR), "hour") : plural(Math.floor(ms / MINUTE), "minute"));
 }
 
 /** Why someone can't join, in the page's words: a card's line, or a Join's refusal. */
@@ -283,23 +285,27 @@ async function mine(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) 
 async function resultLines(ctx: Ctx, g: Giveaway, winners: readonly Winner[], tickets: number | undefined, me: string, now: number): Promise<Row> {
   const names = new Map(winners.map(w => [w.user_id, nameOf(w.name)]));
   const won = current(winners), purged = now > g.ends_at + ENTRIES_KEPT_MS;
-  const winnerNames = won.map(w => names.get(w.user_id)!);
+  // The person viewing is "you", named first: "Won by you and Cy.", "You and Cy" (the window's fact), "You claimed it."
+  const youFirst = (list: readonly Winner[]) => [...list].sort((a, b) => Number(b.user_id === me) - Number(a.user_id === me));
+  const namesOf = (list: readonly Winner[], start: boolean) =>
+    youFirst(list).map((w, at) => (w.user_id !== me ? names.get(w.user_id)! : start && at === 0 ? PAGE.youStart : PAGE.you));
   const nobody = won.length ? "" : (await stoppedAtCap(ctx, g, winners)) ? PAGE.drawStopped : g.entries ? PAGE.nobodyCould : PAGE.nobodyEntered;
   const row: Row = {
     id: g.number, number: g.number, prize: prizeOf(g), ended_at: g.ended_at ?? g.ends_at, drawn_at: g.ended_at ?? g.ends_at, channel_id: g.channel_id, message_id: g.message_id,
-    host: nameOf(g.host_name), entered_fact: PAGE.enteredCount(g.entries, g.tickets), won_line: won.length ? PAGE.wonBy(winnerNames) : nobody,
+    host: nameOf(g.host_name), entered_fact: PAGE.enteredCount(g.entries, g.tickets), won_line: won.length ? PAGE.wonBy(namesOf(won, false)) : nobody,
   };
   // The window's facts: who won, or the sentence that says why nobody did.
-  if (won.length) row.winner_names = joinList(winnerNames);
+  if (won.length) row.winner_names = joinList(namesOf(won, true));
   else row.nobody_line = nobody;
   // Nobody entered: the won line says so already.
   if (g.entries) row.entered_line = PAGE.enteredAll(g.entries, g.tickets);
-  // The list says only what happened to their own entry; "You didn't enter" is in the window alone.
-  if (won.some(w => w.user_id === me)) row.your_line = row.you_won_line = PAGE.youWon;
+  // The list says only what happened to their own entry, and a win is in the won line already. "You won this one" is
+  // the window's green line, and "You didn't enter" is in the window alone.
+  if (won.some(w => w.user_id === me)) row.you_won_line = PAGE.youWon;
   else if (!purged && tickets) row.your_line = row.you_in_line = PAGE.youWereIn(tickets);
   else if (!purged) row.out_line = PAGE.youWerent;
-  const claimed = winners.filter(w => w.status === "claimed").map(w => names.get(w.user_id)!);
-  if (claimed.length) row.claimed_line = PAGE.claimedBy(claimed);
+  const claimed = winners.filter(w => w.status === "claimed");
+  if (claimed.length) row.claimed_line = PAGE.claimedBy(namesOf(claimed, true));
   const redraws = winners.filter(w => w.replaces).map(w => {
     const old = winners.find(o => o.user_id === w.replaces), oldName = names.get(w.replaces!) ?? "someone";
     return old?.status === "expired" ? PAGE.redrawClaim(names.get(w.user_id)!, oldName) : PAGE.redrawStaff(names.get(w.user_id)!, oldName);
@@ -460,6 +466,10 @@ async function one(args: Args, who: PageCaller, ctx: Ctx) {
   const purged = now > g.ends_at + ENTRIES_KEPT_MS, settledEnd = g.status === "ended" && g.step === "";
   const pool = settledEnd && !purged && g.entries > 0 ? await poolTickets(ctx, g) : 0;
   const empty = settledEnd ? Math.max(0, g.winners - won.length) : 0;
+  // Reroll a winner offers only the winners without a Reroll on their own row in Who was drawn (drawn(): a winner
+  // waiting to claim, with the same entries kept and someone never drawn): one who claimed, or any winner when there's
+  // no time to claim. So each winner has one Reroll.
+  const free = won.filter(w => !waitingClaim(w, g, now));
   const row: Row = {
     number: g.number, prize: prizeOf(g), ...statusTag(g, now, winners.some(w => waitingClaim(w, g, now))), channel_id: g.channel_id, message_id: g.message_id, host: nameOf(g.host_name),
     starts_at: g.starts_at, entered_line: PAGE.enteredAll(g.entries, g.tickets), winners: g.winners,
@@ -467,7 +477,7 @@ async function one(args: Args, who: PageCaller, ctx: Ctx) {
     ...(g.status === "running" && now < g.ends_at ? { ends_at: g.ends_at } : {}),
     can_end_now: g.status === "running" && g.step === "" && now < g.ends_at,
     can_finish: g.step !== "" || (g.status === "running" && now >= g.ends_at),
-    can_reroll: settledEnd && !purged && won.length > 0 && pool > 0,
+    can_reroll: settledEnd && !purged && free.length > 0 && pool > 0,
     can_draw_empty: settledEnd && !purged && empty > 0 && pool > 0,
     can_cancel: g.status === "running",
     has_entries: g.entries > 0 && !purged && g.status !== "cancelled", has_drawn: winners.length > 0,
@@ -490,14 +500,15 @@ async function one(args: Args, who: PageCaller, ctx: Ctx) {
   if (row.can_end_now) row.end_title = PAGE.endTitle(g.number);
   if (row.can_finish) row.finish_title = PAGE.finishTitle(g.number);
   if (row.can_draw_empty) Object.assign(row, { empty_title: PAGE.emptyTitle(g.number), empty_line: PAGE.emptyLine(empty) });
-  const choices = row.can_reroll ? won.map(w => ({ label: nameOf(w.name), value: w.user_id })) : [];
+  const choices = row.can_reroll ? free.map(w => ({ label: nameOf(w.name), value: w.user_id })) : [];
   if (row.can_reroll) Object.assign(row, { reroll_title: PAGE.rerollTitle(g.number), ...(choices.length === 1 ? { reroll_default: choices[0]!.value } : {}) });
   return { ...row, reroll_choices: choices };
 }
 
 /**
  * Who was drawn, in the order of the draw, paged: what happened to each, and a warning for new accounts. A winner who
- * hasn't claimed yet says until when, with Reroll while someone new can be drawn. A round that stopped at its skip
+ * hasn't claimed yet says until when, with Reroll while someone new can be drawn (its confirm says how long they
+ * still have, as staff who reroll a winner mid-window take a prize they could still claim). A round that stopped at its skip
  * cap drew 2,000 people or more, so the list pages (each row needs the whole draw for its names).
  */
 async function drawn(args: Args, who: PageCaller, ctx: Ctx) {
@@ -517,7 +528,8 @@ async function drawn(args: Args, who: PageCaller, ctx: Ctx) {
     const waiting = waitingClaim(w, g, now), reroll = waiting && pool > 0;
     return { id: w.user_id, user_id: w.user_id, number: g.number, name: names.get(w.user_id)!, tag: waiting ? PAGE.drawn.waiting! : PAGE.drawn[w.status] ?? w.status,
       tone: waiting ? "warning" : w.status === "won" || w.status === "claimed" ? "success" : "muted", drawn_at: w.drawn_at,
-      ...(waiting ? { claim_by: w.claim_by! } : {}), can_reroll: reroll, ...(reroll ? { reroll_title: PAGE.rerollOne(names.get(w.user_id)!) } : {}),
+      ...(waiting ? { claim_by: w.claim_by! } : {}), can_reroll: reroll,
+      ...(reroll ? { reroll_title: PAGE.rerollOne(names.get(w.user_id)!), reroll_line: PAGE.rerollWait(names.get(w.user_id)!, leftWords(w.claim_by! - now)) } : {}),
       ...(reason ? { reason_line: reason } : {}), ...(warn ? { warn_line: warn } : {}) };
   });
   return { rows, total: winners.length };
@@ -769,7 +781,7 @@ const settingsFields: Record<string, JsonSchema> = {
 };
 const settingsShape = object(settingsFields, ["account_age", "member_age", "bonus_entries", "claim_time", "message", "blocked_roles", "bonus_roles"]);
 const adminRow = object({
-  ...fields(string, "id user_id title prize channel_id message_id tag tone name reason_line warn_line reroll_title"), ...fields(integer, "number entries tickets"),
+  ...fields(string, "id user_id title prize channel_id message_id tag tone name reason_line warn_line reroll_title reroll_line"), ...fields(integer, "number entries tickets"),
   ...fields(number, "at drawn_at entered_at claim_by"), can_reroll: boolean,
 }, ["id"]);
 const adminOutput = object({

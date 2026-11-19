@@ -284,6 +284,9 @@ test("Reroll on a waiting winner's row, pressed from a window loaded before they
   // Staff open #18's window: Bo and Cy are waiting to claim, each with Reroll on their row.
   const drawn = ok(await rig.pageAs("owner", "data", "giveaways_admin", { view: "drawn", giveaway: 18, page: 1, limit: 10 })).outcome.result as { rows: Array<Record<string, unknown>> };
   assert.deepEqual(drawn.rows.map(row => [row.name, row.tag, row.can_reroll]), [["Bo", "Waiting to claim", true], ["Cy", "Waiting to claim", true]]);
+  // So the window's Reroll a winner isn't offered: each winner has one Reroll, their row's.
+  const window = async () => ok(await rig.pageAs("owner", "data", "giveaways_admin", { view: "one", giveaway: 18 })).outcome.result as Record<string, unknown>;
+  assert.deepEqual([(await window()).can_reroll, (await window()).reroll_choices], [false, []]);
   // Cy claims meanwhile. Staff press Reroll on Cy's row as the window still shows it: refused, and nothing changes.
   ok(await rig.click("giveaways:claim:18", { user: CY, channel: CHANNELS.giveaways }));
   const before = rowsAfter(rig, 18);
@@ -291,6 +294,9 @@ test("Reroll on a waiting winner's row, pressed from a window loaded before they
   refused(stale, "Cy claimed their prize already, so they stay a winner.");
   assert.deepEqual(stale.actions, []);
   assert.deepEqual(rowsAfter(rig, 18), before);
+  // Cy, who claimed, has no Reroll on her row now: Reroll a winner offers her alone.
+  const claimed = await window();
+  assert.deepEqual([claimed.can_reroll, claimed.reroll_choices, claimed.reroll_default], [true, [{ label: "Cy", value: CY.id }], CY.id]);
   // Bo's time to claim runs out before the claim timer has run: Reroll on his row is refused too, and he isn't replaced.
   rig.exec("update giveaways_winners set claim_by = ? where guild_id = ? and number = 18 and user_id = ?", Date.now() - 1_000, GUILD, BO.id);
   const late = rowsAfter(rig, 18);
@@ -397,7 +403,7 @@ async function withServer<T>(run: () => Promise<T>): Promise<T> {
   };
   host.getRole = async function (guild, role) {
     const named = guild === GUILD ? ROLE_NAMES[role] : undefined;
-    return named ? { id: role, name: named.name, mentionable: false } : getRole.call(this, guild, role);
+    return named ? { id: role, name: named.name, mentionable: false, managed: false } : getRole.call(this, guild, role);
   };
   try { return await run(); } finally { Object.assign(host, { listChannels, getRole }); }
 }
