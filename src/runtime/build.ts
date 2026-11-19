@@ -103,9 +103,12 @@ export class Builds {
     this.limits = { wallMs: options.wallMs ?? BUILD_LIMITS.wallMs, memoryMb: options.memoryMb ?? BUILD_LIMITS.memoryMb };
   }
 
-  /** The bot's files bundled to one script that sets `__bot` to the entry's exports, or a BundleError: what esbuild says, or a limit. */
+  /**
+   * The bot's files bundled to one script that sets `__bot` to the entry's exports, or a BundleError: what esbuild says,
+   * or a limit. No source map: for a size (src/templates/fit.ts, draft.ts), where none would be kept.
+   */
   async bundle(sources: Record<string, string>, entry: string): Promise<string> {
-    return (await this.bundleMapped(sources, entry)).script;
+    return (await this.esbuild(sources, entry, false)).script;
   }
 
   /**
@@ -115,13 +118,19 @@ export class Builds {
    * kept beside the version and never given to bot code; the script doesn't name it.
    */
   async bundleMapped(sources: Record<string, string>, entry: string): Promise<{ script: string; sourceMap: string }> {
+    const { script, sourceMap } = await this.esbuild(sources, entry, true);
+    return { script, sourceMap: sourceMap! };
+  }
+
+  /** esbuild's bundle, with its map when `mapped`: the script is the same either way (an external map adds no comment). */
+  private async esbuild(sources: Record<string, string>, entry: string, mapped: boolean): Promise<{ script: string; sourceMap?: string }> {
     checkSize(sources);
     if (!Object.hasOwn(sources, entry)) throw problem("No entry", `The entry ${entry} is not among the bot's files`);
     const build = await context({
       entryPoints: [entry], bundle: true, write: false, format: "iife", globalName: "__bot", platform: "neutral", target: "es2023",
       plugins: [files(sources)], logLevel: "silent", legalComments: "none", charset: "utf8",
-      // Written nowhere (write: false); esbuild names its two outputs after it.
-      outfile: "bot.js", minifyWhitespace: true, sourcemap: "external", sourcesContent: false,
+      // Written nowhere (write: false); esbuild names its outputs after it.
+      outfile: "bot.js", minifyWhitespace: true, ...(mapped ? { sourcemap: "external" as const, sourcesContent: false } : {}),
     });
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -130,7 +139,8 @@ export class Builds {
         new Promise<never>((_, reject) => { timer = setTimeout(() => { void build.cancel(); reject(tooLong(this.limits.wallMs)); }, this.limits.wallMs); }),
       ]);
       const outputs = built.outputFiles!;
-      return { script: outputs.find(file => !file.path.endsWith(".map"))!.text, sourceMap: leanSourceMap(outputs.find(file => file.path.endsWith(".map"))!.text) };
+      const script = outputs.find(file => !file.path.endsWith(".map"))!.text, map = outputs.find(file => file.path.endsWith(".map"));
+      return map ? { script, sourceMap: leanSourceMap(map.text) } : { script };
     } catch (error) {
       const errors = (error as { errors?: { text: string; location?: { file: string; line: number } | null }[] }).errors;
       if (!errors) throw error;
