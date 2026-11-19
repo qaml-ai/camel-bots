@@ -135,7 +135,7 @@ function planPages(input: PlanInput, after: Readonly<Record<string, string>>, in
   const pages = Object.keys(after).filter(path => path.startsWith("ui/"));
   if (!pages.length && ownSettings) return every("settings", "The bot's Settings page on the web would go: a bot has it only while it has no page of its own.");
   const edit = uiExportEdit(after["bot.ts"]);
-  if ("why" in edit) return every("bot_ts", edit.why, UI_EXPORT_HOW);
+  if ("why" in edit) return every("bot_ts", edit.why, edit.byHand ? UI_EXPORT_HOW : undefined);
   if ("botTs" in edit) {
     const count = (op: "data" | "methods") => installed.reduce((sum, id) => sum + (handlers[id]?.[op] ?? 0), 0);
     const data = count("data"), methods = count("methods");

@@ -255,6 +255,12 @@ const CAMEL_BOTS_TYPES = /^import type \{\s*([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$
  */
 export const BOT_TS_MAX = 16 * 1024;
 
+/**
+ * A line that hands over every page handler: UI_EXPORT as camel-builder may type it by hand too, without `satisfies
+ * Ui`, with a comment after it, or ending in CRLF's \r. So doing what a skip's `add` says is never met with that skip.
+ */
+const EXPORTS_BOT_UI = /^export const ui = bot\.ui(?: satisfies Ui)?;(?:[ \t]*\/\/.*)?$/;
+
 /** Whether a line exports something named `ui`, or everything (`export {`, `export *`): line by line, in linear time. */
 function exportsUi(line: string): boolean {
   if (/^[ \t]*export[ \t]*([{*]|$)/.test(line)) return true;
@@ -275,18 +281,20 @@ function exportsUi(line: string): boolean {
  * those modules and that storage has (botTs(ids, true, storage)). CRLF line ends match no anchor. Every test is a line's,
  * or one linear scan, and a bot.ts over BOT_TS_MAX is read as one the owner changed before any of them runs.
  */
-export function uiExportEdit(text: string | undefined): { has: true } | { botTs: string } | { why: string } {
-  if (text === undefined) return { why: "The bot has no bot.ts." };
-  if (text.length > BOT_TS_MAX) return { why: "bot.ts doesn't compose its modules the usual way." };
+export function uiExportEdit(text: string | undefined): { has: true } | { botTs: string } | { why: string; byHand: boolean } {
+  // `byHand`: whether adding UI_EXPORT_HOW to bot.ts makes the next plan add the page. Not for a bot with no bot.ts, nor
+  // one past BOT_TS_MAX, which no line added brings back under it.
+  if (text === undefined) return { why: "The bot has no bot.ts.", byHand: false };
+  if (text.length > BOT_TS_MAX) return { why: "bot.ts doesn't compose its modules the usual way.", byHand: false };
   const lines = text.split("\n");
-  if (lines.includes(UI_EXPORT) || (/^export const ui\b/m.test(text) && /\.\.\.bot\.ui\.data\b/.test(text) && /\.\.\.bot\.ui\.methods\b/.test(text))) return { has: true };
-  if (lines.some(exportsUi)) return { why: "bot.ts has a ui export of its own." };
-  if (/\bUi\b|\bbot\.ui\b/.test(text)) return { why: "bot.ts already names Ui or bot.ui." };
+  if (lines.some(line => EXPORTS_BOT_UI.test(line.trimEnd())) || (/^export const ui\b/m.test(text) && /\.\.\.bot\.ui\.data\b/.test(text) && /\.\.\.bot\.ui\.methods\b/.test(text))) return { has: true };
+  if (lines.some(exportsUi)) return { why: "bot.ts has a ui export of its own.", byHand: true };
+  if (/\bUi\b|\bbot\.ui\b/.test(text)) return { why: "bot.ts already names Ui or bot.ui.", byHand: true };
   // Lines, not text.replace: the same words in a comment, or `$` in a name, must not move the edit.
   const imports = lines.flatMap((line, at) => { const found = CAMEL_BOTS_TYPES.exec(line); return found ? [{ at, names: found[1]! }] : []; });
   const composes = lines.filter(line => line.startsWith("const bot = compose("));
   const tools = lines.flatMap((line, at) => (line === TOOLS_EXPORT ? [at] : []));
-  if (imports.length !== 1 || composes.length !== 1 || tools.length !== 1) return { why: "bot.ts doesn't compose its modules the usual way." };
+  if (imports.length !== 1 || composes.length !== 1 || tools.length !== 1) return { why: "bot.ts doesn't compose its modules the usual way.", byHand: true };
   const edited = [...lines];
   edited[imports[0]!.at] = `import type { ${imports[0]!.names}, Ui } from "camel-bots";`;
   edited.splice(tools[0]! + 1, 0, UI_EXPORT);

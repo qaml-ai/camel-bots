@@ -70,7 +70,7 @@ test("uiExportEdit makes every catalog entry's generated bot.ts, in both storage
     }
   }
   const generated = botTs(["dice"], false);
-  assert.deepEqual(uiExportEdit(undefined), { why: "The bot has no bot.ts." });
+  assert.deepEqual(uiExportEdit(undefined), { why: "The bot has no bot.ts.", byHand: false });
   // The anchors are whole lines: the same words in a comment move nothing, and `$` in a name is kept as it is.
   const commented = `// import type { Bot, Manifest, Tools } from "camel-bots";\n// export const tools = bot.tools satisfies Tools;\n${generated}`;
   assert.deepEqual(uiExportEdit(commented), { botTs: `${commented.split("\n").slice(0, 2).join("\n")}\n${botTs(["dice"], true)}` });
@@ -78,11 +78,11 @@ test("uiExportEdit makes every catalog entry's generated bot.ts, in both storage
   assert.deepEqual(uiExportEdit(dollar), { botTs: botTs(["dice"], true).replace("Tools, Ui }", () => "Tools, $$T, Ui }") });
   // A ui of the bot's own that spreads both of bot.ui's halves has them; any other is the owner's to change.
   assert.deepEqual(uiExportEdit(`${generated}export const ui = { data: { ...bot.ui.data }, methods: { ...bot.ui.methods } };\n`), { has: true });
-  for (const own of ["export const ui = { data: { ...bot.ui.data }, methods: {} };", "export const ui = bot.ui;", "export { manifest as ui };", "export * from \"./lib/core/index.ts\";"]) {
-    assert.deepEqual(uiExportEdit(`${generated}${own}\n`), { why: "bot.ts has a ui export of its own." }, own);
+  for (const own of ["export const ui = { data: { ...bot.ui.data }, methods: {} };", "export { manifest as ui };", "export * from \"./lib/core/index.ts\";"]) {
+    assert.deepEqual(uiExportEdit(`${generated}${own}\n`), { why: "bot.ts has a ui export of its own.", byHand: true }, own);
   }
-  assert.deepEqual(uiExportEdit(`${generated}const pages = bot.ui;\n`), { why: "bot.ts already names Ui or bot.ui." });
-  assert.deepEqual(uiExportEdit(`${generated}type Ui = string;\n`), { why: "bot.ts already names Ui or bot.ui." });
+  assert.deepEqual(uiExportEdit(`${generated}const pages = bot.ui;\n`), { why: "bot.ts already names Ui or bot.ui.", byHand: true });
+  assert.deepEqual(uiExportEdit(`${generated}type Ui = string;\n`), { why: "bot.ts already names Ui or bot.ui.", byHand: true });
 });
 
 test("uiExportEdit can't stall a node: a bot.ts past BOT_TS_MAX is the owner's, untested, and the line tests are linear", async () => {
@@ -91,7 +91,7 @@ test("uiExportEdit can't stall a node: a bot.ts past BOT_TS_MAX is the owner's, 
   for (const storage of ["server", "bot"] as const) assert.ok(4 * botTs(every, true, storage).length <= BOT_TS_MAX, `${botTs(every, true, storage).length}`);
   const generated = botTs(["moderation"], false);
   const timed = (text: string) => { const started = performance.now(); const answer = uiExportEdit(text); return { answer, ms: performance.now() - started }; };
-  const usual = { why: "bot.ts doesn't compose its modules the usual way." };
+  const usual = { why: "bot.ts doesn't compose its modules the usual way.", byHand: false };
   // 256 KiB, the most a file may be (BUNDLE_LIMITS.fileBytes), padded as a slow pattern would want it.
   const big = 256 * 1024;
   const padded: Record<string, string> = {
@@ -118,11 +118,11 @@ test("uiExportEdit can't stall a node: a bot.ts past BOT_TS_MAX is the owner's, 
     if (expected) assert.deepEqual(answer, expected, shape);
     assert.ok(ms < 25, `${shape}: ${ms} ms`);
   }
-  // Through the plan: the page is skipped with the words a changed bot.ts gets.
+  // Through the plan: the page is skipped with the words a changed bot.ts gets, and no line to add (it can't help).
   const { files } = await without(["moderation"]);
   const planned = asked({ ...files, "bot.ts": padded["blank lines"]! });
   assert.deepEqual(untouched(planned), ["current", []]);
-  assert.deepEqual(planned.pages?.skipped.map(skip => [skip.reason, skip.why]), [["bot_ts", usual.why]]);
+  assert.deepEqual(planned.pages?.skipped, [{ path: PAGE, reason: "bot_ts", why: usual.why }]);
 });
 
 // ── Which pages ──
@@ -215,6 +215,39 @@ test("a bot.ts without the anchors, with two composes, or with CRLF line ends ge
     assert.deepEqual(untouched(planned), ["current", []], shape);
     assert.deepEqual(planned.pages?.skipped, [{ path: PAGE, reason: "bot_ts", why: "bot.ts doesn't compose its modules the usual way.", add: UI_EXPORT_HOW }], shape);
   }
+});
+
+test("doing what a skip's add says is never met with the same skip: the next request adds the page, CRLF and hand-typed lines included", async () => {
+  const { files, modules } = await without(["moderation"]);
+  const generated = files["bot.ts"]!;
+  /** camel-builder's hand edit: Ui in the import if there is one, and the export line as typed, in the file's line ends. */
+  const byHand = (text: string, line: string) => {
+    const end = text.includes("\r\n") ? "\r\n" : "\n";
+    return `${text.replace("Tools }", "Tools, Ui }")}${line}${end}`;
+  };
+  const shapes: Record<string, string> = {
+    "no tools export": generated.replace("export const tools = bot.tools satisfies Tools;\n", ""),
+    "two composes": generated.replace("\nexport const manifest", "\nconst bot = compose([]);\nexport const manifest"),
+    "CRLF": generated.replace(/\n/g, "\r\n"),
+    "names bot.ui": `${generated}const pages = bot.ui;\n`,
+  };
+  for (const [shape, text] of Object.entries(shapes)) {
+    assert.notEqual(text, generated, shape);
+    const first = asked({ ...files, "bot.ts": text });
+    assert.deepEqual(first.pages?.skipped.map(skip => [skip.reason, skip.add]), [["bot_ts", UI_EXPORT_HOW]], shape);
+    for (const line of [UI_EXPORT, `${UI_EXPORT} // for the dashboard`, "export const ui = bot.ui;", `${UI_EXPORT}   `]) {
+      const next = asked({ ...files, "bot.ts": byHand(text, line) });
+      assert.deepEqual([next.state, moves(next), next.pages], ["held", [[PAGE, "page"]], { add: [PAGE], botTs: "has", skipped: [] }], `${shape}: ${line}`);
+    }
+  }
+  // A ui of its own: the add says to spread both halves into it, and then the page comes.
+  const own = asked({ ...files, "bot.ts": `${generated}export const ui = { data: {}, methods: {} };\n` });
+  assert.equal(own.pages?.skipped[0]?.add, UI_EXPORT_HOW);
+  assert.deepEqual(asked({ ...files, "bot.ts": `${generated}export const ui = { data: { ...bot.ui.data }, methods: { ...bot.ui.methods } };\n` }).pages?.add, [PAGE]);
+  // No bot.ts: nothing to put a line in, so no line is offered.
+  const { "bot.ts": _bot, ...none } = files;
+  assert.deepEqual(asked(none).pages?.skipped, [{ path: PAGE, reason: "bot_ts", why: "The bot has no bot.ts." }]);
+  assert.equal(asked({ ...files, "bot.ts": botTs(modules, true) }).pages?.botTs, "has");
 });
 
 test("an export that would hand the bot more page handlers than a bot may have adds no page; a bot.ts exporting them already isn't counted", async () => {
