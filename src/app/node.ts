@@ -163,6 +163,7 @@ export interface NodeConfig {
   directory?: BotDirectory;
   camelRun: {
     url: string; apiKey: string; dailyUsd?: number; decideDailyUsd?: number; timeoutMs?: number; fetch?: typeof globalThis.fetch; builderModel?: string;
+    builderV2Model?: string;
     /** Says what pictures show for a camel-builder model that can't see them (BUILDER_VISION_MODEL; Builder's default otherwise). */
     builderVisionModel?: string;
     /** How hard camel-builder's model thinks (BUILDER_THINKING); the model's own default without it. */
@@ -888,6 +889,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.builderV2Tenant ? { v2Tenant: config.builderV2Tenant } : {}),
       ...(config.builderV2New ? { v2New: config.builderV2New } : {}),
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
+      ...(config.camelRun.builderV2Model ? { v2Model: config.camelRun.builderV2Model } : {}),
       ...(config.camelRun.builderVisionModel ? { visionModel: config.camelRun.builderVisionModel } : {}),
       outbound,
       ...(config.camelRun.builderThinking ? { thinking: config.camelRun.builderThinking } : {}),

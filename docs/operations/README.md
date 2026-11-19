@@ -176,10 +176,11 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 
 | Variable | Production | What |
 |---|---|---|
-| `BOT_MODEL` | `openrouter/meta/muse-ember` | Every bot's AI: `ctx.ai`, its agents, live and in previews. A bot can't choose its own |
+| `BOT_MODEL` | `azure/gpt-6.2-sol` | Every bot's AI: `ctx.ai`, its agents, live and in previews. CamelRun defaults this model to low reasoning |
 | `BOT_MODEL_FALLBACK` | `azure/gpt-6-luna` | What `ctx.ai` retries on once when the bots' model fails a run for credit, a rate limit or a 5xx. Agents have no fallback |
-| `BUILDER_MODEL` | `openrouter/meta/muse-ember` | camel-builder's and its workers' model |
-| `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
+| `BUILDER_V2_MODEL` | `azure/gpt-6.2-sol` | Model for new native v2 builders. Defaults to `BUILDER_MODEL` when unset. CamelRun uses low reasoning for GPT-6.2 Sol |
+| `BUILDER_MODEL` | `openrouter/meta/muse-ember` | The legacy builder's and its workers' model |
+| `BUILDER_THINKING` | `high` | The legacy builder's and its workers' thinking level. Accepted values are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` |
 | `BUILDER_WEB` | unset (on) | camelRun's `web_search` and `web_fetch` for camel-builder (not its workers), and the prompt's line on them; `off` takes both out (a new definition revision, applied to live builders at once): the kill switch, set in `var.app_env` |
 | `BUILDER_TEMPLATES` | unset (on) | camel-builder's and its workers' `use_template` (templates/), `create_bot`'s `templates`, the prompts' line on them and the `templates` guide; `off` takes them all out (a new definition revision). For the builder eval's A/B ([builder-eval.md](builder-eval.md)); production leaves it unset |
 | `TEMPLATE_AUTO_UPDATES`, `TEMPLATE_AUTO_UPDATES_BATCH` | unset (off), 20 | `on` enables automatic template safety fixes; anything else is off. Batch is a positive integer per 30-minute pass. Read the [dry run and rollout](template-updates.md) first |
@@ -195,13 +196,17 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 3. An operator runs `infra/apply.sh` with the `ALLOW_DESTROY` above. The plan shows the two task definitions replaced
    with the new value.
 4. The apply rolls the services out, waiting for the smoke and the deploy check.
-5. Check the logs. Each new node saves camel-builder's definition once, on first use, and camelRun applies a new
-   revision to every live builder (`builder_definition_applied`, with `failed: 0`). A bot's agents move to a new
+5. Check the logs. Each new node saves the v1 camel-builder definition once, on first use, and camelRun applies a
+   new revision to live v1 builders (`builder_definition_applied`, with `failed: 0`). A bot's agents move to a new
    `BOT_MODEL` at their next send (`agent_model_followed`), and `ctx.ai` uses it from the next call.
 
-The Muse Ember defaults require an infrastructure apply before they reach production. To roll this model change
-back, restore `BOT_MODEL=openrouter/deepseek/deepseek-v4.1-flash-1017` and
-`BUILDER_MODEL=openrouter/deepseek/deepseek-v4.1-flash-1017:nitro`. The Azure fallback and thinking level are unchanged.
+Camel Bots sets `BUILDER_V2_MODEL` when it creates a native v2 builder. An idle model update applies it to existing v2
+builders and picks up builders after their v1 handoff. Legacy definitions keep their current model and thinking while
+v1 turns drain, including turns waiting for input.
+
+Deploy CamelRun's GPT-6.2 Sol support before applying these settings. To roll this model change back,
+restore `BOT_MODEL=openrouter/meta/muse-ember` and `BUILDER_V2_MODEL=openrouter/meta/muse-ember`, then update existing v2
+builders as they become idle.
 
 **Roll back** by the same steps with the old value: revert the PR, apply, roll. Between the apply and the roll nothing
 has changed in production, so a mistaken apply is undone by applying the previous value.

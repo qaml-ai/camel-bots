@@ -166,7 +166,9 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
         assert.equal(init?.method, "PUT");
         setups++;
         const body = JSON.parse(String(init?.body));
-        assert.equal(body.model, "openrouter/meta/muse-ember");
+        assert.equal(body.model, "azure/gpt-6.2-sol");
+        assert.equal(body.thinkingLevel, undefined);
+        assert.equal(body.thinking, undefined);
         assert.deepEqual(body.toolIdentity, { subject: config.owner, context: { builder: "user" } });
         assert.equal(body.prompt, undefined);
         return Response.json({ id: config.agentId });
@@ -185,7 +187,7 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
   };
   const app = () => new Builder({
     db: pool(), bots: {} as never, auth: {} as never, credits: {} as never,
-    publicUrl, model: "openrouter/meta/muse-ember",
+    publicUrl, model: "openrouter/meta/muse-ember", thinking: "high", v2Model: "azure/gpt-6.2-sol",
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2 },
     v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey }, v2New: true,
   });

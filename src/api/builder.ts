@@ -139,6 +139,8 @@ export interface BuilderConfig {
   v2Canary?: readonly BuilderV2Config[];
   v2Tenant?: BuilderV2Tenant;
   v2New?: boolean;
+  /** The native v2 builder can take a new default while legacy v1 turns drain. */
+  v2Model?: string;
   /** Where camelRun reaches this app's tools: `<publicUrl>/builder/mcp`. */
   publicUrl: string;
   /**
@@ -797,6 +799,7 @@ export class Builder {
     const { config } = this;
     const web = config.web !== false;
     const templates = config.templates !== false;
+    const model = config.v2Model ?? config.model;
     const toolsUrl = new URL(BUILDER_V2_TOOLS_PATH, config.publicUrl).toString();
     const instructions = [
       "Use open_bot to select the bot's draft. Where the guide refers to files in /bot, use read_draft_file and write_draft_file with their relative paths. Pass the version from the read when writing. The workspace file tools are for /workspace. For features with no callable tool, direct the person to their bot's page in Camel Bots.",
@@ -804,7 +807,7 @@ export class Builder {
     ].join("\n\n");
     const agent = await BuilderV2.provision(tenant, userAgentKey(config.publicUrl, owner), {
       instructions,
-      ...(config.model ? { model: config.model } : {}),
+      ...(model ? { model } : {}),
       builtins: web ? ["files", "human", "web_search", "web_fetch"] : ["files", "human"],
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, audience: toolsUrl }],
       toolIdentity: { subject: owner, context: { builder: "user" } },
