@@ -28,9 +28,10 @@ import { readReleasedUi } from "../src/templates/released-ui.ts";
 import { PAGE_NOT_ASKED, PAGE_TAKEN_OUT, PAGES_TOO_BIG, planUpdate, TemplateUpdates, type PlanInput, type TemplateUpdatesOptions, type UpdateFile, type UpdatePlan } from "../src/templates/update.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-import { ALL_IN_ONE, IDS, TemplateRig, type Run } from "./template-harness.ts";
-import { UPDATE_WAITS } from "../src/templates/fit.ts";
-import { PAGEDEMO, PAGEDEMO_PAGE, release19Core } from "./templates-pages-rig.ts";
+import { IDS, TemplateRig, type Run } from "./template-harness.ts";
+import { templateForms, UPDATE_WAITS } from "../src/templates/fit.ts";
+import { formsModule, PAGEDEMO, PAGEDEMO_PAGE, release19Core } from "./templates-pages-rig.ts";
+import { currentRelease } from "../scripts/templates-released.ts";
 
 const CATALOG = readCatalog();
 const LATEST: Record<string, string> = Object.assign(templateFiles("core"), ...CATALOG.filter(entry => entry.kind === "module").map(entry => templateFiles(entry.id)));
@@ -776,13 +777,24 @@ test("pages that would take the bot past a limit while its fixes alone fit: the 
 });
 
 test("when the fixes alone won't fit either, the update waits whole, held as too big, its safety fix pending and told", options, async t => {
-  // #847's 26th form: the all-in-one has 25, and a safety fix to moderation adds one more. Its pages add none, so with
-  // them or without, the bot would be past 25 forms.
-  const index = templateFiles("moderation")["lib/moderation/index.ts"]!;
-  const more = index.replace("const MODALS: Record<string, Modal> = {", 'const MODALS: Record<string, Modal> = {\n  "moderation-extra": { title: "One more form", fields: [reason] },');
-  assert.notEqual(more, index);
-  const { files } = await without([...ALL_IN_ONE]);
-  const w = await rig(t, files, synthetic({ "lib/moderation/index.ts": more }));
+  // #847's 26th form, counted on the test's own modules (as #849 does), whatever the catalog's weigh: moderation, with
+  // its page, and a test-only forms module that brings the bot to 25 forms, the most a bot may have; release 2 is a
+  // safety fix giving it one more. A page adds no form, so with the page or without, the bot would be past 25.
+  const own = (await templateForms(["moderation"]))!.total;
+  const dir = tempDir();
+  cpSync(TEMPLATES, dir, { recursive: true });
+  const forms = (count: number) => writeFileSync(join(dir, "lib", "plain", "index.ts"), formsModule("plain", count));
+  mkdirSync(join(dir, "lib", "plain"));
+  forms(25 - own);
+  writeFileSync(join(dir, "catalog", "plain.json"), `${JSON.stringify({ id: "plain", title: "Plain", summary: "Test-only forms.", needs: [], kind: "module", order: 90, offered: false })}\n`);
+  const one = currentRelease(dir);
+  forms(26 - own);
+  const changelog: Changelog = { baseline: 1, entries: [{ version: 2, kind: "safety", data: false, files: ["lib/plain/index.ts"], summary: "Plain gets one more form." }] };
+  const ids = order(["moderation", "plain"], readCatalog(dir));
+  const { files: base } = await without(["moderation"]);
+  const files = { ...base, "lib/plain/index.ts": formsModule("plain", 25 - own), "bot.ts": botTs(ids, false) };
+  const w = await rig(t, files, { dir, changelog, released: { versions: { 1: one, 2: currentRelease(dir) } } });
+  assert.equal(Object.keys((await w.manifest()).modals ?? {}).length, 25);
   const paged = (await w.service.plan(BOT, "request")).pages?.add ?? [];
   assert.ok(paged.includes(PAGE), JSON.stringify(paged));
   // The sweep holds it, as #847 does: an automatic row with its safety fix, which owner-notices tells.
