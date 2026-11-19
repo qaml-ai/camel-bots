@@ -271,6 +271,61 @@ test("settings controls use the presser's permissions: members and missing permi
   } finally { rig.close(); }
 });
 
+// gate: its settingsChanged changes Discord (lets its Gate role into #levels, as tickets' staff channel follows Ticket
+// staff) and notes what it let in.
+const GATE = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "gate", title: "Gate",
+  settings: { role: { kind: "role", label: "Gate role" } },
+  migrations: ["create table if not exists gate_log (n integer primary key, role text not null)"],
+  manifest: { manageChannels: true },
+  async settingsChanged(guild, changed, ctx, core) {
+    const role = (await core.settings(guild)).role;
+    if (!role) return;
+    await ctx.discord.setPermissions("${IDS.levels}", { role }, { allow: ["view", "send"] });
+    await ctx.sql.exec("insert into gate_log (role) values (?)", role);
+  },
+});`;
+
+test("/settings: once a change is saved and its hook has changed Discord, a redraw that throws (busy, or anything) never fails the event: the setting and the hook's change stay, and the person is told", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbes([], { gate: GATE }), pool);
+  const BUSY = "slow down: a bot can make 200 Discord actions per 10 s";
+  try {
+    const id = rig.lastMessageId(await rig.command("settings"));
+    const saved = () => rig.query<{ value: string }>("select value from core_settings where module = 'gate'").map(row => JSON.parse(row.value).role);
+    const letIn = () => rig.query<{ role: string }>("select role from gate_log order by n").map(row => row.role);
+    rig.refusals.set("edit", BUSY);
+    const picked = await rig.click("core:s:set:gate:role", { messageId: id, values: [IDS.roleA] });
+    ok(picked);
+    assert.deepEqual(picked.calls.filter(call => call.method === "setPermissions").map(call => call.args.slice(0, 2)), [[IDS.levels, { role: IDS.roleA }]], "the hook changed Discord");
+    assert.deepEqual([saved(), letIn()], [[IDS.roleA], [IDS.roleA]], "the save and the hook's own note are kept");
+    const shownBy = (run: Run) => run.actions.filter(action => action.type === "reply" || action.type === "edit").map(action => action.type);
+    assert.deepEqual(shownBy(picked), ["reply"], "no panel edit went through");
+    assert.equal(textOf(lastMessage(picked)), "Saved: Gate role. The page shows it next time.");
+    assert.equal((lastMessage(picked) as { ephemeral?: boolean }).ephemeral, true);
+    assert.equal(logged(picked, /\[core\] \/settings: done, but the panel couldn't be shown again: slow down/).length, 1);
+    // Any other error in the redraw is the same: the save stays.
+    rig.refusals.set("edit", "Unknown Message (10008)");
+    const again = await rig.click("core:s:set:gate:role", { messageId: id, values: [IDS.roleB] });
+    ok(again);
+    assert.deepEqual([saved(), letIn()], [[IDS.roleB], [IDS.roleA, IDS.roleB]]);
+    assert.equal(textOf(lastMessage(again)), "Saved: Gate role. The page shows it next time.");
+    // Before any change (a page turn, a value that doesn't fit), nothing is kept that a failed event would undo: it
+    // still fails as before.
+    rig.refusals.set("edit", BUSY);
+    const unchanged: Array<[string, { values: string[] }]> = [["core:s:go", { values: ["gate"] }], ["core:s:set:gate:role", { values: ["not a role"] }]];
+    for (const [customId, options] of unchanged) {
+      const failed = await rig.click(customId, { messageId: id, ...options });
+      assert.equal(failed.outcome.ok, false, customId);
+    }
+    assert.deepEqual([saved(), letIn()], [[IDS.roleB], [IDS.roleA, IDS.roleB]]);
+    rig.refusals.delete("edit");
+    const shown = await rig.click("core:s:go", { messageId: id, values: ["gate"] });
+    assert.deepEqual(shownBy(shown), ["edit"]);
+    assert.match(textOf(lastMessage(shown)), new RegExp(`Gate role\\*\\*: <@&${IDS.roleB}>`));
+  } finally { rig.close(); }
+});
+
 test("timers: a delay over a year throws (a deadline passed as ms); sooner only moves one earlier; a busy handler runs again later, uncounted", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA }), pool);
   const due = (key: string) => rig.query<{ due: number }>("select due from core_timers where module = 'alpha' and key = ?", key)[0]?.due;

@@ -2,16 +2,17 @@
 // start on their current values; choices a select; toggles buttons that flip; numbers, times and text a button that
 // opens a form (a form can't start filled in, so the panel's text says each current value). A module's problems
 // (post.ts) show at the top of its page with a Recheck button, and how often it failed today (guard.ts). An allowed
-// click edits the panel in place; a change runs the modules' settingsChanged hooks.
+// click edits the panel in place; a change runs the modules' settingsChanged hooks, and from then on a panel that
+// can't be drawn again never fails the event (that would undo the save, while Discord keeps what the hooks did).
 import type { InteractionEvent, LayoutComponent, LayoutContainer, LayoutMessage, Modal, Row } from "camel-bots";
 import type { Scope } from "./scope.ts";
 import { STOP_AFTER, clearProblem, listProblems } from "./post.ts";
 import { describeKind, parseTyped, readSettings, showValue, writeSetting } from "./settings.ts";
 import type { AnyModule, GeneralKey, Setting } from "./module.ts";
 import { COLORS, privately } from "./ui.ts";
-import { fitText, plural, timestamp } from "./text.ts";
+import { errorText, fitText, plural, timestamp } from "./text.ts";
 import { coreFor } from "./core.ts";
-import { BUSY, FAILED, failuresToday, isolated } from "./guard.ts";
+import { BUSY, FAILED, failuresToday, isBusy, isolated } from "./guard.ts";
 
 /** The forms the panel's buttons open: a short value (numbers, times) and a longer text. */
 export const SETTINGS_MODALS: Record<string, Modal> = {
@@ -231,35 +232,50 @@ export async function settingsClick(scope: Scope, event: InteractionEvent): Prom
   const setting = module && action !== "go" && action !== "recheck" ? (module.settings as Record<string, Setting> | undefined)?.[key] : undefined;
   let notice: string | undefined;
   let page: number | undefined;
+  // Set once a module's hook has run (settingsChanged after a save, or recheck): it may have changed Discord.
+  let acted = false;
   if (!module) notice = "That part of the settings is gone: here are the others.";
   else if (action === "go") page = Number(rest[0] ?? 0) || 0;
-  else if (action === "recheck") notice = await recheck(scope, module, guild, key);
-  else if (!setting) notice = "That setting is gone: here are the others.";
-  else notice = await change(scope, module, guild, key, setting, action ?? "", event);
-  const panel = await settingsPanel(scope, guild, { ...(module ? { module: module.id } : {}), ...(page !== undefined ? { page } : {}), ...(setting ? { key } : {}), ...(notice ? { notice } : {}) });
-  if (event.message) await scope.ctx.discord.edit(event.message.id, panel);
-  else await scope.ctx.reply({ ...panel, ephemeral: true });
+  else if (action === "recheck") {
+    notice = await recheck(scope, module, guild, key);
+    acted = true;
+  } else if (!setting) notice = "That setting is gone: here are the others.";
+  else ({ notice, saved: acted } = await change(scope, module, guild, key, setting, action ?? "", event));
+  const redraw = async () => {
+    const panel = await settingsPanel(scope, guild, { ...(module ? { module: module.id } : {}), ...(page !== undefined ? { page } : {}), ...(setting ? { key } : {}), ...(notice ? { notice } : {}) });
+    if (event.message) await scope.ctx.discord.edit(event.message.id, panel);
+    else await scope.ctx.reply({ ...panel, ephemeral: true });
+  };
+  if (!acted) return redraw();
+  // After a hook ran, a redraw that throws (Discord busy, or anything) must not fail the event: that would undo the save
+  // while Discord keeps what the hook did there (a staff channel left open to a role the setting no longer names).
+  try {
+    await redraw();
+  } catch (error) {
+    console[isBusy(error) ? "warn" : "error"](`[core] /settings: done, but the panel couldn't be shown again: ${errorText(error)}`);
+    await scope.ctx.reply(privately(`${notice ?? "Saved."} The page shows it next time.`)).catch(() => undefined);
+  }
 }
 
-/** Apply one click or form to a setting: what to tell them. */
-async function change(scope: Scope, module: AnyModule, guild: string, key: string, setting: Setting, action: string, event: InteractionEvent): Promise<string> {
+/** Apply one click or form to a setting: what to tell them, and whether it was saved (its hooks then ran). */
+async function change(scope: Scope, module: AnyModule, guild: string, key: string, setting: Setting, action: string, event: InteractionEvent): Promise<{ notice: string; saved: boolean }> {
   let value: unknown;
   if (action === "flip") value = !(await readSettings(scope, module, guild) as Record<string, unknown>)[key];
   else if (action === "ask") {
     const typed = parseTyped(setting, event.fields?.value ?? "");
-    if ("error" in typed) return typed.error;
+    if ("error" in typed) return { notice: typed.error, saved: false };
     value = typed.value;
   } else if (action === "set") {
     const chosen = event.values ?? [];
     value = setting.kind === "channels" || setting.kind === "roles" ? chosen : chosen[0] ?? null;
-  } else return "That button is no longer used.";
+  } else return { notice: "That button is no longer used.", saved: false };
   try {
     await writeSetting(scope, module, guild, key, value);
   } catch (error) {
-    return (error as Error).message;
+    return { notice: (error as Error).message, saved: false };
   }
   await changed(scope, module, guild, key);
-  return `Saved: ${setting.label}.`;
+  return { notice: `Saved: ${setting.label}.`, saved: true };
 }
 
 /**

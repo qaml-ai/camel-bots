@@ -172,7 +172,9 @@ channel and role ones may say what `empty` means.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
   Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing
-  permissions are refused.
+  permissions are refused. Once a change is saved (or a Recheck ran), the modules' hooks may have changed Discord, so
+  a panel that can't be drawn again (Discord busy, or any error) never fails the event and undoes the save: the
+  person gets "Saved: … The page shows it next time." instead.
 - **General** (core's page) holds what the whole server shares, shown when a module uses it: the staff roles
   (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 25
   common zones, each with its time now, or type any zone or city). A module's own setup may set them with
