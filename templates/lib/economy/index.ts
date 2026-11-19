@@ -19,6 +19,7 @@ import { endBoost, manageClick, manageCommand, MODALS } from "./manage.ts";
 import { changeCommand, exportPart, resetAll, undoClick } from "./admin.ts";
 import { LISTENERS } from "./listen.ts";
 import { sweep } from "./sweep.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const member = (description: string, required = false) => ({ name: "member", description, type: "user" as const, required });
 const amount = (description: string, required = true) => ({ name: "amount", description, type: "integer" as const, required });
@@ -56,6 +57,8 @@ export default defineModule({
   // `roles`: giving shop roles, and reading members' roles (role pay, jobs) and join dates (the new-member rule).
   manifest: { roles: true, commands: COMMANDS, modals: MODALS },
   hidden: () => HIDDEN,
+  // The dashboard page (page.tsx): members' wallet, shop and boards, staff's members, shop items, requests and settings.
+  ui: dashboardUi,
 
   async message(event, ctx, core) {
     // Chat coins: economy answers no message, so it reads every one on purpose. Moderation, earlier, STOPs spam.
@@ -135,7 +138,9 @@ export default defineModule({
       }
       case "m": case "mi": case "mj": case "mp": {
         const shown = await manageClick(h, event, parts);
-        if (shown) await show(shown);
+        // What was done stays done, even when its card can't be redrawn: a Discord change (Starter shop made a role)
+        // would otherwise outlive the event's undone rows, and a second press would make it again.
+        if (shown) await show(shown).catch(() => ctx.reply({ content: "I couldn't update this card, so open it again to see where it stands.", ephemeral: true }).catch(() => undefined));
       }
     }
   },

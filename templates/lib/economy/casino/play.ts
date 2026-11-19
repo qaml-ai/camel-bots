@@ -45,11 +45,17 @@ export async function playAgain(h: Here, user: { id: string; name: string }, par
   else await h.ctx.reply(played);
 }
 
-/** How the casino pays, and what it paid back here in the last 30 days (private). */
-export async function oddsCard(h: Here): Promise<LayoutMessage> {
+/** The casino here over the last 30 days: games played, coins bet and paid back. The Odds card and the page show it. */
+export async function casinoMonth(h: Here): Promise<{ games: number; wagered: number; won: number }> {
   const [row] = await h.ctx.sql.query<{ games: number; wagered: number; won: number }>(
     "select coalesce(sum(games), 0) as games, coalesce(sum(wagered), 0) as wagered, coalesce(sum(won), 0) as won from economy_days where guild_id = ? and day > ?", h.guild, h.day - 30);
-  const here = row?.games
+  return row ?? { games: 0, wagered: 0, won: 0 };
+}
+
+/** How the casino pays, and what it paid back here in the last 30 days (private). */
+export async function oddsCard(h: Here): Promise<LayoutMessage> {
+  const row = await casinoMonth(h);
+  const here = row.games
     ? `${plural(row.games, "game")}. ${money(h, row.wagered)} bet. ${money(h, row.won)} paid back (${percent(row.won / row.wagered)}).`
     : "Nobody has played here in the last 30 days.";
   return card({

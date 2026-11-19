@@ -10,6 +10,7 @@ import { startCommand } from "./start.ts";
 import { joinClick, leaveClick, listCommand, refreshTimer, resultsClick } from "./enter.ts";
 import { askCancel, cancelCommand, confirmCancel, endCommand, purgeTimer, rerollCommand, runRound } from "./finish.ts";
 import { claimClick, claimTimer, dmJob, noticeJob } from "./claim.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const GIVEAWAY = { name: "giveaway", description: "Its number (newest by default)", type: "integer" } as const;
 
@@ -51,6 +52,8 @@ export default defineModule({
   // rules' role mentions out (views.ts, runningPost). GIVEAWAYS_DM adds `messages` (servers are asked for Manage Messages).
   manifest: { ...(ROLE_PINGS ? { mentionRoles: true } : {}), ...(GIVEAWAYS_DM ? { messages: true } : {}), commands: COMMANDS },
   hidden: () => (ROLE_PINGS ? [] : ["pingRole"]),
+  // The dashboard (page.tsx): its reads and actions, and the words in PAGE (config.ts). README.md, "Dashboard".
+  ui: dashboardUi,
 
   async command(event, ctx, core) {
     const guild = event.guild;

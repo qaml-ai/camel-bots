@@ -13,6 +13,7 @@ import { bundleBot } from "../src/runtime/bundle.ts";
 import { SANDBOX_LIMITS } from "../src/runtime/codemode.ts";
 import { checkTypes, libPath } from "../src/runtime/typecheck.ts";
 import { assembleTemplate, sizeProblems } from "../src/templates/assemble.ts";
+import { pastLimit } from "../src/templates/fit.ts";
 import { ALL_IN_ONE } from "./template-harness.ts";
 
 const LIB_DIR = realpathSync(dirname(createRequire(import.meta.url).resolve("typescript/lib/lib.es2023.d.ts")));
@@ -151,14 +152,20 @@ async function allInOneOf(bytes: number) {
   return files;
 }
 
-test("files of the all-in-one's measured size with every page, 2,217,834 bytes, are within the total; past 2.5 MiB is refused as before", async () => {
+test("the all-in-one with every page is within the files' total and loads, whatever the catalog weighs; past 2.5 MiB is refused as before", async () => {
   const builds = new Builds({ workers: 0 });
-  const code = codeOf;
-  // 2,217,834 bytes: its files as measured on 2026-11-18, with each batch's pages and their modules' code (notes and
-  // pages count in use_template's total, sizeProblems; the bundle's own check sees the code alone).
-  const measured = await allInOneOf(2_217_834);
-  assert.deepEqual(sizeProblems(measured), []);
-  assert.equal(typeof await builds.bundle(code(measured), "bot.ts"), "string");
+  // Held to the limits themselves, never to a measured size that each batch growing the catalog would have to move.
+  // Notes and pages count in use_template's total (sizeProblems); the bundle's own check sees the code alone. Measured
+  // 2026-11-19 with the staff and fun batches' pages: 2,245,830 bytes, a load of 1,175,051 characters, 25 forms.
+  const { files } = await assembleTemplate(ALL_IN_ONE);
+  const own = Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+  assert.ok(own <= BUNDLE_LIMITS.totalBytes, `${own} bytes`);
+  assert.deepEqual(sizeProblems(files), []);
+  assert.equal(await pastLimit(files, ALL_IN_ONE, []), null);
+  // The line itself: the all-in-one filled to the total exactly passes both checks, and one byte more is refused by both.
+  const full = await allInOneOf(BUNDLE_LIMITS.totalBytes);
+  assert.deepEqual(sizeProblems(full), []);
+  assert.equal(typeof await builds.bundle(codeOf(full), "bot.ts"), "string");
   const over = await allInOneOf(BUNDLE_LIMITS.totalBytes + 1);
   assert.deepEqual(sizeProblems(over), [`The files add up to ${BUNDLE_LIMITS.totalBytes + 1} bytes: a bot's are ${BUNDLE_LIMITS.totalBytes} at most`]);
   await assert.rejects(builds.bundle(over, "bot.ts"), /^BundleError: Too large:\nA bot's files add up to at most 2621440 bytes$/m);

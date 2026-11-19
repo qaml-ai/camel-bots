@@ -248,6 +248,9 @@ export async function checkBot(files: Record<string, string>, options: { pool: C
  */
 // Each batch adds its module's entries.
 export const MEMBER_METHODS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  economy: { item: "tests/templates-economy-page-who.test.ts: economy_item touches only the caller's rows: a member's buy and use change their own wallet, items, log and request, never anyone else's, it takes no one else's id, and another server's item ids act on nothing" },
+  giveaways: { entry: "tests/templates-giveaways-page-who.test.ts: giveaways_entry acts only for the person pressing: Join, Leave and Claim change only their own rows, and another server's numbers act on nothing" },
+  trivia: { notify: "tests/templates-trivia-page-who.test.ts: trivia_notify, the one method members may call, changes only the presser's own notify flag in this server" },
   events: { signup: "tests/templates-events-page-who.test.ts: signup takes no member, user or guild, so it answers only for the caller, and changes nothing in a channel they can't see" },
 };
 
@@ -273,6 +276,19 @@ export function unacknowledged(warnings: readonly string[], acknowledged: Readon
  */
 // Each batch adds its module's entries. Moderation's page has no channel or role Field.
 export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {
+  economy: {
+    economy_logChannel: "logChannel", economy_requestChannel: "requestChannel", economy_noCoinChannels: "noCoinChannels",
+    economy_casinoChannels: "casinoChannels", economy_role: null, economy_only_for: null,
+  },
+  giveaways: {
+    giveaways_channel: "channel", giveaways_log_channel: "logChannel", giveaways_blocked_roles: "blockedRoles",
+    giveaways_bonus_roles: "bonusRoles", giveaways_post_channel: null, giveaways_only_role: null,
+  },
+  leveling: {
+    leveling_channel: "channel", leveling_ignoredChannels: "ignoredChannels", leveling_bonusRoles: "bonusRoles",
+    leveling_ignoredRoles: "ignoredRoles", leveling_role: null,
+  },
+  trivia: { trivia_channels: "channels", trivia_dailyChannel: "dailyChannel" },
   tickets: {
     tickets_staffRoles: "staffRoles", tickets_logChannel: "logChannel", tickets_transcriptChannel: "transcriptChannel",
     tickets_team: null, tickets_channel: null, tickets_category: "category", tickets_blockedRole: "blockedRole",

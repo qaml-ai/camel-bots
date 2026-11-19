@@ -35,8 +35,10 @@ export async function giveCommand(h: Here, event: CommandEvent): Promise<void> {
 }
 
 /**
- * The confirm's Send: checked again as it is now, then the coins move and the public line goes out, and only then does
- * the confirm say "Sent." A line that can't be posted throws, which undoes the gift rather than claiming it was sent.
+ * The confirm's Send: checked again as it is now, then the coins move, the public line goes out and the confirm says
+ * "Sent." The line is the click's own public answer, which Discord takes in a channel that hides the bot or won't let
+ * it post, so no channel post is ever refused here. A line that still can't go keeps the gift and says so in the
+ * confirm: the confirm is used either way, so it is never pressed twice.
  */
 export async function giveConfirmed(h: Here, event: InteractionEvent, gift: Gift): Promise<void> {
   const balance = await checkGift(h, event.user.id, gift);
@@ -44,9 +46,9 @@ export async function giveConfirmed(h: Here, event: InteractionEvent, gift: Gift
     if (event.message) await h.ctx.discord.edit(event.message.id, { content: balance, components: [] });
     return;
   }
-  // The public line goes in the channel where they sent it: the event's own, where the bot can always post.
-  await give(h, event.user, gift, line => h.ctx.discord.send(event.channel, line));
-  if (event.message) await h.ctx.discord.edit(event.message.id, { content: "Sent.", components: [] });
+  let done = "Sent.";
+  await give(h, event.user, gift, line => h.ctx.reply(line).catch(() => { done = `Sent. I couldn't post it in this channel, so ${safe(gift.toName)} wasn't told.`; }));
+  if (event.message) await h.ctx.discord.edit(event.message.id, { content: done, components: [] });
 }
 
 async function give(h: Here, from: { id: string; name: string }, gift: Gift, say: (line: string) => Promise<unknown>): Promise<void> {

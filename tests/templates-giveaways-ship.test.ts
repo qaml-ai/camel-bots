@@ -9,6 +9,9 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { checkBot, checkBotClean, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { generator } from "../templates/lib/giveaways/draw.ts";
 
+/** check's warning for the dashboard's member method (Join, Leave and Claim for the presser alone), until the catalog lists it. */
+const MEMBER_METHOD = "ui.methods.giveaways_entry: members can call this: make sure it only touches the caller's rows (call.user.id) and this server's (call.guild.id)";
+const otherWarnings = (warnings: readonly string[]) => warnings.filter(warning => warning !== MEMBER_METHOD);
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
@@ -189,7 +192,8 @@ test("SF2 the README and index.ts name both staff checks in the Manage Server re
     return { ...files, "lib/giveaways/index.ts": text };
   };
   const checked = await checkBotClean(recipe(true), { pool });
-  assert.deepEqual([checked.problems, checked.warnings], [[], []], "the recipe's bot checks clean");
+  // Past the dashboard's member method (giveaways_entry, proven in templates-giveaways-page-who.test.ts), nothing.
+  assert.deepEqual([checked.problems, otherWarnings(checked.warnings)], [[], []], "the recipe's bot checks clean");
   const rig = await TemplateRig.start(recipe(true), pool);
   try {
     const mod = { user: bo, permissions: ["manageServer" as const] };
@@ -542,5 +546,84 @@ test("CL5 an unclaimed prize's redraw for 2 winners that needs more picks than o
     assert.equal(logLines(redone).length, 1);
     assert.match(logLines(redone)[0]!, /didn't claim giveaway #1 in/);
     assert.deepEqual(problems(rig), []);
+  } finally { rig.close(); }
+});
+
+const MISSING_ACCESS = "Discord PATCH /channels/200000000000000001/messages/2 failed: 403 (50001) Missing Access";
+
+test("R6 M1 a channel that refuses post edits is asked once per 10 minutes: 25 presses of the private replies' Leave and Join again, their refresh timers, an end and a page Reroll", { skip, timeout: 180_000 }, async () => {
+  const rig = await TemplateRig.start(["giveaways"], pool);
+  try {
+    // Five giveaways in #general, each joined by Bo on its post (edited at once), each with his private reply.
+    const posts: string[] = [], privateReplies: string[] = [];
+    for (let n = 1; n <= 5; n++) {
+      const { post } = await start(rig, { duration: "1d" });
+      const joined = await rig.click(`giveaways:join:${n}`, { messageId: post, user: bo });
+      ok(joined);
+      assert.equal(postEdits([joined], post).length, 1);
+      posts.push(post);
+      privateReplies.push(rig.lastMessageId(joined));
+    }
+    // Staff hide #general from the bot: Discord refuses every edit of the posts there. The private replies still change.
+    for (const post of posts) rig.refusals.set(`edit:${post}`, MISSING_ACCESS);
+    const asked = (runs: readonly Run[]) => runs.flatMap(run => run.calls).filter(call => call.method === "edit" && posts.includes(String(call.args[1]))).length;
+    const key = `giveaways:refused:${IDS.guildA}:${IDS.general}`;
+    const mark = () => rig.query<{ value: string }>("select value from kv where key = ?", key).map(row => Number(JSON.parse(row.value)));
+
+    // 25 presses: Leave, then Join again, in turn on each private reply, each post's count 10 s old (so each would edit).
+    const presses: Run[] = [];
+    for (let turn = 0; turn < 5; turn++) {
+      for (let n = 1; n <= 5; n++) {
+        rig.exec("update giveaways_giveaways set shown_at = shown_at - 10000 where number = ?", n);
+        const press = await rig.click(`giveaways:${turn % 2 ? "join" : "leave"}:${n}`, { messageId: privateReplies[n - 1], user: bo });
+        ok(press);
+        assert.match(said(press), turn % 2 ? /^You're in! Good luck\.$/m : /^You left the giveaway for \*\*Nitro\*\*\.$/m);
+        presses.push(press);
+      }
+    }
+    assert.equal(asked(presses), 1, "Discord was asked once in 25 presses");
+    assert.equal(presses.flatMap(run => run.logs).filter(line => /couldn't edit giveaway/.test(line)).length, 1);
+    assert.equal(mark().length, 1);
+    assert.ok(Math.abs(mark()[0]! - Date.now()) < 60_000, "the mark holds the time Discord refused");
+    // Join and Leave worked: Bo left last, so he is in none of them.
+    for (let n = 1; n <= 5; n++) assert.equal(giveaway(rig, n).entries, 0);
+
+    // Cy joins each on its post at once after: each sets the refresh timer, and the timers ask Discord nothing either.
+    const later: Run[] = [];
+    for (let n = 1; n <= 5; n++) {
+      const join = await rig.click(`giveaways:join:${n}`, { messageId: posts[n - 1], user: cy });
+      ok(join);
+      assert.match(said(join), /^You're in! Good luck\.$/m);
+      later.push(join);
+    }
+    assert.equal(timers(rig).filter(timer => timer.kind === "refresh").length, 5);
+    later.push(...await fireUntil(rig, () => !timers(rig).some(timer => timer.kind === "refresh"), ["refresh"]));
+    assert.deepEqual(timers(rig).filter(timer => timer.kind === "refresh"), []);
+    // The end of #1 (with M1 in too): the round's post step asks nothing, and the round goes on to announce Cy or M1.
+    ok(await rig.click("giveaways:join:1", { messageId: posts[0], user: person(1) }));
+    const end = await rig.command("giveaway end", { giveaway: 1 });
+    ok(end);
+    later.push(end);
+    assert.deepEqual([giveaway(rig, 1).status, giveaway(rig, 1).step], ["ended", ""]);
+    assert.equal(congrats([end]), 1);
+    // A Reroll from the page in that channel: the same.
+    const first = winners(rig, 1).find(w => w.status === "won")!;
+    const reroll = await rig.pageAs("owner", "method", "giveaways_run", { action: "reroll", giveaway: 1, member: first.user_id });
+    ok(reroll);
+    later.push(reroll);
+    assert.match(String((reroll.outcome.result as { done: string }).done), /^Drew (Cy|M1) in place of (Cy|M1)\.$/);
+    assert.equal(congrats([reroll]), 1);
+    assert.equal(asked(later), 0, "nothing more asked of Discord while the mark holds");
+
+    // Ten minutes on, the mark has run out: the next change asks once, is refused again, and the mark starts again.
+    rig.exec("update kv set value = ? where key = ?", JSON.stringify(Date.now() - 10 * 60_000 - 1_000), key);
+    rig.exec("update giveaways_giveaways set shown_at = shown_at - 10000");
+    const after = await rig.click("giveaways:join:2", { messageId: privateReplies[1], user: bo });
+    ok(after);
+    assert.equal(asked([after]), 1);
+    assert.ok(Math.abs(mark()[0]! - Date.now()) < 60_000, "the mark starts again");
+    // The mark is this channel's alone: a giveaway in #levels edits its post as usual.
+    const { post: elsewhere } = await start(rig, { duration: "1d", channel: IDS.levels });
+    assert.equal(postEdits([await rig.click("giveaways:join:6", { messageId: elsewhere, channel: IDS.levels, user: bo })], elsewhere).length, 1);
   } finally { rig.close(); }
 });

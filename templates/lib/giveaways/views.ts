@@ -111,7 +111,9 @@ export function announcement(g: Giveaway, s: GiveawaySettings, news: readonly Wi
   // A redraw names whom it replaced once.
   const opening = redraw
     ? redraw.why === "reroll" ? `${TEXT.redrawn(mentions, prizeOf(g), redraw.olds)} ${TEXT.staffDrew}` : TEXT.redrawnLate(mentions, prizeOf(g), redraw.olds)
-    : fillTemplate(s.message, { winners: joinList(mentions), prize: prizeOf(g), host: escapeMarkdown(g.host_name) });
+    : fillTemplate(s.message, { winners: joinList(mentions), prize: prizeOf(g), host: escapeMarkdown(g.host_name) })
+      // The channel is where winners always hear: a Winner message without {winners} still pings them, on a line of its own.
+      + (s.message.includes("{winners}") ? "" : `\n${joinList(mentions)}`);
   const fewer = !redraw && count.have < g.winners ? (count.stopped ? TEXT.fewerStopped : TEXT.fewer)(count.have, g.winners) : "";
   return card({ color: COLORS.good, text: [opening, fewer, prize.text, late], rows: [prize.row], footer });
 }

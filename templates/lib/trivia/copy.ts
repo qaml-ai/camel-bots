@@ -18,6 +18,7 @@ export const COPY = {
   inServers: "Trivia is played in servers.",
   onlyIn: (channels: string) => `Trivia rounds are played in ${channels}.`,
   notAdded: "I'm not added to this channel, so I can't run trivia here. Ask staff to add me, or start it in a channel I'm in.",
+  cantSee: "I can't see this channel, so I can't run trivia here. Ask staff to let me see it, or start it in a channel I can see.",
   alreadyOn: (total: number) => `A round is already on here. It ends after question ${total}.`,
   away: "This round stopped because I was away for a bit. Points so far are kept.",
   threeOn: "Three rounds are already on in this server. Join one, or wait for one to end.",
@@ -40,7 +41,8 @@ export const COPY = {
   aiFailed: (topic: string) => `I couldn't write good questions about “${topic}” this time, so this round uses Mixed questions.`,
   aiShort: (count: number) => `I could only write ${count} good questions about that, so this round has ${count}.`,
   repeats: (category: string) => `You've seen every ${category} question I have, so some repeat now. A topic gets you fresh ones.`,
-  cantPost: (problem: string) => `I can't post in this channel. ${problem}`,
+  // Plain words only: the lobby is public, so a refusal's own text (Discord's or camel's) never reaches it.
+  cantPost: "I can't post in this channel, so the round ended. Staff can check my permissions here in /settings.",
 
   // Stopping
   onlyStarter: (starter: string, total: number) => `Only ${starter}, staff or the server's owner can stop this round. It ends after question ${total}, or by itself when nobody answers.`,
@@ -177,4 +179,127 @@ export const COPY = {
   panelOwn: (count: number, benched: number, questions: string) => `**This server's questions.** ${n(count)}, ${n(benched)} benched. Manage them with ${cmd(questions)}.`,
   panelAi: (used: number, of: number) => `**AI today.** ${n(used)} of ${n(of)} AI rounds used.`,
   noContent: "I can't read messages in this server, so typed answers and counting don't work. If this bot has its own app, turn on Message Content Intent in the Discord Developer Portal.",
+};
+
+/** "1st", "2nd", "3rd", "11th". */
+const ordinal = (k: number) => `${k}${k % 100 >= 11 && k % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][k % 10] ?? "th"}`;
+const people = (count: number) => `${n(count)} ${count === 1 ? "player" : "players"}`;
+
+/**
+ * The dashboard page's words (page.tsx, dashboard.ts), in the cards' voice. Plain text: no markdown, mentions or
+ * timestamps, since the page shows words as they are; the two lines that name a command (`roundsLine`, `meNone`) are
+ * the page's markdown, where `</name>` draws Discord's command pill (`play` is core.command's "trivia play", or "play"
+ * in a bot of trivia alone). A row's small lines are joined with " · " on the page, so they end with no period.
+ */
+export const PAGE = {
+  someone: "Someone",
+  reload: "That didn't work. Reload the page and try again.",
+  // A board row's name when it is the viewer's.
+  you: (name: string) => `${name} (you)`,
+
+  // You, and the player window
+  place: (place: number, of: number) => `#${n(place)} of ${people(of)}`,
+  rank: (place: number) => `#${n(place)}`,
+  ofPlayers: (of: number) => `of ${people(of)} this week`,
+  noPlace: "No points yet",
+  rightHint: (right: number, answered: number) => `${answered ? Math.round((right / answered) * 100) : 0}% of ${n(answered)}`,
+  meNone: (play: string) => `You have no trivia points yet. Play a round in Discord with </${play}>, or answer the question of the day.`,
+  days: (count: number) => (count === 1 ? "day" : "days"),
+  today: {
+    off: "The question of the day is off in this server.",
+    waiting: "No question of the day is open right now.",
+    open: "Today's question is open. You haven't answered it yet.",
+    right: "You answered today's question, and you got it right.",
+    wrong: "You answered today's question, and got it wrong.",
+  },
+  dayLine: (category: string, date: string) => `${category} · ${date}`,
+  answerWas: (answer: string) => `The answer was ${answer}.`,
+  dayTag: { right: "Right", wrong: "Wrong" },
+  /** How points work, from config.ts's numbers, so it stays true when they change: one rule a line (a Text keeps newlines). */
+  pointsLine: (base: { e: number; m: number; h: number }, speed: number, streakFrom: number, streakBonus: number, daily: { base: number; perDay: number; most: number }) => [
+    `A right answer in a round scores ${n(base.e)} for an easy question, ${n(base.m)} for a medium one and ${n(base.h)} for a hard one.`,
+    `When you pick from the choices, a fast answer scores up to ${Math.round(speed * 100)}% more.`,
+    "When you type the answer, it scores half once the bot shows how many letters it has.",
+    `Your ${ordinal(streakFrom)} right answer in a row, and each one after it, scores ${n(streakBonus)} extra.`,
+    `The question of the day scores ${n(daily.base)}, plus ${n(daily.perDay)} for each day of your streak after the first, up to ${n(daily.most)}.`,
+  ].join("\n"),
+
+  // Rounds
+  roundTag: { on: "Playing now", ended: "Ended" },
+  progress: {
+    lobby: "Starting soon.",
+    writing: "Writing the questions.",
+    asking: (at: number, total: number) => `Question ${at} of ${total}.`,
+    all: (total: number) => `All ${total} questions played.`,
+    early: (at: number, total: number) => `Ended after question ${at} of ${total}.`,
+  },
+  result: {
+    won: (name: string, points: number, players: number) => `${name} won with ${n(points)} points. ${people(players)}.`,
+    solo: (name: string, points: number) => `${name} played alone and scored ${plural(points, "point")}.`,
+    noScore: (players: number) => `Nobody scored. ${people(players)}.`,
+    nobody: "Nobody answered.",
+    leads: (name: string, points: number, players: number) => `${name} leads with ${n(points)} points. ${people(players)} so far.`,
+    noLead: (players: number) => `${people(players)} so far. Nobody has scored yet.`,
+    waiting: "Nobody has answered yet.",
+  },
+  startedBy: (name: string) => `Started by ${name}`,
+  roundsLine: (play?: string) => `Each channel keeps its latest round for 7 days.${play ? ` Start one in Discord with </${play}>.` : ""}`,
+  // A manager's (who sees every channel's rounds), and everyone else's one line whatever the reason, so it never says
+  // that rounds ran in channels they can't see.
+  noRounds: "No rounds from the last 7 days.",
+  noRoundsYet: "No rounds to show yet.",
+
+  // Questions
+  answerIs: (answer: string) => `The answer is ${answer}`,
+  wrongOptions: (list: string) => `Wrong options are ${list}`,
+  typedOnly: "Asked typed only, as it has no wrong options",
+  alsoRight: (list: string, count: number) => `${list} ${count === 1 ? "is" : "are"} right too`,
+  questionTag: { benched: "On hold", reported: "Reported", typed: "Typed only" },
+  from: {
+    bank: (category?: string) => (category ? `Built-in · ${category}` : "Built-in"),
+    ai: (topic?: string) => (topic ? `Written by AI · ${topic}` : "Written by AI"),
+    own: "Your question",
+  },
+  reports: (count: number) => (count ? `Reported by ${people(count)}` : "Put on hold after reports"),
+  removeOwn: "It's deleted for good, with its reports.",
+  removeOther: "It won't be asked in this server again.",
+  // Under Keep's "Its reports are cleared." (page.tsx).
+  keepBenched: "It goes back into rounds, and players can report it again.",
+  keepReported: "It stays in rounds, and players can report it again.",
+  gone: "This question isn't kept any more.",
+  reportLine: (bench: number) => `Players report a wrong question from a round's end card. Reports from ${people(bench)} take it out of this server's rounds until you keep or remove it, and one from the server's owner does at once.`,
+  ownHint: (most: number) => `of ${n(most)}`,
+  ownLine: (most: number) => `They play when someone picks Our questions, and in the question of the day when it's set to use them. A server keeps ${n(most)} at most.`,
+
+  // Settings
+  dailyOn: (hour: string) => `On. It posts every day at ${hour}:00.`,
+  dailyOff: "Off. Turn on Post a question every day, pick a channel, and save.",
+  zone: (zone: string, settings: string) => `Times are in ${zone}. Change it with /${settings} in Discord.`,
+  zoneName: (city: string) => `${city} time`,
+  // Players, as the board and the places count them: everyone with points, all time.
+  resetLine: (count: number) => (count ? `${count === 1 ? "1 player has" : `${n(count)} players have`} points, all time.` : "Nobody has points now."),
+
+  // Done, and saying no
+  saved: "Saved.",
+  nothingChanged: "Nothing changed.",
+  writing: (topic: string) => `Saved. I'm writing questions about ${topic} now.`,
+  usedUp: (topic: string, aiOff: boolean, dailyOn: boolean) =>
+    `Saved. ${aiOff ? "AI rounds a day is 0" : "Today's AI rounds are used up"}, so I'll write questions about ${topic} ${dailyOn ? "after the next question of the day posts" : "once the question of the day is on and posts"}.`,
+  pickChannel: "Pick a channel for the question of the day.",
+  // The Questions tab's done words: its lists show no numbers, so these name none.
+  added: "Added. It plays in this server's rounds from now on.",
+  addedTyped: "Added. It's asked typed only, since it has no wrong options.",
+  savedAgain: "Saved. Its reports start again.",
+  removed: "Removed. It's deleted for good, with its reports.",
+  duplicate: "That question is in your list already.",
+  questionGone: "That question is gone.",
+  writeQuestion: "Write the question and its right answer.",
+  tooLong: "An answer or option is 80 characters at most.",
+  pasteSome: "Paste at least one question, one a line.",
+  keptReported: "Kept. Its reports are cleared.",
+  pointsNow: (name: string, all: number, week: number) => `${name} has ${plural(all, "point")} now (${n(week)} this week).`,
+  pointsReset: (name: string) => `${name}'s trivia points and streaks are reset.`,
+  notHere: "They aren't in this server, and they have no trivia points here.",
+  discordBusy: "Discord didn't answer. Try again in a minute.",
+  notifyOn: "Done. I'll mention you when each question of the day posts.",
 };

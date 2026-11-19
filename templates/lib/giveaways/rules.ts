@@ -23,8 +23,11 @@ export function ticketsFor(roles: readonly string[], s: GiveawaySettings): numbe
   return 1 + (hasAnyRole(roles, s.bonusRoles) ? s.bonusEntries : 0);
 }
 
+/** Whether a rule of this giveaway needs the member (their roles, their join date or their level). */
+export const needsRules = (g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || g.level > 0 || s.memberAge > 0 || s.blockedRoles.length);
+
 /** Whether a Join must read the member (a rule or extra entries need their roles or join date). */
-const needsMember = (g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || g.level > 0 || s.memberAge > 0 || s.blockedRoles.length || s.bonusRoles.length);
+const needsMember = (g: Giveaway, s: GiveawaySettings) => needsRules(g, s) || s.bonusRoles.length > 0;
 
 /** Their level through leveling's registry (no XP yet is level 0). */
 async function levelOf(core: GiveawaysCore, guild: string, user: string): Promise<number> {
@@ -39,26 +42,47 @@ function failedRule(g: Giveaway, s: GiveawaySettings, member: GuildMember, level
   return null;
 }
 
-/** A Join's check: their entries, or the sentence that says why not (nothing is written then). */
-export async function checkJoin(core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, user: string, now: number): Promise<{ tickets: number } | { refused: string }> {
-  if (s.accountAge > 0) {
-    const from = accountMadeAt(user) + s.accountAge;
-    if (from > now) return { refused: from > g.ends_at ? TEXT.accountNewThis(lengthWords(s.accountAge)) : TEXT.accountNew(from) };
-  }
-  if (!needsMember(g, s)) return { tickets: 1 };
-  const member = await core.member(g.guild_id, user).catch(() => null);
-  if (!member) return { refused: TEXT.unread };
+/**
+ * Why a Join is refused, beside the card's sentence (`refused`), for words of its own (the dashboard's): `from` is when
+ * they could enter (account and new; past the end for "this one"), `level` theirs.
+ */
+export type JoinRefusal = { refused: string; why: "account" | "unread" | Failed; from?: number; level?: number };
+
+/** The account-age rule alone: free (read from the user id), so a check that costs a read can come after it. */
+export function accountRefusal(g: Giveaway, s: GiveawaySettings, user: string, now: number): JoinRefusal | null {
+  if (s.accountAge <= 0) return null;
+  const from = accountMadeAt(user) + s.accountAge;
+  if (from <= now) return null;
+  return { refused: from > g.ends_at ? TEXT.accountNewThis(lengthWords(s.accountAge)) : TEXT.accountNew(from), why: "account", from };
+}
+
+/**
+ * The rules that need the member, for someone whose member was read: why they can't enter, or null when they can. A
+ * Join's check (checkJoin) and the page's cards (dashboard.ts) both ask this, so a card offers Join only when a press
+ * would pass these rules.
+ */
+export async function ruleRefusal(core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, user: string, member: GuildMember, now: number): Promise<JoinRefusal | null> {
   const level = g.level > 0 ? await levelOf(core, g.guild_id, user) : 0;
   switch (failedRule(g, s, member, level, now)) {
-    case "blocked": return { refused: TEXT.blocked };
-    case "role": return { refused: TEXT.needRole(roleMention(g.role_id!)) };
-    case "level": return { refused: TEXT.needLevel(g.level, level) };
+    case "blocked": return { refused: TEXT.blocked, why: "blocked" };
+    case "role": return { refused: TEXT.needRole(roleMention(g.role_id!)), why: "role" };
+    case "level": return { refused: TEXT.needLevel(g.level, level), why: "level", level };
     case "new": {
       const from = member.joinedAt + s.memberAge;
-      return { refused: from > g.ends_at ? TEXT.memberNewThis(lengthWords(s.memberAge)) : TEXT.memberNew(from) };
+      return { refused: from > g.ends_at ? TEXT.memberNewThis(lengthWords(s.memberAge)) : TEXT.memberNew(from), why: "new", from };
     }
-    default: return { tickets: ticketsFor(member.roles, s) };
+    default: return null;
   }
+}
+
+/** A Join's check: their entries, or the sentence that says why not (nothing is written then). */
+export async function checkJoin(core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, user: string, now: number): Promise<{ tickets: number } | JoinRefusal> {
+  const account = accountRefusal(g, s, user, now);
+  if (account) return account;
+  if (!needsMember(g, s)) return { tickets: 1 };
+  const member = await core.member(g.guild_id, user).catch(() => null);
+  if (!member) return { refused: TEXT.unread, why: "unread" };
+  return (await ruleRefusal(core, g, s, user, member, now)) ?? { tickets: ticketsFor(member.roles, s) };
 }
 
 /** What a draw saves for someone drawn: they won, or were skipped and why (`reason`). */

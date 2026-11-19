@@ -59,6 +59,9 @@ const buttonId = (run: Run, prefix: string): string => {
   assert.ok(found, `no button ${prefix} in ${ids(run).join(", ")}`);
   return found;
 };
+/** A run's replies (a click's public answers too): their words, and whether each was private. */
+const answered = (run: Run) => run.actions.flatMap(action => (action.type === "reply"
+  ? [{ text: words(action.message), private: typeof action.message === "object" && (action.message as { ephemeral?: boolean }).ephemeral === true }] : []));
 const sentText = (run: Run, channel?: string) =>
   called(run, "send").filter(call => channel === undefined || call.args[0] === channel).map(call => words(call.args[1])).join("\n");
 const wallet = (rig: TemplateRig, user: string, guild = A) => rig.query<{ balance: number; earned: number; spent: number; streak: number; best_streak: number; frozen: number; daily_at: number; work_at: number; chat_at: number; chat_today: number; got_today: number }>(
@@ -476,7 +479,10 @@ test("a small gift moves with a mention and two log lines, and a big one asks fi
     ok(confirmed);
     const settled = confirmed.actions.find(action => action.type === "edit") as { message: unknown } | undefined;
     assert.match(textOf(settled?.message), /Sent\./);
-    assert.match(sentText(confirmed, IDS.general), /💸 Bo sent \*\*🪙 5,000\*\* to <@300000000000000001>\./);
+    // The public line is the click's own answer, never a post in the channel.
+    assert.deepEqual(answered(confirmed).map(said => said.private), [false]);
+    assert.match(answered(confirmed)[0]!.text, /💸 Bo sent \*\*🪙 5,000\*\* to <@300000000000000001>\./);
+    assert.equal(sentText(confirmed, IDS.general), "");
     assert.match(sentText(confirmed, IDS.levels), /💸 Bo sent 🪙 5,000 to Ada\./);
     const again = await rig.click(send, { messageId: rig.lastMessageId(pressed), user: bo });
     ok(again);
@@ -488,20 +494,37 @@ test("a small gift moves with a mention and two log lines, and a big one asks fi
   } finally { rig.close(); }
 });
 
-test("a gift whose public line can't be posted moves nothing and its confirm doesn't say it was sent", { skip }, async () => {
+test("a big gift in a channel that won't take the bot's posts never asks to post there: it moves once, its line is the click's answer, and more presses find the confirm used", { skip }, async () => {
   const rig = await start();
   try {
     await fund(rig, IDS.bo, 5_000);
     const pressed = await rig.command("coins give", { member: IDS.ada, amount: 2_000 }, { user: bo });
     ok(pressed);
-    // The channel refuses the bot's posts: the gift goes back, and the confirm is left asking rather than saying "Sent."
+    // The channel refuses the bot's posts, as one that hides the bot does. Before, each press posted there, was refused,
+    // undid the gift and left the confirm to be pressed again.
     rig.refuse.set(IDS.general, "Missing Access: the bot can't post in that channel");
-    const failed = await rig.click(buttonId(pressed, "economy:ok:"), { messageId: rig.lastMessageId(pressed), user: bo });
-    assert.equal(failed.outcome.ok, false, "the event is undone");
-    assert.deepEqual(called(failed, "edit"), [], "the confirm isn't edited");
-    assert.equal(balance(rig, IDS.bo), 5_000);
-    assert.equal(balance(rig, IDS.ada), 0);
-    assert.equal(logLines(rig, IDS.bo).filter(line => line.kind === "sent").length, 0);
+    const send = buttonId(pressed, "economy:ok:"), at = { messageId: rig.lastMessageId(pressed), user: bo };
+    const presses = [ok(await rig.click(send, at)), ok(await rig.click(send, at)), ok(await rig.click(send, at))];
+    assert.deepEqual(presses.flatMap(run => called(run, "send")), [], "Discord is never asked to post in the channel");
+    assert.deepEqual(answered(presses[0]!).map(said => said.private), [false], "the line is public");
+    assert.match(answered(presses[0]!)[0]!.text, /💸 Bo sent \*\*🪙 2,000\*\* to <@300000000000000001>\./);
+    assert.equal(textOf((presses[0]!.actions.find(action => action.type === "edit") as { message: unknown } | undefined)?.message), "Sent.");
+    for (const again of presses.slice(1)) assert.match(reply(again), /That button was used already, or it's too old\. Start again\./);
+    assert.equal(balance(rig, IDS.bo), 3_000);
+    assert.equal(balance(rig, IDS.ada), 2_000);
+    assert.equal(logLines(rig, IDS.bo).filter(line => line.kind === "sent").length, 1);
+
+    // The click's answer itself refused: the gift stands, the confirm says the line didn't go, and it is used.
+    const big = await rig.command("coins give", { member: IDS.ada, amount: 2_000 }, { user: bo });
+    ok(big);
+    rig.refusals.set("reply", "Missing Access");
+    const said = ok(await rig.click(buttonId(big, "economy:ok:"), { messageId: rig.lastMessageId(big), user: bo }));
+    rig.refusals.delete("reply");
+    assert.equal(called(said, "reply").length, 1, "the line was asked for once");
+    assert.equal(textOf((said.actions.find(action => action.type === "edit") as { message: unknown } | undefined)?.message), "Sent. I couldn't post it in this channel, so Ada wasn't told.");
+    assert.match(reply(ok(await rig.click(buttonId(big, "economy:ok:"), { messageId: rig.lastMessageId(big), user: bo }))), /That button was used already/);
+    assert.equal(balance(rig, IDS.bo), 1_000);
+    assert.equal(balance(rig, IDS.ada), 4_000);
     assertLedger(rig);
   } finally { rig.close(); }
 });
@@ -582,6 +605,25 @@ test("a fresh shop holds the two default items, and staff who delete them don't 
     const later = await rig.command("coins shop");
     ok(later);
     assert.match(reply(later), /The shop is empty/);
+  } finally { rig.close(); }
+});
+
+test("Starter shop's role is made once even when its card can't be redrawn: the items stay, and a second press says it was used", { skip }, async () => {
+  const rig = await start();
+  try {
+    await warm(rig);
+    setEconomy(rig, { logChannel: IDS.levels });
+    const msg = await manage(rig);
+    rig.refusals.set("edit", "Missing Access");
+    const made = await rig.click("economy:m:starter", { messageId: msg });
+    ok(made);
+    assert.equal(made.calls.filter(call => call.method === "createRole").length, 1);
+    assert.equal(rig.query("select count(*) as n from economy_items where created_by != ''")[0]!.n, 2, "the items stay");
+    assert.equal(storedSettings(rig).starterUsed, true);
+    const again = await rig.click("economy:m:starter", { messageId: msg });
+    ok(again);
+    assert.equal(again.calls.filter(call => call.method === "createRole").length, 0, "no second role");
+    assertLedger(rig);
   } finally { rig.close(); }
 });
 
@@ -923,7 +965,7 @@ test("a member who came back to the server without the role gets it again when t
   } finally { rig.close(); }
 });
 
-test("a grant the queue gives up on gives back every payment, the stock, sold and the item", { skip }, async () => {
+test("queued grants of a role Discord won't give ask Discord once: the first is final on its first try and marks the role, the others aren't asked, and every payment, the stock, sold and the item come back", { skip }, async () => {
   const rig = await start();
   try {
     const msg = await manage(rig);
@@ -932,30 +974,39 @@ test("a grant the queue gives up on gives back every payment, the stock, sold an
     await itemClick(rig, msg, id, "len", [String(7 * DAY)]);
     await itemClick(rig, msg, id, "stock", ["3"]);
     await fund(rig, IDS.ada, 6_000);
-    // Over Discord's cap: both sales stand, and both grants wait in the queue.
+    await fund(rig, IDS.bo, 3_000);
+    // Over Discord's cap: every sale stands, and every grant waits in the queue.
     rig.refuseRoles.set(IDS.roleA, "slow down: the bot's role changes are over their limit");
     ok((await purchase(rig, id)).done);
     const rebuy = await purchase(rig, id);
     assert.match(reply(rebuy.done), /Your role is on its way\./);
+    ok((await purchase(rig, id, bo)).done);
     assert.equal(balance(rig, IDS.ada), 0);
-    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 2, "two grants wait");
-    assert.equal(item(rig, id).stock, 1);
-    assert.equal(item(rig, id).sold, 2);
-    // The wait is over, but Discord still won't give the role: three tries each, then both sales come back.
+    assert.equal(balance(rig, IDS.bo), 0);
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 3, "three grants wait");
+    assert.equal(item(rig, id).stock, 0);
+    assert.equal(item(rig, id).sold, 3);
+    // The wait is over, but Discord won't give the role. Before, each grant was asked three times, as the retry's throw
+    // undid the mark: the first refusal is final now, and the role's mark keeps the others from asking.
     rig.refuseRoles.set(IDS.roleA, "Missing Permissions");
-    for (let tries = 0; tries < 3; tries++) {
-      ok(await rig.alarm());
-      rig.exec("update core_queue set not_before = 0");
-    }
+    const drained = ok(await rig.alarm());
+    assert.equal(called(drained, "addRole").length, 1, "Discord is asked once");
+    assert.ok(rig.query("select value from kv where key = ?", `economy:refused:${A}:${IDS.roleA}`).length, "the role is marked");
     assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 0, "no grant is left");
-    assert.equal(balance(rig, IDS.ada), 6_000, "both payments are back");
+    assert.equal(balance(rig, IDS.ada), 6_000, "both of Ada's payments are back");
+    assert.equal(balance(rig, IDS.bo), 3_000, "and Bo's");
     assert.equal(wallet(rig, IDS.ada)!.spent, 0);
     assert.equal(item(rig, id).stock, 3);
     assert.equal(item(rig, id).sold, 0);
-    assert.deepEqual(rig.query("select qty, bought from economy_inventory where guild_id = ? and user_id = ? and item_id = ?", A, IDS.ada, id), [], "the item is gone");
+    assert.deepEqual(rig.query("select qty, bought from economy_inventory where guild_id = ? and item_id = ?", A, id), [], "the item is gone");
     assert.equal(rig.query("select count(*) as n from economy_roles")[0]!.n, 0);
     assert.equal(logLines(rig, IDS.ada).filter(line => line.kind === "bought").length, 2);
     assert.equal(logLines(rig, IDS.ada).filter(line => line.kind === "refund").reduce((sum, line) => sum + line.delta, 0), 6_000);
+    assert.equal(rig.query("select count(*) as n from core_problems where purpose = 'shop-roles'")[0]!.n, 1, "staff see it once");
+    // A buy while the mark holds is answered from it: Discord isn't asked.
+    const marked = await purchase(rig, id, bo);
+    assert.deepEqual(called(marked.done, "addRole"), []);
+    assert.match(reply(marked.done), /I couldn't give you @VIP, so you weren't charged\./);
     assertLedger(rig);
   } finally { rig.close(); }
 });
@@ -1448,6 +1499,66 @@ test("reset everyone clears balances, items and history, keeps the shop, and tak
     assert.equal(rig.roles.get(IDS.ada)?.has(IDS.roleA), false);
     assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 0);
     assertLedger(rig);
+  } finally { rig.close(); }
+});
+
+const TAKE_BACK_PROBLEM = `I can't take back <@&${IDS.roleA}>. My role must be above it, and I need Manage Roles.`;
+const refusedMark = (rig: TemplateRig, role: string) => rig.query<{ value: string }>("select value from kv where key = ?", `economy:refused:${A}:${role}`)[0]?.value;
+
+test("a reset's take-backs of a role Discord won't take ask Discord once: 50 shop roles of one refused role make one removeRole, mark it, and show the problem once", { skip }, async () => {
+  const rig = await start();
+  try {
+    const msg = await manage(rig);
+    const id = await addItem(rig, msg, { name: "VIP", price: "100" });
+    await itemClick(rig, msg, id, "role", [IDS.roleA]);
+    const people = Array.from({ length: 50 }, (_, i) => String(300000000000000200n + BigInt(i)));
+    for (const user of people) {
+      rig.exec("insert into economy_roles (guild_id, user_id, role_id, item_id, expires_at) values (?, ?, ?, ?, null)", A, user, IDS.roleA, id);
+      rig.roles.set(user, new Set([IDS.roleA]));
+    }
+    rig.refuseRoles.set(IDS.roleA, "Missing Permissions");
+    ok(await rig.click("economy:m:reset", { messageId: msg }));
+    assert.match(reply(ok(await rig.click("economy:reset:roles", { messageId: msg }))), /Taking back 50 shop roles over the next minutes\./);
+    const from = rig.runs.length;
+    for (let n = 0; n < 20 && Number(rig.query("select count(*) as n from core_queue")[0]!.n); n++) {
+      rig.exec("update core_queue set not_before = 0");
+      const run = await rig.alarm();
+      if (!run) break;
+      ok(run);
+    }
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 0, "every take-back ended, none waits for a retry");
+    assert.equal(rig.runs.slice(from).flatMap(run => called(run, "removeRole")).length, 1, "Discord is asked once");
+    assert.ok(refusedMark(rig, IDS.roleA), "the role is marked");
+    assert.deepEqual(rig.query("select detail from core_problems where purpose = 'shop-roles'").map(row => row.detail), [TAKE_BACK_PROBLEM]);
+    assert.ok(people.every(user => rig.roles.get(user)?.has(IDS.roleA)), "the role stays theirs");
+  } finally { rig.close(); }
+});
+
+test("a timed shop role Discord won't take back is asked for once, with no retries: its row stays, the role is marked, and the next end asks nothing", { skip }, async () => {
+  const rig = await start();
+  try {
+    const msg = await manage(rig);
+    const id = await addItem(rig, msg, { name: "VIP for a week", price: "1000" });
+    await itemClick(rig, msg, id, "role", [IDS.roleA]);
+    await itemClick(rig, msg, id, "len", [String(7 * DAY)]);
+    for (const who of [ada, bo]) {
+      await fund(rig, who.id, 1_000);
+      ok((await purchase(rig, id, who)).done);
+    }
+    rig.refuseRoles.set(IDS.roleA, "Missing Permissions");
+    rig.exec("update core_timers set due = 0 where module = 'economy' and kind = 'role'");
+    const from = rig.runs.length;
+    for (let n = 0; n < 10; n++) {
+      rig.exec("update core_queue set not_before = 0");
+      const run = await rig.alarm();
+      if (!run) break;
+      ok(run);
+    }
+    assert.equal(rig.runs.slice(from).flatMap(run => called(run, "removeRole")).length, 1, "one end asks, the other answers from the mark");
+    assert.equal(rig.query("select count(*) as n from core_queue")[0]!.n, 0, "nothing queued for a retry");
+    assert.equal(rig.query("select count(*) as n from economy_roles")[0]!.n, 2, "both rows stay for the sweep");
+    assert.ok(refusedMark(rig, IDS.roleA), "the role is marked");
+    assert.deepEqual(rig.query("select detail from core_problems where purpose = 'shop-roles'").map(row => row.detail), [TAKE_BACK_PROBLEM]);
   } finally { rig.close(); }
 });
 

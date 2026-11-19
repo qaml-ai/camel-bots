@@ -11,7 +11,6 @@ import { pathToFileURL } from "node:url";
 import { currentRelease, releasedUiProblems, writeReleasedUi, writeReleases } from "../scripts/templates-released.ts";
 import { TEMPLATE } from "../src/api/bots.ts";
 import type { Db } from "../src/db.ts";
-import { builds } from "../src/runtime/build.ts";
 import { jsonValueProblem, type JsonSchema } from "../src/shared/bot-ui.ts";
 import {
   addModules, assembleTemplate, botPath, botTs, CORE_API_SINCE, coreVersion, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, PAGES_CORE, pagePath, pagesProblem, readCatalog, resolveModules,
@@ -302,30 +301,20 @@ test("a bot from before pages is not given a module with a page: use_template sa
   assert.equal((await planTemplate(current, ["pagedemo"], options)).writes["ui/pagedemo.tsx"], PAGEDEMO_PAGE);
 });
 
-test("every catalog module without a page, added to a bot on release 19's lib/core, makes a draft that builds: it needs nothing core gained since", async () => {
-  // An add never writes over the lib/core a bot has, and a module without a page is added to any core (pagesProblem).
-  // So such a module may import only what release 19's core exports: a newer name builds in templates/ but breaks the
-  // older bot's next check ("No matching export"). A module with a page is refused on that core instead (the bot
-  // updates first), so every catalog module is one or the other here, whichever have pages by now. Every entry is
-  // offered, whatever the builder is shown at the time.
+test("every catalog module has a page, so each is refused on a bot on release 19's lib/core in pagesProblem's words: the bot updates first", async () => {
+  // An add never writes over the lib/core a bot has, and a module with a page is refused on a core from before pages
+  // (pagesProblem), so the bot updates first. Once every catalog module had a page (version 30, 2026-11-19), none went
+  // on an older core any more, and the check that each such module's draft builds there was taken out on purpose; the
+  // test-only modules (plain, quiet) still hold that path in the test above. A catalog module without a page fails here,
+  // to bring that check back (this test before version 30). Every entry is offered, whatever the builder is shown.
   const catalog = readCatalog().map(({ offered: _, ...entry }): CatalogEntry => entry);
   const modules = catalog.filter(entry => entry.kind === "module").map(entry => entry.id);
-  const pageless = modules.filter(id => !Object.hasOwn(templateFiles(id), pagePath(id)));
-  // The list shrinks as modules get pages. Once it is empty no module goes on an older core and this test checks
-  // nothing: it fails then, to be taken out on purpose rather than pass empty.
-  assert.ok(pageless.length > 0, "every catalog module has a page now: none is added to an older lib/core, so this test has nothing left to check");
+  assert.deepEqual(modules.filter(id => !Object.hasOwn(templateFiles(id), pagePath(id))), [], "a catalog module without a page goes on an older lib/core: check that its draft builds there, as this test did before version 30");
   const old = onRelease19((await assembleTemplate([])).files);
   const version = coreVersion(old["lib/core/version.ts"])!;
   assert.ok(version < PAGES_CORE, `release 19's lib/core is version ${version}`);
-  for (const id of modules.filter(id => !pageless.includes(id))) {
+  for (const id of modules) {
     await assert.rejects(planTemplate(old, [id], { starter: TEMPLATE, catalog }), { message: pagesProblem(version, [id])! }, id);
-  }
-  for (const id of pageless) {
-    const plan = await planTemplate(old, [id], { starter: TEMPLATE, catalog });
-    assert.deepEqual([plan.mode, plan.added, Object.keys(plan.writes).filter(path => path.startsWith("lib/core/"))], ["add", [id], []], id);
-    // As check bundles the draft (src/api/bots.ts, codeOf): notes and pages are not code.
-    const code = Object.fromEntries(Object.entries({ ...old, ...plan.writes }).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
-    await builds.bundle(code, "bot.ts").catch((error: Error) => assert.fail(`${id} on release 19's core: ${error.message}`));
   }
 });
 

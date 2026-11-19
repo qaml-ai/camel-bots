@@ -52,6 +52,28 @@ export async function nextIds(ctx: Ctx, guild: string, name: string, count = 1):
 /** How long a confirm button works. */
 export const PENDING_MS = 15 * 60_000;
 
+/**
+ * The AI staff saves may use in a server a day, the card's and the page's together: a shop item's real-money check
+ * (ctx.decide) and a new job's lines (ctx.ai). Past it, the word list checks an item and a job gets the plain line, as
+ * when the bot's AI budget is out, so a script saving again and again can't spend the owner's AI.
+ */
+export const AI_A_DAY = 30;
+
+/**
+ * One of today's AI uses for staff saves, counted in kv under `economy:ai:<guild>:<day>` by the UTC day of `now` (never
+ * the server's: a time zone changed back and forth would otherwise start a fresh day each time); false when the day's
+ * are used. The first of a day clears the days before it, never a later one. A refused event undoes the count with its
+ * other writes, so whatever runs AI answers with done words, never a refusal.
+ */
+export async function takeAi(ctx: Ctx, guild: string, now: number): Promise<boolean> {
+  const day = Math.floor(now / 86_400_000), prefix = `economy:ai:${guild}:`, key = `${prefix}${day}`;
+  const used = (await ctx.kv.get<number>(key)) ?? 0;
+  if (used >= AI_A_DAY) return false;
+  if (!used) for (const old of await ctx.kv.list(prefix)) if (Number(old.key.slice(prefix.length)) < day) await ctx.kv.delete(old.key);
+  await ctx.kv.set(key, used + 1);
+  return true;
+}
+
 /** A one-use confirm (give, buy, use, undo): its id, for the button. */
 export async function addPending(ctx: Ctx, guild: string, user: string, kind: string, data: object): Promise<number> {
   const id = await nextIds(ctx, guild, "pending");

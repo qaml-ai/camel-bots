@@ -3,7 +3,7 @@
 // timer keyed by the channel, safe to run twice (it checks the round and question it was set for). Answers are timed
 // by Discord's clock (`event.at`, and the question card's id), so the order the bot handles them in never matters.
 import type { Ctx, LayoutMessage, Message } from "camel-bots";
-import { card, channelMention, errorText, escapeMarkdown, isBusy, joinList, localDate, privately, STOP, type Stop, type Timer } from "../core/index.ts";
+import { card, channelMention, classifyRefusal, errorText, escapeMarkdown, isBusy, joinList, localDate, privately, STOP, type Stop, type Timer } from "../core/index.ts";
 import {
   AI_BATCH, AI_BATCHES, AI_CHECKS_A_DAY, AI_CHECKS_A_PERSON, AI_CHECKS_A_QUESTION, AI_MIN, AI_BUSY_TRIES, AI_BUSY_WAIT_MS, AI_NEEDS_MS, BLANKS_TO_WARN, BUSY_AGAIN_MS, CLOSE_EARLY, CLOSE_EARLY_MS, GAP_MS,
   GRACE_MS, LOBBY_MS, MAX_ROUNDS, POINTS, POST_AGAIN_MS, POST_TRIES, QUIET_STOP, SETTLE_MS, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS, TYPED_EXTRA_MS,
@@ -97,62 +97,94 @@ function choose(options: PlayOptions): { pool: "bank" | "own" | "ai"; category: 
   return { pool: "ai", category: "mixed", topic: topic.slice(0, 100) };
 }
 
-/** `trivia play` (and Play again): the checks, in order, each a private reply; else a new round and its lobby, publicly. */
+/** How long a channel Discord wouldn't let the bot read is remembered: `trivia play` there is answered from the mark. */
+export const UNSEEN_MS = 10 * 60_000;
+const unseenKey = (guild: string, channel: string) => `trivia:unseen:${guild}:${channel}`;
+
+/**
+ * Whether a round can run in this channel, by one read of it: null when it can, else what to tell them. Camel saying
+ * the bot isn't added asks Discord nothing. A channel Discord refuses (hidden from the bot, or gone) is marked in kv
+ * with the time, and for UNSEEN_MS every `trivia play` there gets the same answer without asking again. Discord too
+ * busy to say is no answer: the round goes on.
+ */
+async function channelTrouble(ctx: Ctx, guild: string, channel: string, now: number): Promise<string | null> {
+  const key = unseenKey(guild, channel), at = await ctx.kv.get<number>(key);
+  if (typeof at === "number" && now - at < UNSEEN_MS) return COPY.cantSee;
+  try {
+    await ctx.discord.fetchMessages(channel, { limit: 1 });
+  } catch (error) {
+    const kind = classifyRefusal(errorText(error));
+    if (kind === "not_added") return COPY.notAdded;
+    if (kind !== "busy") {
+      await ctx.kv.set(key, now);
+      return COPY.cantSee;
+    }
+  }
+  if (at !== undefined) await ctx.kv.delete(key);
+  return null;
+}
+
+/**
+ * `trivia play` (and Play again): the checks, in order, each a private reply; else a new round and its lobby, publicly.
+ * Every check that asks nobody comes first, then the one read of the channel, then the AI's topic check, so a refusal
+ * repeated asks Discord or the AI nothing.
+ */
 export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, options: PlayOptions): Promise<void> {
   const say = async (text: string) => { if (!(await answer(ctx, who, privately(text)))) core.log(text); };
   const guild = who.guild;
   if (!guild) return void (await say(COPY.inServers));
   const settings = await core.settings(guild);
   if (settings.channels.length && !settings.channels.includes(who.channel)) return void (await say(COPY.onlyIn(joinList(settings.channels.map(channelMention), "or"))));
-  try {
-    await ctx.discord.fetchMessages(who.channel, { limit: 1 });
-  } catch (error) {
-    if (/isn't added/.test(errorText(error))) return void (await say(COPY.notAdded));
-  }
   const now = who.at;
   const old = await getRound(ctx, guild, who.channel);
-  if (old && old.state !== "done") {
-    if (!isStuck(old, now)) return void (await say(COPY.alreadyOn(old.total)));
-    await postEnd(ctx, core, old, "away");
-  }
+  if (old && old.state !== "done" && !isStuck(old, now)) return void (await say(COPY.alreadyOn(old.total)));
+  // A stuck round isn't counted: it ends below, once the channel is known to be fine.
   const [on] = await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_rounds where guild_id = ? and state <> 'done' and due_at >= ?", guild, now - STUCK_MS);
   if ((on?.count ?? 0) >= MAX_ROUNDS) return void (await say(COPY.threeOn));
   const choice = choose(options);
-  const zone = await core.timezone(guild);
+  const zone = await core.timezone(guild), today = localDate(now, zone);
+  const blankMessages = (await ctx.kv.get<boolean>(`trivia:blank:${guild}`)) === true;
+  const mode = blankMessages ? "buttons" : options.mode === "typed" || options.mode === "buttons" ? options.mode : settings.answerMode;
+  const { min, max } = SETTINGS.questions;
+  const want = Math.min(max, Math.max(min, Math.round(options.questions ?? settings.questions)));
+  let picked: { questions: Question[]; repeats: boolean } | null = null;
   if (choice.pool === "ai") {
     if (settings.aiRounds === 0) return void (await say(COPY.aiOff));
-    if ((await usageToday(ctx, guild, localDate(now, zone))).ai_rounds >= settings.aiRounds) return void (await say(COPY.aiUsedUp(settings.aiRounds)));
+    if ((await usageToday(ctx, guild, today)).ai_rounds >= settings.aiRounds) return void (await say(COPY.aiUsedUp(settings.aiRounds)));
+  } else {
+    const pool: Pool = choice.pool === "own" ? { from: "own" } : { from: "bank", category: choice.category };
+    picked = await pickQuestions(ctx, guild, pool, want, settings.difficulty, { typed: mode === "typed", noTyped: blankMessages });
+    if (!picked.questions.length) return void (await say(choice.pool === "own" && blankMessages ? COPY.noOwnButtons : COPY.noOwn(core.command("questions"))));
+  }
+  const trouble = await channelTrouble(ctx, guild, who.channel, now);
+  if (trouble) return void (await say(trouble));
+  if (old && old.state !== "done") await postEnd(ctx, core, old, "away");
+  if (choice.pool === "ai") {
+    // One of the day's AI rounds, taken before the topic check: a topic the AI refuses cost a decision too, so it counts
+    // as an accepted one does. A check that couldn't run (busy, down, the budget out) decided nothing and gives it back.
+    // A topic nobody could check is never played: busy asks to try again, the budget turns AI rounds off for the day.
+    await addUsage(ctx, guild, today, 1, 0);
     const [cached] = await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_questions where guild_id = '' and topic = ? and language = ?", topicKey(choice.topic), settings.language);
     if (!cached?.count) {
-      // A topic nobody could check is never played: busy asks to try again, the budget turns AI rounds off for the day.
       const fine = await topicIsFine(ctx, choice.topic);
+      if (fine !== true && fine !== false) await addUsage(ctx, guild, today, -1, 0);
       if (fine === false) return void (await say(COPY.topicRefused));
       if (fine === "busy") return void (await say(COPY.topicBusy));
       if (fine === "down") return void (await say(COPY.topicDown));
       if (fine === "budget") return void (await say(COPY.aiOffToday));
     }
   }
-  const blankMessages = (await ctx.kv.get<boolean>(`trivia:blank:${guild}`)) === true;
-  const mode = blankMessages ? "buttons" : options.mode === "typed" || options.mode === "buttons" ? options.mode : settings.answerMode;
-  const { min, max } = SETTINGS.questions;
-  const want = Math.min(max, Math.max(min, Math.round(options.questions ?? settings.questions)));
   const round: Round = {
     guild_id: guild, channel_id: who.channel, round_id: randomId(), started_by: who.user.id, starter_name: who.user.name, mode, source: choice.pool,
     category: choice.category, topic: choice.topic, difficulty: settings.difficulty, want, total: want, n: 0, state: choice.pool === "ai" ? "writing" : "lobby",
     typed: 0, message_id: "", lobby_id: "", asked_at: 0, closes_at: 0, due_at: now + (choice.pool === "ai" ? STUCK_MS : LOBBY_MS), hinted_at: 0, quiet: 0,
     batches: 0, ai_note: 0, note: "", blanks: 0,
   };
-  if (choice.pool !== "ai") {
-    const pool: Pool = choice.pool === "own" ? { from: "own" } : { from: "bank", category: choice.category };
-    const { questions, repeats } = await pickQuestions(ctx, guild, pool, want, settings.difficulty, { typed: mode === "typed", noTyped: blankMessages });
-    if (!questions.length) return void (await say(choice.pool === "own" && blankMessages ? COPY.noOwnButtons : COPY.noOwn(core.command("questions"))));
-    round.total = questions.length;
-    if (repeats) round.note = COPY.repeats(categoryName(choice.category));
-    await clearChannel(ctx, guild, who.channel);
-    await addToRound(ctx, round, questions, now);
-  } else {
-    await clearChannel(ctx, guild, who.channel);
-    await addUsage(ctx, guild, localDate(now, zone), 1, 0);
+  await clearChannel(ctx, guild, who.channel);
+  if (picked) {
+    round.total = picked.questions.length;
+    if (picked.repeats) round.note = COPY.repeats(categoryName(choice.category));
+    await addToRound(ctx, round, picked.questions, now);
   }
   await saveRound(ctx, round);
   if (choice.pool === "ai") await core.timers.set({ guild, kind: "gen", key: who.channel, when: 1_000, data: { round: round.round_id } });
@@ -306,7 +338,7 @@ export async function askNext(ctx: Ctx, core: TriviaCore, guild: string, channel
     if (posted.problem === "busy") return void (await askLater(ctx, core, round, step));
     await ctx.sql.exec("delete from trivia_rounds where guild_id = ? and channel_id = ?", guild, channel);
     await clearChannel(ctx, guild, channel);
-    if (round.lobby_id) await ctx.discord.edit(round.lobby_id, card({ text: COPY.cantPost(posted.text) }), channel).catch(() => undefined);
+    if (round.lobby_id) await ctx.discord.edit(round.lobby_id, card({ text: COPY.cantPost }), channel).catch(() => undefined);
     return;
   }
   const askedAt = idTime(posted.id, now);
