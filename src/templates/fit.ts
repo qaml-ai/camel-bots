@@ -13,8 +13,17 @@ import { loadCharacters } from "../runtime/bundle.ts";
 import { SANDBOX_LIMITS } from "../runtime/codemode.ts";
 import { TEMPLATES } from "./assemble.ts";
 
-/** The two limits: v8-exec's code characters, and a manifest's named modals. */
-export const FIT_LIMITS = Object.freeze({ characters: SANDBOX_LIMITS.codeCharacters, forms: Limits.modals });
+/**
+ * Room an event's run needs beyond the load (run.ts's sandboxCode writes the event, the config values, the secrets'
+ * stand-ins and the command prefix into the same code as JSON literals, a `<` as six characters): a full form submit is
+ * about 21K characters and a full page call about 33K (PAGE_LIMITS.argsBytes), so 48,000 holds either with room for
+ * the rest. A full webhook (about 375K: its body as base64) doesn't fit in it; no template module has a webhook.
+ * Measured by the fit review, 2026-11-18.
+ */
+export const EVENT_RESERVE = 48_000;
+
+/** The two limits: v8-exec's code characters, less an event's room, and a manifest's named modals. */
+export const FIT_LIMITS = Object.freeze({ characters: SANDBOX_LIMITS.codeCharacters - EVENT_RESERVE, forms: Limits.modals });
 
 /** A bot's code, as its check bundles it (src/api/bots.ts, codeOf): notes and pages are not code. */
 const codeOf = (files: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));

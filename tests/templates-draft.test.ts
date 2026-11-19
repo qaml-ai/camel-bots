@@ -4,7 +4,8 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { assembleTemplate, botTs, isOffered, mergeNotes, offeredCatalog, readCatalog, templateFiles, type CatalogEntry } from "../src/templates/assemble.ts";
-import { FIT_LIMITS, largest, loadSize, templateForms, TOO_BIG_ALREADY } from "../src/templates/fit.ts";
+import { SANDBOX_LIMITS } from "../src/runtime/codemode.ts";
+import { EVENT_RESERVE, FIT_LIMITS, largest, loadSize, templateForms, TOO_BIG_ALREADY } from "../src/templates/fit.ts";
 import { ALL_IN_ONE } from "./template-harness.ts";
 import { isStarter, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../src/templates/draft.ts";
 import { pagedTemplates } from "./templates-pages-rig.ts";
@@ -208,6 +209,26 @@ test("a set just within the load's limit plans, and one character less refuses i
   // And at the real limit, main's all-in-one plans with room: 25 forms, the most a bot may have.
   assert.equal((await templateForms(ALL_IN_ONE))!.total, FIT_LIMITS.forms);
   assert.equal((await plan({ "bot.ts": TEMPLATE }, [...ALL_IN_ONE])).mode, "new");
+});
+
+test("the load's limit keeps room for an event: a bot v8-exec would still load, within that room of its line, is refused", async () => {
+  assert.equal(EVENT_RESERVE, 48_000);
+  assert.equal(FIT_LIMITS.characters, SANDBOX_LIMITS.codeCharacters - EVENT_RESERVE);
+  // A bot of its own with big strings (200,000 characters a file, within a file's limit), sized so that with dice it
+  // comes to 40,000 characters inside the reserve: past the fit line, short of v8-exec's.
+  const own = (n: number): Record<string, string> => {
+    const parts = Array.from({ length: Math.ceil(n / 200_000) }, (_, at) => `export const big${at} = "${"x".repeat(Math.min(200_000, n - at * 200_000))}";\n`);
+    return {
+      ...Object.fromEntries(parts.map((text, at) => [`big${at}.ts`, text])),
+      "bot.ts": `${parts.map((_, at) => `import { big${at} } from "./big${at}.ts";`).join("\n")}\nexport default { async message() { return [${parts.map((_, at) => `big${at}`).join(", ")}].length; } };\n`,
+    };
+  };
+  const sized = async (n: number) => { const files = own(n); return (await loadSize({ ...(await assembleTemplate(["dice"])).files, ...files, "bot.ts": `${files["bot.ts"]}import "./lib/dice/index.ts";\n` }))!; };
+  const base = await sized(0);
+  const n = FIT_LIMITS.characters + 40_000 - base;
+  const total = await sized(n);
+  assert.ok(total > FIT_LIMITS.characters && total < SANDBOX_LIMITS.codeCharacters, `${total} characters`);
+  assert.equal(await refusal(plan(own(n), ["dice"])), TOO_BIG_ALREADY);
 });
 
 test("modules with more forms together than a bot may have are refused in words of their own, naming the two with the most", async () => {
