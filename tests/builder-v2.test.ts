@@ -208,6 +208,39 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
   assert.equal(setups, prepared);
 });
 
+test("removing a bot clears only that open draft from a migrated builder without touching its old agent mounts", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const legacyAgent = "client_v1";
+  const current = "0000000000000001";
+  const otherBot = "0000000000000002";
+  const currentVolume = "vol_" + "a".repeat(24);
+  const otherVolume = "vol_" + "b".repeat(24);
+  const deleted: string[] = [];
+  await db.query("insert into users (id, name) values ($1, 'Migrated owner')", [config.owner]);
+  await db.query("insert into app_bots (bot, owner, draft_volume) values ($1, $3, $4), ($2, $3, $5)",
+    [current, otherBot, config.owner, currentVolume, otherVolume]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent, open_bot) values ($1, $2, '', 'v2', $3, $4)",
+    [config.owner, legacyAgent, config.agentId, current]);
+  const builder = new Builder({
+    db, bots: {} as never, auth: {} as never, credits: {} as never, publicUrl,
+    camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: async (input, init) => {
+      const url = new URL(String(input));
+      assert.equal(init?.method, "DELETE");
+      assert.match(url.pathname, /^\/v1\/volumes\/vol_[a-f0-9]{24}$/);
+      deleted.push(url.pathname.split("/").at(-1)!);
+      return Response.json({ deleted: true });
+    } },
+    v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey },
+  });
+  const read = async () => (await db.query("select agent, v2_agent, runtime, open_bot from builder_agents where owner = $1", [config.owner])).rows[0];
+  await builder.remove(otherBot);
+  assert.equal((await read()).open_bot, current);
+  await builder.remove(current);
+  assert.deepEqual(await read(), { agent: legacyAgent, v2_agent: config.agentId, runtime: "v2", open_bot: null });
+  assert.deepEqual(deleted, [otherVolume, currentVolume]);
+});
+
 test("the shared Camel Bots client sends the selected builder to v2 and keeps other agents on v1", async () => {
   const requestId = "dm_b90349226";
   const run = {
