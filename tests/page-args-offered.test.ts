@@ -1,0 +1,225 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { pageOfferedArgs } from "../src/api/page-fields.ts";
+import { PageRoutes } from "../src/api/page-routes.ts";
+import { compilePages } from "../src/api/pages.ts";
+import type { PageTree } from "../src/shared/pages/tree.ts";
+import type { BotManifest } from "../src/types.ts";
+
+/**
+ * A page call carries only the argument names an offering of its handler sends, in any page of the version
+ * (pageOfferedArgs, checked in prepareInvocation): one carrying any other is refused as a missing method, before
+ * anything runs. Only names are checked: a value is the call's, and a picker's still gets its Field check. So a page
+ * that still names a method but has lost the Field checking one of its args (an owner's edit, an update that kept an
+ * old page) never lets that arg through unchecked.
+ */
+const G = "100000000000000001", U = "300000000000000001", C = "200000000000000001", OTHER = "200000000000000099";
+const session = { id: "args-session", user: { id: U, name: "Owner", avatarUrl: null } };
+const missing = { status: 403, code: "page_forbidden", message: "You no longer have access" };
+const refusal = (error: any) => ({ status: error.status, code: error.code, message: error.message });
+const ui = (body: string, access = "member") => `import { Page, Section, Text, Table, List, Form, Field, FieldList, Submit, Switch, Button, Message, Window, bot } from "@camel/ui";
+export default <Page title="Main" access="${access}">${body}</Page>;`;
+type Access = "owner" | "guildAdmin" | "member";
+const OBJECT = { type: "object" } as const;
+/** A handler's input listing these names, each any JSON (what a page's literals must fit, compilePages). */
+const taking = (...names: string[]) => ({ type: "object", properties: Object.fromEntries(names.map(name => [name, {}])) });
+
+/** `inputs`: a handler's input, by name (an object of anything otherwise): the runs are stubs, so nothing checks it. */
+function serving(files: Record<string, string> | PageTree[], methods: Record<string, Access>, data: Record<string, Access> = {}, inputs: Record<string, object> = {}, manifest?: BotManifest) {
+  const specs = (items: Record<string, Access>) => Object.fromEntries(Object.entries(items).map(([name, access]) => [name, { access, input: inputs[name] ?? OBJECT }]));
+  manifest ??= { ui: { data: specs(data), methods: specs(methods) } } as unknown as BotManifest;
+  let pages: PageTree[];
+  if (Array.isArray(files)) pages = files;
+  else {
+    const compiled = compilePages(files, manifest);
+    assert.deepEqual(compiled.problems, []);
+    pages = compiled.pages;
+  }
+  const state = { rights: "owner" as "owner" | "manager" | "member", runs: [] as Array<[string, string, unknown]> };
+  const bots = {
+    setPageAuthorizer() {}, worked: async () => ({}),
+    pageBuild: async (_user: string, _bot: string, preview: boolean) => ({ version: 1, ...(preview ? { generation: 1, savedHash: null } : {}),
+      manifest, pages, config: {}, guild: { id: G, name: "Server" } }),
+    runPage: async (_bot: string, _user: string, _build: unknown, event: { op: string; name: string; args: unknown }) => {
+      state.runs.push([event.op, event.name, event.args]);
+      return { ok: true, result: null };
+    },
+    pickerChannels: async () => [{ id: C, name: "general", kind: "text", category: null, everyoneCanView: true }],
+    previewConfigTargets: async () => ({ channels: [{ id: C, name: "general", kind: "text", category: null, everyoneCanView: true }], roles: [], emojis: [] }),
+  };
+  const access = { memberGuilds: async () => [{ id: G }], pageRights: async () => ({ rights: state.rights, guild: { id: G, name: "Server" }, version: 1 }) };
+  const routes = new PageRoutes(bots as any, access as any);
+  let n = 0;
+  const call = (method: string, args: Record<string, unknown> = {}, scope: object = {}) =>
+    routes.call(session, "bot", { guild: G, preview: false, version: 1, id: `args-call-${++n}`, method, args, ...scope });
+  const refused = async (method: string, args: Record<string, unknown> = {}, scope: object = {}) => {
+    let error: unknown;
+    await assert.rejects(call(method, args, scope), thrown => { error = thrown; return true; });
+    return refusal(error);
+  };
+  const read = async (name: string, args: Record<string, unknown> = {}, scope: object = {}) =>
+    (await routes.data(session, "bot", { guild: G, preview: false, version: 1, fetches: [{ name, args }], ...scope }))[0]!;
+  return { state, pages, call, refused, read };
+}
+/** Every way a test looks at a page: live as each of its people, and the owner's preview as each of them. */
+const VIEWS = [
+  ...(["owner", "manager", "member"] as const).map(rights => ({ rights, scope: {} })),
+  ...([undefined, "admin", "member"] as const).map(as => ({ rights: "owner" as const, scope: { preview: true, ...(as ? { as } : {}) } })),
+];
+const ok = { ok: true, result: null };
+
+test("an arg name no offering sends is refused as a missing method and never runs; the names its page sends run", async () => {
+  const page = ui('<Form action={bot.method("save")} args={{ id: 1 }}><Field name="text" label="Text" type="text" /></Form>'
+    + '<Form action={bot.method("close")}><Field name="reason" label="Reason" type="text" /></Form>');
+  const { state, pages, call, refused } = serving({ "ui/index.tsx": page }, { save: "member", close: "member" });
+  assert.deepEqual([...pageOfferedArgs(pages, "method", "save")].sort(), ["id", "text"]);
+  for (const { rights, scope } of VIEWS) {
+    state.rights = rights;
+    const label = JSON.stringify({ rights, scope });
+    // A name no page sends, alone or beside offered ones; and a name only another method's page sends.
+    for (const args of [{ extra: 1 }, { text: "Hi", extra: 1 }, { id: 1, text: "Hi", reason: "spam" }]) assert.deepEqual(await refused("save", args, scope), missing, label);
+    // The same status, code and words as a method the manifest doesn't have.
+    assert.deepEqual(await refused("nothere", {}, scope), missing, label);
+    assert.equal(state.runs.length, 0, label);
+    // What the Form sends: its args and its Field, any of them left out.
+    for (const args of [{ id: 1, text: "Hi" }, { id: 1 }, {}]) assert.deepEqual(await call("save", args, scope), ok, label);
+    assert.deepEqual(state.runs.splice(0), [["method", "save", { id: 1, text: "Hi" }], ["method", "save", { id: 1 }], ["method", "save", {}]], label);
+  }
+});
+
+test("a page that kept the method but lost the picker Field: the arg it checked is refused, never run unchecked", async () => {
+  // ui/setup.tsx checks `channel` for `save`; the index page calls `save` with `enabled` only.
+  const index = ui('<Button action={bot.method("save")} label="Turn it off" args={{ enabled: false }} />', "guildAdmin");
+  const setup = ui('<Form action={bot.method("save")}><Field name="channel" label="Channel" type="channel" /><Field name="enabled" label="On" type="boolean" /></Form>', "guildAdmin");
+  const both = serving({ "ui/index.tsx": index, "ui/setup.tsx": setup }, { save: "guildAdmin" });
+  // With the Form there, a picker arg still gets its Field check, live and in a preview, before the method runs.
+  for (const scope of [{}, { preview: true }]) {
+    await assert.rejects(both.call("save", { channel: "not an id" }, scope), (error: any) => error.status === 400 && error.code === "field_invalid" && error.field === "channel");
+    await assert.rejects(both.call("save", { channel: OTHER }, scope), (error: any) => error.status === 400 && error.code === "field_invalid" && error.field === "channel"
+      && error.message === "That channel isn't in this server. Pick another.");
+    assert.equal(both.state.runs.length, 0);
+    assert.deepEqual(await both.call("save", { channel: C, enabled: true }, scope), ok);
+    assert.deepEqual(await both.call("save", { enabled: false }, scope), ok);
+    assert.deepEqual(both.state.runs.splice(0).map(([, , args]) => args), [{ channel: C, enabled: true }, { enabled: false }]);
+  }
+  // The owner deletes ui/setup.tsx: `save` is still offered (the Button), but nothing sends `channel` any more.
+  const kept = serving({ "ui/index.tsx": index }, { save: "guildAdmin" });
+  for (const { rights, scope } of VIEWS.filter(view => view.rights !== "member" && !("as" in view.scope && view.scope.as === "member"))) {
+    kept.state.rights = rights;
+    assert.deepEqual(await kept.refused("save", { channel: C }, scope), missing);
+    assert.deepEqual(await kept.refused("save", { channel: C, enabled: true }, scope), missing);
+    assert.deepEqual(await kept.call("save", { enabled: false }, scope), ok);
+  }
+  assert.deepEqual(kept.state.runs.map(([, , args]) => args), Array(4).fill({ enabled: false }));
+});
+
+test("a Button's args offer their names, whatever value the row gives; its window's Fields theirs", async () => {
+  const page = ui('<List of={bot.data("cases")}>{(row) => <Section><Text>{row.name}</Text>'
+    + '<Button action={bot.method("act")} label="Warn" args={{ case: row.case_id, what: "warn" }} confirm="They are told."><Field name="reason" label="Reason" type="text" /></Button>'
+    + '</Section>}</List>');
+  const { state, pages, call, refused } = serving({ "ui/index.tsx": page }, { act: "member" }, { cases: "member" });
+  assert.deepEqual([...pageOfferedArgs(pages, "method", "act")].sort(), ["case", "reason", "what"]);
+  for (const { rights, scope } of VIEWS) {
+    state.rights = rights;
+    // A value is the call's: another case, another kind, any shape.
+    for (const args of [{ case: 7, what: "warn", reason: "spam" }, { case: "any words", what: "ban" }, { case: { nested: [1] }, what: null }, { reason: "only this" }]) {
+      assert.deepEqual(await call("act", args, scope), ok);
+    }
+    assert.deepEqual(await refused("act", { case: 7, what: "warn", member: U }, scope), missing);
+  }
+  assert.equal(state.runs.length, VIEWS.length * 4);
+});
+
+test("kit 5: a Submit sends its Form's args, Fields and FieldLists; a window's Buttons and Form send theirs", async () => {
+  const page = ui('<List of={bot.data("panels")} opens="panel">{(row) => <Text>{row.name}</Text>}</List>'
+    + '<Window id="panel" title="Panel">{(row) => <Section><Text title>{row.name}</Text>'
+    + '<Button action={bot.method("remove")} label="Delete panel" args={{ panel: row.id }} confirm="The panel is deleted." />'
+    + '<Form action={bot.method("save")} args={{ panel: row.id }} submit="Save"><Field name="title" label="Title" type="text" />'
+    + '<FieldList name="roles" label="Roles"><Field name="label" label="Label" type="text" /></FieldList>'
+    + '<Submit action={bot.method("post")} label="Save and post" /></Form></Section>}</Window>', "guildAdmin");
+  const { state, pages, call, refused } = serving({ "ui/index.tsx": page }, { save: "guildAdmin", post: "guildAdmin", remove: "guildAdmin" }, { panels: "guildAdmin" });
+  for (const method of ["save", "post"]) assert.deepEqual([...pageOfferedArgs(pages, "method", method)].sort(), ["panel", "roles", "title"]);
+  assert.deepEqual([...pageOfferedArgs(pages, "method", "remove")], ["panel"]);
+  for (const { rights, scope } of VIEWS.filter(view => view.rights !== "member" && !("as" in view.scope && view.scope.as === "member"))) {
+    state.rights = rights;
+    for (const method of ["save", "post"]) {
+      assert.deepEqual(await call(method, { panel: 3, title: "Roles", roles: [{ label: "Red" }] }, scope), ok);
+      assert.deepEqual(await refused(method, { panel: 3, roles: [], channel: C }, scope), missing);
+      // A row's keys are still the FieldList's own check.
+      await assert.rejects(call(method, { panel: 3, roles: [{ colour: "red" }] }, scope), (error: any) => error.status === 400 && error.code === "field_invalid");
+    }
+    assert.deepEqual(await call("remove", { panel: 3 }, scope), ok);
+    assert.deepEqual(await refused("remove", { panel: 3, title: "Roles" }, scope), missing);
+  }
+  assert.deepEqual(state.runs.map(([, name]) => name), Array(4).fill(["save", "post", "remove"]).flat());
+});
+
+test("a Switch sends its name (on, unless it names one) and args; a reorder its ids and reorderArgs", async () => {
+  const page = ui('<Switch label="Welcome" value={bot.data("state").welcome} action={bot.method("toggle")} args={{ part: "welcome" }} />'
+    + '<Switch label="Logs" value={bot.data("state").logs} action={bot.method("toggle")} name="logs" />'
+    + '<List of={bot.data("rows")} reorder={bot.method("move")} reorderArgs={{ panel: 1 }}>{(row) => <Text>{row.name}</Text>}</List>', "guildAdmin");
+  const { state, pages, call, refused } = serving({ "ui/index.tsx": page }, { toggle: "guildAdmin", move: "guildAdmin" }, { state: "guildAdmin", rows: "guildAdmin" });
+  assert.deepEqual([...pageOfferedArgs(pages, "method", "toggle")].sort(), ["logs", "on", "part"]);
+  assert.deepEqual([...pageOfferedArgs(pages, "method", "move")].sort(), ["ids", "panel"]);
+  for (const scope of [{}, { preview: true }, { preview: true, as: "admin" }]) {
+    assert.deepEqual(await call("toggle", { part: "welcome", on: true }, scope), ok);
+    assert.deepEqual(await call("toggle", { logs: false }, scope), ok);
+    assert.deepEqual(await refused("toggle", { enabled: true }, scope), missing);
+    assert.deepEqual(await call("move", { panel: 1, ids: [2, 1] }, scope), ok);
+    assert.deepEqual(await refused("move", { panel: 1, ids: [2, 1], part: "welcome" }, scope), missing);
+  }
+  assert.equal(state.runs.length, 9);
+});
+
+test("data takes the names its fetches, its lists' controls and its Forms' live parts send, live and in a preview", async () => {
+  // The compiler writes the list's first state (its filter's first choice, page 1 and limit) into its fetch; `q` is the web's.
+  const page = ui('<Table of={bot.data("people").rows} paged limit={10} search="Search by name"'
+    + ' filters={[{ name: "who", label: "Show", choices: [{ label: "Strikes", value: "strikes" }, { label: "Anyone", value: "all" }] }]} columns={[{ key: "name", label: "Name" }]} />'
+    + '<Form action={bot.method("save")} args={{ id: 1 }}><Field name="text" label="Text" type="text" /><Message live of={bot.data("preview", { kind: "welcome" })} /></Form>'
+    + '<Text>{bot.data("count").total}</Text>');
+  const { state, pages, read } = serving({ "ui/index.tsx": page }, { save: "member" }, { people: "member", preview: "member", count: "member", unread: "member" },
+    { people: taking("who", "q", "page", "limit"), preview: taking("kind", "id", "text") });
+  assert.deepEqual([...pageOfferedArgs(pages, "data", "people")].sort(), ["limit", "page", "q", "who"]);
+  assert.deepEqual([...pageOfferedArgs(pages, "data", "preview")].sort(), ["id", "kind", "text"]);
+  for (const { rights, scope } of VIEWS) {
+    state.rights = rights;
+    for (const [name, args] of [["people", { who: "all", page: 2, limit: 10, q: "bo" }], ["people", {}], ["preview", { kind: "welcome", id: 1, text: "Hi" }], ["count", {}], ["unread", {}]] as const) {
+      assert.deepEqual(await read(name, args, scope), { ok: true, value: null }, `${name} ${JSON.stringify({ rights, scope })}`);
+    }
+    // A fetch with a name no part sends is refused as a missing handler, the other fetches answering.
+    for (const [name, args] of [["people", { member: U }], ["preview", { channel: C }], ["count", { total: 1 }], ["unread", { any: 1 }]] as const) {
+      assert.deepEqual(await read(name, args, scope), { ok: false, error: missing }, `${name} ${JSON.stringify({ rights, scope })}`);
+    }
+  }
+  assert.equal(state.runs.length, VIEWS.length * 5);
+  assert.ok(state.runs.every(([op]) => op === "data"));
+});
+
+test("moderation's page (version 20): every call its replay recorded, through the page API, as its staff", async () => {
+  const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/pages/template/${name}`, import.meta.url), "utf8"));
+  const tree: PageTree = fixture("moderation.json");
+  const handlers = fixture("moderation-ui.json") as Record<"data" | "methods", Record<string, { input: object }>>;
+  const named = (items: Record<string, { input: object }>) => Object.fromEntries(Object.entries(items).map(([name, spec]) => [`moderation_${name}`, { access: "guildAdmin", input: spec.input }]));
+  const manifest = { ui: { data: named(handlers.data), methods: named(handlers.methods) } } as unknown as BotManifest;
+  const replay = JSON.parse(readFileSync(new URL("../web/src/api/mock/replay/moderation.json", import.meta.url), "utf8")) as {
+    done: Array<{ method: string; args: Record<string, unknown> }>; answers: Array<{ name: string; args: Record<string, unknown> }>;
+  };
+  assert.ok(replay.done.length >= 8 && replay.answers.length >= 100);
+  // Only names are checked, so one recorded call for each set of names (the viewer's page budget is 60 at once).
+  const once = <T extends { args: Record<string, unknown> }>(calls: T[], key: (call: T) => string) =>
+    [...new Map(calls.map(call => [JSON.stringify([key(call), Object.keys(call.args).sort()]), call])).values()];
+  const methods = once(replay.done, call => call.method), reads = once(replay.answers, answer => answer.name);
+  for (const rights of ["owner", "manager"] as const) {
+    const { state, call, read } = serving([tree], {}, {}, {}, manifest);
+    state.rights = rights;
+    for (const { method, args } of methods) assert.deepEqual(await call(method, args), ok, `${method} ${JSON.stringify(args)}`);
+    for (const { name, args } of reads) assert.deepEqual(await read(name, args), { ok: true, value: null }, `${name} ${JSON.stringify(args)}`);
+    assert.equal(state.runs.length, methods.length + reads.length);
+  }
+  // Each method gets only names its handler declares: the page sends nothing its closed input refuses.
+  for (const method of tree.methods) {
+    const declared = Object.keys((handlers.methods[method.replace("moderation_", "")]!.input as { properties: object }).properties);
+    assert.deepEqual([...pageOfferedArgs([tree], "method", method)].filter(name => !declared.includes(name)), [], method);
+  }
+});

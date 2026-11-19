@@ -2,7 +2,7 @@ import { pagePictureIds, pagePicturePaths, type PagePicturePath } from "./page-p
 import type { PagePictures } from "./page-pictures.ts";
 import { pageNames, pageNameBudget, patchPageNames, type PageNameBudget, type PageNameField } from "./page-paths.ts";
 import { preparePageUsers, resolvePageUsers, formatPageTreeUsers, pageUserName, type PageUserNames } from "./page-users.ts";
-import { pageLiveData, pageLiveMethods, pageBoundedArgs, pageNormalizedArgs, offeredFields, pageVisibleArgs, pageFieldValues, pageEmojiId, pagePictureProblem, PAGE_CHANGED, pageMentionIds, messageNamePaths, pagePickerProblem, serverPicker, type PageMentionIds, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
+import { pageLiveData, pageLiveMethods, pageBoundedArgs, pageNormalizedArgs, offeredFields, pageOfferedArgs, pageVisibleArgs, pageFieldValues, pageEmojiId, pagePictureProblem, PAGE_CHANGED, pageMentionIds, messageNamePaths, pagePickerProblem, serverPicker, type PageMentionIds, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
@@ -394,7 +394,11 @@ export class PageRoutes {
     // A method runs only as one of the bot's pages offers it (a Button, Form, Switch or reorder in any of its trees,
     // whoever may see that page): the Field checks below come from those pages, so one no page offers (a module's
     // method whose page the bot never got, or whose page was deleted) is missing. Rights are the access check's.
-    const offered = op === "data" || loaded.all.some(tree => tree.methods.includes(name));
+    // A call carrying an argument name that no offering of the handler sends (pageOfferedArgs, bot-level too) is
+    // missing as well, data's included: a page that still names the method but lost the Field checking one of its args
+    // never lets that arg through unchecked. Names only: what each holds is the call's, and the Field checks' below.
+    const sent = pageOfferedArgs(loaded.all, op, name);
+    const offered = (op === "data" || loaded.all.some(tree => tree.methods.includes(name))) && Object.keys(args).every(key => sent.has(key));
     if (!spec || !offered || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (!scope.preview) {
       const current = await this.rights(session, bot, loaded.guild.id, judgedServers(loaded.servers));

@@ -2,7 +2,7 @@ import { checkPictureField, type PagePictures, type PictureScope } from "./page-
 import { pageNames, type PageNameField, type PageNameFormat } from "../shared/pages/name-paths.ts";
 import { pageNameBudget, pageNameStep, walkPagePaths, type PageNameBudget, type PageNamePath } from "./page-paths.ts";
 import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
-import { formActions, livePartFetches, isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
+import { formActions, formPreviewArgs, livePartFetches, isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 
 export interface PagePickerField {
   /** A top-level name, or a row cell's path, such as questions[].channel. */
@@ -139,6 +139,59 @@ export function offeredFields(all: readonly PageTree[], visible: readonly PageTr
   const result: PagePickerField[] = fields.map(field => field.conflict ? field : offered.get(identity(field)) ?? { ...field, offered: false });
   cache.set(method, result);
   return result;
+}
+
+const argsCache = new WeakMap<readonly PageTree[], Map<string, ReadonlySet<string>>>();
+/**
+ * Every top-level argument name an offering of the handler sends, in any of `trees`, as the web sends them
+ * (web/src/pages/discord/bot/page: actions.tsx, switch.tsx, reorder.tsx, controls.tsx, form-preview.tsx): a call
+ * carrying any other is refused (prepareInvocation). Names only; values stay the call's. A FieldList's row keys are its
+ * own check (pagePickerProblem).
+ * - A method: its Fields, FieldLists and Switches (methodFields, a Switch's name "on" unless given), a reorder's `ids`,
+ *   and the `args` of each Button, Form (for its Submits too), Switch and reorder (`reorderArgs`) that calls it.
+ * - Data: the args of each of its fetches; over one a Table or List shows, its filters' names, `page`, `limit` and `q`;
+ *   over one a live part of a Form reads, every name that Form sends.
+ */
+export function pageOfferedArgs(trees: readonly PageTree[], op: "data" | "method", name: string): ReadonlySet<string> {
+  const key = JSON.stringify([op, name]);
+  const cached = argsCache.get(trees)?.get(key);
+  if (cached) return cached;
+  const names = new Set<string>();
+  const keys = (prop?: PageProp) => { if (prop && "args" in prop) for (const arg of Object.keys(prop.args)) names.add(arg); };
+  if (op === "method") {
+    methodFields(trees, name, (_node, field, list) => { if (list === undefined) names.add(field); });
+    const visit = (node: PageNode): void => {
+      if (node.t === "Form" ? formActions(node).includes(name) : (node.t === "Button" || node.t === "Switch") && literal(node.p?.action) === name) keys(node.p?.args);
+      if ((node.t === "List" || node.t === "Table") && literal(node.p?.reorder) === name) keys(node.p?.reorderArgs);
+      for (const child of node.c ?? []) if (isPageNode(child)) visit(child);
+      if (node.row) visit(node.row);
+    };
+    for (const tree of trees) visit(tree.root);
+  } else for (const tree of trees) {
+    const reads = new Set(tree.data.flatMap((fetch, index) => fetch.name === name ? [index] : []));
+    if (!reads.size) continue;
+    for (const index of reads) for (const arg of Object.keys(tree.data[index]!.args)) names.add(arg);
+    // A live part (a Message, Modal, Text or Tag) takes its Form's names over every fetch it reads.
+    const liveReads = (node: PageNode) => literal(node.p?.live) === true
+      && [...Object.values(node.p ?? {}), ...(node.c ?? []).flatMap(child => isPageNode(child) ? [] : [child])].some(value => "data" in value && reads.has(value.data));
+    const visit = (node: PageNode, form?: PageNode): void => {
+      if (node.t === "Form") form = node;
+      const of = node.p?.of;
+      if ((node.t === "List" || node.t === "Table") && of && "data" in of && reads.has(of.data)) {
+        const filters = literal(node.p?.filters);
+        for (const filter of Array.isArray(filters) ? filters : []) { const named = record(filter).name; if (typeof named === "string") names.add(named); }
+        if (node.p?.paged) { names.add("page"); names.add("limit"); }
+        if (node.p?.search) names.add("q");
+      }
+      if (form && liveReads(node)) for (const sent of formPreviewArgs(form).names) names.add(sent);
+      for (const child of node.c ?? []) if (isPageNode(child)) visit(child, form);
+      if (node.row) visit(node.row, form);
+    };
+    visit(tree.root);
+  }
+  const cache = argsCache.get(trees) ?? new Map<string, ReadonlySet<string>>();
+  cache.set(key, names); argsCache.set(trees, cache);
+  return names;
 }
 
 /**
