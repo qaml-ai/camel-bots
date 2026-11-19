@@ -29,7 +29,7 @@ import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/h
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { TEMPLATE_LINE, guideDoc, leanBuilderInstructions, readGuide, topicNames, withoutTemplates, type PromptMode } from "./guides.ts";
-import { offeredCatalog } from "../templates/assemble.ts";
+import { offeredCatalog, templateModule } from "../templates/assemble.ts";
 import { templatesVersion } from "../templates/changelog.ts";
 import { recordCopies } from "../templates/record.ts";
 import type { PagePlan, TemplateUpdates, UpdateFile } from "../templates/update.ts";
@@ -366,10 +366,16 @@ const WHAT_HAPPENS: Record<UpdateFile["action"], string> = {
   update: "will change", add: "will change", edited: "you edited it", deleted: "you deleted it", removed: "the templates removed it",
   page: "adds its module's dashboard page", export: "gets the one line its dashboard page needs",
 };
-/** The template tools' `pages`: module pages the bot never had, added with the owner's yes, and why any other isn't. */
-export const TEMPLATE_PAGES_WHAT = "Each is its module's dashboard on the bot's page on the web. The bot's data and where it is kept don't change; undo_template_update takes it out again.";
+/**
+ * The template tools' `pages`: module pages the bot never had, by module id, added with the owner's yes, and why any
+ * other isn't. The owner may say no to them and still get every fix (update_templates' `pages: []`).
+ */
+export const TEMPLATE_PAGES_WHAT = "Each is its module's dashboard on the bot's page on the web. The bot's data and where it is kept don't change. The owner may say no to the pages and still get the fixes: update_templates with pages: [] (or only the ones they want). undo_template_update takes the whole update out, its fixes too, and those come back only when the owner asks for the update again.";
 export const TEMPLATE_PAGES_THEN = "With the owner's yes, put that in bot.ts and publish; then update_templates adds the page.";
-const notAddedPages = (pages: PagePlan) => pages.skipped.map(skip => ({ page: skip.path, why: skip.why, ...(skip.add ? { add: skip.add, then: TEMPLATE_PAGES_THEN } : {}) }));
+const notAddedPages = (pages: PagePlan) => pages.skipped.map(skip => ({ module: templateModule(skip.path) ?? skip.path, why: skip.why, ...(skip.add ? { add: skip.add, then: TEMPLATE_PAGES_THEN } : {}) }));
+const pageModules = (paths: readonly string[]) => paths.map(path => templateModule(path) ?? path);
+/** undo_template_update's words: an undo is the whole update, never only its page. */
+export const TEMPLATE_UNDO_WHAT = "The whole update goes, its fixes too, and any page it added. The fixes come back only when the owner asks for the update again (template_updates, then update_templates).";
 /** A message that only asks to publish: "publish", "release it", "make it live", "update it now please", "publish @dice". */
 export const PUBLISH_ASK = /^\s*(?:(?:ok(?:ay)?|yes|yeah|sure|now|please|pls|go|can you|could you)[\s,!.]+)*(?:publish|release|deploy|ship|go live|push|make it (?:live|update)|update (?:it|the bot|the live (?:bot|version))|put it live)(?:\s+(?:it|this|that|the bot|the changes|them|@?[\w-]+))?(?:\s+(?:now|live|again|please|pls|to discord))*\s*[.!?]*\s*$/i;
 /** A message saying a change didn't show: "it didn't change", "still the old one", "nothing updated", "not working". */
@@ -3245,7 +3251,7 @@ export class Builder {
     const templateList = schema.Array(schema.String(), { description: `Template ids: ${catalog.map(entry => entry.id).join(", ")}` });
     const useTemplate: Record<string, Tool> = templates ? {
       template_updates: tool({
-        description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. `pages`: its modules' dashboard pages it never had, which the update adds with the one line bot.ts needs, and why any isn't added (tell the owner). Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
+        description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. `pages`: its modules' dashboard pages it never had (module ids), which the update adds with the one line bot.ts needs, and why any isn't added (tell the owner). The owner may take the fixes without the pages. Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const found = await this.ownedBot(context.identity, args.bot);
@@ -3259,15 +3265,16 @@ export class Builder {
             manifestChanges: plan.manifestChanges,
             files: plan.files.map(file => ({ path: file.path, whatHappens: WHAT_HAPPENS[file.action] ?? "will change",
               ...(file.manualMerge ? { why: "This file needs a manual merge." } : {}), preview: file.preview })),
-            ...(pages ? { pages: { add: pages.add, notAdded: notAddedPages(pages), what: TEMPLATE_PAGES_WHAT } } : {}),
+            ...(pages ? { pages: { add: pageModules(pages.add), notAdded: notAddedPages(pages), what: TEMPLATE_PAGES_WHAT } } : {}),
             canApply, why: canApply ? null : plan.draftInProgress ? "The draft is in progress. Publish or discard it and wait for its worker before updating templates." : plan.reason,
             lastUpdate: await updates.lastUpdate(found.id),
           };
         },
       }),
       update_templates: tool({
-        description: "Apply all pending template fixes together, and add the modules' dashboard pages template_updates lists. Never overwrites the owner's edits. Call it for the owner's yes in the card, rather than asking in words; don't call it again after a decline. Checks before publishing and fails safe, keeping the bot as it was if checks fail; a page that fails them is left out and the fixes still go. Takes the bot's id (template_updates or list_bots).",
-        input: schema.Object({ bot: botId }),
+        description: "Apply all pending template fixes together, and add the modules' dashboard pages template_updates lists that the owner wants (`pages`). Never overwrites the owner's edits. Call it for the owner's yes in the card, rather than asking in words; don't call it again after a decline. Checks before publishing and fails safe, keeping the bot as it was if checks fail; a page that fails them is left out and the fixes still go. Takes the bot's id (template_updates or list_bots).",
+        input: schema.Object({ bot: botId,
+          pages: schema.Optional(schema.Array(schema.String(), { description: "The module ids of template_updates' pages.add the owner said yes to; [] for the fixes without any page. Left out: every page the update offers." })) }),
         needsApproval: true,
         timeoutMs: 120_000,
         execute: async (args, context) => {
@@ -3278,12 +3285,12 @@ export class Builder {
           // It writes the draft too: not while its manager agent works on it.
           await this.notHeld({}, found);
           return this.once(context, caller, "update_templates", async () => {
-            const result = await updates.apply(found.id, { mode: "request", user: caller.owner });
+            const result = await updates.apply(found.id, { mode: "request", user: caller.owner, ...(args.pages ? { pages: args.pages } : {}) });
             const planned = result.status === "applied" ? result.plan?.pages : undefined;
             const pages = planned && (planned.add.length || planned.skipped.length) ? planned : null;
             return { bot: found, status: result.status, version: result.row?.to_version ?? null,
               ...(result.manifestChanges ? { manifestChanges: result.manifestChanges } : {}),
-              ...(pages ? { pages: { added: pages.add, notAdded: notAddedPages(pages) } } : {}),
+              ...(pages ? { pages: { added: pageModules(pages.add), notAdded: notAddedPages(pages) } } : {}),
               whatHappened: result.status === "applied" ? `The bot is live at version ${result.row!.to_version}.${pages?.add.length ? ` ${DASHBOARD_NEXT}` : ""}`
                 : result.status === "blocked" ? `These files need a manual merge: ${result.plan.files.filter(file => file.action === "edited" || file.action === "deleted").map(file => file.path).join(", ")}. Your edits were kept.`
                   : result.status === "failed" ? `The new version failed its checks. The bot was left as it was. ${result.reason}` : result.reason };
@@ -3291,7 +3298,7 @@ export class Builder {
         },
       }),
       undo_template_update: tool({
-        description: "Undo a bot's last template update by releasing its previous code as a new version. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (template_updates or list_bots).",
+        description: `Undo a bot's last template update by releasing its previous code as a new version. ${TEMPLATE_UNDO_WHAT} The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (template_updates or list_bots).`,
         input: schema.Object({ bot: botId }),
         needsApproval: true,
         timeoutMs: 120_000,
@@ -3305,7 +3312,7 @@ export class Builder {
           return this.once(context, caller, "undo_template_update", async () => {
             const result = await updates.undo(found.id, caller.owner);
             return { bot: found, version: result.version, restoredVersion: result.restoredVersion,
-              whatHappened: `The bot went back to the code from version ${result.restoredVersion}, live at version ${result.version}.` };
+              whatHappened: `The bot went back to the code from version ${result.restoredVersion}, live at version ${result.version}. ${TEMPLATE_UNDO_WHAT}` };
           }, async kept => kept);
         },
       }),

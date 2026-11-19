@@ -116,7 +116,9 @@ lines to add by hand. A page is not added either when the owner deleted it (a re
 move is older than `PAGES_CORE`, any of the module's code differs from the template's, the bot would lose the Settings
 page it has with no page of its own (`manifest.config`), or the modules' page handlers (32 data and 32 methods) or the
 bot's pages (10) would pass a bot's limits. If the release's check refuses a page, the fixes go again without the
-pages and bot.ts's line, in the same lock, and the decision's `detail.pagesDropped` says why.
+pages and bot.ts's line, in the same lock, and the decision's `detail.pagesDropped` says why. The owner's no to a
+page is never no to the fixes: `update_templates`' `pages` lists the module ids they said yes to (`PlanInput.asked`),
+and `[]` applies every fix without any page.
 Once a module has a page, `released.json` must list it: the service refuses to start a plan when the tree and the
 newest release differ, for every bot.
 

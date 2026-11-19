@@ -25,7 +25,7 @@ import { readChangelog, type Changelog } from "../src/templates/changelog.ts";
 import { fileHash, readCopies } from "../src/templates/record.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { readReleasedUi } from "../src/templates/released-ui.ts";
-import { planUpdate, TemplateUpdates, type PlanInput, type TemplateUpdatesOptions, type UpdatePlan } from "../src/templates/update.ts";
+import { PAGE_NOT_ASKED, planUpdate, TemplateUpdates, type PlanInput, type TemplateUpdatesOptions, type UpdatePlan } from "../src/templates/update.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { IDS, TemplateRig, type Run } from "./template-harness.ts";
@@ -259,6 +259,21 @@ test("a bot from before pages gets lib/core and the page in one request; an auto
   assert.deepEqual(auto.pages?.add, [PAGE], "and it says what a request would add");
 });
 
+test("the owner's no to the pages is never no to the fixes: pages [] moves the code alone, held or not, and says why", async () => {
+  const { files } = await without(["moderation"]);
+  const old = { ...files, [VERSION_TS]: release19Core()[VERSION_TS]! };
+  const all = asked(old);
+  const none = asked(old, { asked: [] });
+  assert.deepEqual(moves(none), [[VERSION_TS, "update"]], "no page and no bot.ts line");
+  assert.deepEqual([none.state, none.pending], [all.state, all.pending], "the same fixes, in the same order and state");
+  assert.deepEqual(none.pages, { add: [], botTs: null, skipped: [{ path: PAGE, reason: "not_asked", why: PAGE_NOT_ASKED }] });
+  // A bot current but for its page: no page asked for is nothing to do.
+  const current = asked(files, { asked: [] });
+  assert.deepEqual(untouched(current), ["current", []]);
+  // The page by its module id adds it as before.
+  assert.deepEqual(moves(asked(old, { asked: ["moderation"] })), moves(all));
+});
+
 test("a plan blocked by an edit, or with a data fix pending, has no pages", async () => {
   const { files } = await without(["moderation"]);
   const old = { ...files, [VERSION_TS]: release19Core()[VERSION_TS]! };
@@ -393,6 +408,21 @@ test("a sweep applies a safety fix without the page and leaves bot.ts byte for b
   assert.deepEqual(result!.row!.files, [PANEL]);
   assert.deepEqual(result!.plan.pages?.add, [PAGE], "reported for a request, never added by a sweep");
   assert.equal("ui" in await w.manifest(), false);
+});
+
+test("a request with pages [] applies the safety fix alone: bot.ts byte for byte, no page and no record of one", options, async t => {
+  const { files } = await without(["moderation"]);
+  const fixed = `${files[PANEL]}\n// A safety fix.\n`;
+  const w = await rig(t, files, synthetic({ [PANEL]: fixed }));
+  const result = await w.service.apply(BOT, { mode: "request", user: OWNER, pages: [] });
+  assert.equal(result.status, "applied", result.reason);
+  assert.deepEqual(await w.liveFiles(), { ...files, [PANEL]: fixed });
+  assert.deepEqual(result.row!.files, [PANEL]);
+  assert.equal(PAGE in await w.copies(), false);
+  assert.equal("ui" in await w.manifest(), false);
+  assert.deepEqual(result.plan.pages?.skipped.map(skip => [skip.path, skip.reason]), [[PAGE, "not_asked"]]);
+  // The page waits for the next request, which offers it again.
+  assert.deepEqual((await w.service.plan(BOT, "request")).pages?.add, [PAGE]);
 });
 
 test("undo takes the page and the line out and the page is offered again; a page deleted after it was added is not", options, async t => {

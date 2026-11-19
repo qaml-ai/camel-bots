@@ -9,10 +9,11 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { Builder, resumeId } from "../src/api/builder.ts";
+import { Builder, resumeId, TEMPLATE_PAGES_THEN, TEMPLATE_PAGES_WHAT, TEMPLATE_UNDO_WHAT } from "../src/api/builder.ts";
 import { Bots, TEMPLATE, type BotsDeps } from "../src/api/bots.ts";
 import { assembleTemplate, readCatalog, templateFiles } from "../src/templates/assemble.ts";
 import { DASHBOARD_NEXT } from "../src/templates/draft.ts";
+import { PAGE_NOT_ASKED } from "../src/templates/update.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { DiscordApps, DiscordRest, PgBotDirectory, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
@@ -937,14 +938,18 @@ test("template update tools say which module pages an update adds, why any isn't
   assert.deepEqual(seen.value.files.map((file: any) => [file.path, file.whatHappens]),
     [["bot.ts", "gets the one line its dashboard page needs"], ["ui/moderation.tsx", "adds its module's dashboard page"]]);
   assert.deepEqual(seen.value.manifestChanges.added.ui, manifestChanges.added.ui, "the handlers by name, as preview gives them");
+  // By module id, as update_templates' `pages` takes them.
   assert.deepEqual(seen.value.pages, {
-    add: ["ui/moderation.tsx"],
+    add: ["moderation"],
     notAdded: [
-      { page: "ui/tickets.tsx", why: "bot.ts has a ui export of its own.", add: how, then: "With the owner's yes, put that in bot.ts and publish; then update_templates adds the page." },
-      { page: "ui/welcome.tsx", why: "It was deleted from this bot, so it stays deleted." },
+      { module: "tickets", why: "bot.ts has a ui export of its own.", add: how, then: TEMPLATE_PAGES_THEN },
+      { module: "welcome", why: "It was deleted from this bot, so it stays deleted." },
     ],
-    what: "Each is its module's dashboard on the bot's page on the web. The bot's data and where it is kept don't change; undo_template_update takes it out again.",
+    what: TEMPLATE_PAGES_WHAT,
   });
+  // The words say the owner can take the fixes without the pages, and what an undo takes out.
+  assert.match(TEMPLATE_PAGES_WHAT, /say no to the pages and still get the fixes: update_templates with pages: \[\]/);
+  assert.match(TEMPLATE_PAGES_WHAT, /takes the whole update out, its fixes too, and those come back only when the owner asks/);
 
   // A plan with no page to add or skip says nothing about pages.
   t.mock.method(updates, "preview", async () => ({ state: "current", pending: [], files: [], pages: { add: [], botTs: null, skipped: [] }, manifestChanges: null, draftInProgress: false, reason: "Current." } as never));
@@ -955,17 +960,31 @@ test("template update tools say which module pages an update adds, why any isn't
   const answer = await tool("update_templates", { bot }, { key: "template-pages-apply", approvedBy: by });
   assert.equal(answer.error, false, answer.value);
   assert.equal(applied.mock.callCount(), 1);
-  assert.deepEqual(answer.value.pages.added, ["ui/moderation.tsx"]);
-  assert.deepEqual(answer.value.pages.notAdded.map((skip: any) => skip.page), ["ui/tickets.tsx", "ui/welcome.tsx"]);
+  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id }], "no pages given: every page the update offers");
+  assert.deepEqual(answer.value.pages.added, ["moderation"]);
+  assert.deepEqual(answer.value.pages.notAdded.map((skip: any) => skip.module), ["tickets", "welcome"]);
   assert.equal(answer.value.whatHappened, `The bot is live at version 4. ${DASHBOARD_NEXT}`);
+  // The owner's no to the pages: [] goes to apply as it is, and the fixes alone are live.
+  const declined = { add: [], botTs: null, skipped: [{ path: "ui/moderation.tsx", reason: "not_asked", why: PAGE_NOT_ASKED }] };
+  applied.mock.mockImplementation(async () => ({ status: "applied", row: { to_version: 6 }, plan: { pages: declined } } as never));
+  const fixes = await tool("update_templates", { bot, pages: [] }, { key: "template-pages-none", approvedBy: by });
+  assert.deepEqual(applied.mock.calls[1].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: [] }]);
+  assert.equal(fixes.value.whatHappened, "The bot is live at version 6.");
+  assert.deepEqual(fixes.value.pages, { added: [], notAdded: [{ module: "moderation", why: PAGE_NOT_ASKED }] });
   applied.mock.restore();
+  // undo says the whole update goes, its fixes too.
+  const undone = t.mock.method(updates, "undo", async () => ({ version: 7, restoredVersion: 3 } as never));
+  const undo = await tool("undo_template_update", { bot }, { key: "template-pages-undo", approvedBy: by });
+  assert.equal(undone.mock.callCount(), 1);
+  assert.equal(undo.value.whatHappened, `The bot went back to the code from version 3, live at version 7. ${TEMPLATE_UNDO_WHAT}`);
+  assert.match(TEMPLATE_UNDO_WHAT, /^The whole update goes, its fixes too, and any page it added\. The fixes come back only when the owner asks/);
 
   // The check refused the page, so the fixes went alone: no dashboard line, and the page says why.
   const dropped = { add: [], botTs: null, skipped: [{ path: "ui/moderation.tsx", reason: "check", why: "It didn't pass the check: ui/moderation.tsx:3: Unknown part" }] };
   t.mock.method(updates, "apply", async () => ({ status: "applied", row: { to_version: 5 }, plan: { pages: dropped }, pagesDropped: { pages: ["ui/moderation.tsx"], problem: "ui/moderation.tsx:3: Unknown part" } } as never));
   const alone = await tool("update_templates", { bot }, { key: "template-pages-dropped", approvedBy: by });
   assert.equal(alone.value.whatHappened, "The bot is live at version 5.");
-  assert.deepEqual(alone.value.pages, { added: [], notAdded: [{ page: "ui/moderation.tsx", why: "It didn't pass the check: ui/moderation.tsx:3: Unknown part" }] });
+  assert.deepEqual(alone.value.pages, { added: [], notAdded: [{ module: "moderation", why: "It didn't pass the check: ui/moderation.tsx:3: Unknown part" }] });
 });
 
 

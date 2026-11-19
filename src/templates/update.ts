@@ -31,7 +31,7 @@ export interface UpdateFile {
   after?: string;
 }
 /** Why a module's page the bot never had is not added. */
-export type PageSkipReason = "deleted" | "core" | "own_code" | "settings" | "bot_ts" | "budget" | "page_cap" | "check";
+export type PageSkipReason = "deleted" | "core" | "own_code" | "not_asked" | "settings" | "bot_ts" | "budget" | "page_cap" | "check";
 export interface PageSkip {
   path: string;
   reason: PageSkipReason;
@@ -76,12 +76,19 @@ export interface PlanInput {
    * that request. Otherwise they are only reported: an automatic update never adds a page.
    */
   pages?: boolean;
+  /**
+   * With `pages`: the module ids whose pages the owner said yes to (update_templates' `pages`). Any other is not added,
+   * and [] is the fixes alone, every one of them as without pages. Absent: every page the plan has.
+   */
+  asked?: readonly string[];
   /** How many page data and methods each module has released (templates/released-ui.json), by module id. */
   handlers?: Readonly<Record<string, { data: number; methods: number }>>;
   /** The live manifest has settings fields (`config`), so with no page of its own the bot has a Settings page. */
   ownSettings?: boolean;
 }
 
+/** A page the owner didn't say yes to: it waits, and the next request offers it again. */
+export const PAGE_NOT_ASKED = "It isn't among the pages the owner said yes to, so it isn't added. template_updates offers it again.";
 /** A module's code, for the pages rule: what must be the template's for its page to be added. */
 const MODULE_CODE = /\.m?[tj]s$/;
 
@@ -99,7 +106,7 @@ function planPages(input: PlanInput, after: Readonly<Record<string, string>>, in
   const plan: PagePlan = { add: [], botTs: null, skipped: [] };
   const skip = (path: string, reason: PageSkipReason, why: string, add?: string) => { plan.skipped.push({ path, reason, why, ...(add ? { add } : {}) }); };
   const core = coreVersion(after["lib/core/version.ts"]) ?? 1;
-  const wanted: string[] = [];
+  let wanted: string[] = [];
   for (const id of installed) {
     const path = pagePath(id);
     if (!Object.hasOwn(latest, path) || Object.hasOwn(after, path)) continue;
@@ -109,6 +116,12 @@ function planPages(input: PlanInput, after: Readonly<Record<string, string>>, in
     const own = [...new Set([...code(latest), ...code(after)])].sort().find(file => after[file] !== latest[file]);
     if (own) { skip(path, "own_code", `${own} is this bot's own version, so the ${id} dashboard page isn't added: the page is made for the template's code.`); continue; }
     wanted.push(path);
+  }
+  // Only what the owner said yes to: no to a page is never no to the fixes, which go all the same.
+  if (input.asked) {
+    const yes = new Set(input.asked);
+    for (const path of wanted) if (!yes.has(templateModule(path)!)) skip(path, "not_asked", PAGE_NOT_ASKED);
+    wanted = wanted.filter(path => yes.has(templateModule(path)!));
   }
   if (!wanted.length) return { plan };
   const every = (reason: PageSkipReason, why: string, add?: string) => { for (const path of wanted) skip(path, reason, why, add); return { plan }; };
@@ -402,7 +415,7 @@ export class TemplateUpdates {
     return this.options.drafts.unsaved(live.bot);
   }
 
-  private async load(bot: string, mode: UpdateMode): Promise<LoadedPlan> {
+  private async load(bot: string, mode: UpdateMode, asked?: readonly string[]): Promise<LoadedPlan> {
     const live = await this.live(bot);
     const records = await readCopies(this.options.db, bot);
     const { rows: [decisions] } = await this.options.db.query(`select
@@ -427,7 +440,7 @@ export class TemplateUpdates {
     // Pages only on the owner's request: the sweep, plan() and the dry run report them and never add one.
     const ownSettings = !!live.config && typeof live.config === "object" && Object.keys(live.config).length > 0;
     const planned = planUpdate({ sources: failure ? null : sources, latest: this.latest, catalog: this.catalog, changelog: this.changelog, released: this.released, records,
-      pages: mode === "request", handlers: this.handlers, ownSettings });
+      pages: mode === "request", ...(mode === "request" && asked ? { asked } : {}), handlers: this.handlers, ownSettings });
     const reasonCode = failure ? "unreadable" : planned.state;
     const reason = failure?.message ?? planned.reasons[0] ?? "The live template files are current.";
     return { live, sources, ...(failure ? { error: failure.error } : {}), plan: { ...planned, bot: { id: bot, name: live.name }, owner: live.owner, liveVersion: live.version, draftInProgress, alreadyTried, draftStale, draftWaitRecorded, reasonCode, reason } };
@@ -504,9 +517,10 @@ export class TemplateUpdates {
     return this.record(plan, mode, status, reasonCode, reason, { problems: error instanceof ApiError ? error.problems ?? null : null });
   }
 
-  async apply(bot: string, options: { mode: UpdateMode; user?: string }): Promise<ApplyResult> {
+  /** `pages`: on request, the module ids whose pages the owner said yes to ([] for the fixes alone; absent: all). */
+  async apply(bot: string, options: { mode: UpdateMode; user?: string; pages?: readonly string[] }): Promise<ApplyResult> {
     return this.locked(bot, async (): Promise<ApplyResult> => {
-      const loaded = await this.load(bot, options.mode);
+      const loaded = await this.load(bot, options.mode, options.pages);
       const { plan, live, sources } = loaded;
       if (options.mode === "request" && options.user !== live.owner) throw notFound(`No bot ${bot}`);
       // load() never plans one in this mode: a page changes bot.ts and what the bot answers on the web.
