@@ -904,11 +904,12 @@ test("Settings shows the saved settings, type teams, ping lists, FAQ and panel v
   assert.deepEqual(s.posted.filter((p: Args) => !p.stale).map((p: Args) => p.channel_id), [IDS.general]);
 });
 
-test("Pinged shows current staff for each type without changing subscriptions and agrees with the next staff ping", options, async (t) => {
+test("Pinged shows current staff for each type without changing subscriptions and agrees with the next staff ping, checking the first 3 a type", options, async (t) => {
   const dee = PAGE_PEOPLE.staff.user, eve = PAGE_PEOPLE.editor.user;
-  // Only one subscription fits after the configured ids. Eve is Report staff too, just beyond the cutoff.
-  const pingUsers = [CY.id, dee.id, ...Array.from({ length: PING_MAX - 3 }, (_, i) => String(510000000000000000n + BigInt(i)))];
-  for (const ownerFallback of [undefined, "no-staff-channel"] as const) {
+  // Long: only one subscription fits after the configured ids, and Eve, Report staff too, is just beyond the cutoff. The
+  // fold checks the first 3 (Cy, Dee, the first configured id) and counts the rest up to the cutoff. Short: whole lists.
+  const long = [CY.id, dee.id, ...Array.from({ length: PING_MAX - 3 }, (_, i) => String(510000000000000000n + BigInt(i)))];
+  for (const pingUsers of [long, [CY.id]]) for (const ownerFallback of [undefined, "no-staff-channel"] as const) {
     const rig = await fresh(t, await filesFor({ pingUsers, ownerFallback }));
     settings(rig, base);
     const { panelId } = await panel(rig);
@@ -928,8 +929,12 @@ test("Pinged shows current staff for each type without changing subscriptions an
     const { pinged_types } = answer(run);
     assert.deepEqual(run.sql.filter((sql) => /^\s*(insert|replace|update|delete)\b/i.test(sql)), []);
     const column = Object.fromEntries(pinged_types.map((r: Args) => [r.id, r.pinged]));
-    const fallback = ownerFallback ? PAGE.nobodyPinged : PAGE.ownerPinged;
-    assert.deepEqual(column, { support: fallback, report: `<@${dee.id}> <@${BO.id}>`, appeal: fallback });
+    const fallback = ownerFallback ? PAGE.nobodyPinged : PAGE.ownerPinged, rest = PING_MAX - 3;
+    assert.deepEqual(column, pingUsers === long
+      ? { support: PAGE.pingedMore("", rest), report: PAGE.pingedMore(`<@${dee.id}>`, rest), appeal: PAGE.pingedMore("", rest) }
+      : { support: fallback, report: `<@${BO.id}> <@${eve.id}>`, appeal: fallback });
+    // Long: Cy, Dee and the first configured id for every type. Short: Cy, Bo and Eve. Each read once.
+    assert.equal(calls(run, "fetchMember").length, 3);
     plain(column.support);
     plain(column.appeal);
     assert.deepEqual(subscriptions(), stale);
@@ -940,6 +945,13 @@ test("Pinged shows current staff for each type without changing subscriptions an
       assert.ok(post && post.type === "send");
       const ping = words(post.message).split("\n").find((line) => line.startsWith("🔔"));
       assert.ok(ping);
+      if (pingUsers === long) {
+        // Everyone the column names is pinged, and the checked people it leaves out aren't.
+        const named = [...String(column[type]).matchAll(/<@(\d+)>/g)].map((m) => m[1]!);
+        for (const id of named) assert.ok(ping.includes(`<@${id}>`), ping);
+        for (const id of long.slice(0, 3).filter((id) => !named.includes(id))) assert.ok(!ping.includes(`<@${id}>`), ping);
+        continue;
+      }
       const expected: string = column[type] === PAGE.ownerPinged ? `<@${ADA.id}>` : column[type] === PAGE.nobodyPinged ? "" : column[type];
       assert.equal(ping.slice("🔔".length).trim(), expected);
     }

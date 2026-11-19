@@ -185,8 +185,19 @@ export async function seedApplications(rig: TemplateRig, last = 40, staffOnly = 
   };
 }
 
-/** The busy server, with a name (kato, History's first row, voted on and noted) and a reopened one's number searched. */
-export default { module: "applications", seed: rig => seedApplications(rig), search: ["kato", "#26"] } satisfies ReplaySeed;
+/**
+ * The busy server, with a name (kato, History's first row, voted on and noted) and a reopened one's number searched.
+ * The bot's role is still below Moderator (kato's was refused), so a Staff application's Accept window says so first.
+ */
+export default {
+  module: "applications",
+  async seed(rig: TemplateRig) {
+    const made = await seedApplications(rig);
+    rig.botRole = { id: "100000000000000010", name: "camel", position: 1 };
+    return made;
+  },
+  search: ["kato", "#26"],
+} satisfies ReplaySeed;
 
 /**
  * A quiet day (`applications-quiet`) on a server with only Staff: nothing waits, so History's first row (kato,

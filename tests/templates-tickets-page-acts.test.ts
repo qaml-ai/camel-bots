@@ -886,6 +886,26 @@ test("timed-out ticket staff can open their queue but every staff control explai
   assert.deepEqual(snapshot(rig), before);
 });
 
+test("a second Close on the staff card says the ticket is closed already, closed before the press or just before its write", options, async (t) => {
+  const rig = await fixture(t),
+    { ticket } = await one(rig);
+  rig.roles.set(BO.id, new Set([TEAM]));
+  ok(await closeCard(rig, ticket));
+  assert.equal(row(rig).status, "closed");
+  const second = await card(rig, ticket, "sclose", { modal: "tickets-staff-close", fields: { when: "now", reason }, user: BO });
+  ok(second);
+  assert.equal(said(second), TEXT.alreadyClosed);
+  // Two presses at once both read the ticket open, and the first one's write wins: the second's guarded write changes
+  // nothing (here a trigger stands in for the first press), so it must still say so rather than go quiet.
+  const raced = await fixture(t),
+    opened = (await one(raced)).ticket;
+  raced.exec("create trigger tickets_first_close before update of status on tickets_tickets when new.status = 'closed' begin select raise(ignore); end");
+  const late = await closeCard(raced, opened);
+  ok(late);
+  assert.equal(said(late), TEXT.alreadyClosed);
+  assert.deepEqual(calls(late, "send"), []);
+});
+
 test("the panel poster handles tickets only while Discord still grants Manage Server", options, async (t) => {
   const rig = await fixture(t);
   settings(rig, { ...base, staffRoles: [] });

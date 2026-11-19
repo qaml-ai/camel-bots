@@ -265,3 +265,53 @@ test("the Member window attributes real misses to the emoji and question until t
   assert.equal(paused.misses_line, PAGE.misses(3) + PAGE.missesAt.unknown);
   assert.match(paused.break_line, /^A break after too many misses\. They can try again in /);
 });
+
+test("when the host won't say what a presser holds, the cards and the page say so instead of calling them not staff", options, async t => {
+  const rig = await start({ kicks: true }), manager = PAGE_PEOPLE.manager.user, staff = PAGE_PEOPLE.staff.user;
+  await setUp(rig);
+  configure(rig, { staffChannel: STAFF });
+  putMember(rig, target, { status: "pending", at: Date.now(), reason: "Mae asked for a review" });
+  // A server reached by a public link that allowed neither roles nor moderation: the host refuses the read itself.
+  const consent = "This server hasn't allowed this bot to read roles. Its link is off, so nobody can allow it there for now.";
+  const words = TEXT.cantCheck, rows = () => rig.query("select * from verification_members order by user_id");
+  assert.equal(words, "The bot can't check your permissions in this server.");
+  const kept = rows();
+  rig.refusals.set("memberPermissions", consent);
+  try {
+    // A manager with no staff role is staff by Discord permission alone, so the read decides it.
+    const approve = await rig.click(`verification:ok:${target.id}`, { user: manager, channel: STAFF, permissions: ["manageServer"] });
+    ok(approve); assert.equal(answer(approve), words);
+    // Staff by role pass without it, and Deny's "Also remove them" asks the presser's Kick Members.
+    general(rig, { staffRoles: [IDS.roleA] }); rig.roles.set(staff.id, new Set([IDS.roleA]));
+    const remove = await denyCard(rig, target.id, "Read the rules.", true, staff);
+    ok(remove); assert.equal(answer(remove), words);
+    assert.deepEqual(rows(), kept);
+  } finally { rig.refusals.delete("memberPermissions"); }
+  // The page: camel's door reads its caller first (a page call may read its own caller there). Should the module's own
+  // read be refused after it, the page gets the same words, and nothing is written.
+  let reads = 0;
+  t.mock.method(rig.refusals, "get", (key: string) => key === "memberPermissions" && ++reads > 1 ? consent : Map.prototype.get.call(rig.refusals, key));
+  const page = await method(rig, "act", { action: "approve", member: target.id }, "manager");
+  assert.deepEqual([page.outcome.reason, page.outcome.error, page.actions], ["refused", PAGE.refusal.cantCheck, []]);
+  assert.equal(reads, 2);
+  assert.deepEqual(rows(), kept);
+});
+
+test("a moderator by Discord permission alone who is timed out is told so on the cards, and a member who only reads is told only staff can", options, async () => {
+  const rig = await start(), staff = PAGE_PEOPLE.staff.user, member = PAGE_PEOPLE.member.user;
+  await setUp(rig);
+  configure(rig, { staffChannel: STAFF });
+  putMember(rig, target, { status: "pending", at: Date.now(), reason: "Mae asked for a review" });
+  // No staff roles: Dee is staff only by Kick, Ban and Timeout, which Discord leaves out while she's timed out.
+  TIMED_OUT.set(staff.id, Date.now() + DAY);
+  for (const person of [staff, member]) rig.inServer.set(`${A}:${person.id}`, ["view", "history"]);
+  try {
+    for (const id of [`ok:${target.id}`, `rec:x:${target.id}`, "raid:end"]) {
+      const timedOut = await rig.click(`verification:${id}`, { user: staff, channel: STAFF, permissions: ["view", "history"] });
+      ok(timedOut); assert.equal(answer(timedOut), TEXT.timedOut, id);
+      const reader = await rig.click(`verification:${id}`, { user: member, channel: STAFF, permissions: ["view", "history"] });
+      ok(reader); assert.equal(answer(reader), TEXT.onlyStaff, id);
+    }
+    assert.equal(rig.query<{ status: string }>("select status from verification_members where user_id = ?", target.id)[0]?.status, "pending");
+  } finally { TIMED_OUT.delete(staff.id); }
+});

@@ -212,7 +212,7 @@ test("each large list pages through exact totals in order, including its last an
   }
 });
 
-test("Settings reads only the viewer while Who's pinged checks the thirty listed people", options, async (t) => {
+test("Settings reads only the viewer while Who's pinged checks the first 3 of each type's 10 listed people", options, async (t) => {
   const rig = await fresh(t);
   settings(rig, base);
   const listed = Array.from({ length: 30 }, (_, i) => {
@@ -227,17 +227,20 @@ test("Settings reads only the viewer while Who's pinged checks the thirty listed
   assert.ok(!Object.hasOwn(config, "pinged_types"));
   for (const type of config.types) assert.ok(!Object.hasOwn(type, "pinged"));
 
+  // A live page reads the fold again on every refresh once it's opened, so it checks only the first 3 a type (security
+  // ruling 26): those of them pinged now, then how many more are on the list.
   const run = await data(rig, "overview", { part: "pinged" });
+  const checked = TICKET_TYPES.flatMap((type) => listed.filter((person) => person.type === type.id).slice(0, 3));
   assert.deepEqual(answer(run), {
     pinged_types: TICKET_TYPES.map((type) => {
-      const role = type.id === "report" ? REPORT : TEAM;
-      const ids = listed.filter((person) => person.type === type.id && rig.roles.get(person.id)!.has(role));
-      return { id: type.id, type: type.emoji + " " + type.name, pinged: ids.map(({ id }) => `<@${id}>`).join(" ") || PAGE.ownerPinged };
+      const role = type.id === "report" ? REPORT : TEAM, ofType = listed.filter((person) => person.type === type.id);
+      const ids = ofType.slice(0, 3).filter((person) => rig.roles.get(person.id)!.has(role));
+      return { id: type.id, type: type.emoji + " " + type.name, pinged: PAGE.pingedMore(ids.map(({ id }) => `<@${id}>`).join(" "), ofType.length - 3) };
     }),
   });
-  assert.deepEqual(calls(run, "fetchMember").map((c) => c.args[1]).sort(), listed.map((person) => person.id).sort());
-  // The thirty member reads and the server lookup for staff checks. This part doesn't look up the viewer separately.
-  assert.ok(run.calls.length > listed.length);
+  assert.deepEqual(calls(run, "fetchMember").map((c) => c.args[1]).sort(), checked.map((person) => person.id).sort());
+  // Nine member reads and the server lookup for the owner's staff check: nothing else asks Discord.
+  assert.deepEqual(run.calls.filter((c) => c.method !== "fetchMember").map((c) => c.method), ["getServer"]);
 });
 test("name, id, ticket number, percent and underscore searches use the literal text in their own server", options, async () => {
   await board();
