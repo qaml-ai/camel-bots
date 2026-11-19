@@ -290,6 +290,7 @@ export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, stri
   helpdesk: {
     helpdesk_channel: null, helpdesk_helpChannels: "helpChannels", helpdesk_staffChannel: "staffChannel", helpdesk_pingRole: "pingRole",
     helpdesk_staffRoles: "core.staffRoles",
+  },
   character: { character_chatChannels: "chatChannels", character_quietChannels: "quietChannels" },
   roblox: {
     roblox_linkedRole: "linkedRole", roblox_logChannel: "logChannel", roblox_rankLog: "rankLog",
