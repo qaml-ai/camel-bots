@@ -7,8 +7,8 @@ answer one question at a time in a private thread, and hear the result there. Re
 ## How it works
 
 - `apply post-panel` posts the panel. With no review channel set, the bot makes a private `#staff-applications` for the
-  reviewers (`MAKE_REVIEW_CHANNEL` in `config.ts`), or takes back the one it made before while it's as the bot left it
-  (@everyone denied View, no role with View that the bot didn't let in); otherwise a new one, and the old is forgotten.
+  reviewers (`MAKE_REVIEW_CHANNEL` in `config.ts`), always a new one, as main does: the record (state, roles let in,
+  the line) moves to it, and one it made before is no longer followed.
   Whoever posted it goes on the ping list, and reviews until reviewer or staff roles are set. The private setup card
   picks the role Staff gives, who reviews (Reviewer roles, checked as /settings checks them: `core.checkSettingIn`),
   and the review channel. `/apply records`' Post again is a reviewer's and never while timed out, as on the page.
@@ -39,7 +39,7 @@ answer one question at a time in a private thread, and hear the result there. Re
     roles: one member's names and roles, or up to 3 members and "and N more"), and the reopen's answer says so, on the
     card and the page. A Deny keeps the record, so a Reopen tries again. An Accept counts a role still held as given;
     one the position doesn't give now stays on record (`outcome.kept`) and on the line. Delete their records takes the
-    member off it; Recheck says it isn't retried by itself.
+    member off it (and out of the kept words, even after a Recheck cleared the line); Recheck says it isn't retried.
 - **Ending early** (`end.ts`): Cancel, Withdraw, running out of Time to finish (one nudge a day before). Answers go at
   once, the thread a minute later through the queue.
 - **Keeping** (`sweep.ts`): answers, AI notes, votes, notes and threads go Keep answers for (90 days) after a decision,
