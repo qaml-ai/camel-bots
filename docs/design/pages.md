@@ -299,6 +299,13 @@ gives, and a picker's value still gets its Field check (below). The names are th
 A handler's arg that no page sends (an option kept for an old page, or for a later one) can't be reached from a page
 until one sends it. Nothing else calls the page routes: the web takes every name from the tree it draws.
 
+**This doesn't say who may send a name.** The names are the bot's, from every page, as the methods are, so rights stay
+the access check's. Anyone who may call a method may send any name some page sends to it, even one only a staff part
+or a page they can't open sends: a member calling a member-access method can send the `force` that only the staff
+Button writes. An arg is checked only by its own Field (a picker's value is refused if it isn't this server's, and a
+checked Field the caller's own pages don't hold takes nothing from them). An `args` name and a plain text, number or
+select Field are never checked, so the handler decides what each caller may do with them (`call.rights`).
+
 **Reads cannot write.** A data handler runs with `beginEvent(…, { readOnly: true })`, as #677 does in
 `src/storage/bot-database.ts`. The host refuses these in reads:
 - mutating `ctx.discord` calls;

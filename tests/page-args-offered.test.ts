@@ -88,6 +88,20 @@ test("an arg name no offering sends is refused as a missing method and never run
   }
 });
 
+test("names are the bot's, as methods are: a member may send a name only a staff part sends, so the handler checks rights", async () => {
+  const everyone = ui('<List of={bot.data("rows")}>{(row) => <Section><Text>{row.name}</Text><Button action={bot.method("close")} label="Close" args={{ id: row.id }} /></Section>}</List>');
+  const staff = ui('<List of={bot.data("rows")}>{(row) => <Section><Text>{row.name}</Text><Button action={bot.method("close")} label="Force close" args={{ id: row.id, force: true }} /></Section>}</List>', "guildAdmin");
+  const { state, call, refused } = serving({ "ui/index.tsx": everyone, "ui/staff.tsx": staff }, { close: "member" }, { rows: "member" });
+  for (const scope of [{}, { preview: true, as: "member" }]) {
+    // Live as a member, and the owner's preview looked at as its member.
+    state.rights = Object.keys(scope).length ? "owner" : "member";
+    // The member can't open the staff page, and its `force` still passes: who may do what is call.rights's.
+    assert.deepEqual(await call("close", { id: 1, force: true }, scope), ok);
+    assert.deepEqual(await refused("close", { id: 1, sneaky: true }, scope), missing);
+  }
+  assert.deepEqual(state.runs, Array(2).fill(["method", "close", { id: 1, force: true }]));
+});
+
 test("a made-up name builds and caches nothing: the index is built only for a declared handler a page names", async () => {
   const page = ui('<Form action={bot.method("save")}><Field name="text" label="Text" type="text" /></Form>');
   const { state, routes, call, refused, read } = serving({ "ui/index.tsx": page }, { save: "member", close: "member" }, { stats: "member" });
