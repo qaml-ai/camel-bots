@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795045338912,
+  "recordedAt": 1795108962701,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "de0a9a2428cf7a0a",
+    "sourceHash": "ab04b85438d22d0e",
     "root": {
       "t": "Page",
       "p": {
@@ -523,6 +523,22 @@
                         }
                       },
                       {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
                         "t": "Text",
                         "p": {
                           "quote": {
@@ -645,6 +661,11 @@
                           },
                           "tone": {
                             "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "stands_line"
+                            ]
                           }
                         },
                         "c": [
@@ -652,6 +673,38 @@
                             "row": [
                               "stands_line"
                             ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "user"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Marked by "
+                          },
+                          {
+                            "row": [
+                              "checked_by"
+                            ]
+                          },
+                          {
+                            "lit": "."
                           }
                         ]
                       },
@@ -863,6 +916,34 @@
                           "when": {
                             "row": [
                               "can_done"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "uncheck"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Clear the mark"
+                          },
+                          "when": {
+                            "row": [
+                              "can_uncheck"
                             ]
                           }
                         }
@@ -1121,11 +1202,6 @@
                           "label": {
                             "lit": "Teach me the answer"
                           },
-                          "when": {
-                            "row": [
-                              "can_teach"
-                            ]
-                          },
                           "confirm": {
                             "lit": "Write the answer they needed."
                           },
@@ -1353,11 +1429,6 @@
                           },
                           "label": {
                             "lit": "Dismiss"
-                          },
-                          "when": {
-                            "row": [
-                              "can_dismiss"
-                            ]
                           },
                           "confirm": {
                             "lit": "It leaves the list, and nobody is told."
@@ -2257,6 +2328,83 @@
                             ]
                           }
                         ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "can_check"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Puts this question in Waiting so someone on staff follows up."
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "check"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Check on them"
+                          },
+                          "when": {
+                            "row": [
+                              "can_check"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "uncheck"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Clear the mark"
+                          },
+                          "when": {
+                            "row": [
+                              "can_uncheck"
+                            ]
+                          }
+                        }
                       }
                     ]
                   }
@@ -2987,6 +3135,51 @@
                 }
               },
               {
+                "t": "Tag",
+                "p": {
+                  "text": {
+                    "lit": "Check on them"
+                  },
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "row": [
+                      "checked"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "checked"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Marked by "
+                  },
+                  {
+                    "row": [
+                      "checked_by"
+                    ]
+                  },
+                  {
+                    "lit": "."
+                  }
+                ]
+              },
+              {
                 "t": "Text",
                 "p": {
                   "quote": {
@@ -3295,6 +3488,83 @@
                     ]
                   }
                 ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "can_check"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Puts this question in Waiting so someone on staff follows up."
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "check"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Check on them"
+                  },
+                  "when": {
+                    "row": [
+                      "can_check"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "uncheck"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Clear the mark"
+                  },
+                  "when": {
+                    "row": [
+                      "can_uncheck"
+                    ]
+                  }
+                }
               },
               {
                 "t": "Button",

@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795045352037,
+  "recordedAt": 1795108971173,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "de0a9a2428cf7a0a",
+    "sourceHash": "ab04b85438d22d0e",
     "root": {
       "t": "Page",
       "p": {
@@ -523,6 +523,22 @@
                         }
                       },
                       {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
                         "t": "Text",
                         "p": {
                           "quote": {
@@ -645,6 +661,11 @@
                           },
                           "tone": {
                             "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "stands_line"
+                            ]
                           }
                         },
                         "c": [
@@ -652,6 +673,38 @@
                             "row": [
                               "stands_line"
                             ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "user"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Marked by "
+                          },
+                          {
+                            "row": [
+                              "checked_by"
+                            ]
+                          },
+                          {
+                            "lit": "."
                           }
                         ]
                       },
@@ -863,6 +916,34 @@
                           "when": {
                             "row": [
                               "can_done"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "uncheck"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Clear the mark"
+                          },
+                          "when": {
+                            "row": [
+                              "can_uncheck"
                             ]
                           }
                         }
@@ -1121,11 +1202,6 @@
                           "label": {
                             "lit": "Teach me the answer"
                           },
-                          "when": {
-                            "row": [
-                              "can_teach"
-                            ]
-                          },
                           "confirm": {
                             "lit": "Write the answer they needed."
                           },
@@ -1353,11 +1429,6 @@
                           },
                           "label": {
                             "lit": "Dismiss"
-                          },
-                          "when": {
-                            "row": [
-                              "can_dismiss"
-                            ]
                           },
                           "confirm": {
                             "lit": "It leaves the list, and nobody is told."
@@ -2257,6 +2328,83 @@
                             ]
                           }
                         ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "can_check"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Puts this question in Waiting so someone on staff follows up."
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "check"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Check on them"
+                          },
+                          "when": {
+                            "row": [
+                              "can_check"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "uncheck"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Clear the mark"
+                          },
+                          "when": {
+                            "row": [
+                              "can_uncheck"
+                            ]
+                          }
+                        }
                       }
                     ]
                   }
@@ -2987,6 +3135,51 @@
                 }
               },
               {
+                "t": "Tag",
+                "p": {
+                  "text": {
+                    "lit": "Check on them"
+                  },
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "row": [
+                      "checked"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "checked"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Marked by "
+                  },
+                  {
+                    "row": [
+                      "checked_by"
+                    ]
+                  },
+                  {
+                    "lit": "."
+                  }
+                ]
+              },
+              {
                 "t": "Text",
                 "p": {
                   "quote": {
@@ -3295,6 +3488,83 @@
                     ]
                   }
                 ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "can_check"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Puts this question in Waiting so someone on staff follows up."
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "check"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Check on them"
+                  },
+                  "when": {
+                    "row": [
+                      "can_check"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "uncheck"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Clear the mark"
+                  },
+                  "when": {
+                    "row": [
+                      "can_uncheck"
+                    ]
+                  }
+                }
               },
               {
                 "t": "Button",
@@ -4556,14 +4826,6 @@
         "files_line": "To import a .txt or .md file, or download every note, use </import-notes> or </export-notes> in Discord.",
         "days": [
           {
-            "id": "2026-10-20",
-            "label": "Oct 20",
-            "written": 0,
-            "quoted": 0,
-            "unknown": 0,
-            "handed": 0
-          },
-          {
             "id": "2026-10-21",
             "label": "Oct 21",
             "written": 0,
@@ -4775,7 +5037,7 @@
             "id": "2026-11-16",
             "label": "Nov 16",
             "written": 0,
-            "quoted": 1,
+            "quoted": 0,
             "unknown": 0,
             "handed": 0
           },
@@ -4783,7 +5045,7 @@
             "id": "2026-11-17",
             "label": "Nov 17",
             "written": 0,
-            "quoted": 1,
+            "quoted": 2,
             "unknown": 0,
             "handed": 0
           },
@@ -4791,7 +5053,15 @@
             "id": "2026-11-18",
             "label": "Nov 18",
             "written": 0,
-            "quoted": 2,
+            "quoted": 1,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-19",
+            "label": "Nov 19",
+            "written": 0,
+            "quoted": 1,
             "unknown": 0,
             "handed": 0
           }
@@ -4935,11 +5205,15 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795034552034,
+            "at": 1795098171170,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -4955,11 +5229,15 @@
           },
           {
             "id": 2,
-            "at": 1794962552034,
+            "at": 1795026171170,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -4975,11 +5253,15 @@
           },
           {
             "id": 3,
-            "at": 1794890552034,
+            "at": 1794954171170,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -4995,11 +5277,15 @@
           },
           {
             "id": 4,
-            "at": 1794818552034,
+            "at": 1794882171170,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5373,11 +5659,15 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795034552034,
+            "at": 1795098171170,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5393,11 +5683,15 @@
           },
           {
             "id": 2,
-            "at": 1794962552034,
+            "at": 1795026171170,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5413,11 +5707,15 @@
           },
           {
             "id": 3,
-            "at": 1794890552034,
+            "at": 1794954171170,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5433,11 +5731,15 @@
           },
           {
             "id": 4,
-            "at": 1794818552034,
+            "at": 1794882171170,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5543,11 +5845,15 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795034552034,
+            "at": 1795098171170,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5563,11 +5869,15 @@
           },
           {
             "id": 2,
-            "at": 1794962552034,
+            "at": 1795026171170,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5583,11 +5893,15 @@
           },
           {
             "id": 3,
-            "at": 1794890552034,
+            "at": 1794954171170,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5603,11 +5917,15 @@
           },
           {
             "id": 4,
-            "at": 1794818552034,
+            "at": 1794882171170,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
