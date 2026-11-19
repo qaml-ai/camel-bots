@@ -216,14 +216,6 @@ export async function workQuestion(
   const row = await getQuestion(ctx, guild, id), helpChannels = (await core.settings(guild)).helpChannels;
   // A question the lists don't show (SHOWN) is gone here too, card or page: Teach would put its words in a note.
   if (!row || !shownRow(row, helpChannels)) return say(refuse("gone", COPY.gone));
-  // The question's state now, whoever presses (a card, `faq unanswered`'s list, the page): a stale one can't answer,
-  // dismiss or take it twice. Teach and Dismiss need it still unanswered; Take, Done and Answer a request still open.
-  if (action === "teach" || action === "dismiss") {
-    if (row.status !== "unknown" && row.status !== "unsure") return say(refuse("handled", COPY.handledAlready));
-  } else {
-    if (!(row.handed_at > 0 && row.handoff_at === 0 && row.card_done === 0)) return say(refuse("done", COPY.doneAlready));
-    if (action === "take" && row.claimed_by) return say(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
-  }
   const cards = cardsOf(row);
   const pressed = options.pressed;
   // The card must be one of this question's own (an old card never acts on another question).
@@ -232,6 +224,14 @@ export async function workQuestion(
   if (pressed !== undefined && !kind) return say(refuse("gone", COPY.gone));
   // An old "I couldn't answer" card (its edit failed) of a question that went on to the staff: its buttons do nothing now.
   if (pressed !== undefined && kind === "unanswered" && cards.some(([, other]) => other !== "unanswered")) return say(refuse("handled", COPY.cardSuperseded));
+  // The question's state now, whoever presses (a card, `faq unanswered`'s list, the page): a stale one can't answer,
+  // dismiss or take it twice. Teach and Dismiss need it still unanswered; Take, Done and Answer a request still open.
+  if (action === "teach" || action === "dismiss") {
+    if (row.status !== "unknown" && row.status !== "unsure") return say(refuse("handled", COPY.handledAlready));
+  } else {
+    if (!(row.handed_at > 0 && row.handoff_at === 0 && row.card_done === 0)) return say(refuse("done", COPY.doneAlready));
+    if (action === "take" && row.claimed_by) return say(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
+  }
   const fits = kind === (action === "teach" || action === "dismiss" ? "unanswered" : "request");
   const staff = escapeMarkdown(actor.name);
   const lines = JSON.parse(row.card_lines || "[]") as string[];
