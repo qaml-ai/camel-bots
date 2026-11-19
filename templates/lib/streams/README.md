@@ -173,7 +173,7 @@ reads started failing.
 
 `page.tsx` is a bot's `ui/streams.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`, asked of Discord fresh on each press; an Administrator has it). Members keep the Discord panel; there
-is no member page. From the top: four tiles (Following, Live now, Members' channels, Needs a look), a Needs a look
+is no member page. From the top: four tiles (Following, Live now, Members' channels, Channels with a problem), a Needs a look
 list while something does, the channels live now (each "Live for 2 hours"), and four tabs. Each Needs a look line says
 what's wrong, which streamers (channels whose last alert didn't post in one channel for one reason share a line: "The
 last alerts for Nova, Ari and 2 more didn't post."), and where to fix it in Discord ("In Discord, open that channel's
@@ -240,9 +240,9 @@ and the page.
 
 Data (read-only; a field that doesn't apply is left out, never null):
 
-- `streams_overview`: no args. `own own_max own_hint members members_max members_hint live held`, `trouble` (how
-  many things need a look: each channel with a problem, though channels that share a line count apart, as their rows
-  and the tab's count do, and each of the server's own problems), `own_trouble` (the server's own channels with one: the Channels tab's count),
+- `streams_overview`: no args. `own own_max own_hint members members_max members_hint live held`, `own_trouble` (the
+  server's own channels with a problem: the Channels tab's count and the "Channels with a problem" tile's; channels that
+  share a notice line count apart, as their rows do),
   `notices` (`id line channel_id? can_test?`: core's problems by purpose first, then the channels', six of those at
   most and then "And n more in Channels."; `can_test` where a test posts in that line's channel and clears it),
   `twitch_on member_adds can_make_role full`, `ping_mode` (role, none), `role_line`, `own_ping_line`, `panel_line` (while

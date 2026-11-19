@@ -203,9 +203,9 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: StreamsCor
   const live = rows.filter(row => row.live && row.state === "on"), left = LIMITS.server - own.length, ownPings = own.filter(row => row.ping_role).length;
   return {
     own: own.length, own_max: LIMITS.server, members: members.filter(row => row.state === "on").length, members_max: LIMITS.members,
-    // Needs a look counts each channel with a problem (two that share a line count two, as their rows and the Channels
-    // tab's count do) and each of the server's own problems; the Channels tab its own channels with a problem.
-    live: live.length, trouble: server.length + rows.filter(row => state.trouble(row)).length, own_trouble: own.filter(row => state.trouble(row)).length,
+    // The server's own channels with a problem: the Channels tab's count and the tile's (two that share a notice line
+    // count two, as their rows do). The notice box shows while it has any line, a server-wide problem's too.
+    live: live.length, own_trouble: own.filter(row => state.trouble(row)).length,
     held: members.filter(row => row.state === "on" && row.skipped).length,
     own_hint: PAGE.of(LIMITS.server), members_hint: PAGE.of(LIMITS.members), twitch_on: TWITCH, member_adds: settings.memberAdds,
     // Who may link their own, shown, not changed, while members link their own.
@@ -487,7 +487,7 @@ const settingsSchema: JsonSchema = object({ ...fields(string, "channel pingRole 
   quietFor: integer, ...fields(boolean, "shorts memberAdds memberMature") }, ["liveMessage", "videoMessage", "ended", "quietFor", "shorts", "memberAdds", "memberTopic", "memberMature"]);
 const defaultSettings: Record<string, string | number | boolean> = Object.fromEntries(Object.entries(SETTINGS)
   .flatMap(([key, setting]) => "default" in setting ? [[key, setting.default]] : []));
-const overviewCounts = fields(integer, "own own_max members members_max live trouble own_trouble held");
+const overviewCounts = fields(integer, "own own_max members members_max live own_trouble held");
 const overviewFlags = fields(boolean, "twitch_on member_adds can_make_role full");
 const overviewMaybe: Record<string, JsonSchema> = { ...fields(string, "own_hint members_hint role_line own_ping_line panel_line room_line members_line member_role"),
   member_role_anyone: boolean };
@@ -513,7 +513,7 @@ const method = (input: JsonSchema, run: typeof add) => ({ needs, input, output: 
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {
     overview: { needs, run: overview, input: object({}), output: overviewOutput,
-      empty: { own: 0, own_max: LIMITS.server, members: 0, members_max: LIMITS.members, live: 0, trouble: 0, own_trouble: 0, held: 0,
+      empty: { own: 0, own_max: LIMITS.server, members: 0, members_max: LIMITS.members, live: 0, own_trouble: 0, held: 0,
         own_hint: PAGE.of(LIMITS.server), members_hint: PAGE.of(LIMITS.members), twitch_on: TWITCH, member_adds: MEMBERS_START_ON,
         can_make_role: NOTIFY_ME, full: false, ping_mode: "none", notices: [], live_now: [],
         settings: defaultSettings, role_line: PAGE.noPing(PING_EVERYONE, NOTIFY_ME) } },

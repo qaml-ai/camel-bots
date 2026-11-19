@@ -517,15 +517,15 @@ test("failures in the same channel share one notice", options, async () => {
   for (const more of [0, 1]) {
     if (more) await failedRow(rig, "Zed");
     const overview = await read(rig, "overview");
-    // One line, but the tile counts each channel, as the tab's count does.
-    assert.deepEqual([overview.trouble, overview.own_trouble], [2 + more, 2 + more]);
+    // One line, but the tile and the tab count each channel.
+    assert.equal(overview.own_trouble, 2 + more);
     assert.deepEqual(overview.notices, [{ id: `failed:${ALERTS}:no_permission`, channel_id: ALERTS, can_test: true,
       line: PAGE.failed(["Ari", "Nova"], more, "no_permission", { test: true, pick: "alerts" }) }]);
     assert.ok(overview.notices[0].line.startsWith(`The last alerts for ${more ? "Ari, Nova and 1 more" : "Ari and Nova"} didn't post.`));
   }
   await failedRow(rig, "Bo", ALERTS, false, "no_access");
   const split = await read(rig, "overview");
-  assert.deepEqual([split.trouble, split.own_trouble], [4, 4]);
+  assert.equal(split.own_trouble, 4);
   assert.deepEqual(split.notices.map((line: Answer) => line.id), [`failed:${ALERTS}:no_permission`, `failed:${ALERTS}:no_access`]);
 });
 

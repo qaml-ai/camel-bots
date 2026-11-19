@@ -165,8 +165,7 @@ test("the overview and both previews stay bounded with maximum stored strings, a
     assert.equal(overview.live, own.filter(row => row.live && row.state === "on").length);
     assert.equal(overview.held, own.filter(row => row.source === "member" && row.state === "on" && row.skipped).length);
     assert.equal(overview.own_trouble, troubled.filter(row => row.source === "staff").length);
-    // Each channel with a problem, whether or not it shares a notice line; the lines group them.
-    assert.equal(overview.trouble, troubled.length);
+    // The notice lines group the channels with a problem.
     const lines = new Set(troubled.map(row => row.state === "gone" || row.key === "UC0000000000000000000020"
       ? `row:${id(row)}` : `failed:${row.alert_channel}:no_permission`));
     assert.equal(overview.live_now.length, overview.live);
