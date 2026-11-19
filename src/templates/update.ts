@@ -153,6 +153,8 @@ function planPages(input: PlanInput, after: Readonly<Record<string, string>>, in
   return { plan: { ...plan, botTs: "added", ...(generated ? { generated } : {}) }, botTs: edit.botTs };
 }
 
+const READY = "Every pending fix is a safety fix without data changes, and every changed file is untouched.";
+
 /** Plan from the live sources. No reads, writes, or changes to the input. */
 export function planUpdate(input: PlanInput): UpdatePlan {
   const { sources, latest, released, changelog, catalog } = input;
@@ -261,7 +263,7 @@ export function planUpdate(input: PlanInput): UpdatePlan {
       ? "A module's dashboard page can be added. It changes bot.ts, so it needs the owner's request."
       : "A module's dashboard page can be added. It needs the owner's request."] };
   }
-  return { ...result, state: "ready", reasons: ["Every pending fix is a safety fix without data changes, and every changed file is untouched."] };
+  return { ...result, state: "ready", reasons: [READY] };
 }
 
 /** The bot's files once a plan's moves are made: each file's `after`, or gone when it has none. */
@@ -337,6 +339,20 @@ export interface ApplyResult {
 }
 /** A page the bot never had, or bot.ts's export for it: what an update leaves out when the check refuses the pages. */
 const isPageWork = (file: UpdateFile) => file.action === "page" || file.action === "export";
+
+/**
+ * A plan as an automatic update may apply it: no page and no bot.ts export, and held for a normal fix alone, never for a
+ * page (planUpdate's states without them). load() never plans a page in that mode; this is the guard if one ever did,
+ * so a bot's safety fixes are never held behind a page.
+ */
+function withoutPageWork(plan: BotUpdatePlan): BotUpdatePlan {
+  const files = plan.files.filter(file => !isPageWork(file));
+  const pages = plan.pages ? { pages: { add: [], botTs: null, skipped: plan.pages.skipped } } : {};
+  if (plan.state !== "held" || plan.pending.some(fix => fix.kind === "normal")) return { ...plan, files, ...pages };
+  const moves = plan.pending.length > 0 || files.some(file => file.action === "add" || file.action === "removed");
+  const reason = moves ? READY : "The live template files are current.";
+  return { ...plan, files, ...pages, state: moves ? "ready" : "current", reasons: [reason], reasonCode: moves ? "ready" : "current", reason };
+}
 
 /** Manifest changes with the page handlers (`ui`) as their names: their schemas are long (moderation's, about 9 KB). */
 export function shortManifestChanges<T extends { added: Record<string, unknown> } | null>(changes: T): T {
@@ -529,10 +545,15 @@ export class TemplateUpdates {
   async apply(bot: string, options: { mode: UpdateMode; user?: string; pages?: readonly string[] }): Promise<ApplyResult> {
     return this.locked(bot, async (): Promise<ApplyResult> => {
       const loaded = await this.load(bot, options.mode, options.pages);
-      const { plan, live, sources } = loaded;
+      const { live, sources } = loaded;
+      let { plan } = loaded;
       if (options.mode === "request" && options.user !== live.owner) throw notFound(`No bot ${bot}`);
       // load() never plans one in this mode: a page changes bot.ts and what the bot answers on the web.
-      if (options.mode === "auto" && plan.files.some(isPageWork)) throw new Error("An automatic template update never adds a module's page.");
+      // Were one planned, it is dropped and the fixes go: an automatic update never adds a page, and never waits for one.
+      if (options.mode === "auto" && plan.files.some(isPageWork)) {
+        this.log("template_update_auto_page_dropped", bot, plan.files.filter(isPageWork).map(file => file.path).join(", "));
+        plan = withoutPageWork(plan);
+      }
       const nothing = (reasonCode: string, reason: string): ApplyResult => ({ plan, status: "nothing", reasonCode, reason });
       if (options.mode === "auto" && !this.enabled) return nothing("auto_off", "Automatic template updates are off.");
       // A banned bot is never released (src/app/bans.ts): the sweep passes it by, and a person asking is told why.
@@ -549,7 +570,7 @@ export class TemplateUpdates {
       if (plan.state === "held" && options.mode === "auto") return this.record(plan, options.mode, "held", "normal_fix", plan.reason);
       // A shared bot's draft is its manager agent's alone to write (src/api/bot-managers.ts), and an automatic update has
       // nobody to send it a brief for (nor to pay for one): recorded as skipped, tried again by the sweep, applied once
-      // it is unshared. Its people can still ask for it (update_templates), which waits while its manager works.
+      // it is unshared. Its owner can still ask for it (update_templates), which waits while its manager works.
       if (options.mode === "auto" && (await this.options.db.query("select 1 from bot_shares where bot = $1", [bot])).rowCount) {
         return this.record(plan, options.mode, "skipped", "shared_bot", SHARED_SKIP);
       }
@@ -601,10 +622,10 @@ export class TemplateUpdates {
         if (!pageWork.length || !(error instanceof ApiError && error.status === 422 && error.code === "draft_invalid")) return refused(error, plan);
         const problem = firstProblem(error);
         const rest = plan.files.filter(file => !isPageWork(file));
-        if (!rest.length) return this.failed(plan, options.mode, new ApiError(422, "draft_invalid", `The page didn't pass the check: ${problem}`, error.problems));
+        if (!rest.length) return this.failed(plan, options.mode, new ApiError(422, "draft_invalid", `The update with the page didn't pass the check: ${problem}`, error.problems));
         const pages = plan.pages!;
         pagesDropped = { pages: pages.add, problem };
-        applying = { ...plan, files: rest, pages: { add: [], botTs: null, skipped: [...pages.skipped, ...pages.add.map(path => ({ path, reason: "check" as const, why: `It didn't pass the check: ${problem}` }))] } };
+        applying = { ...plan, files: rest, pages: { add: [], botTs: null, skipped: [...pages.skipped, ...pages.add.map(path => ({ path, reason: "check" as const, why: `The update didn't pass the check with the page, so the fixes went without it: ${problem}` }))] } };
         files = write(rest);
         try { released = await release(files); }
         catch (again) { return refused(again, applying); }

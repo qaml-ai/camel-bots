@@ -81,8 +81,26 @@ test("uiExportEdit makes every catalog entry's generated bot.ts, in both storage
   for (const own of ["export const ui = { data: { ...bot.ui.data }, methods: {} };", "export { manifest as ui };", "export * from \"./lib/core/index.ts\";"]) {
     assert.deepEqual(uiExportEdit(`${generated}${own}\n`), { why: "bot.ts has a ui export of its own.", byHand: true }, own);
   }
-  assert.deepEqual(uiExportEdit(`${generated}const pages = bot.ui;\n`), { why: "bot.ts already names Ui or bot.ui.", byHand: true });
-  assert.deepEqual(uiExportEdit(`${generated}type Ui = string;\n`), { why: "bot.ts already names Ui or bot.ui.", byHand: true });
+  for (const named of ["const pages = bot.ui;", "type Ui = string;", "const ui = { data: {} };", "function ui() {}"]) {
+    assert.deepEqual(uiExportEdit(`${generated}${named}\n`), { why: "bot.ts already names ui, Ui or bot.ui.", byHand: true }, named);
+  }
+  // An anchor in a comment is none (security review B10): the export, both spreads, the tools line and compose alike.
+  const exportLine = botTs(["dice"], true).split("\n").find(line => line.startsWith("export const ui"))!;
+  for (const commented of [`// ${exportLine}`, `/* ${exportLine} */`, "/* export const ui = { data: { ...bot.ui.data }, methods: { ...bot.ui.methods } }; */"]) {
+    assert.deepEqual(uiExportEdit(`${generated}${commented}\n`), { botTs: `${botTs(["dice"], true)}${commented}\n` }, commented);
+  }
+  const tools = "export const tools = bot.tools satisfies Tools;";
+  const usual = { why: "bot.ts doesn't compose its modules the usual way.", byHand: true };
+  const shapes = {
+    "the tools line only in a block comment": generated.replace(tools, `/*\n${tools}\n*/\nexport const tools = bot.tools as Tools;`),
+    "the import only in a comment": generated.replace(/^(import type .*)$/m, "// $1"),
+    "a second compose call": generated.replace("\nexport const manifest", "\nconst extra = compose([]);\nexport const manifest"),
+    "the tools line with a comment after it": generated.replace(tools, `${tools} // tools`),
+  };
+  for (const [shape, text] of Object.entries(shapes)) assert.deepEqual(uiExportEdit(text), usual, shape);
+  // Strings are kept: a // in one is no comment, and the edit goes as before.
+  const url = generated.replace("\nexport const manifest", "\nconst home = \"https://example.com/*\";\nexport const manifest");
+  assert.deepEqual(uiExportEdit(url), { botTs: botTs(["dice"], true).replace("\nexport const manifest", "\nconst home = \"https://example.com/*\";\nexport const manifest") });
 });
 
 test("uiExportEdit can't stall a node: a bot.ts past BOT_TS_MAX is the owner's, untested, and the line tests are linear", async () => {
@@ -661,16 +679,34 @@ test("a page the check refuses is left out: the fixes go alone, bot.ts stays as 
   assert.deepEqual(row.detail.pagesDropped, result.pagesDropped);
   assert.equal(PAGE in await w.copies(), false);
   assert.deepEqual(result.plan.pages?.add, []);
-  assert.deepEqual(result.plan.pages?.skipped.map(skip => [skip.path, skip.reason, skip.why]), [[PAGE, "check", `It didn't pass the check: ${result.pagesDropped!.problem}`]]);
+  // The words don't blame the page for what may have been the fixes' own problem (security review B7).
+  assert.deepEqual(result.plan.pages?.skipped.map(skip => [skip.path, skip.reason, skip.why]), [[PAGE, "check", `The update didn't pass the check with the page, so the fixes went without it: ${result.pagesDropped!.problem}`]]);
 
   const alone = await rig(t, files, synthetic({ [PAGE]: BROKEN_PAGE }));
   const versions = await alone.count();
   const failed = await request(alone);
   assert.deepEqual([failed.status, failed.reasonCode], ["failed", "check_failed"]);
-  assert.match(failed.reason, /^The page didn't pass the check: ui\/moderation\.tsx/);
+  assert.match(failed.reason, /^The update with the page didn't pass the check: ui\/moderation\.tsx/);
   assert.equal(await alone.live(), 1);
   assert.equal(await alone.count(), versions);
   assert.deepEqual(await alone.liveFiles(), files);
+});
+
+test("an automatic update handed a page (it never plans one) drops it and applies the safety fix alone, never holding it", options, async t => {
+  const { files } = await without(["moderation"]);
+  const fixed = `${files[PANEL]}\n// A safety fix.\n`;
+  const w = await rig(t, files, synthetic({ [PANEL]: fixed }));
+  // As if load() planned the owner's request in the sweep: the page, bot.ts's export, and "held" for them.
+  const service = w.service as unknown as { load(bot: string, mode: string): Promise<{ plan: UpdatePlan }> };
+  const load = service.load.bind(service);
+  const asRequest = (bot: string) => load(bot, "request");
+  assert.deepEqual([(await asRequest(BOT)).plan.state, moves((await asRequest(BOT)).plan)], ["held", [["bot.ts", "export"], [PANEL, "update"], [PAGE, "page"]]]);
+  t.mock.method(service, "load", asRequest);
+  const [result] = await w.service.sweep();
+  assert.equal(result?.status, "applied", result?.reason);
+  assert.deepEqual(await w.liveFiles(), { ...files, [PANEL]: fixed }, "bot.ts byte for byte, and no page");
+  assert.deepEqual(result!.row!.files, [PANEL]);
+  assert.equal("ui" in await w.manifest(), false);
 });
 
 test("a pending data fix is refused with no page", options, async t => {

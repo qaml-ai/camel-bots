@@ -372,7 +372,11 @@ const WHAT_HAPPENS: Record<UpdateFile["action"], string> = {
  */
 export const TEMPLATE_PAGES_WHAT = "Each is its module's dashboard on the bot's page on the web, where it shows the module's data to the people the page lets in (server managers, or members too, as the module's README says), and lets them act on it as its buttons do. bot.ts's ui export hands the pages every composed module's page handlers, a module of the bot's own included. Where the data is kept doesn't change. The owner may say no to the pages and still get the fixes: update_templates with pages: [] (or only the ones they want). undo_template_update takes the whole update out, its fixes too, and those come back only when the owner asks for the update again.";
 export const TEMPLATE_PAGES_THEN = "With the owner's yes, put that in bot.ts and publish; then update_templates adds the page.";
-const notAddedPages = (pages: PagePlan) => pages.skipped.map(skip => ({ module: templateModule(skip.path) ?? skip.path, why: skip.why, ...(skip.add ? { add: skip.add, then: TEMPLATE_PAGES_THEN } : {}) }));
+/** Each page not added, and why. `then` (update_templates adds it) only for the owner, the one who can call it. */
+const notAddedPages = (pages: PagePlan, owner = true) => pages.skipped.map(skip => ({ module: templateModule(skip.path) ?? skip.path, why: skip.why,
+  ...(skip.add ? { add: skip.add, ...(owner ? { then: TEMPLATE_PAGES_THEN } : {}) } : {}) }));
+/** template_updates' words for an editor: update_templates and undo_template_update are the owner's alone (apply's check). */
+export const TEMPLATE_OWNER_ONLY = "Only the bot's owner can apply template updates: ask them to ask camel-builder.";
 const pageModules = (paths: readonly string[]) => paths.map(path => templateModule(path) ?? path);
 /** undo_template_update's words: an undo is the whole update, never only its page. */
 export const TEMPLATE_UNDO_WHAT = "The whole update goes, its fixes too, and any page it added. The fixes come back only when the owner asks for the update again (template_updates, then update_templates).";
@@ -3254,19 +3258,22 @@ export class Builder {
         description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. `pages`: its modules' dashboard pages it never had (module ids), which the update adds with the two lines bot.ts needs, and why any isn't added (tell the owner). The owner may take the fixes without the pages. Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
-          const found = await this.ownedBot(context.identity, args.bot);
+          const actor = await this.actor(context.identity);
+          const found = await this.actorBot(actor, args.bot);
           const updates = this.config.templateUpdates;
           if (!updates) throw new Error("Template updates are off on this node.");
           const plan = await updates.preview(found.id);
-          const canApply = (plan.state === "ready" || plan.state === "held") && !plan.draftInProgress && !plan.tooBig;
+          // An editor can read the plan, and is never shown a yes they can't give.
+          const owner = plan.owner === actor.owner;
+          const canApply = owner && (plan.state === "ready" || plan.state === "held") && !plan.draftInProgress && !plan.tooBig;
           const pages = plan.pages && (plan.pages.add.length || plan.pages.skipped.length) ? plan.pages : null;
           return {
             bot: found, pending: plan.pending.map(({ version, kind, summary }) => ({ version, kind, summary })),
             manifestChanges: plan.manifestChanges,
             files: plan.files.map(file => ({ path: file.path, whatHappens: WHAT_HAPPENS[file.action] ?? "will change",
               ...(file.manualMerge ? { why: "This file needs a manual merge." } : {}), preview: file.preview })),
-            ...(pages ? { pages: { add: pageModules(pages.add), notAdded: notAddedPages(pages), what: TEMPLATE_PAGES_WHAT } } : {}),
-            canApply, why: canApply ? null : plan.draftInProgress ? "The draft is in progress. Publish or discard it and wait for its worker before updating templates." : plan.reason,
+            ...(pages ? { pages: { add: pageModules(pages.add), notAdded: notAddedPages(pages, owner), what: TEMPLATE_PAGES_WHAT } } : {}),
+            canApply, why: canApply ? null : !owner ? TEMPLATE_OWNER_ONLY : plan.draftInProgress ? "The draft is in progress. Publish or discard it and wait for its worker before updating templates." : plan.reason,
             lastUpdate: await updates.lastUpdate(found.id),
           };
         },
