@@ -1357,3 +1357,23 @@ test("Ruling 59: step 1's checklist failing to redraw after the role and panel a
     assert.match(answer(again), /The Verify button is already here\./);
   } finally { rig.close(); }
 });
+
+test("Ruling 62: I've done it while Discord is busy ticks nothing and says so; pressed again, the @everyone warning shows", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    const asked = await rig.command("verify setup");
+    ok(await rig.click(`verification:setup:here:${IDS.ada}`, { messageId: replyId(asked) }));
+    const how = await rig.click(`verification:setup:how:${IDS.ada}`, { messageId: replyId(asked) });
+    ok(how);
+    const two = shown(rig, how);
+    rig.refusals.set("listRoles", "slow down: a bot can make 200 Discord actions per 10 s");
+    const busy = await rig.click(`verification:setup:done:${IDS.ada}`, { messageId: two });
+    rig.refusals.delete("listRoles");
+    ok(busy);
+    assert.deepEqual([server(rig)?.step2_at ?? null, answer(busy)], [null, TEXT.cantCheckNow]);
+    const again = await rig.click(`verification:setup:done:${IDS.ada}`, { messageId: two });
+    ok(again);
+    assert.ok(server(rig)!.step2_at);
+    assert.match(answer(again), /@everyone still has View Channels on/);
+  } finally { rig.close(); }
+});
