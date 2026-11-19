@@ -399,7 +399,7 @@ test("Position rules reject foreign roles before saving and use at most three ro
   } finally { twins.reset(); }
 });
 
-test("Needs and Reviewers refuse newly added @everyone and managed roles on the card and page", options, async t => {
+test("Needs and Reviewers refuse newly added @everyone and take a bot's or an integration's role, on the card and page", options, async t => {
   const twins = await shared(), { card: c, page: p } = twins;
   discordDirectory(t);
   try {
@@ -408,23 +408,14 @@ test("Needs and Reviewers refuse newly added @everyone and managed roles on the 
     const messageId = c.rig.lastMessageId(menu);
     const cardBefore = guildState(c.rig), pageBefore = guildState(p.rig);
     for (const [select, field] of [["need", "applications_needs"], ["revs", "applications_reviewers"]]) {
-      for (const [role, cardWords, pageWords] of [
-        [G, COPY.everyoneRule, PAGE.refusal.everyoneRule],
-        [IDS.roleC, COPY.managedRule(`<@&${IDS.roleC}>`), PAGE.refusal.managedRule("Integration")],
-      ]) {
-        const card = await c.rig.click(`applications:${select}:staff`, { messageId, values: [role] });
-        ok(card);
-        assert.equal(said(card), cardWords);
-        const page = await method(p.rig, "position", { action: "rules", position: "staff", [field]: [role] });
-        assert.equal(refused(page), pageWords);
-        assert.deepEqual(guildState(c.rig), cardBefore);
-        assert.deepEqual(guildState(p.rig), pageBefore);
-      }
+      const card = await c.rig.click(`applications:${select}:staff`, { messageId, values: [G] });
+      ok(card);
+      assert.equal(said(card), COPY.everyoneRule);
+      assert.equal(refused(await method(p.rig, "position", { action: "rules", position: "staff", [field]: [G] })), PAGE.refusal.everyoneRule);
+      assert.deepEqual(guildState(c.rig), cardBefore);
+      assert.deepEqual(guildState(p.rig), pageBefore);
     }
-    const managed = JSON.stringify([IDS.roleC]);
-    for (const { rig } of [c, p]) {
-      rig.exec("update applications_positions set required_roles=?, reviewer_roles=? where guild_id=? and id='staff'", managed, managed, G);
-    }
+    // A bot's or an integration's role (Server Booster, Twitch Subscriber) is a fine role to apply or review with.
     const needs = [IDS.roleC, MEMBER], reviewers = [IDS.roleC, MODERATOR];
     ok(await c.rig.click("applications:need:staff", { messageId, values: needs }));
     ok(await c.rig.click("applications:revs:staff", { messageId, values: reviewers }));
@@ -435,6 +426,45 @@ test("Needs and Reviewers refuse newly added @everyone and managed roles on the 
       const { position } = await read(rig, "setup", { position: "staff" });
       assert.deepEqual([position.needs, position.reviewers], [needs, reviewers]);
     }
+    // Ids already kept stay as they were, even @everyone from before the check: only the ones a save adds are checked.
+    const kept = JSON.stringify([G, IDS.roleC]);
+    for (const { rig } of [c, p]) {
+      rig.exec("update applications_positions set required_roles=?, reviewer_roles=? where guild_id=? and id='staff'", kept, kept, G);
+    }
+    const withMember = [G, IDS.roleC, MEMBER];
+    ok(await c.rig.click("applications:need:staff", { messageId, values: withMember }));
+    assert.equal(doneOf(await method(p.rig, "position", {
+      action: "rules", position: "staff", applications_needs: withMember, applications_reviewers: [G, IDS.roleC], minMember: 3,
+    })), PAGE.done.saved);
+    for (const { rig } of [c, p]) {
+      const { position } = await read(rig, "setup", { position: "staff" });
+      assert.deepEqual([position.needs, position.reviewers], [withMember, [G, IDS.roleC]]);
+    }
+  } finally { twins.reset(); }
+});
+
+test("Roles it takes away refuse @everyone and a bot's or an integration's role on the card and page", options, async t => {
+  const twins = await shared(), { card: c, page: p } = twins;
+  discordDirectory(t);
+  try {
+    const menu = await c.rig.command("apply positions");
+    ok(menu);
+    const messageId = c.rig.lastMessageId(menu);
+    const cardBefore = guildState(c.rig), pageBefore = guildState(p.rig);
+    for (const [role, cardWords, pageWords] of [
+      [G, COPY.everyoneRole, PAGE.refusal.everyone],
+      [IDS.roleC, COPY.managedRole(`<@&${IDS.roleC}>`), PAGE.refusal.managed("Integration")],
+    ]) {
+      const card = await c.rig.click("applications:take:staff", { messageId, values: [role] });
+      ok(card);
+      assert.equal(said(card), cardWords);
+      assert.equal(refused(await method(p.rig, "position", { action: "rules", position: "staff", applications_takes: [role] })), pageWords);
+      assert.deepEqual(guildState(c.rig), cardBefore);
+      assert.deepEqual(guildState(p.rig), pageBefore);
+    }
+    ok(await c.rig.click("applications:take:staff", { messageId, values: [MEMBER] }));
+    assert.equal(doneOf(await method(p.rig, "position", { action: "rules", position: "staff", applications_takes: [MEMBER] })), PAGE.done.saved);
+    for (const { rig } of [c, p]) assert.deepEqual((await read(rig, "setup", { position: "staff" })).position.takes, [MEMBER]);
   } finally { twins.reset(); }
 });
 
