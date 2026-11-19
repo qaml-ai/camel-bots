@@ -7,7 +7,7 @@ import { COPY, LIMITS, PAGE } from "../templates/lib/helpdesk/config.ts";
 import type { Question } from "../templates/lib/helpdesk/store.ts";
 import { components, IDS, textOf, type Run, type TemplateRig } from "./template-harness.ts";
 import {
-  ADA, ASKER, CY, FAQ, HELP, RULES, STAFF, act, cardPress, doneOf, liveQuestion, liveWords, ok, read, refusalOf, requestProblem,
+  ADA, ASKER, CY, FAQ, HELP, RULES, STAFF, act, cardPress, doneOf, emptyDay, isoDay, liveQuestion, liveWords, ok, read, refusalOf, requestProblem,
   savedSettings, setSettings, setStaff, skip, snapshot, start, writeRows, type Args,
 } from "./templates-helpdesk-page-rig.ts";
 
@@ -360,6 +360,47 @@ test("in a help channel's threads the bot answers only when it's mentioned: a qu
   ok(addressed);
   assert.ok(addressed.actions.some(a => a.type === "reply"), JSON.stringify(addressed.actions));
   assert.deepEqual(questions(rig).map(q => [q.channel_id, q.status]), [[THREAD, "unknown"]]);
+});
+
+for (const storage of ["bot", "server"] as const) test(`questions kept quietly from a help channel's threads before the update stay off every list, count and action (${storage} storage)`, options, async t => {
+  const rig = await start({ storage }); t.after(() => rig.close());
+  setSettings(rig, { helpChannels: [HELP], staffChannel: STAFF, whenUnknown: "quiet", unknownToStaff: "weekly" });
+  const THREAD = "200000000000000077", secret = "should we ban the account that spammed the art channel last night?";
+  const appeal = "mods only: is the appeal from last week still open for that account?";
+  const seen = ["Where do I find the event calendar?", "How long do appeals stay open?"];
+  // Kept as main kept them while a help channel's threads counted as the channel: quiet, under the thread's id (security
+  // ruling 31). Beside them a quiet question in #help itself and one addressed in the thread, which still show.
+  const { notes: [note] } = writeRows(rig, guild, { notes: [{ title: "Appeals", body: "Appeals stay open for two weeks." }] });
+  const { questions: [hidden] } = writeRows(rig, guild, {
+    questions: [
+      { text: secret, user_id: CY.id, user_name: CY.name, channel_id: THREAD, status: "unknown", mode: "", quiet: 1 },
+      { text: appeal, user_id: CY.id, user_name: CY.name, channel_id: THREAD, status: "answered", mode: "notes", quiet: 1, rating: -1, notes: JSON.stringify([note]) },
+      { text: seen[0]!, channel_id: HELP, status: "unknown", mode: "", quiet: 1 },
+      { text: seen[1]!, channel_id: THREAD, status: "unknown", mode: "reply", quiet: 0 },
+    ],
+    days: [{ ...emptyDay(isoDay(Date.now())), asked: 4, written: 1, unknown: 3 }],
+  });
+  const texts = (rows: Array<{ text: string }>) => rows.map(row => row.text).sort();
+  for (const view of ["all", "unanswered"]) assert.deepEqual(texts((await read(rig, "questions", { view }, "manager")).rows), [...seen].sort(), view);
+  assert.deepEqual((await read(rig, "questions", { view: "rated", note }, "manager")).rows, []);
+  const overview = await read(rig, "overview", {}, "manager");
+  assert.deepEqual([overview.unanswered, overview.unanswered_hint, overview.used_week], [2, PAGE.unansweredTimes(2), 0]);
+  assert.equal((await read(rig, "notes", {}, "manager")).rows.find((row: { id: number }) => row.id === note).uses_line, PAGE.uses(0, 0, 0, 0));
+  // A hand-made page call by the hidden question's id finds nothing: Teach would put its words in a note.
+  for (const action of ["teach", "dismiss"]) await no(rig, "question", { action, question: hidden, answer: "Not yet.", save: true }, PAGE.refusal.gone);
+  // `/faq unanswered` and the weekly summary.
+  const said = (run: Run) => run.actions.map(a => ("message" in a ? textOf(a.message) : "")).join("\n");
+  const listed = await rig.command("faq unanswered", {}, { channel: STAFF });
+  ok(listed);
+  assert.ok(seen.every(text => said(listed).includes(text)) && !said(listed).includes("spammed") && !said(listed).includes("appeal from last week"), said(listed));
+  rig.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('helpdesk', ?, 'weekly', 'summary', ?, null, 0)", guild, Date.now() - 1_000);
+  rig.alarms.set("core:timer", Date.now() - 1_000);
+  const weekly = await rig.alarm();
+  assert.ok(weekly); ok(weekly);
+  const summary = weekly.actions.find(a => a.type === "send" && a.channel === STAFF);
+  assert.ok(summary?.type === "send");
+  const words = textOf(summary.message);
+  assert.ok(words.includes("**2** questions I couldn't answer") && seen.every(text => words.includes(text)) && !words.includes("spammed"), words);
 });
 
 test("import follows a listed channel, rereads its edited message and keeps its notes when following stops", options, async t => {
