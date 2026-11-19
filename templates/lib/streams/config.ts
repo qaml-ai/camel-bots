@@ -35,11 +35,12 @@ export const LIMITS = { server: 25, members: 25, perForm: 10 } as const;
  */
 export const OTHERS_SHARE = { feeds: 10, twitch: 50 } as const;
 /**
- * Add channels' outside lookups a server may make a minute (a Twitch name, a new YouTube channel's feed, an @name):
- * they spend the bot's Twitch reads and the owner's feed reads, shared by every server. Fewer in others' servers.
+ * Add channels' outside lookups a minute (a Twitch name, a YouTube channel's feed read, an @name): they spend the bot's
+ * Twitch reads and the owner's feed reads, shared by every server. Each of the owner's servers has its own; servers the
+ * owner doesn't run share one, all together, so more of them don't add up to more.
  */
 export const LOOKUPS = { perMinute: 20, others: 5 } as const;
-/** YouTube @name lookups a server may make a day: each spends the owner's YOUTUBE_KEY quota (10,000 a day). */
+/** YouTube @name lookups a day (the owner's YOUTUBE_KEY quota, 10,000 a day): each of the owner's servers, and all others' together. */
 export const HANDLES = { perDay: 100, others: 20 } as const;
 /** Twitch stream types that post: add "rerun" or "premiere" to post those too. */
 export const TWITCH_TYPES: readonly string[] = ["live"];

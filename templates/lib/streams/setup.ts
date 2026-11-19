@@ -6,7 +6,7 @@ import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-b
 import { errorText, isBusy, joinList, privately, type GeneralKey } from "../core/index.ts";
 import { COOLDOWN, HANDLES, LIMITS, LOOKUPS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import type { SETTINGS, StreamsCore, StreamsSettings } from "./settings.ts";
-import { counts, deleteRow, getRow, newRow, noteOthers, OVER_SHARE, overShare, saveRow, serverRows, shortsOverShare, type Channel, type Platform } from "./store.ts";
+import { counts, deleteRow, getRow, newRow, noteOwn, OVER_SHARE, overShare, saveRow, serverRows, shortsOverShare, type Channel, type Platform } from "./store.ts";
 export { shortsOverShare } from "./store.ts";
 import { stopHearing, systemChannel, twitchTrouble } from "./deliver.ts";
 import { checkPingRole, joinRole, namesOf, readRoles, saveJoinRole } from "./pings.ts";
@@ -17,6 +17,7 @@ import { listCard, liveAlert, panelCard, roleHazard, roleText, setupCard, where,
 
 /** The setup card as it is now; opening it checks the ping role can be pinged. */
 export async function setupView(ctx: Ctx, core: StreamsCore, guild: string): Promise<LayoutMessage> {
+  await noteOwn(ctx, guild);
   const settings = await core.settings(guild);
   const roles = await readRoles(ctx, guild);
   if (settings.pingRole) await checkPingRole(ctx, core, guild, settings.pingRole, roles);
@@ -99,7 +100,8 @@ const FULL = `This server follows ${LIMITS.server} channels, the most it can. Re
  * made. The words to say instead when they're used up, or null.
  */
 async function lookup(ctx: Ctx, form: Form, handle = false): Promise<string | null> {
-  const others = ctx.othersServer === true, now = Date.now(), key = `streams:lookups:${form.guild}`;
+  // Others' servers share one count, so more of them don't make more lookups.
+  const others = ctx.othersServer === true, now = Date.now(), key = others ? "streams:lookups:others" : `streams:lookups:${form.guild}`;
   const minute = Math.floor(now / 60_000), day = Math.floor(now / 86_400_000);
   const used = await ctx.shared.kv.get<{ minute: number; n: number; day: number; handles: number }>(key);
   const n = used?.minute === minute ? used.n : 0, handles = used?.day === day ? used.handles : 0;
@@ -155,7 +157,7 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
   const link = readLink(text);
   if ("bad" in link) return { text: `I can't read **${safe(link.bad, 80)}**. Paste a Twitch name or link, or a YouTube channel link.` };
   if (link.platform === "twitch" && !TWITCH) return { text: "Twitch alerts aren't available right now. YouTube channels work." };
-  if (await noteOthers(ctx, form.guild)) form.looked = true;
+  await noteOwn(ctx, form.guild);
   let key: string, name: string | null = null;
   if ("handle" in link) {
     // An @name spends the owner's YouTube quota: what would refuse it anyway comes first (a full list, others' half),
@@ -289,10 +291,27 @@ export async function removeChannel(ctx: Ctx, core: StreamsCore, guild: string, 
  */
 async function makeRole(event: InteractionEvent, ctx: Ctx, core: StreamsCore, guild: string): Promise<string> {
   if (!NOTIFY_ME) return "Pick a role in Who gets pinged.";
+  // As the page does: the role it made, if it's still there, is never made twice, and when the roles can't be read
+  // nothing is made. Words by cause, never Discord's or camel's own.
+  const made = await joinRole(ctx, guild);
+  if (made) {
+    let roles;
+    try { roles = await ctx.discord.listRoles(guild); } catch (error) { return ROLE_FAILED[roleCause(error)]; }
+    const role = roles.find(found => found.id === made);
+    if (role) return `I made ${roleText(role.id, role.name)} already. Pick it in Who gets pinged.`;
+  }
   const result = await createPingRole(ctx, core, guild);
   return result.ok ? "Made @Stream pings. Members get it with 🔔 Notify me on each alert. Tip: add it to your server's Onboarding questions too."
-    : `I couldn't make the role. ${result.error}`;
+    : ROLE_FAILED[result.cause];
 }
+/** The card's words when the roles can't be read or the role can't be made, by cause. */
+const ROLE_FAILED: Record<RoleCause, string> = {
+  busy: "Discord didn't answer just now. Try again in a minute.",
+  consent: "This server hasn't allowed me to manage roles. Someone who manages it can allow that where I was added.",
+  limit: "I've made as many roles here as I may. Delete one I made, then try again.",
+  permission: "I need Manage Roles in this server to make the role.",
+  other: "I couldn't make the role. Try again in a minute.",
+};
 
 /** Why Discord or camel refused a role read or a new role, by the words they give. */
 export type RoleCause = "busy" | "consent" | "limit" | "permission" | "other";

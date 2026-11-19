@@ -103,37 +103,45 @@ export async function counts(ctx: Ctx, guild: string): Promise<{ server: number;
   return row ?? { server: 0, members: 0 };
 }
 
-/** Others' servers that added a follow (`streams:others:<guild>`, shared kv): their rows share one pool. */
-const othersPrefix = "streams:others:";
-/** The parameters of the SQL's "the rows of every noted others' server" (written out in each query). */
-const inOthers = [othersPrefix.length + 1, othersPrefix, "streams:others;"] as const;
 /**
- * Note this event's server as an others' one (`ctx.othersServer`), for the pool's count. True when this call wrote the
- * note, which a page method's refusal would undo: Add then answers in words instead.
+ * The owner's own servers, as streams has seen them (`streams:own:<guild>`, shared kv): every other server's rows are
+ * in others' pool, so a server not seen since this release counts as someone else's until it is (it fails closed).
  */
-export async function noteOthers(ctx: Ctx, guild: string): Promise<boolean> {
-  if (ctx.othersServer !== true || await ctx.shared.kv.get(`${othersPrefix}${guild}`)) return false;
-  await ctx.shared.kv.set(`${othersPrefix}${guild}`, { at: Date.now() });
-  return true;
+const ownPrefix = "streams:own:";
+/** The pool's SQL reads the kv table, which camel makes at the store's first kv call: a bot that never made one yet. */
+const kvReady = (ctx: Ctx) => ctx.shared.kv.get(`${ownPrefix}`);
+/** The parameters of the SQL's "not one of the owner's noted servers" (written out in each query). */
+const notOwn = [ownPrefix.length + 1, ownPrefix, "streams:own;"] as const;
+/**
+ * Note this event's server as one of the owner's, when camel says so (`ctx.othersServer` false): staff's Add, the
+ * setup card, the page's settings, a member's link. Once, kept for good.
+ */
+export async function noteOwn(ctx: Ctx, guild: string): Promise<void> {
+  if (ctx.othersServer !== false || await ctx.shared.kv.get(`${ownPrefix}${guild}`)) return;
+  await ctx.shared.kv.set(`${ownPrefix}${guild}`, { at: Date.now() });
 }
-/** What all others' servers follow together: YouTube feeds (a channel with Shorts is 2) and Twitch channels, each once. */
+/**
+ * What others' servers follow together: YouTube feeds (a channel with Shorts is 2) and Twitch channels, each once. A
+ * FEATURED row (the manifest's own, source config) costs camel nothing new and isn't counted.
+ */
 async function othersPool(ctx: Ctx, key: string | null): Promise<{ feeds: number; twitch: number; has: boolean; hasShorts: boolean }> {
+  await kvReady(ctx);
   const [row] = await ctx.shared.sql.query<{ feeds: number; twitch: number; has: number | null; shorts: number | null }>(`select
       count(distinct case when platform = 'youtube' then key end) + count(distinct case when platform = 'youtube' and shorts = 1 then key end) as feeds,
       count(distinct case when platform = 'twitch' then key end) as twitch,
       max(key = ?) as has, max(key = ? and platform = 'youtube' and shorts = 1) as shorts
-    from streams_channels where state <> 'blocked' and guild_id in (select substr(key, ?) from kv where key >= ? and key < ?)`,
-    key ?? "", key ?? "", ...inOthers);
+    from streams_channels where state <> 'blocked' and source <> 'config'
+      and guild_id not in (select substr(key, ?) from kv where key >= ? and key < ?)`,
+    key ?? "", key ?? "", ...notOwn);
   return { feeds: Number(row?.feeds ?? 0), twitch: Number(row?.twitch ?? 0), has: Boolean(row?.has), hasShorts: Boolean(row?.shorts) };
 }
 /**
  * Whether following `key` (null: an @name not looked up yet) in this server would take others' servers past their
  * half (OTHERS_SHARE): only what it adds counts (a channel another of them follows already costs nothing, its Shorts
- * feed 1 when it has none yet). In one of the owner's servers, never. It notes an others' server first.
+ * feed 1 when it has none yet). In one of the owner's servers, never: it notes the server as theirs instead.
  */
 export async function overShare(ctx: Ctx, guild: string, platform: Platform, key: string | null, shorts = false): Promise<boolean> {
-  if (ctx.othersServer !== true) return false;
-  await noteOthers(ctx, guild);
+  if (ctx.othersServer !== true) { await noteOwn(ctx, guild); return false; }
   const pool = await othersPool(ctx, key), keyed = key !== null && pool.has;
   if (platform === "twitch") return !keyed && pool.twitch + 1 > OTHERS_SHARE.twitch;
   const cost = (keyed ? 0 : 1) + (shorts && !(key !== null && pool.hasShorts) ? 1 : 0);
@@ -141,12 +149,12 @@ export async function overShare(ctx: Ctx, guild: string, platform: Platform, key
 }
 /** Whether turning Shorts on in this others' server would: one feed more for each of its YouTube channels without one in the pool. */
 export async function shortsOverShare(ctx: Ctx, guild: string): Promise<boolean> {
-  if (ctx.othersServer !== true) return false;
-  await noteOthers(ctx, guild);
+  if (ctx.othersServer !== true) { await noteOwn(ctx, guild); return false; }
+  await kvReady(ctx);
   const [row] = await ctx.shared.sql.query<{ n: number }>(`select count(distinct key) as n from streams_channels
-    where guild_id = ? and platform = 'youtube' and state <> 'blocked' and shorts = 0
-      and key not in (select key from streams_channels where platform = 'youtube' and shorts = 1
-        and state <> 'blocked' and guild_id in (select substr(key, ?) from kv where key >= ? and key < ?))`, guild, ...inOthers);
+    where guild_id = ? and platform = 'youtube' and state <> 'blocked' and source <> 'config' and shorts = 0
+      and key not in (select key from streams_channels where platform = 'youtube' and shorts = 1 and state <> 'blocked'
+        and source <> 'config' and guild_id not in (select substr(key, ?) from kv where key >= ? and key < ?))`, guild, ...notOwn);
   const more = Number(row?.n ?? 0);
   return more > 0 && (await othersPool(ctx, null)).feeds + more > OTHERS_SHARE.feeds;
 }
