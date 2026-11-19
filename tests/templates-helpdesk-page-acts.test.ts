@@ -445,6 +445,44 @@ for (const storage of ["bot", "server"] as const) test(`faq unanswered's and faq
   assert.equal(questions(rig).find(q => q.id === a.id)!.status, "dismissed");
 });
 
+test("Manage Messages on the press, which the commands take, may press faq unanswered's and faq notes' buttons, never while timed out; the help requests cards don't take it", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  setStaff(rig, DEE);
+  const { row: a, card } = await liveQuestion(rig, "unanswered");
+  const { questions: [b], notes: [note] } = writeRows(rig, guild, {
+    questions: [{ text: "Is the lantern walk on Friday or Saturday?", user_id: KAI.id, user_name: KAI.name, status: "unknown", mode: "", channel_id: HELP }],
+    notes: [{ title: "Lantern walk", body: "The lantern walk starts at the east gate." }],
+  });
+  // Bo moderates with Manage Messages alone: no staff role, no Manage Server.
+  const listed = await rig.command("faq unanswered", {}, { channel: STAFF, user: BO, permissions: ["manageMessages"] });
+  const listedNotes = await rig.command("faq notes", {}, { channel: STAFF, user: BO, permissions: ["manageMessages"] });
+  ok(listed); ok(listedNotes);
+  const list = rig.lastMessageId(listed), notesCard = rig.lastMessageId(listedNotes);
+  const asBo = { user: BO, channel: STAFF, permissions: ["manageMessages" as const] };
+  // Timed out, Discord would leave him only reading; even with Manage Messages on the press, nothing is done.
+  TIMED_OUT.set(BO.id, Date.now() + DAY);
+  for (const [id, message] of [[`helpdesk:dismiss:${b}:0`, list], ["helpdesk:unans:0", list], [`helpdesk:remove-yes:${note}`, notesCard]] as const) {
+    const before = snapshot(rig), run = await rig.click(id, { ...asBo, messageId: message });
+    ok(run);
+    assert.equal(replied(run), COPY.timedOut, id);
+    assert.equal(snapshot(rig), before, id);
+  }
+  TIMED_OUT.delete(BO.id);
+  // Not timed out, the same presses work.
+  ok(await rig.click(`helpdesk:dismiss:${b}:0`, { ...asBo, messageId: list }));
+  assert.equal(questions(rig).find(q => q.id === b)!.status, "dismissed");
+  const page = await rig.click("helpdesk:unans:0", { ...asBo, messageId: list });
+  ok(page);
+  assert.ok(page.actions.some(action => action.type === "edit"), JSON.stringify(page.actions));
+  ok(await rig.click(`helpdesk:remove-yes:${note}`, { ...asBo, messageId: notesCard }));
+  assert.equal(rig.query("select id from helpdesk_notes where guild_id = ? and id = ?", guild, note).length, 0);
+  // The help requests cards keep their rule: Manage Messages alone is no staff there.
+  const before = snapshot(rig), pressed = await rig.click(`helpdesk:card:dismiss:${a.id}`, { ...asBo, messageId: card });
+  ok(pressed);
+  assert.equal(replied(pressed), COPY.onlyStaffCan);
+  assert.equal(snapshot(rig), before);
+});
+
 test("a help requests card from before the update can't teach a hidden question", options, async t => {
   const rig = await start(); t.after(() => rig.close());
   setStaff(rig, DEE);

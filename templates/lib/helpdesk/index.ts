@@ -97,8 +97,9 @@ export default defineModule({
     if (action === "card") return cardClick(event, ctx, core);
     // Everything below is a button on `faq unanswered`'s or `faq notes`' private reply (or Replace's form): the command
     // was allowed when it ran, and the reply stays pressable, so each press checks the presser fresh, as the help
-    // requests cards do (staffPress), before anything is read, shown or written.
-    if (!(await staffPress(event, ctx, core))) return;
+    // requests cards do (staffPress), before anything is read, shown or written. Manage Messages on the press counts
+    // here as well: it's what the commands take.
+    if (!(await staffPress(event, ctx, core, true))) return;
     if (action === "replace") return noteFormSent(event, ctx, core);
     if (action === "unans") {
       if (event.message) await ctx.discord.edit(event.message.id, await unansweredCard(ctx, core, guild, pageOf(event.customId, "helpdesk:unans")));

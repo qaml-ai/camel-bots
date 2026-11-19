@@ -43,11 +43,14 @@ const managesNow = (event: InteractionEvent) => event.permissions?.some(permissi
 /**
  * A press on a staff card or a staff command's private reply (the help requests cards, `faq unanswered`'s list,
  * `faq notes`): mayStaff, fresh at each press, with Manage Server (or Administrator) as the press itself carries it
- * (`event.permissions`) counting as the page's manager. A reply stays pressable after its command was allowed, so being
- * let run the command is no pass. Said privately when refused; true when the press may go on.
+ * (`event.permissions`) counting as the page's manager. On a command's reply (`commandReply`), Manage Messages on the
+ * press counts too: it's what the commands take, so whoever may run the command may press its buttons. Never timed
+ * out either way. A reply stays pressable after its command was allowed, so being let run the command is no pass. Said
+ * privately when refused; true when the press may go on.
  */
-export async function staffPress(event: InteractionEvent, ctx: Ctx, core: HelpdeskCore): Promise<boolean> {
-  const refused = await mayStaff(core, event.guild!, event.user.id, managesNow(event));
+export async function staffPress(event: InteractionEvent, ctx: Ctx, core: HelpdeskCore, commandReply = false): Promise<boolean> {
+  const commandsTake = commandReply && (event.permissions?.includes("manageMessages") ?? false);
+  const refused = await mayStaff(core, event.guild!, event.user.id, managesNow(event) || commandsTake);
   if (refused) await ctx.reply(privately(refused.text));
   return !refused;
 }
