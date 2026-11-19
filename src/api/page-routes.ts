@@ -394,11 +394,13 @@ export class PageRoutes {
     // A method runs only as one of the bot's pages offers it (a Button, Form, Switch or reorder in any of its trees,
     // whoever may see that page): the Field checks below come from those pages, so one no page offers (a module's
     // method whose page the bot never got, or whose page was deleted) is missing. Rights are the access check's.
+    // So is a read no tree fetches (`tree.data`: a Window's, a `when`'s, a label's and a live part's reads too).
     // A call carrying an argument name that no offering of the handler sends (pageOfferedArgs, bot-level too) is
-    // missing as well, data's included: a page that still names the method but lost the Field checking one of its args
-    // never lets that arg through unchecked. Names only: what each holds is the call's, and the Field checks' below.
+    // missing as well: a page that still names the method but lost the Field checking one of its args never lets that
+    // arg through unchecked. Names only: what each holds is the call's, and the Field checks' below.
     const sent = pageOfferedArgs(loaded.all, op, name);
-    const offered = (op === "data" || loaded.all.some(tree => tree.methods.includes(name))) && Object.keys(args).every(key => sent.has(key));
+    const offered = loaded.all.some(tree => op === "data" ? tree.data.some(fetch => fetch.name === name) : tree.methods.includes(name))
+      && Object.keys(args).every(key => sent.has(key));
     if (!spec || !offered || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (!scope.preview) {
       const current = await this.rights(session, bot, loaded.guild.id, judgedServers(loaded.servers));

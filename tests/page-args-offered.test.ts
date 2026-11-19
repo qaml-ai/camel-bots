@@ -184,16 +184,48 @@ test("data takes the names its fetches, its lists' controls and its Forms' live 
   assert.deepEqual([...pageOfferedArgs(pages, "data", "preview")].sort(), ["id", "kind", "text"]);
   for (const { rights, scope } of VIEWS) {
     state.rights = rights;
-    for (const [name, args] of [["people", { who: "all", page: 2, limit: 10, q: "bo" }], ["people", {}], ["preview", { kind: "welcome", id: 1, text: "Hi" }], ["count", {}], ["unread", {}]] as const) {
+    for (const [name, args] of [["people", { who: "all", page: 2, limit: 10, q: "bo" }], ["people", {}], ["preview", { kind: "welcome", id: 1, text: "Hi" }], ["count", {}]] as const) {
       assert.deepEqual(await read(name, args, scope), { ok: true, value: null }, `${name} ${JSON.stringify({ rights, scope })}`);
     }
-    // A fetch with a name no part sends is refused as a missing handler, the other fetches answering.
-    for (const [name, args] of [["people", { member: U }], ["preview", { channel: C }], ["count", { total: 1 }], ["unread", { any: 1 }]] as const) {
+    // A fetch with a name no part sends is refused as a missing handler, the other fetches answering. So is a read
+    // the manifest has but no page fetches, with or without args.
+    for (const [name, args] of [["people", { member: U }], ["preview", { channel: C }], ["count", { total: 1 }], ["unread", {}], ["unread", { any: 1 }], ["nothere", {}]] as const) {
       assert.deepEqual(await read(name, args, scope), { ok: false, error: missing }, `${name} ${JSON.stringify({ rights, scope })}`);
     }
   }
-  assert.equal(state.runs.length, VIEWS.length * 5);
+  assert.equal(state.runs.length, VIEWS.length * 4);
   assert.ok(state.runs.every(([op]) => op === "data"));
+});
+
+test("a read runs only as a page fetches it: in a when, a label, a live Message and a Window only; bot-level, as methods", async () => {
+  const page = ui('<Section when={bot.data("flags").on}><Text>Shown</Text></Section>'
+    + '<Button action={bot.method("act")} label={bot.data("labels").act} />'
+    + '<Form action={bot.method("save")}><Field name="text" label="Text" type="text" /><Message live of={bot.data("preview")} /></Form>'
+    + '<List of={bot.data("rows")} opens="row">{(row) => <Text>{row.name}</Text>}</List>'
+    + '<Window id="row" title="Row">{(row) => <Section><Text title>{row.name}</Text><Section title="More"><Text>{bot.data("detail", { id: row.id }).line}</Text></Section></Section>}</Window>');
+  // `staff` is read only on a page for managers: a member can't open it, but the read is offered (who may read is its access).
+  const admin = ui('<Text>{bot.data("staff").line}</Text>', "guildAdmin");
+  const reads = { flags: "member", labels: "member", preview: "member", rows: "member", detail: "member", staff: "member", gone: "member" } as const;
+  const { state, pages, read } = serving({ "ui/index.tsx": page, "ui/admin.tsx": admin }, { act: "member", save: "member" }, reads, { preview: taking("text"), detail: taking("id") });
+  assert.deepEqual([...new Set(pages.flatMap(tree => tree.data.map(fetch => fetch.name)))].sort(), ["detail", "flags", "labels", "preview", "rows", "staff"]);
+  for (const { rights, scope } of VIEWS) {
+    state.rights = rights;
+    const label = JSON.stringify({ rights, scope });
+    for (const [name, args] of [["flags", {}], ["labels", {}], ["preview", { text: "Hi" }], ["rows", {}], ["detail", { id: 3 }], ["staff", {}]] as const) {
+      assert.deepEqual(await read(name, args, scope), { ok: true, value: null }, `${name} ${label}`);
+    }
+    // `gone` is in the manifest, and no page fetches it: its page was deleted, or never came.
+    assert.deepEqual(await read("gone", {}, scope), { ok: false, error: missing }, label);
+  }
+  assert.equal(state.runs.length, VIEWS.length * 6);
+  // The generated Settings page saves through the settings routes and fetches nothing: no read runs.
+  const generated = serving({}, { save: "member" }, { stats: "member" });
+  assert.deepEqual(generated.pages.flatMap(tree => tree.data), []);
+  for (const { rights, scope } of VIEWS) {
+    generated.state.rights = rights;
+    assert.deepEqual(await generated.read("stats", {}, scope), { ok: false, error: missing });
+  }
+  assert.equal(generated.state.runs.length, 0);
 });
 
 test("moderation's page (version 20): every call its replay recorded, through the page API, as its staff", async () => {

@@ -245,9 +245,9 @@ function answeringRoutes() {
       properties: { q: { type: "string" }, page: { type: "integer" }, limit: { type: "integer" }, role: { type: "string" } } } } },
     methods: { gate: { access: "member", input: { type: "object" } } },
   } } as any;
-  // A method runs only as a page offers it: the draft's one page has the button that calls `gate`. A fetch takes only
-  // the names its page sends: the people list's search, filter and pages.
-  const compiled = compilePages({ "ui/index.tsx": 'import { Page, Button, Table, bot } from "@camel/ui"; export default <Page title="Gate" access="member"><Button action={bot.method("gate")} label="Go" />'
+  // A method runs only as a page offers it, and a read as a page fetches it: the draft's one page has the button that
+  // calls `gate` and reads `closed`. A fetch takes only the names its page sends: the people list's search, filter and pages.
+  const compiled = compilePages({ "ui/index.tsx": 'import { Page, Button, Table, Text, bot } from "@camel/ui"; export default <Page title="Gate" access="member"><Button action={bot.method("gate")} label="Go" /><Text>{bot.data("closed")}</Text>'
     + '<Table of={bot.data("people").rows} paged limit={25} search="Search" filters={[{ name: "role", label: "Role", choices: [{ label: "Anyone", value: "any" }, { label: "Mods", value: "mods" }] }]} columns={[{ key: "name", label: "Name" }]} /></Page>;' }, manifest);
   assert.deepEqual(compiled.problems, []);
   const pages = compiled.pages;

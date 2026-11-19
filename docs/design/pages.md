@@ -272,7 +272,14 @@ reorder in any of its trees: `tree.methods`) is refused as a missing one, 403 `p
 access", before anything runs. A bot can have one: an update never adds a module's page the bot never had, and an owner
 can delete a page. So every method that runs gets the Field checks of the pages that offer it (below). Which pages offer it is the bot's,
 not the caller's: who may call it is the access check's, and a Field the caller's own pages don't offer takes nothing
-from them. Data handlers only read, and stay callable without a page.
+from them.
+
+**A read runs only as a page fetches it.** The same goes for a data handler that no tree of the version fetches
+(`tree.data`, which holds every `bot.data(…)` a page writes: in a value, a `when`, a label, a live part, a Window).
+A bot can have one: the owner deletes a module's page and keeps its export, the owner's own module has `ui`, or one
+module's page brings the export while another's is skipped. It's bot-level too (2026-11-18, the update path's review,
+finding A1): a page the caller can't open still counts, and who may read is the access check's. The generated Settings
+page fetches nothing, so a bot with only it reads nothing through the page API.
 
 **An argument runs only as a page sends it.** A call carrying an argument name that no offering of its handler sends,
 in any tree of the version, is refused the same way: 403 `page_forbidden`, before anything runs (`pageOfferedArgs` in
@@ -284,8 +291,7 @@ gives, and a picker's value still gets its Field check (below). The names are th
   Button, Form (for its Submits too), Switch and reorder (`reorderArgs`), and a reorder's `ids`. A FieldList's row keys
   are its own check.
 - to a data handler: the args of each of its fetches (a list's first state included), `q` over a list with `search`,
-  and every name a Form sends over a fetch that a live Message, Modal, Text or Tag in it reads. A data handler no page
-  reads takes no args.
+  and every name a Form sends over a fetch that a live Message, Modal, Text or Tag in it reads.
 
 A handler's arg that no page sends (an option kept for an old page, or for a later one) can't be reached from a page
 until one sends it. Nothing else calls the page routes: the web takes every name from the tree it draws.

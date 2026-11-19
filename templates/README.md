@@ -206,7 +206,9 @@ row. These need changes to the restore and publish APIs before atomicity across 
     `output`'s shape, given only while the module's tables don't exist. At most 4 data and 5 methods (`PAGE_BUDGET`:
     a bot has 32 of each, and the commonest all-in-one keeps to 24 so the bot's own pages have 8); moderation, the
     flagship, has 5 and 7 (`PAGE_FLAGSHIP` in `tests/template-harness.ts`). Handlers without a
-    `page.tsx` reach no bot, since only a bot with a module page exports `ui`. Once released, the names are add-only
+    page reach no one: the page API runs a read or an action only when one of the bot's pages fetches or calls it, and
+    takes only the argument names a page sends, so a new optional argument reaches the handler only from a page that
+    sends it (docs/design/pages.md, "A method runs only as a page offers it"). Once released, the names are add-only
     and `needs` only grows ("Fixes to templates"). Test it as each of `PAGE_PEOPLE` (below).
 
 ## Testing a module
