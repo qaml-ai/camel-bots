@@ -530,7 +530,8 @@ export class TemplateUpdates {
       while (next < rows.length) {
         const index = next++, row = rows[index];
         try {
-          const plan = await this.plan(row.bot);
+          const loaded = await this.load(row.bot, "auto");
+          const { plan } = loaded;
           let wouldDo: Row["wouldDo"] = "nothing", reasonCode = plan.reasonCode, why = plan.reason;
           if (plan.state === "no_source") { /* Keep unreadable and its error even when automation is off. */ }
           else if (!assumeEnabled && !this.enabled) { reasonCode = "auto_off"; why = "Automatic template updates are off."; }
@@ -546,7 +547,12 @@ export class TemplateUpdates {
             reasonCode = "draft_in_progress";
             why = plan.draftWaitRecorded ? "The draft is still in progress; its wait was already recorded." : "The draft is in progress. Publish or discard it first.";
           }
-          else if (plan.state === "ready") wouldDo = "apply";
+          else if (plan.state === "ready") {
+            // As apply would: an update that won't fit waits held, told when it has a safety fix (one bundle a bot).
+            const limit = loaded.sources && !("error" in loaded) ? await this.fit(plan, loaded.sources) : null;
+            if (!limit) wouldDo = "apply";
+            else { wouldDo = plan.pending.some(fix => fix.kind === "safety") ? "notice" : "nothing"; reasonCode = "too_big"; why = UPDATE_WAITS[limit]; }
+          }
           results[index] = { bot: row.bot, name: row.name, state: plan.state, reasonCode, reason: plan.reason, pending: plan.pending, files: plan.files.map(({ before, after, ...file }) => file), wouldDo, why };
         } catch (error) {
           results[index] = { bot: row.bot, name: row.name, state: "no_source", reasonCode: "unreadable", reason: (error as Error).message, pending: [], files: [], wouldDo: "nothing", why: "The live sources could not be read." };

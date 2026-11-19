@@ -478,6 +478,9 @@ test("an update that would take a bot past 25 forms waits whole, held: its safet
   assert.equal(preview.reason, UPDATE_WAITS.forms);
   assert.equal(UPDATE_WAITS.forms, "This update would give the bot too many forms, so it's waiting. Ask camel-builder to drop a module you don't use, then update.");
   assert.deepEqual(preview.pending.map(fix => [fix.version, fix.kind]), [[2, "safety"]]);
+  // The ops dry run says what the sweep will do: hold it and tell the owner, not apply it.
+  const [dry] = (await w.service.dryRun({ bot: BOT })).bots;
+  assert.deepEqual([dry!.wouldDo, dry!.reasonCode, dry!.why], ["notice", "too_big", UPDATE_WAITS.forms]);
 
   const [swept] = await w.service.sweep();
   assert.equal(swept!.status, "held");
@@ -593,7 +596,8 @@ test("dryRun and the ops route page three bots two at a time without writes or l
   const query = w.db.query.bind(w.db), statements: string[] = [];
   w.db.query = ((...args: unknown[]) => { statements.push(String(args[0])); return (query as (...args: unknown[]) => unknown)(...args); }) as typeof w.db.query;
   t.after(() => { w.db.query = query; });
-  const plans = t.mock.method(w.service, "plan");
+  // The dry run reads each bot as apply does (load, then fit's bundle for one that would move).
+  const plans = t.mock.method(w.service as unknown as { load(bot: string, mode: string): Promise<unknown> }, "load");
   const handler = opsHandler({ db: w.db, token: "test-ops", templateUpdates: w.service });
   const page = async (params: string) => {
     const response = await handler(new Request(`https://bots.example/ops/template-updates?${params}`, { headers: { authorization: "Bearer test-ops" } }));

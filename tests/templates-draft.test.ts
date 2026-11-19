@@ -276,6 +276,16 @@ test("added to a bot, its own forms count with the templates': its live version'
   assert.equal(FORMS_ALREADY, "This bot has too many forms already, so nothing was added. It needs fewer forms of its own before more modules fit.");
 });
 
+test("the forms' line is 25: a bot that comes to 25 takes the module, and one that comes to 26 doesn't", async () => {
+  const base = await assembleTemplate(["moderation", "tickets"]);
+  const theirs = (await templateForms(base.modules))!.names;
+  const own = (count: number) => [...theirs, ...Array.from({ length: count - theirs.length }, (_, n) => `own-${n}`)];
+  const withLive = (forms: string[]) => planTemplate(base.files, ["dice"], { starter: TEMPLATE, catalog: everything, liveForms: forms });
+  assert.equal(FIT_LIMITS.forms, 25);
+  assert.deepEqual((await withLive(own(25))).added, ["dice"]);
+  assert.equal(await refusal(withLive(own(26))), FORMS_ALREADY);
+});
+
 test("a bot whose own code is already past the limit is told to shorten it, as dropping modules would not help", async () => {
   const big = (n: number) => `export const data${n} = [${Array.from({ length: 9_000 }, (_, i) => `"${n}-${i}-padding-padding"`).join(", ")}];\n`;
   const own: Record<string, string> = Object.fromEntries([0, 1, 2, 3, 4].map(n => [`big${n}.ts`, big(n)]));

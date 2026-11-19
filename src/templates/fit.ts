@@ -5,14 +5,12 @@
  * "manifest.modals: at most 25 modals"), so they are checked first where modules are written (draft.ts: use_template
  * and create_bot's templates) and where a template update moves them (update.ts), and the person is told in words.
  */
-import { posix } from "node:path";
-import { pathToFileURL } from "node:url";
 import type { Db } from "../db.ts";
 import { Limits } from "../discord/api.ts";
-import { BundleError, builds } from "../runtime/build.ts";
+import { BundleError, builds, codeOf } from "../runtime/build.ts";
 import { loadCharacters } from "../runtime/bundle.ts";
 import { SANDBOX_LIMITS } from "../runtime/codemode.ts";
-import { TEMPLATES } from "./assemble.ts";
+import { templateIndex, TEMPLATES } from "./assemble.ts";
 
 /**
  * Room an event's run needs beyond the load (run.ts's sandboxCode writes the event, the config values, the secrets'
@@ -26,8 +24,6 @@ export const EVENT_RESERVE = 48_000;
 /** The two limits: v8-exec's code characters, less an event's room, and a manifest's named modals. */
 export const FIT_LIMITS = Object.freeze({ characters: SANDBOX_LIMITS.codeCharacters - EVENT_RESERVE, forms: Limits.modals });
 
-/** A bot's code, as its check bundles it (src/api/bots.ts, codeOf): notes and pages are not code. */
-const codeOf = (files: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
 
 /** The characters v8-exec would get to load the bot these files make, from `entry`; null when they don't build (check says why). */
 export async function loadSize(files: Readonly<Record<string, string>>, entry = "bot.ts"): Promise<number | null> {
@@ -43,8 +39,8 @@ export async function loadSize(files: Readonly<Record<string, string>>, entry = 
 export async function templateForms(ids: readonly string[], dir = TEMPLATES): Promise<{ total: number; names: string[]; byModule: Record<string, number> } | null> {
   type Composable = { manifest?: { modals?: object } };
   try {
-    const core = await import(pathToFileURL(posix.join(dir, "lib", "core", "index.ts")).href) as { compose(modules: Composable[], options?: object): Composable };
-    const modules = await Promise.all(ids.map(async id => (await import(pathToFileURL(posix.join(dir, "lib", id, "index.ts")).href)).default as Composable));
+    const core = await templateIndex("core", dir) as { compose(modules: Composable[], options?: object): Composable };
+    const modules = await Promise.all(ids.map(async id => (await templateIndex(id, dir)).default as Composable));
     const forms = (module: Composable) => Object.keys(module.manifest?.modals ?? {});
     const names = forms(core.compose(modules, { storage: "server" }));
     return { total: names.length, names, byModule: Object.fromEntries(ids.map((id, at) => [id, forms(modules[at]!).length])) };

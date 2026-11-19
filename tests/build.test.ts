@@ -8,7 +8,9 @@ import { createRequire } from "node:module";
 import { dirname, posix } from "node:path";
 import ts from "typescript";
 import { TEMPLATE } from "../src/api/bots.ts";
-import { BUNDLE_LIMITS, Builds, BundleError } from "../src/runtime/build.ts";
+import { BUNDLE_LIMITS, Builds, BundleError, codeOf } from "../src/runtime/build.ts";
+import { bundleBot } from "../src/runtime/bundle.ts";
+import { SANDBOX_LIMITS } from "../src/runtime/codemode.ts";
 import { checkTypes, libPath } from "../src/runtime/typecheck.ts";
 import { assembleTemplate, sizeProblems } from "../src/templates/assemble.ts";
 import { ALL_IN_ONE } from "./template-harness.ts";
@@ -140,9 +142,9 @@ async function allInOneOf(bytes: number) {
   return files;
 }
 
-test("the all-in-one template with every module's dashboard page fits the files' total; past 2.5 MiB is refused as before", async () => {
+test("files of the all-in-one's measured size with every page, 2,217,834 bytes, are within the total; past 2.5 MiB is refused as before", async () => {
   const builds = new Builds({ workers: 0 });
-  const code = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
+  const code = codeOf;
   // 2,217,834 bytes: its files as measured on 2026-11-18, with each batch's pages and their modules' code (notes and
   // pages count in use_template's total, sizeProblems; the bundle's own check sees the code alone).
   const measured = await allInOneOf(2_217_834);
@@ -151,6 +153,17 @@ test("the all-in-one template with every module's dashboard page fits the files'
   const over = await allInOneOf(BUNDLE_LIMITS.totalBytes + 1);
   assert.deepEqual(sizeProblems(over), [`The files add up to ${BUNDLE_LIMITS.totalBytes + 1} bytes: a bot's are ${BUNDLE_LIMITS.totalBytes} at most`]);
   await assert.rejects(builds.bundle(over, "bot.ts"), /^BundleError: Too large:\nA bot's files add up to at most 2621440 bytes$/m);
+});
+
+test("bundleBot says a script too big to run in words, before the sandbox can refuse it as oversized", async () => {
+  // Seven files of 230,000 characters, each within a file's limit and together within the files' total: bundled, past
+  // what v8-exec takes. bundleBot refuses before any load, so no sandbox is needed.
+  const parts = Array.from({ length: 7 }, (_, n) => [`big${n}.ts`, `export const big${n} = "${"x".repeat(230_000)}";\n`] as const);
+  const sources = { ...Object.fromEntries(parts), "bot.ts": `${parts.map((_, n) => `import { big${n} } from "./big${n}.ts";`).join("\n")}\nexport default { async message() { return [${parts.map((_, n) => `big${n}`).join(", ")}].length; } };\n` };
+  const refused = await bundleBot(sources, "bot.ts").then(() => assert.fail("bundled"), (error: unknown) => error);
+  assert.ok(refused instanceof BundleError);
+  assert.match(refused.message, new RegExp(`^Too large:\\nThe bot is too big to run\\. Its bundled code comes to [\\d,]+ characters with the runtime's, and the sandbox takes ${SANDBOX_LIMITS.codeCharacters.toLocaleString("en-US")} at most\\. Make it smaller, with fewer modules or less code of its own\\.$`));
+  assert.doesNotMatch(refused.message, /oversized/i);
 });
 
 test("the typecheck reads only the bot's files, the SDK and the standard library: paths climbing out reach nothing", async () => {

@@ -258,10 +258,13 @@ export function botTs(ids: readonly string[], ui = false, storage: "server" | "b
 /** Whether these bot files hold the page of one of these modules. */
 const hasPage = (files: Readonly<Record<string, string>>, ids: readonly string[]) => ids.some(id => Object.hasOwn(files, pagePath(id)));
 
+/** A template's lib/<id>/index.ts in `dir`, as node loads it: template code runs nothing at load but defineModule. */
+export const templateIndex = (id: string, dir = TEMPLATES): Promise<Record<string, unknown> & { default?: unknown }> => import(pathToFileURL(posix.join(dir, "lib", id, "index.ts")).href);
+
 /** A module's own facts, from its default export (template code runs nothing at load but defineModule). */
 export async function moduleFacts(id: string, dir = TEMPLATES): Promise<ModuleFacts | null> {
   try {
-    const module = (await import(pathToFileURL(posix.join(dir, "lib", id, "index.ts")).href)).default as {
+    const module = (await templateIndex(id, dir)).default as {
       title: string; description?: string; settings?: Record<string, { label: string }>; manifest?: { commands?: Array<{ name: string; group?: string }> };
     };
     return {
