@@ -1,6 +1,6 @@
 {
   "module": "character",
-  "recordedAt": 1795037016177,
+  "recordedAt": 1795046763035,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -46,7 +46,7 @@
       "character_forget"
     ],
     "configKeys": [],
-    "sourceHash": "9778f3d7171a8f2b",
+    "sourceHash": "a26a4e4a043a965c",
     "root": {
       "t": "Page",
       "p": {
@@ -690,6 +690,7 @@
                             "channelTypes": {
                               "lit": [
                                 "text",
+                                "thread",
                                 "voice"
                               ]
                             },
@@ -700,7 +701,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "It answers every message in these. Pick a channel made for talking with it. Threads are added and removed only in Discord, with the bot's settings command."
+                              "lit": "It answers every message in these. Pick a channel made for talking with it. New threads are added in Discord, with the bot's settings command."
                             }
                           }
                         }

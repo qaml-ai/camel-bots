@@ -5,13 +5,14 @@
 // there, in its words). A custom feature that wants it to speak (a daily good morning) calls this from a timer here.
 import type { Ctx } from "camel-bots";
 import type { CharacterCore } from "./settings.ts";
-import { countServer, dailyCap, giveReply, loadConvo, nextMidnight } from "./store.ts";
+import { countServer, dailyCap, giveReply, loadConvo, nextMidnight, ownEvent } from "./store.ts";
 import { answer, restingUntil, type Kind, type Place, type Sent } from "./converse.ts";
 
 export type Said = { result: Sent["result"] | "quiet"; text?: string; until?: number };
 
-export async function say(ctx: Ctx, core: CharacterCore, input: { guild: string; channel: string; prompt: string; kind: Kind }): Promise<Said> {
+export async function say(ctx: Ctx, core: CharacterCore, input: { guild: string; channel: string; prompt: string; kind: Kind; own?: boolean }): Promise<Said> {
   const { guild, channel } = input;
+  const own = input.own ?? ownEvent(core, guild);
   const now = Date.now();
   const settings = await core.settings(guild);
   if (settings.quietChannels.includes(channel)) return { result: "quiet" };
@@ -19,7 +20,7 @@ export async function say(ctx: Ctx, core: CharacterCore, input: { guild: string;
   if ((convo.quiet_until ?? 0) > now) return { result: "quiet" };
   if (await restingUntil(ctx, now)) return { result: "resting", until: nextMidnight(now) };
   const server = await countServer(ctx, guild, now, 1, 0);
-  if (server.replies > dailyCap(ctx, settings)) {
+  if (server.replies > dailyCap(ctx, settings, own)) {
     await giveReply(ctx, guild, now);
     return { result: "resting", until: nextMidnight(now) };
   }

@@ -4,7 +4,7 @@
 // (In an upsert's `do update`, a bare column is the row's value before, and `excluded.x` the new one.)
 import type { Ctx } from "camel-bots";
 import { OTHERS_DAILY_REPLIES } from "./config.ts";
-import type { CharacterSettings } from "./settings.ts";
+import type { CharacterCore, CharacterSettings } from "./settings.ts";
 
 export const MIGRATIONS = [
   // told: what the agent was told, and when ({"place":[hash,at],"<user>":[rev,at]}); lines: the last 6 messages
@@ -45,9 +45,15 @@ export const nextMidnight = (at: number) => Date.parse(utcDay(at)) + DAY;
 
 /** Whether someone else added the bot to this server (a public link, or a stranger's server on its own app). */
 export const othersServer = (ctx: Ctx) => ctx.othersServer === true;
-/** The replies it gives here a day: Replies a day, and no more than OTHERS_DAILY_REPLIES in someone else's server. */
-export const dailyCap = (ctx: Ctx, settings: CharacterSettings) =>
-  othersServer(ctx) ? Math.min(settings.dailyReplies, OTHERS_DAILY_REPLIES) : settings.dailyReplies;
+/** The replies it gives here a day: cap someone else's server, or an event that isn't this server's own. */
+export const dailyCap = (ctx: Ctx, settings: CharacterSettings, own = true) =>
+  !own || othersServer(ctx) ? Math.min(settings.dailyReplies, OTHERS_DAILY_REPLIES) : settings.dailyReplies;
+
+/** Older cores know only the storage scope; in one database a server-less event can't tell whose server it is. */
+export function ownEvent(core: CharacterCore, guild: string): boolean {
+  const eventGuild = (core as { eventGuild?: string | null }).eventGuild;
+  return eventGuild === undefined ? core.storage === "server" : eventGuild === guild;
+}
 
 export function jsonOf<T>(text: string | null, empty: T): T {
   try { return text ? (JSON.parse(text) as T) : empty; } catch { return empty; }

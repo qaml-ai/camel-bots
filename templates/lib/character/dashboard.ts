@@ -18,11 +18,16 @@ const needs = ["manageServer"] as const;
 const keys = Object.keys(SETTINGS) as Key[];
 const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
 const bare = (text: string) => text.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "");
-const unmark = (text: string) => text.replace(/<@(?:!|&)?\d+>|<#\d+>|<t:\d+(?::[a-zA-Z])?>|<\/[^<>:]+:\d+>/g, "");
+/** Discord markup (a mention, a timestamp, a command pill), whatever is inside, so an emptied `<@>` goes too (as dice's). */
+const unmark = (text: string) => text.replace(/<(?:@[!&]?|#|t:|\/)[^<>]*>/g, "");
 function shown(text: string, max: number): string {
   text = bare(cleanText(text));
-  for (let next = unmark(text); next !== text; next = unmark(text)) text = next;
-  return fitText(text.replace(/(?<!\d)\d{15,}(?!\d)/g, "").replace(/[ \t]+/g, " ").trim(), max);
+  let before = "";
+  while (text !== before) {
+    before = text;
+    text = unmark(text).replace(/(?<!\d)\d{15,}(?!\d)/g, "");
+  }
+  return fitText(text.replace(/[ \t]+/g, " ").trim(), max);
 }
 const sentence = (text: string) => text ? text[0]!.toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".") : "";
 

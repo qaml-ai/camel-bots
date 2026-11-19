@@ -8,7 +8,7 @@ import { DECIDE, DM_CHAT, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNE
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
-import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, dailyCap, giveReply, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
+import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, dailyCap, giveReply, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, utcDay, type Convo, type Server } from "./store.ts";
 import { answer, checksFor, flagsOf, limitLine, nouls, restLine, restingUntil, type Place, type Teller } from "./converse.ts";
 import { clean, type Heard } from "./turn.ts";
 import { joinIn } from "./chime.ts";
@@ -80,6 +80,9 @@ async function judge(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   const { convo, guild, settings } = place;
   // Resting (ctx.decide would fail too): not for it to answer.
   if (await restingUntil(ctx, heard.at)) return;
+  // A server that used its replies spends no decide on names or follow-ups either.
+  const [today] = await ctx.sql.query<{ replies: number }>("select replies from character_servers where guild_id = ? and day = ?", guild, utcDay(heard.at));
+  if ((today?.replies ?? 0) >= dailyCap(ctx, settings)) return;
   const lastReply = (convo.last_reply_at ?? 0) > heard.at - 3 * MINUTE ? convo.last_reply : null;
   const state = {
     character: `${CHARACTER.name}, ${CHARACTER.oneLine}`,

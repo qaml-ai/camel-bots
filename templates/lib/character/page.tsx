@@ -66,9 +66,9 @@ export default (
         </Section>
         <Section title="Where it talks">
           <Form action={bot.method("character_set")} submit="Save chat channels">
-            <Field name="character_chatChannels" label="Chat channels" type="channel" multiple max={10} channelTypes={["text", "voice"]}
+            <Field name="character_chatChannels" label="Chat channels" type="channel" multiple max={10} channelTypes={["text", "thread", "voice"]}
               default={bot.data("character_overview").chat_channels}
-              hint="It answers every message in these. Pick a channel made for talking with it. Threads are added and removed only in Discord, with the bot's settings command." />
+              hint="It answers every message in these. Pick a channel made for talking with it. New threads are added in Discord, with the bot's settings command." />
           </Form>
           <Form action={bot.method("character_set")} submit="Save quiet channels">
             <Field name="character_quietChannels" label="Quiet channels" type="channel" multiple max={25}
