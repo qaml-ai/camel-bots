@@ -70,7 +70,7 @@ roles it gives or takes and members it acts on; a channel's permissions need no 
 roles it made, or any under its own with `manageRoles: true`. What acts on members checks
 who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, even as a workaround.
 
-`pingRoles: [roleId]` selects role pings per message; `ctx.discord.getRole(guild, role)` reads `mentionable` without capabilities (`read_guide` replies).
+`pingRoles: [roleId]` selects role pings per message; `ctx.discord.getRole(guild, role)` reads `mentionable` and `managed` without capabilities (`read_guide` replies).
 `ctx.discord.botRole(guild?)` reads the app's top role: check before moderating (`roles` or `moderation`; `read_guide` moderation).
 `ctx.discord.dm(user, message, { guild }?)` needs `messages`, except Chat in DMs clicks and server owners (`read_guide` replies).
 

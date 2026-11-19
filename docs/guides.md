@@ -57,7 +57,8 @@ ping users only. DMs never ping roles. Commands and components support it; edits
 `mentionRoles: true` keeps bot-wide role pings for app messages, even with `pingRoles`; leave it off for selected
 pings. @everyone/@here need `mentionEveryone: true` (3 messages/channel/hour); personas never ping them.
 
-`ctx.discord.getRole(guild, role)` returns `{ id, name, mentionable }`, or null if absent, with no capability.
+`ctx.discord.getRole(guild, role)` returns `{ id, name, mentionable, managed }`, or null if absent, with no capability.
+`managed` is a bot's or an integration's own role (Server Booster, a Twitch subscriber role): nobody can give or take it.
 `undefined` guild means the event's server, or the bot's only one. `listRoles(guild)` needs `roles` or `moderation`.
 
 ## Owner DMs

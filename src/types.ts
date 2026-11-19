@@ -756,7 +756,7 @@ export interface BotHost {
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
     botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
     /** No capability needed. Undefined guild uses the event's server (or the bot's only one); null if the role is absent. */
-    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null>;
+    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean; managed: boolean } | null>;
     /** With no capability: Discord needs no permission or intent to read one member. */
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
     /**

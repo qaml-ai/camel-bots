@@ -1224,10 +1224,12 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     /** The app's highest role in this server, or null for only @everyone. Needs `roles` or `moderation`. */
     botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
     /**
-     * A role's name and whether anyone may mention it; null when it isn't in the server. Needs no capability.
-     * Pass undefined for the event's server (or the bot's only server when the event has none).
+     * A role's name, whether anyone may mention it, and whether Discord manages it (`managed`: a bot's or an
+     * integration's own role, such as Server Booster or a Twitch subscriber role, which nobody can give or take); null
+     * when it isn't in the server. Needs no capability. Pass undefined for the event's server (or the bot's only server
+     * when the event has none).
      */
-    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null>;
+    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean; managed: boolean } | null>;
     /**
      * A member's roles and when they joined; null when they aren't in the server. Needs nothing in the manifest (no
      * permission, no Server Members intent): a staff check by role (`roles.some(…)`) asks servers for nothing.

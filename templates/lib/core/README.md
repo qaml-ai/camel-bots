@@ -162,10 +162,9 @@ channel and role ones may say what `empty` means.
   nothing. New ones are looked up in one `listChannels` or `listRoles`; one that isn't listed (a thread: listChannels
   has none) is read on its own, one at a time, stopping at the first miss: `getChannel` (which needs `channels` or
   `manageChannels`, so without either a new thread is refused), or `getRole` where listRoles is refused. Never
-  @everyone, nor a bot's or an integration's own role (managed), as the role picker offers; getRole doesn't say
-  managed, so those are refused only where listRoles works (a bot with `roles` or `moderation`). A page's settings
-  method (with `needs: ["manageServer"]`) saves every channel or role id with it, from a picker Field or not, once
-  per save, never in a data read. The page API checks a picker Field's value only for a method one of the bot's pages
+  @everyone, nor a bot's or an integration's own role (managed, which listRoles and getRole both say), as the role
+  picker offers. A page's settings method (with `needs: ["manageServer"]`) saves every channel or role id with it,
+  from a picker Field or not, once per save, never in a data read. The page API checks a picker Field's value only for a method one of the bot's pages
   offers, and a bot can have a module's methods without its page. Give a picker Field (`<Field type="channel">` or
   `type="role"`) the setting's kinds or fewer, never more. After either check, call `setSetting` for each key and the
   module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
