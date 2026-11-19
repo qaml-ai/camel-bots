@@ -11,7 +11,7 @@ import { refuse, type Actor, type Result } from "./reviewers.ts";
 import { postMissingCards } from "./send.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
 import { getState, listPositions, savePosition, setPing, setState } from "./store.ts";
-import { tell } from "./thread.ts";
+import { orBusy, tell } from "./thread.ts";
 import { box, button, inPlace, roleList, row, small, text } from "./views.ts";
 
 /** What only the first setup card says: the channel was made just now (or couldn't be), and threads are closed here. */
@@ -20,7 +20,8 @@ type Notes = { made?: boolean; failed?: string; noThreads?: boolean };
 export async function postPanel(event: CommandEvent, ctx: Ctx, core: AppsCore): Promise<void> {
   const result = await postPanelIn(ctx, core, event.guild!, event.user, event.channel);
   if (!result.ok) return tell(ctx, result.text);
-  await ctx.reply(await setupCard(ctx, core, event.guild!, event.user.id, result.firstId, result));
+  // After the panel's post (and maybe a channel made): a busy Discord on this answer must not undo them.
+  await orBusy(ctx.reply(await setupCard(ctx, core, event.guild!, event.user.id, result.firstId, result)));
 }
 
 export async function postPanelIn(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, channel: string):
@@ -48,14 +49,27 @@ async function threadsClosed(ctx: Ctx, guild: string, channel: string): Promise<
   }
 }
 
-/** A private #staff-applications for the reviewer roles (else the staff roles, else whoever ran the command). */
+/**
+ * A private #staff-applications for the reviewer roles (else the staff roles, else whoever ran the command). The one the
+ * bot made before, while it's there, takes reviews again (and still follows who reviews): never a second one.
+ */
 async function makeReviewChannel(ctx: Ctx, core: AppsCore, guild: string, user: string, settings: AppsSettings): Promise<Notes> {
-  const roles = settings.reviewerRoles.length ? settings.reviewerRoles : await core.staffRoles(guild);
+  const before = (await getState(ctx, guild)).made_channel;
+  // The panel is posted already, so a busy Discord here makes nothing: the card asks for a channel.
+  const there = before ? await ctx.discord.getChannel(before).then(() => true, error => (isBusy(error) ? null : false)) : false;
+  if (there === null) return {};
+  if (there) {
+    await core.setSetting(guild, "reviewChannel", before);
+    await settingsChanged(guild, ["reviewChannel"], ctx, core);
+    return {};
+  }
+  const roles = (settings.reviewerRoles.length ? settings.reviewerRoles : await core.staffRoles(guild)).slice(0, 24);
   try {
-    const made = await ctx.discord.createChannel({ guild, name: "staff-applications", roles: roles.slice(0, 24), members: roles.length ? [] : [user] });
+    const made = await ctx.discord.createChannel({ guild, name: "staff-applications", roles, members: roles.length ? [] : [user] });
     await core.setSetting(guild, "reviewChannel", made.id);
     await setState(ctx, guild, { made_channel: made.id });
-    await ctx.kv.set(reviewRolesKey(guild), roles.slice(0, 24));
+    await ctx.kv.set(reviewRolesKey(guild), roles);
+    await core.problem(guild, "review-access", null);
     return { made: true };
   } catch (error) {
     return { failed: fitText(errorText(error), 200) };
@@ -63,43 +77,97 @@ async function makeReviewChannel(ctx: Ctx, core: AppsCore, guild: string, user: 
 }
 
 /**
- * The roles the review channel the bot made lets in, as it let them in (kept in the bot's kv, so no table changes): the
- * channel follows Reviewer roles from them. A bot made before this kept none: then the channel's own role overwrites
- * that let a role see it stand in for them.
+ * The roles the review channel the bot made may have let in (kept in the bot's kv, so no table changes): the channel
+ * follows who reviews from them. A bot made before this kept none: see syncReviewChannel.
  */
 const reviewRolesKey = (guild: string) => `applications:review-roles:${guild}`;
+const GRANT: ChannelPermissions = { allow: ["view", "send", "history"] };
+const channelGone = (error: unknown) => /Unknown Channel|\b10003\b|doesn't exist/i.test(errorText(error));
+/** Discord says the role, or its overwrite, isn't there: nothing to let in or take out. */
+const roleGone = (error: unknown) => /Unknown Role|\b10011\b|Unknown Overwrite|\b10009\b|role isn't in this server/i.test(errorText(error));
+const union = (a: readonly string[], b: readonly string[]) => [...new Set([...a, ...b])];
 
-/**
- * The review channel the bot made follows who reviews (Reviewer roles, else General's staff roles), as tickets' staff
- * channel follows Ticket staff: the new ones let in, the ones it let in that left taken out. A channel staff picked is
- * theirs to set. Only what Discord changed is kept as done, so a refused role is tried again at the next change; a busy
- * Discord throws (settingsChanged then leaves it to the `sync` timer).
- */
-export async function syncReviewChannel(ctx: Ctx, core: AppsCore, guild: string): Promise<void> {
-  const made = (await getState(ctx, guild)).made_channel, settings = await core.settings(guild);
-  if (!made || settings.reviewChannel !== made) return;
-  const target = settings.reviewerRoles.length ? settings.reviewerRoles : await core.staffRoles(guild);
-  let had = await ctx.kv.get<string[]>(reviewRolesKey(guild));
-  if (!had) {
-    const channel = await ctx.discord.getChannel(made).catch(error => { if (isBusy(error)) throw error; return null; });
-    had = (channel?.overwrites ?? []).flatMap(entry => ("role" in entry && entry.role !== guild && entry.allow.includes("view") ? [entry.role] : []));
-  }
-  const added = target.filter(role => !had!.includes(role)), removed = had.filter(role => !target.includes(role)), done: string[] = [];
-  const changes: Array<[string, ChannelPermissions | null]> = [...added.map(role => [role, { allow: ["view", "send", "history"] }] as [string, ChannelPermissions]), ...removed.map(role => [role, null] as [string, null])];
-  for (const [role, access] of changes) {
-    try {
-      await ctx.discord.setPermissions(made, { role }, access);
-      done.push(role);
-    } catch (error) {
-      if (isBusy(error)) throw error;
-      core.log(`review channel: ${errorText(error)}`);
-    }
-  }
-  await ctx.kv.set(reviewRolesKey(guild), [...had.filter(role => !removed.includes(role) || !done.includes(role)), ...added.filter(role => done.includes(role))]);
+/** Who reviews: Reviewer roles, else General's staff roles, as canReview reads them. */
+export async function whoReviews(core: AppsCore, guild: string): Promise<string[]> {
+  const { reviewerRoles } = await core.settings(guild);
+  return reviewerRoles.length ? reviewerRoles : core.staffRoles(guild);
 }
 
-/** The `sync` timer: the review channel follows who reviews, after a busy Discord. */
-export const syncTimer = (timer: Timer, ctx: Ctx, core: AppsCore) => syncReviewChannel(ctx, core, timer.guild);
+/**
+ * The review channel the bot made follows who reviews, wherever reviews go now, as tickets' staff channel follows Ticket
+ * staff: the new ones let in, the ones it let in that left taken out. A channel staff picked is theirs to set.
+ * - Every role this sync may let in is on record before Discord changes, so a sync cut short forgets none; only a whole
+ *   sync records exactly who is in. A busy Discord throws: settingsChanged leaves it to the `sync` timer, which lets in
+ *   every role wanted again (a sync cut short may have recorded some it never reached).
+ * - A refusal is a problem line on the page and in /settings, cleared by the next whole sync without one.
+ * - A channel made before this update has no record: it starts from who reviewed before the change (`before`, else
+ *   today's) of the roles that see it, so a role a manager let in by hand stays.
+ * - A deleted channel is forgotten (post-panel may make another).
+ */
+export async function syncReviewChannel(ctx: Ctx, core: AppsCore, guild: string, options: { before?: readonly string[]; full?: boolean } = {}): Promise<void> {
+  const made = (await getState(ctx, guild)).made_channel;
+  if (!made) return;
+  const key = reviewRolesKey(guild), wanted = await whoReviews(core, guild);
+  let had = await ctx.kv.get<string[]>(key);
+  if (!had) {
+    const before = options.before ?? wanted;
+    try {
+      const seeing = (await ctx.discord.getChannel(made)).overwrites.flatMap(entry => ("role" in entry && entry.role !== guild && entry.allow.includes("view") ? [entry.role] : []));
+      had = before.filter(role => seeing.includes(role));
+    } catch (error) {
+      if (isBusy(error)) {
+        await ctx.kv.set(key, union(before, wanted));
+        throw error;
+      }
+      if (channelGone(error)) return forgetReviewChannel(ctx, core, guild);
+      had = [...before];
+    }
+  }
+  const was = had;
+  await ctx.kv.set(key, union(was, wanted));
+  const now = new Set(was), notIn: string[] = [], stillIn: string[] = [];
+  // true: done; false: refused (said on the page); "gone": the channel was deleted.
+  const change = async (role: string, access: ChannelPermissions | null): Promise<boolean | "gone"> => {
+    try {
+      await ctx.discord.setPermissions(made, { role }, access);
+      return true;
+    } catch (error) {
+      if (isBusy(error)) throw error;
+      if (channelGone(error)) return "gone";
+      if (roleGone(error)) return !access;
+      core.log(`review channel: ${errorText(error)}`);
+      (access ? notIn : stillIn).push(role);
+      return false;
+    }
+  };
+  for (const role of options.full ? wanted : wanted.filter(role => !was.includes(role))) {
+    const done = await change(role, GRANT);
+    if (done === "gone") return forgetReviewChannel(ctx, core, guild);
+    if (done) now.add(role);
+  }
+  for (const role of was.filter(role => !wanted.includes(role))) {
+    const done = await change(role, null);
+    if (done === "gone") return forgetReviewChannel(ctx, core, guild);
+    if (done) now.delete(role);
+  }
+  await ctx.kv.set(key, [...now]);
+  await core.problem(guild, "review-access", notIn.length || stillIn.length ? COPY.reviewAccess(channelMention(made), roleList(notIn), roleList(stillIn)) : null);
+}
+
+/** For the page's problem line: who reviews but isn't let in, and who was let in but doesn't review, by the record. */
+export async function reviewAccessRoles(ctx: Ctx, core: AppsCore, guild: string): Promise<{ notIn: string[]; stillIn: string[] }> {
+  const had = (await ctx.kv.get<string[]>(reviewRolesKey(guild))) ?? [], wanted = await whoReviews(core, guild);
+  return { notIn: wanted.filter(role => !had.includes(role)), stillIn: had.filter(role => !wanted.includes(role)) };
+}
+
+async function forgetReviewChannel(ctx: Ctx, core: AppsCore, guild: string): Promise<void> {
+  await setState(ctx, guild, { made_channel: "" });
+  await ctx.kv.delete(reviewRolesKey(guild));
+  await core.problem(guild, "review-access", null);
+}
+
+/** The `sync` timer: the review channel follows who reviews after a busy Discord, every role wanted let in again. */
+export const syncTimer = (timer: Timer, ctx: Ctx, core: AppsCore) => syncReviewChannel(ctx, core, timer.guild, { full: true });
 
 /** The setup card: where applications go, the first position's role, who reviews, and the builder's button. */
 async function setupCard(ctx: Ctx, core: AppsCore, guild: string, user: string, positionId: string | undefined, notes: Notes = {}): Promise<LayoutMessage> {
@@ -140,23 +208,28 @@ export async function setupPick(event: InteractionEvent, ctx: Ctx, core: AppsCor
     const check = await core.checkSettingIn(guild, "reviewerRoles", values);
     if (!check.ok) return tell(ctx, check.words);
     // Then as /settings and the page: the module's settingsChanged (the review channel follows, or its timer does).
+    const before = await whoReviews(core, guild);
     await core.setSetting(guild, "reviewerRoles", check.value as string[]);
-    await settingsChanged(guild, ["reviewerRoles"], ctx, core);
+    await settingsChanged(guild, ["reviewerRoles"], ctx, core, before);
   } else if (values[0]) {
+    const before = await whoReviews(core, guild);
     await core.setSetting(guild, "reviewChannel", values[0]);
-    await postMissingCards(ctx, core, guild);
+    await settingsChanged(guild, ["reviewChannel"], ctx, core, before);
   }
+  // A pick may have changed Discord: a busy Discord on the redraw must not undo it (the card then stays as it was).
   const card = await setupCard(ctx, core, guild, event.user.id, positionId);
-  if (event.message) await ctx.discord.edit(event.message.id, inPlace(card));
-  else await ctx.reply(card);
+  await orBusy(event.message ? ctx.discord.edit(event.message.id, inPlace(card)) : ctx.reply(card));
 }
 
-export async function settingsChanged(guild: string, changed: readonly (keyof AppsSettings | GeneralKey)[], ctx: Ctx, core: AppsCore): Promise<void> {
+/**
+ * A setting changed (`before`: who reviewed before it, when the caller knows). Who reviews (Reviewer roles, or General's
+ * staff roles that stand in while there are none) or the review channel changed: the review channel the bot made
+ * follows, wherever reviews go. The change is kept whatever happens here: a busy Discord leaves it to a timer.
+ */
+export async function settingsChanged(guild: string, changed: readonly (keyof AppsSettings | GeneralKey)[], ctx: Ctx, core: AppsCore, before?: readonly string[]): Promise<void> {
   if (changed.includes("reviewChannel")) await postMissingCards(ctx, core, guild);
-  // Who reviews changed (Reviewer roles, or General's staff roles that stand in while there are none): the review channel
-  // the bot made follows. The change is kept whatever happens here: a busy Discord leaves it to a timer a minute later.
-  if (changed.includes("reviewerRoles") || changed.includes("core.staffRoles")) {
-    await syncReviewChannel(ctx, core, guild).catch(async error => {
+  if (changed.some(key => key === "reviewerRoles" || key === "core.staffRoles" || key === "reviewChannel")) {
+    await syncReviewChannel(ctx, core, guild, before ? { before } : {}).catch(async error => {
       if (!isBusy(error)) throw error;
       await core.timers.set({ guild, kind: "sync", key: guild, when: 60_000 });
     });

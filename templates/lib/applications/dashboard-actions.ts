@@ -10,7 +10,7 @@ import { setPings } from "./pings.ts";
 import { forgetRecords, repostCards } from "./records.ts";
 import { reviewerCheck, type Refused } from "./reviewers.ts";
 import { SETTINGS, type AppsCore, type AppsSettings } from "./settings.ts";
-import { postPanelIn, settingsChanged } from "./setup.ts";
+import { postPanelIn, settingsChanged, whoReviews } from "./setup.ts";
 import { getApp, listPositions, type App, type Position } from "./store.ts";
 import { addReviewNote, castVote, joinThread } from "./votes.ts";
 
@@ -237,11 +237,13 @@ export async function settings(args: Args, who: PageCaller, ctx: Ctx, core: Apps
     if (Array.isArray(value) && Array.isArray(before) ? !sameSet(value, before) : value !== before) changes.set(key, value);
   }
   if (!changes.size) return done(PAGE.done.nothing);
+  // Who reviewed before this save, for the review channel the bot made (settingsChanged).
+  const before = await whoReviews(core, guild);
   for (const [key, value] of changes) {
     try { await core.setSetting(guild, key, value); }
     catch { who.refuse(PAGE.refusal.setting(SETTINGS[key].label)); }
   }
-  try { await settingsChanged(guild, [...changes.keys()], ctx, core); }
+  try { await settingsChanged(guild, [...changes.keys()], ctx, core, before); }
   catch { core.log("Applications settings saved. Could not update their Discord messages or channel permissions."); }
   return done(PAGE.done.saved);
 }

@@ -113,15 +113,18 @@ async function makeStaffChannel(ctx: Ctx, core: TicketsCore, guild: string, user
 /**
  * Let Ticket staff into the staff channel the bot made (and take out roles no longer in it). Only the roles Discord
  * changed are saved as done: a refusal is on the Tickets page, and its roles are tried again at the next change.
+ * Every role it may let in is saved before Discord changes, so a sync cut short by a busy Discord forgets none; the
+ * `sync` timer after it (`full`) lets in every Ticket staff role again, as that one may have saved some it never reached.
  */
-async function syncStaffChannel(ctx: Ctx, core: TicketsCore, guild: string): Promise<void> {
+async function syncStaffChannel(ctx: Ctx, core: TicketsCore, guild: string, full = false): Promise<void> {
   const state = await getState(ctx, guild), roles = (await core.settings(guild)).staffRoles;
   if (!state.made_channel) return;
-  const added = roles.filter(found => !state.made_roles.includes(found)), removed = state.made_roles.filter(found => !roles.includes(found));
+  await saveState(ctx, guild, { made_roles: [...new Set([...state.made_roles, ...roles])] });
+  const added = full ? roles : roles.filter(found => !state.made_roles.includes(found)), removed = state.made_roles.filter(found => !roles.includes(found));
   const allow: ChannelPermissions = { allow: ["view", "send", "history"] };
   const changes: Array<[string, ChannelPermissions | null]> = [...added.map(role => [role, allow] as [string, ChannelPermissions]), ...removed.map(role => [role, null] as [string, null])];
   const done = await setAccess(ctx, core, guild, state.made_channel, changes, "access");
-  await saveState(ctx, guild, { made_roles: [...state.made_roles.filter(role => !removed.includes(role) || !done.includes(role)), ...added.filter(role => done.includes(role))] });
+  await saveState(ctx, guild, { made_roles: [...new Set([...state.made_roles.filter(role => !removed.includes(role) || !done.includes(role)), ...added.filter(role => done.includes(role))])] });
 }
 
 /**
@@ -171,7 +174,7 @@ export async function panelText(guild: string, ctx: Ctx, core: TicketsCore): Pro
 }
 
 /** The `sync` timer: the staff channel follows Ticket staff, after a busy Discord. */
-export const syncTimer = (timer: Timer, ctx: Ctx, core: TicketsCore) => syncStaffChannel(ctx, core, timer.guild);
+export const syncTimer = (timer: Timer, ctx: Ctx, core: TicketsCore) => syncStaffChannel(ctx, core, timer.guild, true);
 
 /**
  * /settings changed Ticket staff or the staff channel: the channel the bot made follows, a new one gets its first message.

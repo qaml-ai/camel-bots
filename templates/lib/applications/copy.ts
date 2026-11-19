@@ -41,6 +41,9 @@ export const COPY = {
   othersPing: "Other staff can press Ping me for new ones on any application to hear about the next.",
   noThreadSend: "Members can't send messages in threads in this channel, so they couldn't answer. Allow Send Messages in Threads for @everyone here, or post the panel in another channel.",
   panelNotPosted: (why: string) => `I couldn't post the panel here. ${why}`,
+  /** The review channel the bot made, when Discord refused to change who sees it (/settings shows it). */
+  reviewAccess: (channel: string, notIn: string, stillIn: string) => `I couldn't change who can see ${channel}.${notIn ? ` ${notIn} can't see new applications there.` : ""}${stillIn
+    ? ` ${stillIn} can still read new applications there, though they don't review any more.` : ""} Give my role Manage Roles and Manage Channels there, or change it by hand.`,
 
   // Applying (eligibility.ts, apply.ts).
   notOffered: "That position isn't offered any more.",
@@ -328,6 +331,9 @@ export const PAGE = {
     },
     roles: (name: string, take: boolean) => `The bot couldn't ${take ? "take a role away from" : "give a role to"} ${name} when it accepted them. Move the bot's role above it in Server Settings, then open their application in History and press ${take ? "Take the role away again" : "Give the role again"}.`,
     thread: "The bot couldn't open a private thread for someone who pressed Apply in the channel. Give the bot's role Create Private Threads there, and they can apply again.",
+    /** Role names, "" for none: the roles who review that can't see the channel, and those that left that still can. */
+    reviewAccess: (notIn: string, stillIn: string) => `The bot couldn't change who can see the review channel it made.${notIn ? ` ${notIn} can't see new applications there.` : ""}${stillIn
+      ? ` ${stillIn} can still read new applications there, though they don't review any more.` : ""} Give the bot's role Manage Roles and Manage Channels there, or change it by hand.`,
   },
   noPanel: "There's no panel yet, so nobody can apply. Post it on the Positions tab.",
 

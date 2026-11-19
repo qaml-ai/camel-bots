@@ -11,7 +11,7 @@ import { KIND_NAMES, PRESETS, PRESET_NAMES, contentHash, type Kind, type Questio
 import { refuse, type Refused, type Result } from "./reviewers.ts";
 import type { AppsCore } from "./settings.ts";
 import { changedSince, codePosition, listPositions, savePosition, type Position, waitingApps } from "./store.ts";
-import { tell } from "./thread.ts";
+import { orBusy, tell } from "./thread.ts";
 import { box, button, inPlace, roleList, row, small, text, titleOf } from "./views.ts";
 
 type RobloxReads = { boundRoles(guild: string): Promise<string[]>; ranksFromDiscord(guild: string): Promise<boolean> };
@@ -64,10 +64,9 @@ export async function roleRefusal(ctx: Ctx, core: AppsCore, guild: string, roles
   return problem && roleWordsFor(problem);
 }
 
-/** Show a page: the command's reply, or the builder message edited in place. */
+/** Show a page: the command's reply, or the builder message edited in place (after a change may have edited the panels). */
 async function show(event: CommandEvent | InteractionEvent, ctx: Ctx, page: LayoutMessage): Promise<void> {
-  if (event.kind === "interaction" && event.message) await ctx.discord.edit(event.message.id, inPlace(page));
-  else await ctx.reply(page);
+  await orBusy(event.kind === "interaction" && event.message ? ctx.discord.edit(event.message.id, inPlace(page)) : ctx.reply(page));
 }
 
 const roleWords = (roles: readonly string[], none: string) => (roles.length ? roleList(roles) : none);

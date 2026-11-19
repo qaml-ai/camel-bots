@@ -8,6 +8,7 @@ import { panelMessage } from "./panel.ts";
 import { PRESET_NAMES } from "./positions.ts";
 import { canReviewAny, isOpen, isSent, reviewState } from "./reviewers.ts";
 import { SETTINGS, type AppsCore, type AppsSettings } from "./settings.ts";
+import { reviewAccessRoles } from "./setup.ts";
 import { changedSince, defaultPositions, getApp, listAnswers, listPanels, listPositions, type App, type Facts, type Note, type Notes, type Outcome, type Position, type Vote } from "./store.ts";
 import { createdAt, safe } from "./views.ts";
 
@@ -108,9 +109,12 @@ export async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: App
   // The module's own problems in the page's words: who the bot couldn't give a role to, and the thread it couldn't open.
   const [failed] = problems.some(p => p.purpose === "roles") ? await ctx.sql.query<{ user_name: string }>(
     "select user_name from applications_apps where guild_id = ? and status = 'accepted' and failed_roles != '[]' order by decided_at desc limit 1", guild) : [];
+  // The review channel the bot made: the roles still to let in or take out, by name, from its record.
+  const access = problems.some(p => p.purpose === "review-access") ? await reviewAccessRoles(ctx, core, guild) : { notIn: [], stillIn: [] };
+  const names = roleNames(ctx, guild), notIn = await names.list(access.notIn), stillIn = await names.list(access.stillIn);
   // A post's problem by its kind, never Discord's or the host's words.
   const words = (p: { purpose: string; kind: string; text: string }) => p.purpose === "roles" ? PAGE.problem.roles(clean(failed?.user_name ?? "") || PAGE.someone, /^I couldn't take /.test(p.text))
-    : p.purpose === "thread" ? PAGE.problem.thread : PAGE.problem.post(p.kind, p.purpose);
+    : p.purpose === "thread" ? PAGE.problem.thread : p.purpose === "review-access" ? PAGE.problem.reviewAccess(notIn, stillIn) : PAGE.problem.post(p.kind, p.purpose);
   return { waiting: open.reduce((n, r) => n + r.waiting, 0), ...(interview ? { waiting_hint: PAGE.inInterview(interview) } : {}),
     ...(Number.isFinite(oldest) ? { oldest_ms: round(now - oldest) } : {}),
     ...(!Number.isFinite(oldest) ? { oldest_hint: PAGE.noneWaiting(interview > 0) } : settings.remindAfter > 0 && now - oldest > settings.remindAfter ? { oldest_hint: PAGE.pastReminder } : {}),
