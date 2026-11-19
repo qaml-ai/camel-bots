@@ -155,6 +155,7 @@ test("every staff coin change and its Undo match the command, its log post and t
     assert.deepEqual(twinState(page), twinState(card), what);
     if (what === "give") {
       const overview = answer(page, "data", "overview", await page.page("data", "economy_overview", { view: "member", member: who }));
+      assert.equal(overview.undo_line, PAGE.undoLine("+🪙\u00a060", "Cy", "🪙\u00a06,250", null));
       const undone = await method(page, "change", { what: "undo", member: who, undo: overview.undo_id });
       const clicked = ok(await card.click(button(d, "economy:undo:")));
       assert.equal(done(undone), PAGE.undone("Cy", "🪙\u00a06,250"));
@@ -200,7 +201,7 @@ test("the shop forms, jobs, role pay and both boost buttons store what the staff
     assert.ok(settings.boostUntil >= before + DAY && settings.boostUntil <= Date.now() + DAY);
   }
   const boostLine = async () => answer(page, "data", "overview", await page.page("data", "economy_overview", {})).boost_line;
-  assert.equal(await boostLine(), undefined);
+  assert.equal(await boostLine(), PAGE.boostNow(3, "24 hours"));
   await pair("staff", { what: "end_boost" }, () => click("m:unboost"), PAGE.boostEnded);
   assert.equal(await boostLine(), PAGE.boostOff);
 });

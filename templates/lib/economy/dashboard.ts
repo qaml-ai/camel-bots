@@ -11,7 +11,7 @@ import { getItem, inventory, listItems, listJobs, listPay, shopRoles, wallet, ty
 import { READY_MS, STREAK_MS } from "./daily.ts";
 import { MAX_JOBS } from "./work.ts";
 import { buyItem, ensureSeeded, refusedLately, shopper, whyNotBuy, type WhyNot } from "./shop.ts";
-import { donePost, markDone, useItem } from "./items.ts";
+import { REQUEST_TICKET_TYPE, donePost, markDone, useItem } from "./items.ts";
 import { changeCoins, undoChange, type Change, type Undo } from "./admin.ts";
 import {
   BOOST_LENGTHS, BOOSTS, DURATIONS, EMOJI, PAYS, applyChange, boostStart, changeItem, changeProblem, deleteItem, deleteJob, endBoost, roleProblem, saveItem, saveJob, setPay,
@@ -122,9 +122,9 @@ function readOnce(h: Here): Here {
 
 // ── The top of the page and Wallet: the viewer's own ──
 
-/** An item as the shop shows it: its role and how long, its description, how many are left. */
+/** An item as the shop shows it: its role and how long (or that staff do a request), its description, how many are left. */
 function aboutLine(item: Item): string {
-  const role = item.role_id ? PAGE.gives(roleWords(item.role_name), item.duration_ms ? inWords(item.duration_ms) : null) : "";
+  const role = item.role_id ? PAGE.gives(roleWords(item.role_name), item.duration_ms ? inWords(item.duration_ms) : null) : item.tell_staff ? PAGE.asksStaff : "";
   return [role, plain(item.description, 200), item.stock !== null && item.stock > 0 ? PAGE.left(item.stock) : ""].filter(Boolean).join(" ");
 }
 
@@ -144,12 +144,14 @@ async function me(_args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
     return { id: day.day, label, total_line: signed(s, total), tone: toneOf(total), line: `${said}.` };
   });
   const held = (await inventory(ctx, h.guild, user)).filter(row => row.qty > 0 && !row.role_id).slice(0, 50);
+  // As useItem tells staff: a ticket, else a post in the request channel (or the log channel), else nowhere.
+  const use_line = REQUEST_TICKET_TYPE ? PAGE.useTicket : (s.requestChannel ?? s.logChannel) ? PAGE.useChannel : PAGE.useNoChannel;
   const about = new Map((held.length ? await ctx.sql.query<{ id: number; description: string }>(
     "select id, description from economy_items where guild_id = ? and id in (select value from json_each(?))", h.guild, JSON.stringify(held.map(row => row.item_id))) : []).map(row => [row.id, row.description]));
   const items = held.map(row => {
     const name = nameOr(row.name, "An item");
     return {
-      id: row.item_id, item_id: row.item_id, name, can_use: row.tell_staff > 0, use_label: PAGE.useLabel(fitText(name, 32)),
+      id: row.item_id, item_id: row.item_id, name, can_use: row.tell_staff > 0, use_label: PAGE.useLabel(fitText(name, 32)), ...(row.tell_staff > 0 ? { use_line } : {}),
       ...(row.qty > 1 ? { qty_line: `×${formatNumber(row.qty)}` } : {}),
       ...(plain(about.get(row.item_id), 200) ? { about_line: plain(about.get(row.item_id), 200) } : {}),
       ...(plain(row.reply, 300) ? { reply_line: plain(row.reply, 300) } : {}),
@@ -212,12 +214,15 @@ async function shopRows(h: Here, user: string, limit: number, offset: number) {
   const rows = shown.map(item => {
     const no = whyNotBuy(item, p), price = cash(h.s, item.price);
     const had = item.duration_ms ? p.shop.find(row => row.role_id === item.role_id && row.expires_at) : undefined;
-    const why_line = !no ? "" : no.why === "onlyFor" ? PAGE.why.onlyForRole : whyWords(h.s, no, () => PAGE.aRole);
+    // Short of coins is a goal, not a refusal: the card shows how far they've saved, with what's left under it.
+    const short = no?.why === "short" ? PAGE.why.short(cash(h.s, no.need)) : "";
+    const why_line = !no || short ? "" : no.why === "onlyFor" ? PAGE.why.onlyForRole : whyWords(h.s, no, () => PAGE.aRole);
+    const until = had ? inWords(Math.max(60_000, had.expires_at! - h.now)) : "";
     return {
       id: String(item.id), item_id: item.id, name: nameOr(item.name, "An item"), price: item.price, price_line: price, cannot: no !== null, buy_label: PAGE.buyLabel(price),
-      buy_line: [PAGE.afterBuy(cash(h.s, p.w.balance - item.price)),
-        had ? PAGE.adds(roleWords(item.role_name), inWords(Math.max(60_000, had.expires_at! - h.now)), inWords(item.duration_ms!)) : ""].filter(Boolean).join(" "),
+      buy_line: [PAGE.afterBuy(cash(h.s, p.w.balance - item.price)), had ? PAGE.adds(roleWords(item.role_name), until, inWords(item.duration_ms!)) : ""].filter(Boolean).join(" "),
       ...(aboutLine(item) ? { about_line: aboutLine(item) } : {}), ...(why_line ? { why_line } : {}), ...(no?.why === "onlyFor" ? { needs_role: no.role } : {}),
+      ...(had ? { have_line: PAGE.haveRole(until, inWords(item.duration_ms!)) } : {}), ...(short ? { saved: p.w.balance, saved_line: short } : {}),
     };
   });
   return { rows, total: all.length };
@@ -305,8 +310,8 @@ async function serverView(h: Here) {
   return {
     held_line: cash(s, held?.held ?? 0), members: held?.members ?? 0,
     earned_line: cash(s, week.reduce((sum, day) => sum + day.earned, 0)), spent_line: cash(s, week.reduce((sum, day) => sum + day.spent, 0)),
-    // While a boost is on, the line at the top of the page says so (economy_me's boost_line), right above the Coin boost card.
-    days, open_requests: open?.n ?? 0, boost_on: boostOn(s, h.now), ...(boostOn(s, h.now) ? {} : { boost_line: PAGE.boostOff }),
+    days, open_requests: open?.n ?? 0, boost_on: boostOn(s, h.now),
+    boost_line: boostOn(s, h.now) ? PAGE.boostNow(s.boostX, inWords(s.boostUntil - h.now)) : PAGE.boostOff,
     casino_line: !s.casino ? PAGE.casinoOff : month.games ? PAGE.casinoOn(percent(month.won / month.wagered)) : PAGE.casinoQuiet,
     ...(start_line ? { start_line } : {}), items_help: PAGE.itemsHelp, discord_line: PAGE.inDiscord(manage), work_line: PAGE.workJobs, settings,
     jobs: jobs.map(job => ({
@@ -355,8 +360,14 @@ async function memberView(h: Here, who: PageCaller, member: string) {
     ...(cant ? { cant_line: cant } : !found ? { cant_line: PAGE.notIn } : {}),
     give_line: PAGE.giveLine(name, balance), take_line: PAGE.takeLine(name, balance), set_line: PAGE.setLine(name, balance),
     freeze_line: PAGE.freezeLine(name), reset_line: PAGE.resetLine(name, balance),
-    ...(undo ? { undo_id: undo.id, undo_line: PAGE.undoLine(signed(s, undo.change), name) } : {}),
+    ...(undo ? { undo_id: undo.id, undo_line: undoLine(s, undo.change, name, w.balance) } : {}),
   };
+}
+
+/** The Undo window's line: the change, and the member's coins after it is taken back, as staffChange takes it (never below 0). */
+function undoLine(s: Values, change: number, name: string, balance: number): string {
+  const after = change > 0 ? Math.max(0, balance - change) : balance - change;
+  return PAGE.undoLine(signed(s, change), name, cash(s, after), change > balance ? cash(s, balance) : null);
 }
 
 async function overview(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
@@ -386,8 +397,8 @@ async function records(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore)
     const show = choice(args.show, ["all", "frozen"] as const, who, "all"), q = search(args, who);
     // The same filter in both: this server, Frozen coins or everyone, and the search as a name or an exact id.
     const bound = [guild, show, q, q, like(q)];
-    const found = await ctx.sql.query<{ user_id: string; name: string; balance: number; earned: number; streak: number; last_at: number }>(
-      `select user_id, name, balance, earned, streak, max(daily_at, work_at, chat_at, game_at,
+    const found = await ctx.sql.query<{ user_id: string; name: string; balance: number; earned: number; streak: number; frozen: number; last_at: number }>(
+      `select user_id, name, balance, earned, streak, frozen, max(daily_at, work_at, chat_at, game_at,
          coalesce((select max(at) from (select at from economy_log l where l.guild_id = m.guild_id and l.user_id = m.user_id and l.kind in ('bought', 'used', 'sent') order by id desc limit 1)), 0)) as last_at
        from economy_members m where guild_id = ? and (? = 'all' or frozen = 1) and (? = '' or user_id = ? or name like ? escape '\\' collate nocase)
        order by balance desc, user_id limit ? offset ?`, ...bound, limit, offset);
@@ -396,6 +407,7 @@ async function records(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore)
     return {
       rows: found.map(row => ({
         id: row.user_id, user_id: row.user_id, name: nameOr(row.name, "A member"), balance_line: cash(s, row.balance), earned_line: cash(s, row.earned), streak: row.streak,
+        name_line: row.frozen ? PAGE.frozenName(nameOr(row.name, "A member")) : nameOr(row.name, "A member"),
         ...(row.last_at ? { last_at: row.last_at } : {}),
       })),
       total: count?.n ?? 0,
@@ -403,8 +415,8 @@ async function records(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore)
   }
   if (view === "requests") {
     const status = choice(args.status, ["open", "done"] as const, who, "open");
-    const found = await ctx.sql.query<{ id: number; user_id: string; name: string | null; item: string | null; channel: string | null; message_id: string | null; ticket: number | null; at: number; done: string | null }>(
-      `select r.id, r.user_id, r.channel, r.message_id, r.ticket, r.at, m.name, i.name as item, d.name as done
+    const found = await ctx.sql.query<{ id: number; user_id: string; name: string | null; item: string | null; about: string | null; channel: string | null; message_id: string | null; ticket: number | null; at: number; done: string | null }>(
+      `select r.id, r.user_id, r.channel, r.message_id, r.ticket, r.at, m.name, i.name as item, i.description as about, d.name as done
        from economy_requests r left join economy_members m on m.guild_id = r.guild_id and m.user_id = r.user_id
          left join economy_items i on i.guild_id = r.guild_id and i.id = r.item_id left join economy_members d on d.guild_id = r.guild_id and d.user_id = r.done_by
        where r.guild_id = ? and r.status = ?
@@ -414,7 +426,7 @@ async function records(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore)
     return {
       rows: found.map(row => ({
         id: String(row.id), request_id: row.id, user_id: row.user_id, name: nameOr(row.name, "A member"), at: row.at,
-        item_line: PAGE.usedItem(nameOr(row.item, "an item"), row.id), can_done: status === "open", ...(row.channel && row.message_id ? { channel_id: row.channel, message_id: row.message_id } : row.channel && row.ticket ? { ticket_id: row.channel } : {}),
+        item_line: PAGE.usedItem(nameOr(row.item, "an item")), ...(plain(row.about, 200) ? { about_line: plain(row.about, 200) } : {}), can_done: status === "open", ...(row.channel && row.message_id ? { channel_id: row.channel, message_id: row.message_id } : row.channel && row.ticket ? { ticket_id: row.channel } : {}),
         ...(status === "done" ? { done_line: row.ticket ? PAGE.doneByTicket : PAGE.doneBy(nameOr(row.done, "staff")) } : row.ticket ? { done_line: PAGE.inTicket } : {}),
       })),
       total: count?.n ?? 0,
@@ -762,7 +774,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
         ...fields(string, "balance_line earned_line place_line streak_line daily_line work_line chat_line frozen_line boost_line request_line"),
         has_roles: boolean,
         days: list(object({ id: integer, ...fields(string, "label total_line tone line") })),
-        items: list(object({ ...fields(integer, "id item_id"), can_use: boolean, ...fields(string, "name use_label qty_line about_line reply_line") }, ["id", "item_id", "can_use", "name", "use_label"])),
+        items: list(object({ ...fields(integer, "id item_id"), can_use: boolean, ...fields(string, "name use_label use_line qty_line about_line reply_line") }, ["id", "item_id", "can_use", "name", "use_label"])),
         roles: list(object({ ...fields(string, "id role_id until_line reply_line") }, ["id", "role_id", "until_line"])),
         casino: object(fields(string, "flip_line slots_line here_line where_line")),
       }, ["days", "items", "roles"]),
@@ -772,8 +784,8 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       needs: [], run: lists, empty: emptyList,
       input: object({ ...paging, view: oneOf("shop", "history", "board"), board: oneOf("rich", "week") }, ["view"]),
       output: listOutput(object({
-        ...fields(integer, "item_id price place"), id: { type: "string", maxLength: 21 }, ...fields(number, "at"), cannot: boolean,
-        ...fields(string, "user_id name price_line about_line why_line buy_label buy_line amount_line line tone delta_line"), needs_role: id,
+        ...fields(integer, "item_id price place saved"), id: { type: "string", maxLength: 21 }, ...fields(number, "at"), cannot: boolean,
+        ...fields(string, "user_id name price_line about_line why_line have_line saved_line buy_label buy_line amount_line line tone delta_line"), needs_role: id,
       }, ["id"])),
     },
     overview: {
@@ -798,7 +810,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       output: object({
         rows: list(object({
           id: { type: "string", maxLength: 21 }, ...fields(integer, "item_id request_id sold streak"), ...fields(number, "at last_at"), ...fields(boolean, "in_shop can_done"),
-          ...fields(string, "user_id name balance_line earned_line line tone delta_line item_line channel_id message_id ticket_id done_line price_line gives_line stock_line role_line"),
+          ...fields(string, "user_id name name_line balance_line earned_line line tone delta_line item_line about_line channel_id message_id ticket_id done_line price_line gives_line stock_line role_line"),
         }, ["id"])),
         total: integer,
         ...fields(string, "name description reply kind length economy_role economy_only_for role_line gives_line lines"),

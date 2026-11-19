@@ -30,6 +30,11 @@ export const PAGE = {
   roleForGood: "Yours for good.",
   useLabel: (name: string) => `Use ${name}`,
   requestFoot: "Request items ask staff for something. Press Use when you want it.",
+  // A request item's Use window, under "It's used up, and staff get a message.": where staff see it, and how the
+  // member says what they want (items.ts useItem: the post names only the member and the item).
+  useChannel: "It goes to their request channel and only says you used it, so tell them what you want in Discord.",
+  useTicket: "It opens a ticket in Discord, where you tell them what you want.",
+  useNoChannel: "Staff haven't picked a channel for requests yet, so it can't be used for now.",
   casinoHere: (games: number, bet: string, back: string, share: string) => `In the last 30 days, members here bet ${bet} in ${plural(games, "game")} and got ${back} back (${share}).`,
   casinoNobody: "Nobody has played here in the last 30 days.",
   casinoWhere: (flip: string, slots: string, channels: number) => `Play with ${flip} or ${slots} in Discord${channels ? ` in the casino ${channels === 1 ? "channel" : "channels"}` : ""}.`,
@@ -40,6 +45,8 @@ export const PAGE = {
   buyLabel: (price: string) => `Buy for ${price}`,
   afterBuy: (left: string) => `You'll have ${left} left.`,
   adds: (role: string, until: Words, length: Words) => `You already have ${role} for ${until} more, so this adds ${length}.`,
+  asksStaff: "Staff do it for you when you use it from your Wallet.",
+  haveRole: (until: Words, length: Words) => `You have it for ${until} more. Buying again adds ${length}.`,
   why: {
     frozen: "Staff froze your coins, so you can't buy.",
     // What only staff can fix: a member sees only that it isn't for sale (staff see why in the item's window).
@@ -91,12 +98,14 @@ export const PAGE = {
   cantSelf: "You can't change your own coins. The server owner can, or turn on Staff can change their own coins on the Settings tab.",
   bot: "Bots don't have coins.",
   notIn: "They aren't in this server. You can still change their coins.",
-  giveLine: (name: string, balance: string) => `${name} has ${balance}. Gifts from staff don't count toward Most received a day.`,
+  giveLine: (name: string, balance: string) => `${name} has ${balance}. Gifts from staff skip the daily limit on coins from other members. They don't count on Top earners this week.`,
   takeLine: (name: string, balance: string) => `${name} has ${balance}. You can't take more than they have.`,
   setLine: (name: string, balance: string) => `${name} has ${balance} now.`,
   freezeLine: (name: string) => `${name} still earns, but can't send, bet or buy until you unfreeze them.`,
   resetLine: (name: string, balance: string) => `${name}'s ${balance}, items, streak and history go. Roles from the shop stay.`,
-  undoLine: (change: string, name: string) => `Your last change to ${name} was ${change}. You can undo it once, within 15 minutes.`,
+  // `only`: what they have now, when it is less than the undo takes back (coins never go below 0).
+  undoLine: (change: string, name: string, after: string, only: string | null) =>
+    `Your last change to ${name} was ${change}${only ? `, and they have only ${only} now` : ""}. After the undo, ${name} will have ${after}. You can undo it once, within 15 minutes.`,
   amount: (least: number) => `The amount is a whole number from ${least} to 1,000,000,000.`,
   changed: {
     give: (name: string, balance: string, change: string) => `${name} now has ${balance}. That's ${change} more.`,
@@ -120,9 +129,10 @@ export const PAGE = {
   } as Readonly<Record<string, string>>,
   aChange: "A change.",
   you: (name: string) => `${name} (you)`,
+  frozenName: (name: string) => `${name} (frozen)`,
 
   // Requests.
-  usedItem: (item: string, id: number) => `Used ${item} (request ${id}).`,
+  usedItem: (item: string) => `Used ${item}.`,
   doneBy: (name: string) => `Done by ${name}.`,
   doneByTicket: "Done when its ticket closed.",
   inTicket: "Answer it in its ticket.",
@@ -156,7 +166,7 @@ export const PAGE = {
   // Earning.
   workJobs: "Members work the best-paid job open to them. With none, they work Odd jobs at the pay above.",
   pay: (low: string, high: string) => (low === high ? low : `${low} to ${high}`),
-  payDaily: (amount: string) => `${amount} more with each daily`,
+  payDaily: (amount: string) => `+${amount}`,
   jobs: (max: number) => `A server has ${max} jobs at most.`,
   jobName: "Give the job a name.",
   jobPay: "Least and most pay are whole numbers up to 1,000,000.",
@@ -169,6 +179,7 @@ export const PAGE = {
   payRemoved: (role: string) => `${role} gets no role pay now.`,
   noBoost: "No boost is on.",
   boostOff: "No boost is on. Start one to make daily, work, chat and role pay count more for a while.",
+  boostNow: (x: number, left: Words) => `A ${x}× boost is on for ${left} more. Starting another replaces it.`,
   boostBad: "A boost's multiplier is from 1.1 to 10, for up to 14 days.",
   boostStarted: (x: number, length: Words) => `A ${x}× coin boost is on for ${length}.`,
   boostEnded: "The coin boost ended.",

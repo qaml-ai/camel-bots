@@ -120,6 +120,8 @@ export interface Seeded {
 }
 export const VIP = "VIP for a week", SHOUT = "Shout-out", MEDAL = "🎖️ Medal", TROPHY = "🏆 Golden trophy";
 export const PRIVATE = "Tell staff which song to play.";
+/** Shout-out's description: what a member is asking for, shown in the shop and on staff's Requests tab. */
+export const SHOUT_ABOUT = "A song of your choice on the next stream.";
 /** A member's name of 60 characters, as long as a page row has to show. */
 export const LONG_NAME = "Keeper of the Golden Trophy and Every Shiny Coin in the Land";
 
@@ -168,11 +170,14 @@ export async function seed(rig: TemplateRig): Promise<Seeded> {
   const specs: Args[] = [
     { name: VIP, price: 300, kind: "role", economy_role: IDS.roleA, length: String(7 * DAY), description: "A week in the lounge." },
     { name: "Gold", price: 650, kind: "role", economy_role: IDS.roleC },
-    { name: SHOUT, price: 100, kind: "request", reply: PRIVATE },
+    { name: SHOUT, price: 100, kind: "request", reply: PRIVATE, description: SHOUT_ABOUT },
     { name: "Backstage", price: 20 }, { name: "Last print", price: 40, stock: 0 },
     { name: "Crew pin", price: 70, economy_only_for: IDS.roleB }, { name: "Old badge", price: 90 },
   ];
-  for (const name of ["Postcard", "Bookmark", "Ribbon", "Keyring", "Sticker", "Patch", "Print"]) specs.push({ name, price: 25 });
+  // A few collectibles say what they are, as staff write them; the rest are names alone.
+  const ABOUT: Record<string, string> = { Keyring: "A tiny dice keyring.", Sticker: "The server's goblin, as a sticker.", Patch: "A patch for event regulars.",
+    Print: "Art from the last game night." };
+  for (const name of ["Postcard", "Bookmark", "Ribbon", "Keyring", "Sticker", "Patch", "Print"]) specs.push({ name, price: 25, ...(ABOUT[name] ? { description: ABOUT[name] } : {}) });
   for (const spec of specs) await method("shop", { what: "save", item: 0, ...spec });
   const ids = (table: string): Record<string, number> => Object.fromEntries(
     rig.query<{ id: number; name: string }>(`select id, name from ${table} where guild_id=? order by id`, A).map(row => [row.name, row.id]));
@@ -201,8 +206,9 @@ export async function seed(rig: TemplateRig): Promise<Seeded> {
   const [post] = rig.query<{ message_id: string }>("select message_id from economy_requests where guild_id=? and id=?", A, second);
   const pressed = ok(await rig.click(`economy:req:${second}`, { channel: IDS.spam, messageId: post!.message_id }));
   assert.ok(pressed.actions.some(action => action.type === "edit" && action.messageId === post!.message_id));
-  for (const [name, extra] of [["Courier", {}], ["Captain", { economy_role: IDS.roleB }]] as const) {
-    await method("staff", { what: "job", job: 0, name, low: 30, high: 60, lines: "Made the rounds for {coins}.", ...extra });
+  // Jobs pay more than Odd jobs (30 to 70), and the one that needs a role pays most.
+  for (const [name, low, high, extra] of [["Courier", 40, 80, {}], ["Captain", 80, 150, { economy_role: IDS.roleB }]] as const) {
+    await method("staff", { what: "job", job: 0, name, low, high, lines: "Made the rounds for {coins}.", ...extra });
   }
   await method("staff", { what: "pay", economy_role: IDS.roleB, coins: 25 });
   assert.equal(rig.query("select count(*) as n from economy_members where guild_id=?", A)[0]!.n, 28);
