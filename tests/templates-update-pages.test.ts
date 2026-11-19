@@ -647,36 +647,52 @@ function liveRoutes(w: Awaited<ReturnType<typeof rig>>) {
     try { return await routes.call(session, BOT, { guild: guild.id, preview: false, version: await w.live(), id: `pages-update-${++n}`, method, args }); }
     catch (error) { return { refused: [(error as ApiError).status, (error as ApiError).code] }; }
   };
-  return { runs, call };
+  /** One read, as the page's web fetches it: "ok", or the refusal's status and code. */
+  const read = async (name: string, args: Record<string, unknown> = {}) => {
+    const [answer] = await routes.data(session, BOT, { guild: guild.id, preview: false, version: await w.live(), fetches: [{ name, args }] });
+    if (!answer) throw new Error(`no answer for ${name}`);
+    return answer.ok ? "ok" : { refused: [answer.error.status, answer.error.code] };
+  };
+  return { runs, call, read };
 }
 
-// #837: a method no page of the bot offers is refused as a missing one. So a module's methods are reachable from the
-// web only while its page is there: the page this update adds is what opens them, and taking it away closes them.
-test("the page an update adds is what makes its module's methods reachable from the web, and only while it is there", options, async t => {
+// #837: a method no page of the bot offers is refused as a missing one, and #846 does the same for a read no page
+// fetches. So a module's handlers are reachable from the web only while its page is there: the page this update adds
+// is what opens them, and taking it away closes them, its reads as well as its actions.
+test("the page an update adds is what makes its module's methods and reads reachable from the web, and only while it is there", options, async t => {
   const { files } = await without(["moderation"]);
   const w = await rig(t, files);
-  const { runs, call } = liveRoutes(w);
+  const { runs, call, read } = liveRoutes(w);
   const missing = { refused: [403, "page_forbidden"] };
-  const methods = Object.keys(readReleasedUi().moderation!.methods).map(name => `moderation_${name}`).sort();
-  // Before: no export, so no method at all.
+  const named = (names: string[]) => names.map(name => `moderation_${name}`).sort();
+  const methods = named(Object.keys(readReleasedUi().moderation!.methods));
+  const reads = named(Object.keys(readReleasedUi().moderation!.data));
+  // Before: no export, so no method and no read at all.
   assert.equal("ui" in await w.manifest(), false);
   for (const method of methods) assert.deepEqual(await call(method, { case: 1 }), missing, method);
+  for (const name of reads) assert.deepEqual(await read(name), missing, name);
 
   assert.equal((await request(w)).status, "applied");
   // The export hands over the module's methods, and the page offers every one of them.
   assert.deepEqual(Object.keys((await w.manifest()).ui!.methods).sort(), methods);
   assert.deepEqual([...new Set((await w.versions.releasedPage(BOT))!.pages!.flatMap(page => page.methods))].sort(), methods);
+  // And its reads: the page fetches every one, and they answer.
+  assert.deepEqual(Object.keys((await w.manifest()).ui!.data).sort(), reads);
+  assert.deepEqual([...new Set((await w.versions.releasedPage(BOT))!.pages!.flatMap(page => page.data.map(fetch => fetch.name)))].sort(), reads);
   assert.deepEqual(await call("moderation_undo", { case: 1 }), { ok: true, result: null });
-  assert.deepEqual(runs, ["moderation_undo"]);
+  assert.equal(await read("moderation_overview"), "ok");
+  assert.deepEqual(runs, ["moderation_undo", "moderation_overview"]);
 
   // The owner deletes the page and keeps the export: the methods are in the manifest still, and missing again.
   const { [PAGE]: _page, ...deleted } = await w.liveFiles();
   await w.save(BOT, deleted);
   await w.bots.release(BOT, undefined, OWNER);
   assert.ok((await w.manifest()).ui!.methods.moderation_undo);
+  assert.ok((await w.manifest()).ui!.data.moderation_overview);
   for (const method of methods) assert.deepEqual(await call(method, { case: 1 }), missing, method);
-  assert.deepEqual(runs, ["moderation_undo"]);
-  // And no update gives the page back.
+  for (const name of reads) assert.deepEqual(await read(name), missing, name);
+  assert.deepEqual(runs, ["moderation_undo", "moderation_overview"]);
+  // And no update gives the page back, unless the owner names it (update_templates' pages).
   assert.deepEqual((await w.service.plan(BOT, "request")).pages?.add, []);
 });
 
