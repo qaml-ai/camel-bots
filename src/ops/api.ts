@@ -21,6 +21,7 @@ import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import type { TemplateUpdates } from "../templates/update.ts";
+import { pageCounts } from "./template-updates-report.ts";
 import { rewardsReport } from "./rewards-report.ts";
 import { type RewardsSettings } from "../shared/rewards.ts";
 import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
@@ -329,10 +330,11 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           if (!Number.isInteger(limit) || limit < 1) return json({ error: "limit must be a positive integer" }, 400);
           const { bots, next } = await config.templateUpdates.dryRun({ assumeEnabled: true, limit: Math.min(limit, 200),
             ...(query.has("bot") ? { bot: query.get("bot")! } : {}), ...(query.has("after") ? { after: query.get("after")! } : {}) });
-          const totals = { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {} as Record<string, number> };
+          const totals = { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {} as Record<string, number>, byPages: {} as Record<string, number> };
           for (const bot of bots) {
             totals.byWouldDo[bot.wouldDo]++;
             totals.byReason[bot.reasonCode] = (totals.byReason[bot.reasonCode] ?? 0) + 1;
+            for (const key of pageCounts(bot.pages)) totals.byPages[key] = (totals.byPages[key] ?? 0) + 1;
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }

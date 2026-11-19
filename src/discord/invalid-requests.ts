@@ -23,6 +23,19 @@
  * - The address: the same at ADDRESS_INVALID_SOFT and ADDRESS_INVALID_MAX, counting the other nodes in its AZ too, from
  *   their minute counts (setDiscordPeers, up to two minutes late).
  *
+ * - A bot's request on one target, and on one route (2026-11-18): a member repeating a command whose write Discord
+ *   refuses (a channel the bot can't post in, a role above its own) must not carry the bot to its ceiling, which would
+ *   hold all its requests everywhere. A refusal of access or a permission (REMEMBERED_CODES) is remembered by its
+ *   target and shape (rest.ts `refusalKeys`), REPEAT_FIRST_MS and then twice as long at each refusal again, up to
+ *   REPEAT_MAX_MS: the same request within it fails at once with the same error, sent nowhere. And a route (its channel or server, the other ids as :id, with the shape) that Discord refused
+ *   ROUTE_INVALID_MAX times for a bot in the window, a tenth of its ceiling, fails at once until those age out, however
+ *   its targets vary (reactions on a member's messages, roles of members); one person's count for ROUTE_PER_MEMBER of
+ *   them at most, so no one alone holds a route everyone uses (a server's timeouts).
+ * - One person's doing, for a bot: their events' requests (RefusalKeys.actor: the event's user; for an event with
+ *   none, its server; for another camel bot's message, that bot) that Discord refused
+ *   MEMBER_INVALID_MAX times in the window, a tenth of the bot's ceiling, fail at once until those age out, whatever
+ *   the channels, threads or content: one member can't take the bot offline for everyone else.
+ *
  * Essential: an interaction's responses (routeOf's `interaction`) and what keeps the gateway connected
  * (RequestOptions.essential).
  */
@@ -35,6 +48,28 @@ export const NODE_INVALID_SOFT = 1_000;
 export const NODE_INVALID_MAX = 1_500;
 export const ADDRESS_INVALID_SOFT = 5_000;
 export const ADDRESS_INVALID_MAX = 7_000;
+/**
+ * How long a bot's refused request is remembered (the same again within it isn't sent): 30 seconds, so a permission its
+ * owner fixes after the first refusal works again soon; twice as long at each refusal again, to 3 minutes, so a member
+ * repeating it gets about six refusals in 10 minutes. A quiet REPEAT_MAX_MS after the last, it starts at 30 s again.
+ */
+export const REPEAT_FIRST_MS = 30_000;
+export const REPEAT_MAX_MS = 3 * 60_000;
+/**
+ * The refusals remembered: Missing Access, Cannot send messages to this user, Missing Permissions. They say the app
+ * can't reach that, or may not do it there, whatever it sends; a refusal of the content (AutoMod's) is that message's,
+ * and the next may pass.
+ */
+const REMEMBERED_CODES = new Set([50001, 50007, 50013]);
+/**
+ * A route's refusals for a bot in the window (REMEMBERED_CODES', and ones with no code: a content's are the next
+ * message's to pass, and the member's count's), past which its requests on it fail at once: a tenth of BOT_INVALID_MAX.
+ */
+export const ROUTE_INVALID_MAX = 100;
+/** One person's events' refusals for a bot in the window, past which those events' requests fail at once. */
+export const MEMBER_INVALID_MAX = 100;
+/** The most of one person's refusals a route counts in the window: holding a route for everyone takes ten people. */
+export const ROUTE_PER_MEMBER = 10;
 /** Near a ceiling, a bot with this many of its own refused is held first. */
 export const OFFENDER_MIN = 50;
 /** The other nodes' count, unread for this long (the database out), is none: it can't hold every bot after the fact. */
@@ -55,15 +90,32 @@ export interface DiscordResponses {
   routes: Record<string, number>;
   /** Requests the guard didn't send, as this process or the address was at its ceiling (every bot's held). */
   held: number;
-  /** Requests the guard didn't send for their bot's own refusals: past BOT_INVALID_MAX, or OFFENDER_MIN near a ceiling. */
+  /**
+   * Requests the guard didn't send for their bot's own refusals: past BOT_INVALID_MAX, or OFFENDER_MIN near a ceiling,
+   * or a route's ROUTE_INVALID_MAX.
+   */
   botHeld: number;
+  /** Requests not sent as Discord had refused the same one just before (REPEAT_FIRST_MS): its refusal given again. */
+  repeated: number;
 }
 
-/** A request the guard didn't send (above): `scope` says whose count held it, and `refused` is its bot's. */
+/** A bot's request, for the guard's memory of refusals (rest.ts `refusalKeys`): its target, and its route, each with its shape. */
+export interface RefusalKeys {
+  target: string;
+  route: string;
+  /** The person whose event made it (the event's user), when there is one. */
+  actor?: string;
+}
+
+/** A request the guard didn't send (above): `scope` says whose count held it, and `refused` is that count. */
 export class DiscordHeldError extends Error {
-  readonly scope: "address" | "bot";
-  constructor(route: string, scope: "address" | "bot", refused = 0) {
-    super(scope === "bot"
+  readonly scope: "address" | "bot" | "route" | "member";
+  constructor(route: string, scope: "address" | "bot" | "route" | "member", refused = 0) {
+    super(scope === "member"
+      ? `Discord ${route} not sent: Discord refused ${refused} of this bot's requests for what this person did in the last ${DISCORD_INVALID_WINDOW_MIN} minutes (channels it can't use, or what it was asked to post), so the bot does no more in Discord for them until those age out; it goes on for everyone else`
+      : scope === "route"
+      ? `Discord ${route} not sent: Discord refused ${refused} of this bot's requests like it in the last ${DISCORD_INVALID_WINDOW_MIN} minutes (permissions it lacks there, or people and roles above its own), so it stops asking until those age out: fix what the earlier errors said first`
+      : scope === "bot"
       ? `Discord ${route} not sent: Discord refused ${refused} of this bot's requests in the last ${DISCORD_INVALID_WINDOW_MIN} minutes (channels it can't see, or permissions it lacks there), and too many refused requests get every bot blocked. Its requests go again as those age out: fix what the earlier errors said first`
       : `Discord ${route} not sent: Discord refused too many requests from camelBots in the last ${DISCORD_INVALID_WINDOW_MIN} minutes, and past its limit it would block every bot. Requests go again within a few minutes: try again then`);
     this.name = "DiscordHeldError";
@@ -95,10 +147,36 @@ class Window {
   }
 }
 
-const none = (): DiscordResponses => ({ responses: 0, invalid: 0, unauthorized: 0, forbidden: 0, limited: 0, sharedLimited: 0, routes: {}, held: 0, botHeld: 0 });
+const none = (): DiscordResponses => ({ responses: 0, invalid: 0, unauthorized: 0, forbidden: 0, limited: 0, sharedLimited: 0, routes: {}, held: 0, botHeld: 0, repeated: 0 });
 let counts = none();
 let own = new Window();
 let bots = new Map<string, Window>();
+/** A bot and a route's key → its 403s in the window. */
+let routeWindows = new Map<string, Window>();
+/** A bot and a person → their events' 403s in the window. */
+let memberWindows = new Map<string, Window>();
+/** A bot, a route and a person → what of theirs the route counted (ROUTE_PER_MEMBER). */
+let routeMemberWindows = new Map<string, Window>();
+/** Discord's refusal as remembered: what the same request is told again, a new error each time (rest.ts). */
+export interface RememberedRefusal {
+  method: string;
+  route: string;
+  status: number;
+  body: unknown;
+}
+/** A bot and a target's key → the refusal remembered, until when, and for how long it was. */
+let repeats = new Map<string, { until: number; wait: number; refusal: RememberedRefusal }>();
+
+/** `key`'s window in `map`, made when it has none (full, the empty ones go first). */
+function windowOf(map: Map<string, Window>, key: string, now: number): Window {
+  let window = map.get(key);
+  if (!window) {
+    if (map.size >= 10_000) for (const [old, kept] of map) if (!kept.count(now)) map.delete(old);
+    if (map.size >= 10_000) map.delete(map.keys().next().value!);
+    map.set(key, window = new Window());
+  }
+  return window;
+}
 /** The other nodes' on this address in the window, and when it was read: unread for a window, none. */
 let peers = { n: 0, at: 0 };
 
@@ -117,25 +195,75 @@ export function noteDiscordResponse(status: number, scope: string | null, route:
   else return;
   counts.invalid++;
   own.add(now);
-  if (who) {
-    let window = bots.get(who);
-    if (!window) {
-      if (bots.size >= 10_000) for (const [key, kept] of bots) if (!kept.count(now)) bots.delete(key);
-      bots.set(who, window = new Window());
-    }
-    window.add(now);
-  }
+  if (who) windowOf(bots, who, now).add(now);
   // rest.ts's route keeps its major parameter: without it, a route is one of a fixed few, and the map stays small.
   const general = route.replace(/\/\d+/g, "/:id");
   counts.routes[general] = (counts.routes[general] ?? 0) + 1;
 }
 
+/** A bot's request Discord answered 403 with `code`: counted for its route (REMEMBERED_CODES' and none) and its person. */
+export function noteBotRefusal(who: string, keys: RefusalKeys, code: number | undefined, now = Date.now()): void {
+  if (code === undefined || REMEMBERED_CODES.has(code)) {
+    const theirs = keys.actor ? windowOf(routeMemberWindows, `${who}\0${keys.route}\0${keys.actor}`, now) : null;
+    if (!theirs || theirs.count(now) < ROUTE_PER_MEMBER) {
+      windowOf(routeWindows, `${who}\0${keys.route}`, now).add(now);
+      theirs?.add(now);
+    }
+  }
+  if (keys.actor) windowOf(memberWindows, `${who}\0${keys.actor}`, now).add(now);
+}
+
 /**
- * Whether a request may go to Discord now (the guard, above): throws DiscordHeldError when it may not. `who` as for
- * noteDiscordResponse; an `essential` one always may.
+ * Remembers a bot's request Discord refused (403) when its code is one of REMEMBERED_CODES (REPEAT_FIRST_MS, doubling
+ * to REPEAT_MAX_MS): `refusal` is what the same request is told again within it (repeatedRefusal). Plain data: an
+ * error kept would keep its stack's frames, and with them the event's host.
  */
-export function discordRoom(route: string, who: string | undefined, essential: boolean, now = Date.now()): void {
+export function rememberDiscordRefusal(who: string, keys: RefusalKeys, code: number | undefined, refusal: RememberedRefusal, now = Date.now()): void {
+  if (code === undefined || !REMEMBERED_CODES.has(code)) return;
+  const key = `${who}\0${keys.target}`, last = repeats.get(key);
+  const wait = last && now < last.until + REPEAT_MAX_MS ? Math.min(last.wait * 2, REPEAT_MAX_MS) : REPEAT_FIRST_MS;
+  if (!last && repeats.size >= 10_000) for (const [old, row] of repeats) if (row.until + REPEAT_MAX_MS <= now) repeats.delete(old);
+  if (!last && repeats.size >= 10_000) repeats.delete(repeats.keys().next().value!);
+  repeats.set(key, { until: now + wait, wait, refusal });
+}
+
+/** Forgets a bot's refusal of a request Discord has now taken: it works there again. */
+export function forgetDiscordRefusal(who: string, keys: RefusalKeys): void {
+  repeats.delete(`${who}\0${keys.target}`);
+}
+
+/** The refusal remembered for the same request, when it is still to be told again (counted as `repeated`): sent nowhere. */
+export function repeatedRefusal(who: string | undefined, keys: RefusalKeys | undefined, now = Date.now()): RememberedRefusal | undefined {
+  if (!who || !keys) return undefined;
+  const key = `${who}\0${keys.target}`, again = repeats.get(key);
+  if (!again) return undefined;
+  if (again.until + REPEAT_MAX_MS <= now) repeats.delete(key);
+  if (again.until <= now) return undefined;
+  counts.repeated++;
+  return again.refusal;
+}
+
+/**
+ * Whether a request may go to Discord now (the guard, above): throws DiscordHeldError when it may not. `who` and `keys`
+ * as for noteDiscordResponse; an `essential` one always may. A refusal remembered for the same request is
+ * repeatedRefusal's, asked first (rest.ts).
+ */
+export function discordRoom(route: string, who: string | undefined, essential: boolean, keys?: RefusalKeys, now = Date.now()): void {
   if (essential) return;
+  if (who && keys) {
+    const theirs = keys.actor ? memberWindows.get(`${who}\0${keys.actor}`)?.count(now) ?? 0 : 0;
+    if (theirs >= MEMBER_INVALID_MAX) {
+      counts.botHeld++;
+      limitHit("discord_member_refusals", who.split(":")[0]!, null, MEMBER_INVALID_MAX, now);
+      throw new DiscordHeldError(route, "member", theirs);
+    }
+    const refused = routeWindows.get(`${who}\0${keys.route}`)?.count(now) ?? 0;
+    if (refused >= ROUTE_INVALID_MAX) {
+      counts.botHeld++;
+      limitHit("discord_route_refusals", who.split(":")[0]!, null, ROUTE_INVALID_MAX, now);
+      throw new DiscordHeldError(route, "route", refused);
+    }
+  }
   const mine = who ? bots.get(who)?.count(now) ?? 0 : 0, node = own.count(now), address = addressInvalid(now);
   const near = node >= NODE_INVALID_SOFT || address >= ADDRESS_INVALID_SOFT;
   if (mine >= BOT_INVALID_MAX || (near && mine >= OFFENDER_MIN)) {
@@ -170,5 +298,9 @@ export function takeDiscordResponses(): DiscordResponses {
 export function resetDiscordGuard(): void {
   own = new Window();
   bots = new Map();
+  routeWindows = new Map();
+  memberWindows = new Map();
+  routeMemberWindows = new Map();
+  repeats = new Map();
   peers = { n: 0, at: 0 };
 }

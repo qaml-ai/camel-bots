@@ -202,7 +202,7 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   const current = (await assembleTemplate(["helpdesk", "character"])).files;
   const w = await rig(t, { files: old, real: true });
   const plan = await w.service.plan(BOT);
-  // Code a module gained since v1 is added; its page isn't, as bot.ts (not an update's to change) would have to export it.
+  // Code a module gained since v1 is added; its page isn't: a request adds a page only when it names it (pages).
   const added = Object.keys(current).filter(path => !Object.hasOwn(old, path) && !path.startsWith("ui/"));
   assert.deepEqual(plan.files.map(file => file.path), [...Object.keys(old).filter(path => path !== "bot.ts" && old[path] !== current[path]), ...added].sort());
   // Every file the templates still have is an update; the ones they removed since (crisis.ts) go from the bot.
@@ -627,16 +627,16 @@ test("dryRun and the ops route page three bots two at a time without writes or l
   const first = await page("limit=2");
   assert.deepEqual(first.bots.map((row: any) => row.bot), ["a-page", BOT]);
   assert.equal(first.next, BOT);
-  assert.deepEqual(first.totals, { byWouldDo: { apply: 1, notice: 0, nothing: 1 }, byReason: { current: 1, ready: 1 } });
+  assert.deepEqual(first.totals, { byWouldDo: { apply: 1, notice: 0, nothing: 1 }, byReason: { current: 1, ready: 1 }, byPages: {} });
   assert.deepEqual(plans.mock.calls.map(call => call.arguments[0]).sort(), ["a-page", BOT], "the lookahead bot's snapshots are not read");
   const last = await page(`limit=2&after=${first.next}`);
   assert.deepEqual(last.bots.map((row: any) => row.bot), ["z-page"]);
   assert.equal(last.next, null);
-  assert.deepEqual(last.totals, { byWouldDo: { apply: 0, notice: 0, nothing: 1 }, byReason: { not_template_bot: 1 } });
+  assert.deepEqual(last.totals, { byWouldDo: { apply: 0, notice: 0, nothing: 1 }, byReason: { not_template_bot: 1 }, byPages: {} });
   const empty = await page("limit=2&after=z-page");
   assert.deepEqual(empty.bots, []);
   assert.equal(empty.next, null);
-  assert.deepEqual(empty.totals, { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {} });
+  assert.deepEqual(empty.totals, { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {}, byPages: {} });
   const single = await w.service.dryRun({ bot: BOT, limit: 2 });
   assert.deepEqual(single.bots.map(row => row.bot), [BOT]);
   assert.equal(single.next, null);

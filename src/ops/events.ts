@@ -215,7 +215,7 @@ export async function pruneOpsEvents(db: Db): Promise<void> {
 export async function flushDiscordRequests(db: Db, node: string | null = null, az: string | null = null): Promise<void> {
   const counts = takeDiscordResponses();
   console.log(JSON.stringify({ type: "discord_invalid_requests", node, az, ...counts }));
-  if (counts.invalid || counts.held || counts.botHeld) await opsEvent(db, "discord_invalid_requests", null, { az, ...counts }, node);
+  if (counts.invalid || counts.held || counts.botHeld || counts.repeated) await opsEvent(db, "discord_invalid_requests", null, { az, ...counts }, node);
   if (!az || !node) return;
   try {
     const { rows } = await db.query<{ n: number }>(`
