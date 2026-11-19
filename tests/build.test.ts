@@ -115,6 +115,15 @@ test("bundles report esbuild's problems as a BundleError", async () => {
   await assert.rejects(builds.bundle({ "lib.ts": "" }, "bot.ts"), /No entry/);
 });
 
+test("a bundle for its size makes no map, and its script is the one a mapped bundle makes", async () => {
+  const builds = new Builds({ workers: 0 });
+  const sources = { "bot.ts": `${TEMPLATE}\nexport { words } from "./lib/words.ts";\n`, "lib/words.ts": "export const words = `one\ntwo`;\n" };
+  const mapped = await builds.bundleMapped(sources, "bot.ts");
+  assert.equal(await builds.bundle(sources, "bot.ts"), mapped.script);
+  assert.deepEqual(JSON.parse(mapped.sourceMap).sources.sort(), ["bot.ts", "lib/words.ts"]);
+  assert.doesNotMatch(mapped.script, /sourceMappingURL/);
+});
+
 test("a bot's files add up to at most BUNDLE_LIMITS.totalBytes, checked before any work", async () => {
   const builds = new Builds({ workers: 0 });
   const file = "//".padEnd(BUNDLE_LIMITS.fileBytes - 1024, "x");
