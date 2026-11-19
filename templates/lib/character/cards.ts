@@ -9,6 +9,7 @@ import type { CharacterCore } from "./settings.ts";
 import { forgetNotes, notesOf, setMemoryOff, type Note } from "./memory.ts";
 import { DAY, loadConvo, saveConvo, type Person } from "./store.ts";
 import { AGENT } from "./converse.ts";
+import { sendLine } from "./reply.ts";
 
 export const ID = {
   dm: "character:dm", mem: "character:mem", keep: "character:keep", forget: "character:forget", all: "character:all",
@@ -97,7 +98,7 @@ export async function memoriesClick(event: InteractionEvent, ctx: Ctx, core: Cha
 async function show(event: InteractionEvent, ctx: Ctx, message: LayoutMessage): Promise<void> {
   const { ephemeral: _, ...edited } = message;
   if (event.message && event.customId !== ID.mem) await ctx.discord.edit(event.message.id, edited);
-  else await ctx.reply(message);
+  else await sendLine(event.guild ?? "", () => ctx.reply(message));
 }
 
 /** Forget a conversation (its agent's history); people's notes stay. Its next message starts a new agent. */
@@ -112,14 +113,19 @@ export async function startOver(ctx: Ctx, guild: string, key: string, channel: s
 
 /** The Chat in DMs click: the greeting in their DM (camel app), or where to find it (an own app's plain button). */
 export async function dmClick(event: InteractionEvent, ctx: Ctx): Promise<void> {
-  if (!event.dmOpened) {
-    await ctx.reply({ content: SAY.dmOwnApp, ephemeral: true });
+  if (!DM_CHAT) {
+    await sendLine(event.guild ?? "", () => ctx.reply({ content: SAY.dmOff, ephemeral: true }));
     return;
   }
-  await ctx.discord.dm(event.user.id, {
+  if (!event.dmOpened) {
+    await sendLine(event.guild ?? "", () => ctx.reply({ content: SAY.dmOwnApp, ephemeral: true }));
+    return;
+  }
+  const sent = await sendLine("", () => ctx.discord.dm(event.user.id, {
     content: `${fillTemplate(CHARACTER.dmGreeting, { name: event.user.name })}\n${SAY.dmAi}`,
     components: [{ type: "row", components: [rememberButton()] }],
-  });
+  }));
+  if (!sent.ok) await sendLine(event.guild ?? "", () => ctx.reply({ content: /invite links/i.test(sent.words) ? SAY.dmCantSend : SAY.dmCantOpen, ephemeral: true }));
 }
 
 /** The intro card staff post in a channel: how to talk to it, and its buttons. */

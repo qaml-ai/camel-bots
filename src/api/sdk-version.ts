@@ -31,6 +31,8 @@ export interface SdkChange {
  * tells a conversation that read it before what to read again.
  */
 export const SDK_CHANGES: readonly SdkChange[] = [
+  { date: "2026-11-18", what: "`ctx.othersServer`: true in someone else's server (reached by the public link, or a stranger's on an own app) (`read_sdk_reference`)" },
+  { date: "2026-11-18", what: "`ctx.discord.getRole` says `managed`: a bot's or an integration's own role, which nobody can give or take (`read_sdk_reference`)" },
   { date: "2026-11-11", what: "Pages kit 2: `Person`, `Tag`, `DiscordLink`, `Window`; list `search`, `filters`, `paged`; `call.refuse`; `when`, `Section fact` (`read_guide` pages)." },
   { date: "2026-11-09", what: "Per-server data: `storage: \"server\"`, `ctx.shared`, `migrations`, `sharedMigrations` (`read_guide` server-data); `preview_data` takes `server`." },
   { date: "2026-11-08", what: "Bot pages: `read_guide` pages, `read_sdk_reference` for Ui, PageCall and @camel/ui props; `preview_ui` checks the draft as owner, manager or member." },
@@ -50,9 +52,6 @@ export const SDK_CHANGES: readonly SdkChange[] = [
   { date: "2026-10-28", what: "`ctx.discord.fetchMember` needs no manifest flag: a staff check by role asks servers for nothing (`read_sdk_reference`)" },
   { date: "2026-10-28", what: "`messageEvents: \"addressed\"` in the manifest: only messages addressed to the bot reach it (`read_guide` messages)" },
   { date: "2026-10-28", what: "`ctx.decide`: typed decisions (moderate, classify, route, score), not `ctx.ai` (`read_guide` ai)" },
-  { date: "2026-10-21", what: "own apps: `ctx.discord.authorizeLink`, `addToServer`, the `authorized` event (`read_guide` join-servers)" },
-  { date: "2026-10-21", what: "`userInstall: true`: commands from \"Add to my apps\", `event.context` \"user\" (`read_guide` module)" },
-  { date: "2026-10-19", what: "`voiceCharacter`: a provider's own voice (ElevenLabs, Gemini, Grok), `search_voices` (`read_guide` voice-character)" },
 ];
 /** How old an entry of SDK_CHANGES may be. */
 export const SDK_CHANGE_DAYS = 30;

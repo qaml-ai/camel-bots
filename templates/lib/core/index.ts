@@ -5,7 +5,7 @@ export { CORE_VERSION } from "./version.ts";
 export {
   defineModule, STOP,
   type AnyModule, type Core, type GeneralKey, type Job, type Lane, type Listener, type Module, type ModulePageData, type ModulePageMethod,
-  type ModuleTool, type ModuleUi, type PageCaller, type PostProblem, type PostResult,
+  type IdRules, type IdsCheck, type ModuleTool, type ModuleUi, type PageCaller, type PostProblem, type PostResult,
   type PostTarget, type Raid, type RaidStart, type Setting, type SettingValue, type SettingValues, type Settings, type Stop, type Sweep, type Timer,
   type TimerInput, type TimerRef,
 } from "./module.ts";
@@ -13,6 +13,8 @@ export type { AnswerOf, Answers, Apis, EventName, Events, Person, RobloxAccount,
 export { classifyRefusal, fitMessage } from "./post.ts";
 // A Discord call that threw because camel or Discord said "slow down" or was briefly out: retry later, don't count it.
 export { isBusy, isDayBudget } from "./guard.ts";
+// A kick or ban refused past Camel's app's limit: the words for staff (null for any other error).
+export { kickBanLimit } from "./guard.ts";
 export { hasAnyRole } from "./people.ts";
 export { commandPath } from "./help.ts";
 export { COLORS, card, idParts, pageOf, pager, privately, type CardOptions } from "./ui.ts";

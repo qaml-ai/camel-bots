@@ -13,7 +13,7 @@ export const PAGE_TREE_VERSION = 1 as const;
  * `kit` on a tree only when the page uses something from that kit; a renderer that meets a higher number than its
  * own asks for a reload of the tab.
  */
-export const PAGE_KIT = 4;
+export const PAGE_KIT = 5;
 
 /** Fixed lucide names. A page chooses a name, never a URL or its own icon markup. */
 export const PAGE_ICONS = [
@@ -106,7 +106,9 @@ export type PageNodeType = "Page" | "Section" | "Text" | "Stat" | "Table" | "Lis
   // Kit 3. Data-bound leaves use the same props and pruning as Stat.
   "Progress" | "Message" |
   // Kit 4. A list of rows inside a Form (its child Fields in `c`), and an on/off that saves when pressed.
-  "FieldList" | "Switch";
+  "FieldList" | "Switch" |
+  // Kit 5. Another action that sends its Form's fields, and a Discord form preview.
+  "Submit" | "Modal";
 
 export interface PageNode {
   /** The component (`@camel/ui`'s name). */
@@ -302,10 +304,10 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
       const name = child.p?.name;
       return name && "lit" in name && typeof name.lit === "string" ? [name.lit] : [];
     }));
-    // A dependent Field cannot outlive the controller whose value decides whether it is offered.
+    // A dependent Field or display part cannot outlive its showIf controller.
     for (let index = children.length - 1; index >= 0; index--) {
       const child = children[index]!;
-      if (!isPageNode(child) || child.t !== "Field") continue;
+      if (!isPageNode(child)) continue;
       const condition = child.p?.showIf;
       if (condition && "lit" in condition && condition.lit && typeof condition.lit === "object" && !Array.isArray(condition.lit)
         && typeof condition.lit.key === "string" && !names.has(condition.lit.key)) children.splice(index, 1);
@@ -335,6 +337,14 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
   return kept;
 }
 
+/** A Form offers the same fields and args to its own action and each direct Submit. */
+export function formActions(node: PageNode): string[] {
+  return [node, ...(node.c ?? []).filter(isPageNode).filter(child => child.t === "Submit")].flatMap(part => {
+    const action = part.p?.action;
+    return action && "lit" in action && typeof action.lit === "string" ? [action.lit] : [];
+  });
+}
+
 /** The Form's literal preview args and all names it owns, shared by compilation and pruning. */
 export function formPreviewArgs(form: PageNode): { args: Record<string, PageValue>; names: Set<string> } {
   const args: Record<string, PageValue> = {};
@@ -356,6 +366,16 @@ export function formPreviewArgs(form: PageNode): { args: Record<string, PageValu
   return { args, names };
 }
 
+/** Only a live part's own words re-read with its Form; conditions and Message time stay shared. */
+export function livePartFetches(node: PageNode): Set<number> {
+  const found = new Set<number>();
+  if (!["Message", "Modal", "Text", "Tag"].includes(node.t) || !(node.p?.live && "lit" in node.p.live && node.p.live.lit === true)) return found;
+  const keys = node.t === "Text" ? ["zone"] : node.t === "Tag" ? ["text", "tone"] : ["of"];
+  for (const key of keys) { const value = node.p?.[key]; if (value && "data" in value) found.add(value.data); }
+  if (node.t === "Text") for (const value of node.c ?? []) if (!isPageNode(value) && "data" in value) found.add(value.data);
+  return found;
+}
+
 /** Live preview fetches carry copies of their Form's literals. Prune those copies with their source controls. */
 function livePreviewArgs(root: PageNode): Map<number, ReturnType<typeof formPreviewArgs>> {
   const found = new Map<number, ReturnType<typeof formPreviewArgs>>();
@@ -364,8 +384,7 @@ function livePreviewArgs(root: PageNode): Map<number, ReturnType<typeof formPrev
       const fields = (node.c ?? []).filter(isPageNode);
       const args = formPreviewArgs(node);
       for (const preview of fields) {
-        const of = preview.p?.of;
-        if (preview.t === "Message" && preview.p?.live && of && "data" in of) found.set(of.data, args);
+        for (const index of livePartFetches(preview)) found.set(index, args);
       }
     }
     for (const child of node.c ?? []) if (isPageNode(child)) visit(child);
@@ -416,7 +435,7 @@ export function prunePage(tree: PageTree, viewer: PageViewer, access: PageItemAc
       if (live.has(index) && !surviving.has(index)) return;
       remap.set(index, kept.length);
       const original = live.get(index);
-      const ownArgs = original ? Object.fromEntries(Object.entries(fetch.args).filter(([key]) => !original.names.has(key))) : {};
+      const ownArgs = original ? Object.fromEntries(Object.entries(fetch.args).filter(([key, value]) => !original.names.has(key) || !("lit" in value))) : {};
       kept.push(original ? { ...fetch, args: { ...ownArgs, ...surviving.get(index)!.args } } : fetch);
     });
     data = kept;

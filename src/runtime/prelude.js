@@ -5,7 +5,7 @@
 //
 // It has no less-than sign anywhere: v8-exec runs code with one through its TypeScript stripper first, and this is
 // plain JavaScript (tests/runtime.test.ts checks). Globals here are v8-exec's: `tools`, `text` and the built-ins.
-(async function (event, source, handlerName, limits, handlerNames, secrets, commandPrefix, config) {
+(async function (event, source, handlerName, limits, handlerNames, secrets, commandPrefix, config, othersServer) {
   "use strict";
   // Every call the bot makes, so the handler's end can wait for those it did not await (v8-exec fails an execution
   // that returns with calls in flight, and a forgotten `await ctx.reply(...)` is an easy mistake).
@@ -232,6 +232,8 @@
 
   const ctx = Object.freeze({
     commandPrefix,
+    // Whether this server is someone else's: reached through the bot's public link, or a stranger's on its own app (run.ts reads it from the host).
+    othersServer: othersServer === true,
     reply: message => withMessage("reply", {}, message),
     discord: Object.freeze({
       send: (channel, message) => withMessage("discord_send", { channel }, message),
@@ -287,6 +289,8 @@
       authorizeLink: options => call("discord_authorize_link", { options }),
       addToServer: (guild, user, options) => call("discord_add_to_server", { guild, user, options }),
       leaveServer: guild => call("discord_leave_server", { guild }),
+      setServerCommands: commands => call("discord_set_server_commands", { commands }),
+      setServerForms: forms => call("discord_set_server_forms", { forms }),
       moveMember: (guild, user, channel, options) => call("discord_move_member", { guild, user, channel: channel ?? null, options }),
       pin: (messageId, channel, options) => call("discord_pin", { messageId, channel, options }),
       unpin: (messageId, channel, options) => call("discord_unpin", { messageId, channel, options }),
@@ -577,9 +581,14 @@
   // Only the bot's frames: the prelude's and v8-exec's say nothing to its author.
   const failure = error => {
     const message = error instanceof Error ? `${error.name}: ${error.message}` : show(error);
-    const stack = error instanceof Error && typeof error.stack === "string"
-      ? error.stack.split("\n").filter(line => line.includes("bot.js")).slice(0, 10).join("\n") : "";
-    return { ok: false, error: { message: message.slice(0, 2000), stack: stack.slice(0, 4000) } };
+    const lines = error instanceof Error && typeof error.stack === "string"
+      ? error.stack.split("\n").filter(line => line.includes("bot.js")).slice(0, 10) : [];
+    // Whole lines within 4,000 characters, so no place in the script (bot.js:LINE:COL) is cut: the host maps each one
+    // to the bot's file and line (source-map.ts). One line alone past it (a very long name) is cut with "…", which the
+    // host never reads a place through.
+    while (lines.length > 1 && lines.join("\n").length > 4000) lines.pop();
+    const stack = lines.join("\n");
+    return { ok: false, error: { message: message.slice(0, 2000), stack: stack.length > 4000 ? `${stack.slice(0, 3999)}…` : stack } };
   };
   // call.refuse(words): the bot's own "no" to a page call, in words for whoever pressed. It throws, so nothing after it
   // runs and the method's writes are rolled back as for any failure. The catch below knows a refusal by the thrown

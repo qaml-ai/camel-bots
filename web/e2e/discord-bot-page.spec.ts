@@ -985,7 +985,7 @@ test("kit 2: a Ban with a reason and a pick is refused in place and keeps what w
   await expect(ban.getByRole("alert")).toContainText("Discord won't let the bot ban mika.");
   await expect(reason).toHaveValue("Third scam link this month");
   await expect(ban.getByRole("radio", { name: "7 days" })).toBeChecked();
-  await ban.getByRole("button", { name: "Cancel" }).click();
+  await ban.getByRole("button", { name: "Go back" }).click();
   await expect(ban).toHaveCount(0);
   await expect(record.getByRole("button", { name: "Ban", exact: true })).toBeFocused();
 
@@ -1320,7 +1320,7 @@ test("kit 2: a row's Button asks in its own window and does not open the row's",
   await expect(window).toHaveCount(0);
   // Presses inside the confirm reach the row through React's portal, and still open nothing.
   await confirm.getByRole("textbox", { name: "A note for them" }).click();
-  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await confirm.getByRole("button", { name: "Go back" }).click();
   await expect(confirm).toHaveCount(0);
   await expect(window).toHaveCount(0);
   // The rest of the row does open it.

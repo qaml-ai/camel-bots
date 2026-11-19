@@ -3,17 +3,19 @@
 // channels from /stream setup; members may link their own Twitch channel. No message handler: chat costs it nothing.
 // README.md says what to change where.
 import type { Command, Modal } from "camel-bots";
-import { defineModule, idParts, privately } from "../core/index.ts";
+import { defineModule, errorText, idParts, privately } from "../core/index.ts";
 import { BLOCK_MS, FEATURED, LIMITS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import { MEMBER_KEYS, SETTINGS } from "./settings.ts";
 import { MIGRATIONS, channelPingRoles, counts, serverRows } from "./store.ts";
 import { inServer, rowNow, seedFeatured, type Payload } from "./deliver.ts";
 import { dailyTwitch, goLive, goOffline, liveSafetyNet, onTwitch, refreshAlert } from "./live.ts";
-import { dailyFeeds, onFeed, postVideo, syncWatch } from "./youtube.ts";
+import { dailyFeeds, onFeed, postVideo } from "./youtube.ts";
 import { checkPingRole, notifyClick, roleJob } from "./pings.ts";
 import { cancelProof, checkProof, linkCard, linkForm, unlink } from "./members.ts";
-import { listCommand, setupClick, setupView } from "./setup.ts";
+import { listCommand, onSettingsChanged, setupClick, setupView } from "./setup.ts";
 import { feedUrl } from "./links.ts";
+import { pruneLog } from "./history.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const COMMANDS: Command[] = [
   { name: "setup", group: "stream", description: "Set up stream alerts", requires: ["manageServer"], ephemeral: true },
@@ -41,6 +43,7 @@ export default defineModule({
   sharedMigrations: MIGRATIONS,
   sharedSettings: true,
   settings: SETTINGS,
+  ui: dashboardUi,
   // No `mentionRoles`: an alert names the one role it may ping (`pingRoles`), which reaches a persona too while the
   // role is mentionable. `roles`: Notify me and Make a ping role. Twitch hears go-lives and their ends; FEATURED's
   // YouTube channels are the manifest's feeds (the rest are watched from code).
@@ -95,7 +98,9 @@ export default defineModule({
 
   async sweep(sweep, ctx, core) {
     if (TWITCH) await liveSafetyNet(ctx, core);
-    if (!sweep.daily) return;
+    // The daily work is bot-wide, all in the shared store: once a day, in the shared sweep (a one-database bot's only
+    // sweep), never again in each server's under per-server storage.
+    if (!sweep.daily || ctx.shared.sql !== ctx.sql) return;
     await ctx.shared.sql.exec("delete from streams_channels where state = 'blocked' and added_at < ?", Date.now() - BLOCK_MS);
     // A code's kv row is one delete each: a pile started by a raid waits for the next day rather than eat the sweep.
     for (const { key, value } of await ctx.shared.kv.list<{ at?: number }>("streams:proof:")) {
@@ -104,6 +109,9 @@ export default defineModule({
     }
     if (TWITCH) await dailyTwitch(ctx, core);
     await dailyFeeds(ctx, core);
+    // The history log's cut: last and on its own, so a failure here undoes only the cut.
+    try { await ctx.shared.sql.transaction(() => pruneLog(ctx, Date.now())); }
+    catch (error) { core.log(`couldn't cut the history log: ${errorText(error)}`); }
   },
 
   // The four member settings hide while members can't link their own channels.
@@ -111,18 +119,7 @@ export default defineModule({
     return TWITCH && (await core.settings(guild)).memberAdds ? [] : [...MEMBER_KEYS, ...(TWITCH ? [] : ["memberAdds" as const])];
   },
 
-  async settingsChanged(guild, changed, ctx, core) {
-    const settings = await core.settings(guild);
-    if (changed.includes("pingRole")) {
-      if (settings.pingRole) await checkPingRole(ctx, core, guild, settings.pingRole);
-      else await core.problem(guild, "ping-role", null);
-    }
-    if (changed.includes("shorts")) {
-      // Shorts are watched bot-wide while any server following the channel wants them.
-      await ctx.shared.sql.exec("update streams_channels set shorts = ? where guild_id = ? and platform = 'youtube'", settings.shorts ? 1 : 0, guild);
-      for (const row of (await serverRows(ctx, guild)).filter(found => found.platform === "youtube")) await syncWatch(ctx, row.key);
-    }
-  },
+  settingsChanged: onSettingsChanged,
 
   async recheck(guild, purpose, ctx, core) {
     if (purpose === "notify-role") return "🔔 Notify me gives only a role made with Make a ping role, and never one with permissions.";

@@ -9,6 +9,7 @@ import { loadConvo, saveConvo } from "./store.ts";
 import { clean } from "./turn.ts";
 import { say } from "./say.ts";
 import { QUIET_FOR, introCard, memoriesCard, startOver } from "./cards.ts";
+import { sendLine } from "./reply.ts";
 
 const staff: Pick<Command, "group" | "requires" | "ephemeral"> = { group: "chat", requires: ["manageMessages"], ephemeral: true };
 
@@ -28,12 +29,13 @@ export const COMMANDS: Command[] = [
 
 export async function command(event: CommandEvent, ctx: Ctx, core: CharacterCore): Promise<void> {
   if (event.name === "memories") {
-    await ctx.reply(await memoriesCard(ctx, core, event.guild ?? "", event.user.id));
+    const message = await memoriesCard(ctx, core, event.guild ?? "", event.user.id);
+    await sendLine(event.guild ?? "", () => ctx.reply(message));
     return;
   }
   const guild = event.guild;
   if (!guild) {
-    await ctx.reply(privately(SAY.serverOnly));
+    await sendLine("", () => ctx.reply(privately(SAY.serverOnly)));
     return;
   }
   const answer = (text: string) => ctx.reply(privately(text));
@@ -51,7 +53,7 @@ export async function command(event: CommandEvent, ctx: Ctx, core: CharacterCore
     await answer(choice ? fillTemplate(SAY.quieted, { for: choice.words }) : SAY.unquieted);
   } else if (event.name === "say") {
     const what = clean(String(event.options.what ?? ""), 500);
-    const said = await say(ctx, core, { guild, channel, prompt: fillTemplate(BOT.staffSay, { what }), kind: "say" });
+    const said = await say(ctx, core, { guild, channel, prompt: fillTemplate(BOT.staffSay, { what }), kind: "say", own: true });
     if (said.result === "sent") await answer(SAY.saying);
     else if (said.result === "queued") await answer(SAY.sayQueued);
     else if (said.result === "resting") await answer(fillTemplate(SAY.sayResting, { time: timestamp(said.until ?? Date.now()) }));

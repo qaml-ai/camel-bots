@@ -317,7 +317,8 @@ async function bot(edit: (config: string) => string = text => text, probes: Reco
   const { files, modules } = await assembleTemplate(["tickets"]);
   const all: Record<string, string> = { ...files, "lib/tickets/config.ts": edit(files["lib/tickets/config.ts"]!) };
   for (const [id, code] of Object.entries(probes)) all[`lib/${id}/index.ts`] = code;
-  if (Object.keys(probes).length) all["bot.ts"] = botTs([...modules, ...Object.keys(probes)]);
+  // The page's ui/tickets.tsx needs bot.ts's ui export.
+  if (Object.keys(probes).length) all["bot.ts"] = botTs([...modules, ...Object.keys(probes)], "ui/tickets.tsx" in files);
   return all;
 }
 /** More ticket types, added to TICKET_TYPES' end. */

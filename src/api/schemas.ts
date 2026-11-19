@@ -685,6 +685,10 @@ export const ConfigChannel = z.object({
 }).meta({ id: "ConfigChannel" });
 export const ConfigRole = z.object({ id: snowflake, name: z.string(), color: z.number().int().describe("0: no colour") }).meta({ id: "ConfigRole" });
 export const ConfigChannels = z.object({ channels: z.array(ConfigChannel) }).meta({ id: "ConfigChannels" });
+export const ConfigThread = z.object({
+  id: snowflake, name: z.string(), parent: snowflake.describe("Its channel's id"),
+}).meta({ id: "ConfigThread" });
+export const ConfigThreads = z.object({ threads: z.array(ConfigThread) }).meta({ id: "ConfigThreads" });
 export const ConfigRoles = z.object({ roles: z.array(ConfigRole) }).meta({ id: "ConfigRoles" });
 export const ConfigMember = z.object({ id: snowflake, name: z.string(), username: z.string(), avatar: z.string().nullable() }).meta({ id: "ConfigMember" });
 export const ConfigMembers = z.object({ members: z.array(ConfigMember).max(25) }).meta({ id: "ConfigMembers" });

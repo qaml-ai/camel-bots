@@ -175,6 +175,8 @@ const seed: ReplaySeed = {
     // Presses whose done words the mock says: on today's flags, an appeal, a member and the raid.
     const open = (user: string) => rig.query<{ case_id: number }>("select case_id from moderation_cases where guild_id = ? and user_id = ? and status = 'open' order by case_id desc limit 1", GUILD, user)[0]!.case_id;
     return {
+      // The server's own lists for the pickers: its channels, and the people still in it (not those banned or gone).
+      names: { channels: CHANNELS, members: Object.fromEntries([...members].filter(([id]) => !gone.has(id)).map(([id, one]) => [id, one.name])) },
       extra: [
         { name: "moderation_cases", args: { view: "all", what: "all", by: "all", when: "all", page: 1, limit: 10, q: "mika" } },
         { name: "moderation_people", args: { who: "strikes", page: 1, limit: 10, q: "mika" } },
@@ -193,3 +195,20 @@ const seed: ReplaySeed = {
   },
 };
 export default seed;
+
+/**
+ * A new server's page (`moderation-empty`): the module set up and nothing yet written, as the owner finds it right after
+ * adding the bot. Its lists are empty, and the search words get "no match" pictures.
+ */
+export const empty: ReplaySeed = {
+  module: "moderation",
+  search: ["mika", "zzzz"],
+  async seed(rig) {
+    serverOf();
+    const now = Date.now();
+    await ok(rig.command("help"), "/help");
+    setMod(rig, {});
+    setRow(rig, GUILD, "started", now - HOUR);
+    return { names: { channels: CHANNELS, members: Object.fromEntries([ADA, BO, CY, KAI].map(person => [person.id, person.name])) } };
+  },
+};

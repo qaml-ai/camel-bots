@@ -3,18 +3,19 @@
 // README.md says what to change where. This file: commands, forms, and which file handles each button.
 import type { Command, Ctx, InteractionEvent, Modal } from "camel-bots";
 import { defineModule, idParts, privately, roleMention } from "../core/index.ts";
-import { retryNotes } from "./ai.ts";
+import { notesTimer, retryNotes } from "./ai.ts";
 import { applyClick } from "./apply.ts";
 import { builderClick, canBuild, positionsCommand } from "./builder.ts";
 import { COPY } from "./copy.ts";
+import { ROLES_BACK } from "./problems.ts";
 import { decide, giveRoleAgain, interview, reopen } from "./decide.ts";
 import { cancelClick, cancelYes, draftTimer, dropJob, dropTimer, kept, withdrawClick, withdrawYes } from "./end.ts";
-import { refreshPanels } from "./panel.ts";
+import { dashboardUi } from "./dashboard.ts";
 import { pingsClick, remindTimer } from "./pings.ts";
 import { recordsClick, recordsCommand, statusCommand } from "./records.ts";
 import { postMissingCards, sendClick } from "./send.ts";
 import { SETTINGS, type AppsCore } from "./settings.ts";
-import { letReviewersIn, postPanel, setupPick } from "./setup.ts";
+import { postPanel, recheckReviewChannel, settingsChanged, setupPick, syncTimer } from "./setup.ts";
 import { KIND_NAMES } from "./positions.ts";
 import { MIGRATIONS, appInThread, saveApp } from "./store.ts";
 import { cardJob, sweep } from "./sweep.ts";
@@ -97,6 +98,7 @@ export default defineModule({
   description: "Staff and role applications: a panel, questions in a private thread, a review card, and decisions with a reason.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
+  ui: dashboardUi,
   staff: true,
   // roles: giving a position's roles. channels: its threads and the review channel. history: reading its threads back
   // for edited answers (it asks servers for nothing new). mentionRoles: the Ping a role setting (only that, and the
@@ -139,9 +141,11 @@ export default defineModule({
   },
 
   async timer(timer, ctx, core) {
+    if (timer.kind === "notes") return notesTimer(timer, ctx, core);
     if (timer.kind === "draft") return draftTimer(timer, ctx, core);
     if (timer.kind === "remind") return remindTimer(timer, ctx, core);
     if (timer.kind === "drop") return dropTimer(timer, core);
+    if (timer.kind === "sync") return syncTimer(timer, ctx, core);
   },
 
   async job(job, ctx, core) {
@@ -151,14 +155,12 @@ export default defineModule({
 
   sweep,
 
-  async settingsChanged(guild, changed, ctx, core) {
-    if (changed.includes("reviewChannel")) await postMissingCards(ctx, core, guild);
-    if (changed.includes("reviewerRoles")) await letReviewersIn(ctx, core, guild, (await core.settings(guild)).reviewerRoles);
-    if (changed.some(key => key === "panelTitle" || key === "panelText" || key === "atOnce")) await refreshPanels(ctx, core, guild);
-  },
+  settingsChanged,
 
   async recheck(guild, purpose, ctx, core) {
     if (purpose === "review") return COPY.postedAgain(await postMissingCards(ctx, core, guild));
+    if (purpose === "review-access") return recheckReviewChannel(ctx, core, guild);
+    if (purpose === ROLES_BACK) return COPY.rolesBackRecheck;
   },
 
   async panelText(guild, ctx, core) {

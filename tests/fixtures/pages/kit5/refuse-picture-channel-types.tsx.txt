@@ -1,0 +1,6 @@
+import { Page, Form, Field, FieldList, Submit, Button, bot, config } from "@camel/ui";
+export default <Page title="Pictures">
+  <Form action={bot.method("save")}>
+    <Field name="banner" label="Banner" type="picture" channelTypes={["text"]} />
+  </Form>
+</Page>;

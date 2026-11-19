@@ -84,11 +84,11 @@ test("a brand-new user lands in the flow, and Create opens the chat with the bot
   await button(page, "Continue").click();
 
   await expect(page).toHaveURL(/\/new\?step=app$/);
-  await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Choose your bot's Discord app" })).toBeVisible();
   await expectStep(page, 2, 3);
   await expect(radio(page, /^Camel's app/)).toBeChecked();
-  await expect(page.getByText("Commands like /mochi roll")).toBeVisible();
-  await expect(page.getByText("Commands like /roll")).toBeVisible();
+  await expect(page.getByText("Commands look like /mochi roll")).toBeVisible();
+  await expect(page.getByText("Commands look like /roll")).toBeVisible();
   await button(page, "Continue").click();
 
   await expect(page).toHaveURL(/\/new\?step=name$/);
@@ -175,7 +175,7 @@ test("Back keeps what you typed and picked; the dots go back too", async ({ page
 
   // A done step's dot goes back to it. A step with no field of its own takes focus on its heading.
   await dots(page).getByRole("button", { name: "Step 2: How it shows up, go back" }).click();
-  await expect(heading(page)).toHaveText("Choose how your bot appears in Discord");
+  await expect(heading(page)).toHaveText("Choose your bot's Discord app");
   await expect(heading(page)).toBeFocused();
   await button(page, "Continue").click();
   await dots(page).getByRole("button", { name: "Step 1: What it does, go back" }).click();
@@ -327,7 +327,7 @@ test("a double click or double tap never skips a step, or makes the bot twice", 
   await box(page).fill("Post a trivia question when asked");
   await button(page, "Continue").dblclick();
   await expect(page).toHaveURL(/step=app$/);
-  await expect(heading(page)).toHaveText("Choose how your bot appears in Discord");
+  await expect(heading(page)).toHaveText("Choose your bot's Discord app");
   await page.waitForTimeout(600);
   await expect(page).toHaveURL(/step=app$/);
 

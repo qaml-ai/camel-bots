@@ -31,6 +31,7 @@ await directory.bind("rex1", GUILD, []);
 await directory.setManifest("mochi1", {
   commands: [
     { name: "roll", description: "Roll" },
+    ...["secret", "quiet", "broken", "slow", "panel"].map(name => ({ name, description: name })),
     { name: "whisper", description: "Private", ephemeral: true },
     { name: "feedback", description: "Tell us", modal: { title: "Feedback", fields: [{ id: "text", label: "What's up?", style: "paragraph", max: 500 }, { id: "mood", label: "Mood", required: false, placeholder: "happy" }] } },
     { name: "secretform", description: "Private form", ephemeral: true, modal: { title: "Secret", fields: [{ id: "x", label: "X" }] } },
@@ -259,6 +260,7 @@ test("unknown commands and missing subcommands get an immediate ephemeral answer
   assert.equal(away.body.data.content, NOT_AVAILABLE, "a bot that isn't bound to this guild");
   const noSub = await post({ ...command("mochi", "x"), data: { name: "mochi", type: 1, options: [] } });
   assert.equal(noSub.body.type, 4);
+  assert.equal((await post(command("mochi", "removed"))).body.data.content, NOT_AVAILABLE);
   assert.equal(dispatched.length, 0);
 });
 

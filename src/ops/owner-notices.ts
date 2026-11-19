@@ -428,11 +428,13 @@ export function freeAiNotice(credits: number, store: string, publicUrl: string, 
   };
 }
 
-export type TemplateUpdateNoticeKind = "applied" | "blocked" | "held" | "manifest-changed" | "draft-waiting" | "failed";
+export type TemplateUpdateNoticeKind = "applied" | "blocked" | "held" | "manifest-changed" | "draft-waiting" | "failed" | "too-big";
 
 export function templateUpdateNotice(update: {
   kind: TemplateUpdateNoticeKind; bot: string; botName: string; fixes: ChangelogEntry[];
   files: string[]; from: number | null; to: number | null;
+  /** "too-big": the limit the update would take the bot past (src/templates/fit.ts). */
+  limit?: "size" | "forms";
 }, publicUrl: string): Notice {
   const { kind, botName: bot, from, to } = update;
   const sum = [...update.fixes].sort((a, b) => Number(b.kind === "safety") - Number(a.kind === "safety")).map(fix => fix.summary).join(" ");
@@ -445,6 +447,8 @@ export function templateUpdateNotice(update: {
       ? `There is a safety fix for your bot @${bot}. ${sum} We didn't apply it, because you've changed ${files}. We never overwrite your edits. Ask camel-builder to “update @${bot}” to see exactly what changes and merge it with your edits.`
       : kind === "held" || kind === "manifest-changed"
         ? `There is a safety fix for your bot @${bot}. ${sum} ${kind === "manifest-changed" ? "It changes what the bot is allowed to do, so we didn't apply it by ourselves." : "It comes with other updates, so we didn't apply it by ourselves."} Ask camel-builder to “update @${bot}” to see everything that changes and say yes.`
+        : kind === "too-big"
+          ? `There is a safety fix for your bot @${bot}. ${sum} ${update.limit === "forms" ? "With it, the bot would have more forms than a bot can have" : "With it, the bot would be too big to run"}, so it's waiting. Ask camel-builder to drop a module you don't use, then “update @${bot}”.`
         : kind === "draft-waiting"
           ? `There is a safety fix for your bot @${bot}. ${sum} Your bot has work in progress (changes you haven't published, or camel-builder has it open), so we haven't touched anything. Once that's done we'll apply it, or ask camel-builder to “update @${bot}”.`
           : `We tried to update your bot @${bot} with a safety fix, but the new version didn't pass our checks, so we left your bot exactly as it was. It keeps working as before. We've noted what went wrong and will look into it.`;
@@ -789,7 +793,7 @@ async function claimCamelRuleNews(db: Db, owner: string, limit: number, name: (n
     returning due.bot, due.name, due.rule, due.pending, due.since`, [owner, limit]);
   const words: Record<string, string> = {
     camel_app_dm_not_used: "DMs to people who hadn't used it", camel_app_dm_count: "DMs over the bot's limit",
-    camel_app_dm_invite: "DMs containing server invites", camel_app_kick_ban: "kicks or bans over the limit",
+    camel_app_dm_invite: "DMs with server invite links (not sent, or sent without the link)", camel_app_kick_ban: "kicks or bans over the limit",
     camel_app_dm_ceiling: "DMs over the shared app's limit",
   };
   const bots = new Map<string, { name: string; since: number; counts: string[] }>();
@@ -1387,6 +1391,7 @@ export class OwnerNotices {
         else if (row.status === "held" && fixes.some(fix => fix.kind === "safety")) {
           if (row.detail.reasonCode === "normal_fix") kind = "held";
           else if (row.detail.reasonCode === "manifest_changed") kind = "manifest-changed";
+          else if (row.detail.reasonCode === "too_big") kind = "too-big";
         } else if (row.status === "skipped" && row.detail.reasonCode === "draft_in_progress" && row.first_wait) kind = "draft-waiting";
       }
       if (!kind) {
@@ -1399,7 +1404,7 @@ export class OwnerNotices {
         bot: row.bot, botName: row.bot_name, owner: row.owner, ...await this.ownerOf(row.owner),
         firstAt: row.created_at, channels: [], permission: null, incident: row.id,
         notice: templateUpdateNotice({ kind, bot: row.bot, botName: row.bot_name, fixes,
-          files: edited, from: row.from_version, to: row.to_version }, publicUrl),
+          files: edited, from: row.from_version, to: row.to_version, ...(row.detail.limit === "forms" ? { limit: "forms" as const } : {}) }, publicUrl),
       };
       sent += await this.tellAboutBot(due, "template_update");
       const { rows: attempts } = await db.query<{ via: string; result: string; detail: string | null }>(

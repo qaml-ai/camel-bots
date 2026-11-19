@@ -1,0 +1,6 @@
+import { Page, Section, Text, List, Table, Window, Form, Field, FieldList, Submit, Button, Message, bot, config } from "@camel/ui";
+export default <Page title="Kit 5">
+<Form action={bot.method("save")} args={{ id: config.id, color: 1 }} submit="Save">
+<Submit action={bot.method("post")} label="" />
+</Form>
+</Page>;

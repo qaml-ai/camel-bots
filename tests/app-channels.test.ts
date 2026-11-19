@@ -96,3 +96,51 @@ test("a ticket bot makes a private thread and reads its channel once its manifes
   const { rows } = await node.db.query("select bot, guild, parent, kind, channel from discord_created");
   assert.deepEqual(rows, [{ bot: "tickets", guild: GUILD, parent: CHANNEL, kind: "thread", channel: THREAD }]);
 });
+
+test("a released bot's live error names its own file and line from the stored map; a version stored without one keeps bot.js", { skip, timeout: 120_000 }, async () => {
+  const rest = await new FakeRest().start();
+  rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
+  const keys = ed25519();
+  const { pool } = await testDatabase();
+  const v8 = new V8Exec({ prespawn: 1 });
+  let node: BotsNode | undefined;
+  after(async () => {
+    await node?.crash().catch(() => {});
+    v8.close();
+    await rest.stop();
+  });
+  node = await createNode({
+    node: "node-map", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
+  });
+  await node.directory.upsertBot({ id: "breaks", name: "breaks" });
+  await node.directory.bind("breaks", GUILD, [CHANNEL]);
+  const bundled = await bundleBot({
+    "bot.ts": `import { check } from "./lib/check.ts";\nexport const manifest = { commands: [{ name: "open", description: "Open" }] };\nexport default { async command() { check(); } };\n`,
+    "lib/check.ts": `export function check() {\n  throw new Error("the check broke");\n}\n`,
+  }, "bot.ts", { pool: v8 });
+  // Released as a publish stores it (with its map), or as a version made before maps were kept (without).
+  const failure = async (withMap: boolean) => {
+    const made = await node!.versions.create("breaks", bundled.script, bundled.manifest, withMap ? { sourceMap: bundled.sourceMap } : {});
+    await node!.release("breaks", made.version);
+    const interaction = {
+      id: snowflake(), application_id: APP, type: 2, token: `token-${snowflake()}`, guild_id: GUILD, channel_id: CHANNEL, member: { user: USER },
+      data: { id: "600000000000000001", name: "breaks", type: 1, options: [{ type: 1, name: "open" }] },
+    };
+    const body = JSON.stringify(interaction);
+    const response = await fetch(`${node!.url}/interactions`, { method: "POST", headers: { "content-type": "application/json", ...signRequest(keys.privateKey, body) }, body });
+    assert.equal(response.status, 200);
+    let rows: Array<{ error: string }> = [];
+    for (let i = 0; i < 400 && !rows.length; i++) {
+      rows = (await node!.db.query("select error from bot_events where bot = 'breaks' and version = $1", [made.version])).rows;
+      if (!rows.length) await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(rows.length, "the failed event was recorded");
+    return rows[0]!.error;
+  };
+  const mapped = await failure(true);
+  assert.match(mapped, /^Error: the check broke\n {4}at check \(lib\/check\.ts:2\)\n {4}at Object\.command \(bot\.ts:3\)/);
+  assert.doesNotMatch(mapped, /bot\.js/);
+  assert.match(await failure(false), /^Error: the check broke\n {4}at check \(bot\.js:\d+:\d+\)/);
+});

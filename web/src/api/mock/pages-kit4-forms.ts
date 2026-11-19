@@ -22,10 +22,11 @@ export const KIT4_FORMS_ACCESS: { data: Record<string, PageAccess>; methods: Rec
 export const isKit4FormsData = (name: string): boolean => Object.hasOwn(KIT4_FORMS_ACCESS.data, name);
 export const isKit4FormsMethod = (name: string): boolean => Object.hasOwn(KIT4_FORMS_ACCESS.methods, name);
 
-/** Whether this page load asked for kit 4's form pages (pages.ts keeps the choice for the tab). */
+/** Whether this page load asked for kit 4's form pages, or kit 5's, which name the same roles (pages.ts keeps the choice for the tab). */
 export const kit4FormsAsked = () => {
   const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
-  try { return (asked ?? globalThis.sessionStorage?.getItem("mockPages")) === "kit4-forms"; } catch { return asked === "kit4-forms"; }
+  const named = (kit: string | null | undefined) => kit === "kit4-forms" || kit === "kit5";
+  try { return named(asked ?? globalThis.sessionStorage?.getItem("mockPages")); } catch { return named(asked); }
 };
 
 /** A server's own emojis (the emoji route and the preview's), with ids the screenshot spec draws pictures for. */

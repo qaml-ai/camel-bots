@@ -1,4 +1,5 @@
 import { AppDmStops, configureDmStops } from "../discord/dm-stops.ts";
+import { ServerCommandWorker, syncOwnGuildCommands } from "../discord/server-command-sync.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { FreeTierAllowances } from "./free-tier.ts";
 import { PublicLinks } from "../api/public-links.ts";
@@ -33,7 +34,12 @@ import { placeUnplaced } from "../discord/guilds.ts";
 import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { DICTATION_LIMITS } from "../shared/dictation.ts";
 import { BUNDLE_LIMITS, V8Exec, type CodeExecutor } from "../runtime/index.ts";
-import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
+import { BotStore, Ownership, SnapshotGc, S3ObjectStore, type ObjectStore } from "../storage/index.ts";
+import { S3Client } from "@aws-sdk/client-s3";
+import { PagePictures, PictureCleanup } from "../api/page-pictures.ts";
+import { PictureWorker } from "../runtime/pictures.ts";
+import { pictureBodyLimit } from "../runtime/picture.ts";
+import { refuseLargePicture } from "../api/picture-upload.ts";
 import { AiCallStats, CamelRunAi } from "./ai.ts";
 import { BotAgents, type PreviewTurn } from "./agents.ts";
 import { Turns } from "./turns.ts";
@@ -122,7 +128,7 @@ import { limitHit } from "../ops/limit-hits.ts";
 const PREVIEW_UPLOAD = /^\/api\/(bots\/[^/?]+\/preview|builder)\/files(\?|$)/;
 
 export interface NodeConfig {
-  builderV2Canary?: BuilderV2Config;
+  builderV2Canary?: readonly BuilderV2Config[];
   /** The AZ this node runs in, on ECS: its NAT gateway's, so the address Discord sees (src/discord/invalid-requests.ts). */
   az?: string;
   /** This node's name in the cluster (ownership, events). */
@@ -500,6 +506,16 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     })
     : undefined;
   const admin = { directory, registrar, ...(apps ? { apps } : {}) };
+  const serverCommandWorker = directory instanceof PgBotDirectory ? new ServerCommandWorker(db, async (app, guild) => {
+    if (!app) {
+      const result = await registrar.syncPageCommands(guild);
+      if (result.errors.length) console.error(JSON.stringify({ type: "server_commands_sync_errors", guild, errors: result.errors }));
+      return;
+    }
+    if (!apps) throw new Error("This app isn't available. Try again after connecting it.");
+    const { rest } = await apps.client(app);
+    await syncOwnGuildCommands(rest, app, guild, directory);
+  }) : undefined;
   // Per-server profiles of bots on the shared app (src/discord/server-profiles.ts): every node applies due servers.
   const serverProfiles = directory instanceof PgBotDirectory
     ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, bioTest: config.bioTest === true, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}), ...(paidOn ? { madeWithOff: true } : {}) })
@@ -565,7 +581,26 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
-  // And their files, served with the web app.
+  // Page pictures are read on every node that posts, including nodes without the web API.
+  let pictureWorker: PictureWorker | undefined;
+  let pictureCleanup: PictureCleanup | undefined;
+  const pictureBucket = process.env.PAGES_PICTURE_BUCKET;
+  let pagePictures: PagePictures | undefined;
+  if (pictureBucket) {
+    const client = new S3Client({});
+    started.push(() => client.destroy());
+    const objects = new S3ObjectStore(client, { bucket: pictureBucket });
+    pictureWorker = new PictureWorker();
+    const worker = pictureWorker;
+    started.push(() => { void worker.close(); });
+    pagePictures = new PagePictures({ db, objects, host: await objects.host(), camelRun: new CamelRun(camelRunConfig),
+      sign: (key, type, seconds) => objects.signedGet(key, type, seconds), redraw: bytes => worker.redraw(bytes) });
+    pictureCleanup = new PictureCleanup(pagePictures, ownership);
+    pictureCleanup.start();
+    const cleanup = pictureCleanup;
+    started.push(() => cleanup.stop());
+  }
+  // Test-channel files are served with the web app.
   const previewFiles = config.web ? new PreviewFiles({ db, objects: config.objects, publicUrl: config.web.publicUrl, secret: config.web.sessionSecret }) : undefined;
   // Who is signed in, for a preview file asked for without a working signed link (the web API's sessions).
   let signedInUser: ((request: Request) => Promise<string | null>) | undefined;
@@ -598,7 +633,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     released: async bot => {
-      const version = await versions.released(bot);
+      const version = await versions.releasedManifest(bot);
       return version ? { ...(version.handlers ? { handlers: version.handlers } : {}), manifest: version.manifest } : null;
     },
     realtimeAgent: (bot, guild) => agents.voiceAgent(bot, guild),
@@ -652,7 +687,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     ...(previewFiles ? { previewFiles } : {}),
     agents,
     ...(voice ? { voice } : {}),
-    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), joinLimiter: joinLimiter(), pingLimiter: pingLimiter(), ...(authorizations ? { authorizations } : {}), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}), leave: (bot, guild) => leaveGuild(admin, bot, guild) ,
+    discord: { pictures: pagePictures, rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), joinLimiter: joinLimiter(), pingLimiter: pingLimiter(), ...(authorizations ? { authorizations } : {}), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}), leave: (bot, guild) => leaveGuild(admin, bot, guild) ,
       presence: (app, guild, user) => presenceReader.read(app, guild, user), ...(config.sharedPresence ? { sharedPresence: true } : {}) },
   });
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
@@ -886,7 +921,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     };
     const managers = builder.managers;
     sweepManagers = () => managers.sweep();
-    const builderCamelRun = new CamelRun({ ...camelRunConfig, ...(builder.v2 ? { builderV2: builder.v2 } : {}) });
+    const builderCamelRun = new CamelRun({ ...camelRunConfig, builderV2: builder.v2ByAgent });
     stopTips = user => tipsStopUrl(publicUrl, user, value => auth.seal(value));
     builderDm = new BuilderDm({
       db, node: config.node, builder, bots, referrals: config.referrals?.mode === "on", camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
@@ -989,7 +1024,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}) },
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
-    api = createApi({ publicLinks, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost: process.env.PAGES_IMAGE_HOST, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
+    const pageImageHost = process.env.PAGES_IMAGE_HOST;
+    api = createApi({ publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -1031,7 +1067,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const categories = config.promptCategories
     ? new PromptCategorizer({ db, ownership, ...camelRunConfig, ...config.promptCategories })
     : undefined;
-  const ops = opsHandler({ db, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}),
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
@@ -1096,7 +1132,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // more than a megabyte. The public preview takes only an event.
   const previewForwardBytes = 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20);
   // A test channel's file uploads take up to a file's limit, a dictation its recording, a webhook its body's; other routes a megabyte.
-  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: (url, headers) => url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? previewForwardBytes : PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20, closing: () => !accepting }));
+  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: (url, headers) => url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? previewForwardBytes : pictureBodyLimit(url, headers) ?? (PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20),
+    bodyTooLarge: (url, headers, method) => refuseLargePicture(handler, url, headers, method), closing: () => !accepting }));
   // Idle keep-alive sockets outlive the load balancer's (its idle timeout is 120 s): it closes them, never this node
   // under a request it just sent (an ELB 502). Headers' timeout past it, as Node requires.
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;
@@ -1335,6 +1372,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   feeds.start();
   started.push(() => { void feeds.stop(); });
   serverProfiles?.start();
+  serverCommandWorker?.start();
   inbox.start();
   twitch?.start();
   erlcFeed?.start();
@@ -1449,6 +1487,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     else server.closeAllConnections();
   });
   const stopTaking = () => {
+    pictureCleanup?.stop();
+    void pictureWorker?.close();
     creditsSetup?.stop();
     snapshotGc.stop();
     watcher.stop();
@@ -1476,6 +1516,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     scheduler.stop();
     void feeds.stop();
     serverProfiles?.stop();
+    serverCommandWorker?.stop();
     inbox.stop();
     twitch?.stop();
     erlcFeed?.stop();

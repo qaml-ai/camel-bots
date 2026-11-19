@@ -1,0 +1,7 @@
+import { Page, Section, Text, List, Table, Window, Form, Field, FieldList, Submit, Button, Message, bot, config } from "@camel/ui";
+export default <Page title="Kit 5">
+<List of={bot.data("panels")} opens="panel">{(row) => <Text>{row.name}</Text>}</List>
+<Window id="panel" title="Panel">{(row) => <Section><Text title>{row.name}</Text><List of={bot.data("categories", { panel: row.id })} opens="category" reorder={bot.method("moveCategory")} reorderArgs={{ panel: row.id }}>{(c) => <Text>{c.name}</Text>}</List></Section>}</Window>
+<Window id="category" title="Category">{(c) => <List of={bot.data("items")} opens="third">{(row) => <Text>{row.name}</Text>}</List>}</Window>
+<Window id="third" title="Third">{(row) => <Text>{row.name}</Text>}</Window>
+</Page>;

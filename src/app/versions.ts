@@ -27,6 +27,11 @@ export interface VersionSource {
   handlers?: HandlerName[];
   /** Its label (src/shared/version-label.ts), checked by the caller; a taken one fails the insert (unique per bot). */
   label?: string;
+  /**
+   * Its script's source map (`bundleBot`), kept beside the script (bot_versions.source_map) so its errors name the bot's
+   * files. Read here and by the runtime only: no API returns it, and bot code never gets it.
+   */
+  sourceMap?: string;
 }
 
 /** Routing and storage selection without loading the script or full manifest. */
@@ -37,6 +42,18 @@ export type VersionMetadata = Pick<BotVersion, "version" | "handlers"> & {
   publicLinkOn?: true;
   publicBlocked?: true;
 };
+
+const othersServerReaders = new WeakMap<BotVersion, boolean>();
+/**
+ * Whether a version's code names `othersServer` (ctx.othersServer): only then does the dispatcher read it for an event.
+ * Decided once per loaded bundle (Versions.shared keeps one object per version), from its text: code that only reads it
+ * by a computed name (`ctx["others" + "Server"]`) gets false.
+ */
+export function readsOthersServer(version: BotVersion): boolean {
+  let reads = othersServerReaders.get(version);
+  if (reads === undefined) othersServerReaders.set(version, reads = /\bothersServer\b/.test(version.script));
+  return reads;
+}
 
 /**
  * Bots' immutable versions (the bundle each runs), the snapshot of the sources each was built from, and which one each
@@ -84,7 +101,9 @@ export class Versions {
     const load = this.get(bot, version).then(value => {
       if (!value) return null;
       freeze(value);
-      const bytes = 2 * (value.script.length + JSON.stringify(value.manifest).length + (value.pages ? JSON.stringify(value.pages).length : 0));
+      // The source map counts twice: its text, and the runs it is parsed to once an error is mapped, which live as long
+      // as this object (src/runtime/source-map.ts: 12 bytes a run, about what a run takes as UTF-16 text).
+      const bytes = 2 * (value.script.length + 2 * (value.sourceMap?.length ?? 0) + JSON.stringify(value.manifest).length + (value.pages ? JSON.stringify(value.pages).length : 0));
       if (bytes <= this.maxBytes) {
         while (this.bundles.size && (this.bytes + bytes > this.maxBytes || this.bundles.size >= 256)) {
           const [oldest, entry] = this.bundles.entries().next().value!;
@@ -102,7 +121,7 @@ export class Versions {
 
   /**
    * Store a new version (the next number for the bot), with what it was built from when known: the hash of its sources,
-   * their snapshot, who released it, the version a rollback copied, and its handlers.
+   * their snapshot, who released it, the version a rollback copied, its handlers, and its script's source map.
    */
   async create(bot: string, script: string, manifest: BotManifest,
     source: VersionSource | ((version: number) => Promise<VersionSource>) = {}): Promise<BotVersion> {
@@ -117,14 +136,14 @@ export class Versions {
           const next = (await sql.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
           if (next !== version) return null;
           const { rows } = await sql.query(`
-            insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label, pages)
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select version from bot_releases where bot = $1), $10, $11)
+            insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label, pages, source_map)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select version from bot_releases where bot = $1), $10, $11, $12)
             returning extract(epoch from created_at) * 1000 as created_at`,
-            [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null, from.pages ? JSON.stringify(from.pages) : null]);
+            [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null, from.pages ? JSON.stringify(from.pages) : null, from.sourceMap ?? null]);
           if (from.pages?.some(page => !isGeneratedPage(page))) {
             await sql.query("update app_bots set page_made_at = coalesce(page_made_at, now()) where bot = $1", [bot]);
           }
-          return { bot, version, script, manifest, ...(from.pages ? { pages: from.pages } : {}), ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
+          return { bot, version, script, ...(from.sourceMap ? { sourceMap: from.sourceMap } : {}), manifest, ...(from.pages ? { pages: from.pages } : {}), ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
         });
         if (made) return made;
       } catch (error) {
@@ -175,17 +194,29 @@ export class Versions {
     return (await this.get(bot, version, client))!;
   }
 
+  /** A version as the runtime runs it: its script with its source map, which stays on the server (BotVersion.sourceMap). */
   async get(bot: string, version: number, client: pg.Pool | pg.PoolClient = this.db): Promise<BotVersion | null> {
     const { rows } = await client.query(`
-      select version, script, manifest, pages, handlers, extract(epoch from created_at) * 1000 as created_at from bot_versions where bot = $1 and version = $2`, [bot, version]);
+      select version, script, source_map, manifest, pages, handlers, extract(epoch from created_at) * 1000 as created_at from bot_versions where bot = $1 and version = $2`, [bot, version]);
     const row = rows[0];
-    return row ? { bot, version: row.version, script: row.script, manifest: row.manifest, ...(row.pages ? { pages: row.pages } : {}), ...(row.handlers ? { handlers: row.handlers } : {}), createdAt: Math.round(Number(row.created_at)) } : null;
+    return row ? { bot, version: row.version, script: row.script, ...(row.source_map ? { sourceMap: row.source_map } : {}), manifest: row.manifest, ...(row.pages ? { pages: row.pages } : {}), ...(row.handlers ? { handlers: row.handlers } : {}), createdAt: Math.round(Number(row.created_at)) } : null;
   }
 
   /** The version the bot runs, or null when it has none released. */
   async released(bot: string): Promise<BotVersion | null> {
     const { rows } = await this.db.query("select version from bot_releases where bot = $1", [bot]);
     return rows[0] ? this.get(bot, rows[0].version) : null;
+  }
+
+  /**
+   * The released version's number, manifest and handlers, for readers that need no code (agents' tools and turns, voice
+   * calls): neither its script nor its source map is read. Null when the bot has none released.
+   */
+  async releasedManifest(bot: string): Promise<Pick<BotVersion, "version" | "manifest" | "handlers"> | null> {
+    const { rows } = await this.db.query(`select v.version, v.manifest, v.handlers from bot_releases r
+      join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
+    const row = rows[0];
+    return row ? { version: row.version, manifest: row.manifest, ...(row.handlers ? { handlers: row.handlers } : {}) } : null;
   }
 
   /** Page checks need the released trees and manifest; live dispatch loads its own shared script. */

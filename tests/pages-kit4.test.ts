@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compilePage, type PageContext } from "../src/shared/pages/compile.ts";
 import { compilePages } from "../src/api/pages.ts";
-import { isPageNode, prunePage, type PageNode } from "../src/shared/pages/tree.ts";
+import { isPageNode, prunePage, type PageNode, type PageTree } from "../src/shared/pages/tree.ts";
 import type { BotManifest } from "../src/types.ts";
 
 const page = (body: string) => `import { Page, Section, Text, Stat, Progress, Message, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, bot, config } from "@camel/ui"; export default <Page title="Test">${body}</Page>;`;
@@ -38,6 +38,22 @@ const fixture = (name: string) => {
   assert.ok(result.ok, JSON.stringify(result));
   return result;
 };
+
+test("live Message time keeps origin/main's two fetches and stored kit 4 pruning", () => {
+  // Generated with the ORIGINAL compiler and shared modules at origin/main db268d86193191e826077ef2fc4bf9445148e049,
+  // extracted with git archive into /private/tmp. Existing snapshots use this same hash-free byte format.
+  const expected = readFileSync(new URL("./fixtures/pages/kit4/live-message-time.json", import.meta.url), "utf8");
+  const { sourceHash, ...tree } = fixture("live-message-time").tree;
+  assert.equal(JSON.stringify(tree, null, 2) + "\n", expected);
+  assert.deepEqual(tree.data, [{name:"preview",args:{}},{name:"preview",args:{text:{lit:"Hello"}}}]);
+  const stored: PageTree = { ...JSON.parse(expected), sourceHash };
+  const access = { data: { preview: "member" as const }, methods: { save: "guildAdmin" as const } };
+  assert.deepEqual(prunePage(stored, "guildAdmin", access)!.data, stored.data, "Form defaults never enter the Stat's shared fetch");
+  const member = prunePage(stored, "member", access)!;
+  assert.deepEqual(parts(member.root).map(part => part.t), ["Page", "Stat"]);
+  assert.deepEqual(member.data, [{name:"preview",args:{}}]);
+  assert.deepEqual(parts(member.root)[1]!.p!.value, {data:0,path:["at"]});
+});
 
 test("kit 4 marks new features without upgrading old-only or fragment pages", () => {
   for (const name of ["field-list", "chips", "show-if", "large-window", "switch", "button-submit", "live-message", "color-emoji-hint", "choices", "filter-choices", "empty-unit", "time-zone", "markdown-role", "channel-format", "tab-count-columns", "reorder", "window-fields"]) assert.equal(fixture(name).tree.kit, 4, name);
@@ -115,7 +131,7 @@ test("live previews get one private fetch seeded only from literal Form args and
   refused(form('<Message of={bot.data("preview")} />'),"form_message");
   refused(form('<Message of={bot.data("preview")} live /><Message of={bot.data("preview")} live />'),"live_count");
   refused(form('<Message of={config.preview} live />'),"live_data");
-  refused('<Text live>Preview</Text>',"unknown_prop");
+  refused('<Text live>Preview</Text>',"live_parent");
   const twice=compiled(form('<Message of={bot.data("preview")} live />')+form('<Message of={bot.data("preview")} live />'));
   assert.equal(twice.tree.data.length,2);
 });
@@ -131,7 +147,8 @@ test("new Field types, chip limits, hints and zones use the specified sources", 
   refused('<List of={bot.data("rows")}>{(row) => '+form(field("text","text",'hint={row.help}'))+'}</List>',"field_hint");
   for (const type of ["date","datetime","time"]) compiled(form(field("at",type,'zone="America/New_York"')));
   refused(form(field("at","text",'zone="UTC"')),"field_zone_type");
-  for (const zone of ['"No/Such_Zone"','"+05:00"','bot.data("x").zone']) refused(form(field("at","time",`zone={${zone}}`)),"field_zone");
+  for (const zone of ['"No/Such_Zone"','"+05:00"']) refused(form(field("at","time",`zone={${zone}}`)),"field_zone");
+  refused(form(field("at","time",'zone={bot.data("x").zone}')),"field_zone_fetch");
   compiled(form(field("at","time",'zone={config.zone}')),{config:["zone"],configTypes:{zone:"timezone"}});
   refused(form(field("at","time",'zone={config.zone}')),"field_zone_config",{config:["zone"],configTypes:{zone:"text"}});
 });

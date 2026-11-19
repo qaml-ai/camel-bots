@@ -29,11 +29,12 @@ import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/h
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { TEMPLATE_LINE, guideDoc, leanBuilderInstructions, readGuide, topicNames, withoutTemplates, type PromptMode } from "./guides.ts";
-import { offeredCatalog } from "../templates/assemble.ts";
+import { offeredCatalog, templateModule } from "../templates/assemble.ts";
 import { templatesVersion } from "../templates/changelog.ts";
 import { recordCopies } from "../templates/record.ts";
-import type { TemplateUpdates } from "../templates/update.ts";
-import { planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
+import type { PagePlan, TemplateUpdates, UpdateFile } from "../templates/update.ts";
+import { DASHBOARD_NEXT, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
+import { liveForms } from "../templates/fit.ts";
 import { DraftProject, DraftWriteError, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { ACCOUNT_BANNED, accountBanned, assertAccountNotBanned } from "../app/bans.ts";
@@ -134,7 +135,7 @@ export interface BuilderConfig {
   bots: Bots;
   auth: Auth;
   camelRun: { url: string; apiKey: string; fetch?: typeof globalThis.fetch };
-  v2Canary?: BuilderV2Config;
+  v2Canary?: readonly BuilderV2Config[];
   /** Where camelRun reaches this app's tools: `<publicUrl>/builder/mcp`. */
   publicUrl: string;
   /**
@@ -359,6 +360,28 @@ export const led = (lead: { text: string | null }, text: string) => lead.text ? 
 
 /** Bots one `<unpublished>` block names at most. */
 const UNPUBLISHED_BOTS = 3;
+
+/** template_updates' words for what happens to each file. */
+const WHAT_HAPPENS: Record<UpdateFile["action"], string> = {
+  update: "will change", add: "will change", edited: "you edited it", deleted: "you deleted it", removed: "the templates removed it",
+  page: "adds its module's dashboard page", export: "gets the two lines its dashboard page needs (Ui in the type import, and the ui export)",
+};
+/** How a page an update added goes again without its fixes: never by an undo, which takes the whole update out. */
+export const TEMPLATE_PAGE_ONLY = "To take only a page out, the owner asks camel-builder to remove that page: it deletes ui/<module>.tsx (and bot.ts's two lines once no module page is left) and publishes, and the fixes stay.";
+/**
+ * The template tools' `pages`: module pages the bot never had, by module id, added with the owner's yes, and why any
+ * other isn't. The owner may say no to them and still get every fix: update_templates adds only the pages it names.
+ */
+export const TEMPLATE_PAGES_WHAT = `Each is its module's dashboard on the bot's page on the web, where it shows the module's data to the people the page lets in (server managers, or members too, as the module's README says), and lets them act on it as its buttons do. bot.ts's ui export hands the pages every composed module's page handlers, a module of the bot's own included. Where the data is kept doesn't change. A page goes in only when its module id is in update_templates' pages, with the owner's yes: left out or [], the fixes go alone. undo_template_update takes the whole update out, its fixes too, and those come back only when the owner asks for the update again. ${TEMPLATE_PAGE_ONLY}`;
+export const TEMPLATE_PAGES_THEN = "With the owner's yes, put that in bot.ts and publish; then update_templates adds the page.";
+/** Each page not added, and why. `then` (update_templates adds it) only for the owner, the one who can call it. */
+const notAddedPages = (pages: PagePlan, owner = true) => pages.skipped.map(skip => ({ module: templateModule(skip.path) ?? skip.path, why: skip.why,
+  ...(skip.add ? { add: skip.add, ...(owner ? { then: TEMPLATE_PAGES_THEN } : {}) } : {}) }));
+/** template_updates' words for an editor: update_templates and undo_template_update are the owner's alone (apply's check). */
+export const TEMPLATE_OWNER_ONLY = "Only the bot's owner can apply template updates: ask them to ask camel-builder.";
+const pageModules = (paths: readonly string[]) => paths.map(path => templateModule(path) ?? path);
+/** undo_template_update's words: an undo is the whole update, never only its page. */
+export const TEMPLATE_UNDO_WHAT = `The whole update goes, its fixes too, and any page it added. The fixes come back only when the owner asks for the update again (template_updates, then update_templates). ${TEMPLATE_PAGE_ONLY}`;
 /** A message that only asks to publish: "publish", "release it", "make it live", "update it now please", "publish @dice". */
 export const PUBLISH_ASK = /^\s*(?:(?:ok(?:ay)?|yes|yeah|sure|now|please|pls|go|can you|could you)[\s,!.]+)*(?:publish|release|deploy|ship|go live|push|make it (?:live|update)|update (?:it|the bot|the live (?:bot|version))|put it live)(?:\s+(?:it|this|that|the bot|the changes|them|@?[\w-]+))?(?:\s+(?:now|live|again|please|pls|to discord))*\s*[.!?]*\s*$/i;
 /** A message saying a change didn't show: "it didn't change", "still the old one", "nothing updated", "not working". */
@@ -616,7 +639,8 @@ export class Builder {
   private readonly config: BuilderConfig;
   readonly agents: Agents;
   readonly drafts: Drafts;
-  readonly v2: BuilderV2 | undefined;
+  readonly v2ByAgent: ReadonlyMap<string, BuilderV2>;
+  private readonly v2ByOwner = new Map<string, { client: BuilderV2; chat: AgentHandler }>();
   private definition?: Promise<{ id: string; revision: number }>;
   private vision?: Promise<boolean>;
   private looker?: Promise<string | null>;
@@ -643,11 +667,9 @@ export class Builder {
 
   /** /api/builder/chat: @camelai/run's agent handler. */
   readonly chat: AgentHandler;
-  private readonly chatV2?: AgentHandler;
 
   constructor(config: BuilderConfig) {
     this.config = config;
-    this.v2 = config.v2Canary ? new BuilderV2(config.v2Canary, config.camelRun.fetch ?? fetch) : undefined;
     this.limits = { ...BUILDER_LIMITS, ...config.limits };
     this.agents = new Agents({ apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
     this.drafts = config.drafts ?? new Drafts(config.db, this.agents.runtime, bot => draftKey(config.publicUrl, bot));
@@ -688,44 +710,60 @@ export class Builder {
       // Behind a proxy the request's own URL is not the app's: name the app's origin.
       allowedOrigins: [new URL(config.publicUrl).origin],
     });
-    if (this.v2) {
-      const canary = this.v2;
-      this.chatV2 = createAgentHandler({
+    for (const entry of config.v2Canary ?? []) {
+      const client = new BuilderV2(entry, config.camelRun.fetch ?? fetch);
+      const chat = createAgentHandler({
         apiKey: "builder-v2-proxy",
         url: BUILDER_V2_CHAT_ORIGIN,
-        fetch: canary.chatFetch,
-        existingAgent: canary.config.agentId,
+        fetch: client.chatFetch,
+        existingAgent: entry.agentId,
         proxy: true,
         linkAnyMountedPath: true,
         authorize: async request => {
           const session = await config.auth.session(request);
-          if (session?.user.id !== canary.config.owner) return null;
+          if (session?.user.id !== entry.owner) return null;
           await assertAccountNotBanned(config.db, session.user.id);
           return { userId: session.user.id, name: session.user.name };
         },
         onSend: event => this.onSend(event, "v2"),
         allowedOrigins: [new URL(config.publicUrl).origin],
       });
+      this.v2ByOwner.set(entry.owner, { client, chat });
     }
+    this.v2ByAgent = new Map(Array.from(this.v2ByOwner.values(), ({ client }) => [client.config.agentId, client]));
   }
 
-  private async runtimeForOwner(owner: string): Promise<"v1" | "v2"> {
-    if (this.v2?.config.owner !== owner) return "v1";
-    const { rows: [row] } = await this.config.db.query<{ runtime: "v1" | "hold" | "v2" }>(
+  private async runtimeForOwner(owner: string, sql: Sql | Db = this.config.db): Promise<"v1" | "v2"> {
+    const { rows: [row] } = await sql.query<{ runtime: "v1" | "hold" | "v2" }>(
       "select runtime from builder_agents where owner = $1", [owner],
     );
     if (row?.runtime === "hold") throw new ApiError(503, "builder_moving", "Your builder is moving. Try again shortly.");
+    if (row?.runtime === "v2" && !this.v2ByOwner.has(owner)) {
+      throw new ApiError(503, "builder_unavailable", "Your v2 builder is temporarily unavailable.");
+    }
     return row?.runtime === "v2" ? "v2" : "v1";
+  }
+
+  private async activeV2(owner: string) {
+    return await this.runtimeForOwner(owner) === "v2" ? this.v2ByOwner.get(owner) : undefined;
+  }
+
+  async assertCurrentRuntime(owner: string, agent: string, sql?: Sql): Promise<void> {
+    const entry = this.v2ByOwner.get(owner);
+    if (entry && (await this.runtimeForOwner(owner, sql) === "v2") !== (entry.client.config.agentId === agent)) {
+      throw new ApiError(409, "builder_moved", "Your builder moved. Send the message again.");
+    }
   }
 
   async handleChat(request: Request, owner?: string): Promise<Response> {
     const path = new URL(request.url).pathname;
-    if (this.v2 && this.chatV2 && owner && await this.runtimeForOwner(owner) === "v2") {
+    const v2 = owner ? await this.activeV2(owner) : undefined;
+    if (owner && v2) {
       if (path === CHAT_PATH + "/v2-file" && request.method === "GET") {
         await assertAccountNotBanned(this.config.db, owner);
         const file = new URL(request.url).searchParams.get("path");
         if (!file) throw notFound();
-        const { data } = await this.v2.read(file, PICTURE_LIMITS.fileBytes, undefined, request.signal);
+        const { data } = await v2.client.read(file, PICTURE_LIMITS.fileBytes, undefined, request.signal);
         const type = fileType(data);
         return new Response(new Uint8Array(data), { headers: {
           "content-type": type,
@@ -734,7 +772,7 @@ export class Builder {
           ...(!PICTURE_TYPES.test(type) ? { "content-disposition": "attachment" } : {}),
         } });
       }
-      return this.chatV2(request);
+      return v2.chat(request);
     }
     if (path !== CHAT_PATH) throw notFound();
     return this.chat(request);
@@ -768,7 +806,7 @@ export class Builder {
     const lead = await this.lead(auth.userId, masked.text, typeof viewing === "string" ? viewing : undefined);
     const own = ownWords(masked.text);
     const theirs = typeof viewing === "string" && !!(await botAccess(this.config.db, auth.userId, viewing));
-    const canary = this.v2;
+    const canary = this.v2ByOwner.get(auth.userId)?.client;
     if (canary && runtime === "v2") {
       const wanted = data && typeof data === "object" ? (data as { files?: unknown }).files : undefined;
       const paths = Array.isArray(wanted) ? wanted.map(file => file?.path) : [];
@@ -1039,7 +1077,8 @@ export class Builder {
    * that is unchanged (the definition's revision, the owner) camelRun is not asked again.
    */
   async ensureAgent(owner: string): Promise<string> {
-    if (this.v2 && await this.runtimeForOwner(owner) === "v2") return this.v2.config.agentId;
+    const v2 = await this.activeV2(owner);
+    if (v2) return v2.client.config.agentId;
     const [definition, { rows }, { rows: [user] }] = await Promise.all([
       this.defined(),
       this.config.db.query("select agent, setup from builder_agents where owner = $1", [owner]),
@@ -1141,6 +1180,7 @@ export class Builder {
       const { rows: [changed] } = await sql.query(`select exists
         (select 1 from builder_sends where owner = $1 and at > $2) as chatted`, [owner, idleCheckedAt]);
       if (changed.chatted) return null;
+      await this.assertCurrentRuntime(owner, agent, sql);
       return send(agent, sql, idleCheckedAt);
     });
   }
@@ -1449,7 +1489,9 @@ export class Builder {
       new TemplateStarts(this.config.db).pending(owner),
     ]);
     const row = rows[0];
-    const agentId = row?.runtime === "v2" && this.v2?.config.owner === owner ? this.v2.config.agentId : row?.agent ?? null;
+    const v2 = this.v2ByOwner.get(owner)?.client;
+    if (row?.runtime === "v2" && !v2) throw new ApiError(503, "builder_unavailable", "Your v2 builder is temporarily unavailable.");
+    const agentId = row?.runtime === "v2" ? v2!.config.agentId : row?.agent ?? null;
     return { endpoint: CHAT_PATH, agentId, openBot: row?.open_bot ?? null, teamMessages, templateStart };
   }
 
@@ -1475,8 +1517,9 @@ export class Builder {
       limitHit("builder_messages", null, owner, messages);
       return { text: `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, credit: false };
     }
-    if (this.v2?.config.agentId === agent && this.v2.config.owner === owner) {
-      if ((await this.v2.billing()).balanceUsd <= 0) return { text: "Your builder v2 credit is used up.", credit: false };
+    const v2 = this.v2ByOwner.get(owner)?.client;
+    if (v2?.config.agentId === agent) {
+      if ((await v2.billing()).balanceUsd <= 0) return { text: "Your builder v2 credit is used up.", credit: false };
       return count ? this.counted(owner, source) : null;
     }
     let user;
@@ -1556,8 +1599,9 @@ export class Builder {
    * 503 to try again, not a server error. `tell`: the web chat's read, which takes today's freeLow if it's due.
    */
   async budget(owner: string, tell = false): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; freeLow?: string }> {
-    if (this.v2 && await this.runtimeForOwner(owner) === "v2") {
-      const { balanceUsd, usage } = await this.v2.billing();
+    const v2 = await this.activeV2(owner);
+    if (v2) {
+      const { balanceUsd, usage } = await v2.client.billing();
       const today = new Date().toISOString().slice(0, 10);
       const spentUsd = usage.filter(row => row.day === today).reduce((total, row) => total + row.costUsd, 0);
       return { dailyUsd: Math.max(0, balanceUsd) + spentUsd, spentUsd, previewsUsd: 0 };
@@ -1609,7 +1653,8 @@ export class Builder {
 
   /** The agent's pending inputs (an agent camelRun no longer has waits on nothing). */
   async pendingInputs(agent: string): Promise<AgentInput[]> {
-    if (this.v2?.config.agentId === agent) return this.v2.pendingInputs();
+    const v2 = this.v2ByAgent.get(agent);
+    if (v2) return v2.pendingInputs();
     try { return await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/inputs?state=pending`, undefined, INPUTS_CALL_MS, "list the agent's questions") as AgentInput[]; }
     catch (error) {
       if ((error as { status?: number }).status === 404) return [];
@@ -1623,9 +1668,10 @@ export class Builder {
    */
   async answerInput(agent: string, input: string, answer: { action: "accept" | "decline"; content?: unknown }, from: { id: string; name?: string }) {
     await assertAccountNotBanned(this.config.db, from.id);
-    if (this.v2?.config.agentId === agent) {
-      if (this.v2.config.owner !== from.id) throw notFound();
-      return this.v2.answer(input, answer);
+    const v2 = this.v2ByAgent.get(agent);
+    if (v2) {
+      if (v2.config.owner !== from.id) throw notFound();
+      return v2.answer(input, answer);
     }
     return await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(agent)}/inputs/${encodeURIComponent(input)}`, { ...answer, from }, INPUTS_CALL_MS, "answer the agent's question") as { input: AgentInput };
   }
@@ -1743,7 +1789,8 @@ export class Builder {
 
   /** Bytes written into the agent's own workspace, in `folder`, under a name of their own: the path the agent sees. */
   private async intoWorkspace(agent: string, folder: string, name: string, data: Uint8Array, contentType: string): Promise<string> {
-    if (this.v2?.config.agentId === agent) return (await this.v2.upload(folder, name, data, contentType)).path;
+    const v2 = this.v2ByAgent.get(agent);
+    if (v2) return (await v2.upload(folder, name, data, contentType)).path;
     const mount = (await this.agents.runtime.mounts(agent)).find(entry => entry.path === WORKSPACE);
     if (!mount) throw new Error("No workspace to save into");
     const safe = `${randomBytes(4).toString("hex")}-${name.replace(/[^\w.-]+/g, "_").replace(/^[._]+/, "").slice(-80) || "file"}`;
@@ -1834,7 +1881,8 @@ export class Builder {
    * camelRun no longer has, is nothing to stop.
    */
   async stopTurn(owner: string): Promise<void> {
-    if (this.v2 && await this.runtimeForOwner(owner) === "v2") { await this.v2.abort(); return; }
+    const v2 = await this.activeV2(owner);
+    if (v2) { await v2.client.abort(); return; }
     const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
     if (!row) return;
     try { await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(row.agent)}/abort`, {}, INPUTS_CALL_MS, "stop camel-builder's turn"); }
@@ -1846,7 +1894,8 @@ export class Builder {
    * opens its chat on the route directly, which mints its own tokens.)
    */
   async session(owner: string) {
-    if (this.v2 && await this.runtimeForOwner(owner) === "v2") return { agentId: this.v2.config.agentId, token: "", expiresAt: Date.now() + 900_000, endpoint: CHAT_PATH };
+    const v2 = await this.activeV2(owner);
+    if (v2) return { agentId: v2.client.config.agentId, token: "", expiresAt: Date.now() + 900_000, endpoint: CHAT_PATH };
     const agentId = await this.ensureAgent(owner);
     const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"] });
     return { agentId, token, expiresAt, endpoint: CHAT_PATH };
@@ -2254,12 +2303,12 @@ export class Builder {
     })().catch(error => { this.tools = undefined; throw error; });
   }
 
-  /** Only the configured v2 agent can list or invoke these tools. */
+  /** Only the configured v2 builders can list or invoke these tools. */
   toolServerV2(request: Request): Promise<Response> {
-    const canary = this.config.v2Canary;
-    if (!canary) return Promise.resolve(new Response(null, { status: 404 }));
+    if (!this.v2ByAgent.size) return Promise.resolve(new Response(null, { status: 404 }));
     this.v2Tools ??= serveTools(async identity => {
-      if (!isBuilderV2Identity(canary, identity)) throw new ApiError(403, "forbidden", "Tool access is limited to the configured v2 builder");
+      const canary = this.v2ByOwner.get(identity.subject)?.client.config;
+      if (!canary || !isBuilderV2Identity(canary, identity)) throw new ApiError(403, "forbidden", "Tool access is limited to the configured v2 builders");
       if (await this.runtimeForOwner(canary.owner) !== "v2") throw new ApiError(403, "forbidden", "This builder is not active on v2");
       await this.caller(identity);
       const { list_bots, open_bot, read_sdk_reference, read_guide, check, save, versions, read_version_file,
@@ -2291,7 +2340,7 @@ export class Builder {
         }),
       }, this.config.db);
     }, {
-      runtime: BUILDER_V2_RUNTIME, tenant: canary.tenantId,
+      runtime: BUILDER_V2_RUNTIME, tenant: Array.from(this.v2ByAgent.values(), client => client.config.tenantId),
       audience: new URL(BUILDER_V2_TOOLS_PATH, this.config.publicUrl).toString(),
       metadata: false,
       ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
@@ -2307,7 +2356,7 @@ export class Builder {
   private async caller(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string }> {
     if (identity?.context?.builder !== "user") throw new Error("This agent is not a camel-builder chat, so these tools don't answer it");
     const { rows } = await this.config.db.query("select a.agent, u.banned_at from builder_agents a left join users u on u.id = a.owner where a.owner = $1", [identity.subject]);
-    if (!rows[0] || (rows[0].agent !== identity.agent && !isBuilderV2Identity(this.config.v2Canary, identity))) {
+    if (!rows[0] || (rows[0].agent !== identity.agent && !isBuilderV2Identity(this.v2ByOwner.get(identity.subject)?.client.config, identity))) {
       throw new Error("This agent is not its person's camel-builder, so these tools don't answer it");
     }
     if (rows[0].banned_at) throw new Error(`${ACCOUNT_BANNED} Stop now: these tools answer it no more.`);
@@ -2536,7 +2585,8 @@ export class Builder {
   private async useTemplate(bot: { id: string; name: string }, ids: readonly string[]) {
     const { draft, versions } = await this.drafts.readVersions(bot.id);
     if (draft.problems.length) throw new Error(`The draft can't be read whole (${draft.problems.map(problem => `${problem.file ? `${problem.file}: ` : ""}${problem.message}`).join("; ")}): fix that first`);
-    const plan = await planTemplate(draft.files, ids, { starter: TEMPLATE });
+    // The live version's forms count with the templates' (a bot's own module may have some): fit.ts's liveForms.
+    const plan = await planTemplate(draft.files, ids, { starter: TEMPLATE, liveForms: await liveForms(this.config.db, bot.id) });
     const record = async (written: readonly string[]) => {
       try { await recordCopies(this.config.db, bot.id, plan.writes, written, templatesVersion()); }
       catch (error) { console.log(JSON.stringify({ type: "template_record_failed", bot: bot.id, error: (error as Error).message })); }
@@ -2725,7 +2775,7 @@ export class Builder {
     const caller = await this.caller(identity);
     const by = identity?.approval?.by;
     const from = by?.from;
-    const who = identity && isBuilderV2Identity(this.config.v2Canary, identity)
+    const who = identity && isBuilderV2Identity(this.v2ByOwner.get(identity.subject)?.client.config, identity)
       ? by?.id
       : typeof from === "string" ? from : from && typeof from === "object" && typeof (from as { id?: unknown }).id === "string" ? (from as { id: string }).id : typeof by?.actor === "string" ? by.actor : undefined;
     if (!identity?.approval || who !== caller.owner) throw new Error("This needs the person's own approval, which camelRun asks for in the chat");
@@ -3207,28 +3257,34 @@ export class Builder {
     const templateList = schema.Array(schema.String(), { description: `Template ids: ${catalog.map(entry => entry.id).join(", ")}` });
     const useTemplate: Record<string, Tool> = templates ? {
       template_updates: tool({
-        description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
+        description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. `pages`: its modules' dashboard pages it never had (module ids), which the update adds with the two lines bot.ts needs, and why any isn't added (tell the owner). The owner may take the fixes without the pages: a page goes in only when update_templates names it. Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
-          const found = await this.ownedBot(context.identity, args.bot);
+          const actor = await this.actor(context.identity);
+          const found = await this.actorBot(actor, args.bot);
           const updates = this.config.templateUpdates;
           if (!updates) throw new Error("Template updates are off on this node.");
           const plan = await updates.preview(found.id);
-          const canApply = (plan.state === "ready" || plan.state === "held") && !plan.draftInProgress;
+          // An editor can read the plan, and is never shown a yes they can't give.
+          const owner = plan.owner === actor.owner;
+          const canApply = owner && (plan.state === "ready" || plan.state === "held") && !plan.draftInProgress && !plan.tooBig;
+          const pages = plan.pages && (plan.pages.add.length || plan.pages.skipped.length) ? plan.pages : null;
           return {
             bot: found, pending: plan.pending.map(({ version, kind, summary }) => ({ version, kind, summary })),
             manifestChanges: plan.manifestChanges,
-            files: plan.files.map(file => ({ path: file.path,
-              whatHappens: file.action === "edited" ? "you edited it" : file.action === "deleted" ? "you deleted it" : file.action === "removed" ? "the templates removed it" : "will change",
+            files: plan.files.map(file => ({ path: file.path, whatHappens: WHAT_HAPPENS[file.action] ?? "will change",
               ...(file.manualMerge ? { why: "This file needs a manual merge." } : {}), preview: file.preview })),
-            canApply, why: canApply ? null : plan.draftInProgress ? "The draft is in progress. Publish or discard it and wait for its worker before updating templates." : plan.reason,
-            lastUpdate: await updates.lastUpdate(found.id),
+            ...(pages ? { pages: { add: pageModules(pages.add), notAdded: notAddedPages(pages, owner), what: TEMPLATE_PAGES_WHAT } } : {}),
+            canApply, why: canApply ? null : !owner ? TEMPLATE_OWNER_ONLY : plan.draftInProgress ? "The draft is in progress. Publish or discard it and wait for its worker before updating templates." : plan.reason,
+            // Nor an undo: undo_template_update is the owner's alone too.
+            lastUpdate: await updates.lastUpdate(found.id).then(last => (last && !owner ? { ...last, canUndo: false } : last)),
           };
         },
       }),
       update_templates: tool({
-        description: "Apply all pending template fixes together. Never overwrites the owner's edits. Call it for the owner's yes in the card, rather than asking in words; don't call it again after a decline. Checks before publishing and fails safe, keeping the bot as it was if checks fail. Takes the bot's id (template_updates or list_bots).",
-        input: schema.Object({ bot: botId }),
+        description: "Apply all pending template fixes together, and add the modules' dashboard pages template_updates lists that the owner wants (`pages`). Never overwrites the owner's edits. Call it for the owner's yes in the card, rather than asking in words; don't call it again after a decline. Checks before publishing and fails safe, keeping the bot as it was if checks fail; a page that fails them is left out and the fixes still go. Takes the bot's id (template_updates or list_bots).",
+        input: schema.Object({ bot: botId,
+          pages: schema.Optional(schema.Array(schema.String(), { description: "The module ids of template_updates' pages.add the owner said yes to. Only those pages are added: a page the owner wasn't shown (a newer release since) never is. Left out or []: the fixes without any page." })) }),
         needsApproval: true,
         timeoutMs: 120_000,
         execute: async (args, context) => {
@@ -3239,17 +3295,21 @@ export class Builder {
           // It writes the draft too: not while its manager agent works on it.
           await this.notHeld({}, found);
           return this.once(context, caller, "update_templates", async () => {
-            const result = await updates.apply(found.id, { mode: "request", user: caller.owner });
+            // Only the pages named: a list left out is none, so no page goes in that the owner wasn't shown and said yes to.
+            const result = await updates.apply(found.id, { mode: "request", user: caller.owner, pages: args.pages ?? [] });
+            const planned = result.status === "applied" ? result.plan?.pages : undefined;
+            const pages = planned && (planned.add.length || planned.skipped.length) ? planned : null;
             return { bot: found, status: result.status, version: result.row?.to_version ?? null,
               ...(result.manifestChanges ? { manifestChanges: result.manifestChanges } : {}),
-              whatHappened: result.status === "applied" ? `The bot is live at version ${result.row!.to_version}.`
+              ...(pages ? { pages: { added: pageModules(pages.add), notAdded: notAddedPages(pages) } } : {}),
+              whatHappened: result.status === "applied" ? `The bot is live at version ${result.row!.to_version}.${pages?.add.length ? ` ${DASHBOARD_NEXT}` : ""}`
                 : result.status === "blocked" ? `These files need a manual merge: ${result.plan.files.filter(file => file.action === "edited" || file.action === "deleted").map(file => file.path).join(", ")}. Your edits were kept.`
                   : result.status === "failed" ? `The new version failed its checks. The bot was left as it was. ${result.reason}` : result.reason };
           }, async kept => kept);
         },
       }),
       undo_template_update: tool({
-        description: "Undo a bot's last template update by releasing its previous code as a new version. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (template_updates or list_bots).",
+        description: `Undo a bot's last template update by releasing its previous code as a new version. ${TEMPLATE_UNDO_WHAT} The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (template_updates or list_bots).`,
         input: schema.Object({ bot: botId }),
         needsApproval: true,
         timeoutMs: 120_000,
@@ -3263,7 +3323,7 @@ export class Builder {
           return this.once(context, caller, "undo_template_update", async () => {
             const result = await updates.undo(found.id, caller.owner);
             return { bot: found, version: result.version, restoredVersion: result.restoredVersion,
-              whatHappened: `The bot went back to the code from version ${result.restoredVersion}, live at version ${result.version}.` };
+              whatHappened: `The bot went back to the code from version ${result.restoredVersion}, live at version ${result.version}. ${TEMPLATE_UNDO_WHAT}` };
           }, async kept => kept);
         },
       }),

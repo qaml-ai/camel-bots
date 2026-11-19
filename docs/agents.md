@@ -75,7 +75,8 @@ export default {
   - `stream`: `true` streams the answer into Discord as the event's reply (below); `{ channel }` streams it as a new
     message in one of the bot's channels; left out, nothing is posted and the bot answers from its `agent` handler.
   - `user`: who is speaking, `{ id, name }`; the event's user by default. The model sees it (several people share a
-    channel's agent), and the bot's tools get it.
+    channel's agent), and the bot's tools get it. In a DM it's always the person there: the option is ignored, so bot
+    code can't claim someone else (its owner, whose DMs may carry what others' may not: docs/operations/camel-app-rules.md).
   - `maxUsd`, `maxSeconds`: lower this turn's limits below the manifest's (**later** for `maxSeconds`: camelRun takes
     run limits per agent only; see the gaps).
   - `data`: up to 8 string values of the bot's own, given back on the turn's `agent` event.

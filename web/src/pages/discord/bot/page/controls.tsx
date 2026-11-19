@@ -234,16 +234,17 @@ export function ControlsBar({ controls, state, set, timer, off }: { controls: Li
 }
 
 /**
- * A filter of three or more: the app's own select, as a quiet box with its label, and its pick beside the label once
- * it is not the first choice. Its list keeps the app's 32px lines (the 40px ones are a window's).
+ * A filter of three or more: the app's own select, as a quiet box with its label and, shut, its pick beside it, as
+ * any select shows what is chosen (kit 5, §5: "Show Every rule", the first choice too). Its list keeps the app's 32px
+ * lines (the 40px ones are a window's).
  */
 function FilterPick({ filter, value, off, onPick }: { filter: Filter; value: string; off?: boolean; onPick: (value: string) => void }) {
-  const chosen = filter.choices.find(choice => String(choice.value) === value);
-  const set = chosen && chosen !== filter.choices[0];
+  const chosen = filter.choices.find(choice => String(choice.value) === value) ?? filter.choices[0];
+  const set = chosen !== undefined && chosen !== filter.choices[0];
   return <Select value={`=${value}`} onValueChange={next => onPick(next.slice(1))} disabled={off}>
-    <SelectPrimitive.Trigger className={cn("dash-filter dash-focus", set && "is-set")} aria-label={set ? `${filter.label}: ${chosen.label}` : filter.label}>
+    <SelectPrimitive.Trigger className={cn("dash-filter dash-focus", set && "is-set")} aria-label={chosen ? `${filter.label}: ${chosen.label}` : filter.label}>
       <span>{filter.label}</span>
-      {set ? <b>{chosen.label}</b> : null}
+      {chosen ? <b>{chosen.label}</b> : null}
       <SelectPrimitive.Icon asChild><ChevronDown aria-hidden="true" /></SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
     <SelectContent position="popper" align="start" sideOffset={4} className={DASH_LIST}>

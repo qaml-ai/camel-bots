@@ -116,7 +116,8 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
   (ban an account and its bots, or one bot: docs/operations/bans.md), `unban user <id> [reason...]` and `unban bot <id|name> [reason...]`
   (lift them; a bot stays paused), `repair migrations <bot> [--dry-run] [reason...]` (puts back database steps a live
   version dropped, as a new version; `--dry-run` alone lists every bot it would fix), `dms pause <app> <reason...>` and `dms resume <app> [note...]`
-  (pause or resume every DM from that app; `dms` reads the current stops), and `definitions --apply` (deletes unused agent definitions). `bans` only reads (what is banned
+  (pause or resume every DM from that app; `dms` reads the current stops), `picture remove <id> [reason...]` (deletes a page picture and records who removed it and why),
+  and `definitions --apply` (deletes unused agent definitions). `pictures <bot|server|user>` only reads picture rows (no links or bytes). `bans` only reads (what is banned
   now, and the history). Run those only with the operator's own words, when they ask.
 - **New limits**: default to none. Ship one only for an observed problem or real platform risk, with `limitHit`, words saying what to do next, and a way past it or why there is none ([rule](docs/operations/README.md#budgets-and-limits)).
 - Code and docs in this repo are written plainly: short sentences, the facts and the numbers, no marketing. Match the

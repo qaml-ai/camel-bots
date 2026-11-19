@@ -15,6 +15,7 @@ import { TurnStream, splitMessage } from "../src/app/stream.ts";
 import { dailyLimit } from "../src/app/agents.ts";
 import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
 import { DiscordApps, LocalTokenVault, dmButtonRow } from "../src/discord/index.ts";
+import { hasDmInvite } from "../src/discord/camel-app-rules.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -160,6 +161,48 @@ test("a shared-app bot's answer in a DM: every message of the stream starts with
   await lost.finish("");
   assert.deepEqual(calls.map(call => [call.method, call.body.content, call.body.attachments?.length ?? 0]), [["POST", "-# support", 1], ["POST", "-# support\n-# The image couldn't be shown.", 0]]);
   assert.equal(posted, 4);
+});
+
+test("a Camel's-app bot's answer in a DM to someone other than its owner: invite links are taken out as it streams, and the first is told once", async () => {
+  const calls: Array<{ method: string; body: any }> = [];
+  const rest = {
+    post: async (_path: string, init?: { body?: unknown }) => { calls.push({ method: "POST", body: init?.body }); return { id: "900000000000000001" }; },
+    patch: async (_path: string, init?: { body?: unknown }) => { calls.push({ method: "PATCH", body: init?.body }); return { id: "x" }; },
+    delete: async () => {},
+  };
+  let held = 0;
+  const stream = (noInvites: boolean) => new TurnStream({
+    bot: BOT, rest: rest as any, directory: { recordSent: async () => {} }, state: { target: { kind: "channel", channel: "200000000000000099" }, messages: [] },
+    save: async () => {}, nameLine: "-# support", ...(noInvites ? { noInvites: { held: () => { held++; } } } : {}),
+  });
+  const held1 = stream(true);
+  await held1.finish("Join our server: https://discord.gg/acme and say hi. Or discord.com/invite/acme2.");
+  assert.deepEqual(calls.map(call => call.body.content), ["-# support\nJoin our server: (invite link removed) and say hi. Or (invite link removed)."]);
+  assert.equal(held, 1);
+  // To its owner (no noInvites), the link goes as written.
+  calls.length = 0;
+  await stream(false).finish("Here's the invite: https://discord.gg/acme");
+  assert.deepEqual(calls.map(call => call.body.content), ["-# support\nHere's the invite: https://discord.gg/acme"]);
+  assert.equal(held, 1);
+  // A status line naming a site it reads loses the link too, but the owner isn't told: the answer had none.
+  calls.length = 0;
+  await stream(true).finish("All good.", "🌐 reading discord.gg");
+  assert.deepEqual(calls.map(call => call.body.content), ["-# support\nAll good.\n\n-# 🌐 reading (invite link removed)"]);
+  assert.equal(held, 1);
+  // A link glued to a long word reads as another site until the split cuts it free: each message is cleaned too.
+  calls.length = 0;
+  await stream(true).finish(`hi ${"a".repeat(1893)}discord.gg/abc`);
+  assert.ok(calls.length >= 2, String(calls.length));
+  assert.ok(calls.every(call => !hasDmInvite({ content: call.body.content })), JSON.stringify(calls.map(call => call.body.content.slice(-40))));
+  // Told once a turn, kept in its saved state: a node taking the turn over isn't told again.
+  const state = { target: { kind: "channel" as const, channel: "200000000000000099" }, messages: [] };
+  let told = 0;
+  const first = new TurnStream({ bot: BOT, rest: rest as any, directory: { recordSent: async () => {} }, state, save: async () => {}, noInvites: { held: () => { told++; } } });
+  first.show("See discord.gg/acme");
+  await first.finish("See discord.gg/acme");
+  const taken = new TurnStream({ bot: BOT, rest: rest as any, directory: { recordSent: async () => {} }, state, save: async () => {}, noInvites: { held: () => { told++; } } });
+  await taken.finish("See discord.gg/acme, again");
+  assert.equal(told, 1);
 });
 
 test("how a turn reads: its end from the request's record, its text and status from its events", () => {
@@ -381,6 +424,47 @@ test("a shared-app bot's agent answering a DM: each message starts with the bot'
   await a.dms.settled();
   const counts = Object.fromEntries((await a.db.query("select kind, count::int as n from dm_counts")).rows.map(entry => [entry.kind, entry.n]));
   assert.deepEqual(counts, { bot_reply: 2 });
+});
+
+test("a shared-app bot's agent answering someone's DM: a server invite link is taken out and camel-builder will tell the owner; to its owner, it stays", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  const { camelRun, rest, a } = env;
+  const DM = "200000000000000098";
+  await a.db.query("update discord_bots set dm_chat_carried = true where bot = $1", [BOT]);
+  const answer = "You can join our server at https://discord.gg/acme for help.";
+  camelRun.state.script = async turn => {
+    await turn.say(answer);
+    return { reply: answer, costUsd: 0.001 };
+  };
+  const ask = async () => {
+    const event: MessageEvent = { ...env.message("How do I get help?"), guild: null, channel: DM };
+    const dispatched = await a.dispatcher.dispatch(event);
+    assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
+  };
+  await ask();
+  const [row] = await env.delivered(1);
+  const shown = await env.shown(row.id, rest.find("POST", `/channels/${DM}/messages`));
+  assert.deepEqual(shown, ["-# support\nYou can join our server at (invite link removed) for help."]);
+  assert.deepEqual((await a.db.query("select rule, pending from camel_rule_hits where bot = $1", [BOT])).rows, [{ rule: "camel_app_dm_invite", pending: 1 }]);
+  // Its owner gets the link.
+  await a.db.query("insert into users (id, name) values ($1, 'Ana') on conflict do nothing", [USER.id]);
+  await a.db.query("insert into app_bots (bot, owner) values ($1, $2) on conflict (bot) do update set owner = excluded.owner", [BOT, USER.id]);
+  await ask();
+  const rows = await env.delivered(2);
+  const posts = rest.find("POST", `/channels/${DM}/messages`);
+  assert.deepEqual(await env.shown(rows[1].id, posts.slice(1)), [`-# support\n${answer}`]);
+  assert.equal((await a.db.query("select pending from camel_rule_hits where bot = $1", [BOT])).rows[0].pending, 1);
+  // Bot code can't claim its owner in someone else's DM: the turn is the DM's person's, and the link goes.
+  const stranger = { id: "300000000000000002", name: "Sam" };
+  const event: MessageEvent = { ...env.message("Any invite?"), guild: null, channel: DM, user: stranger };
+  await a.agents.send({
+    bot: BOT, event, name: null, key: DM, text: "Any invite?", options: { stream: true, user: { id: USER.id, name: "Ana" } },
+    stream: { takeResponse: () => null, checkChannel: async () => DM },
+  });
+  const [, , third] = await env.delivered(3);
+  assert.equal((await a.db.query("select user_id from bot_agent_turns where id = $1", [third.id])).rows[0].user_id, stranger.id);
+  assert.deepEqual(await env.shown(third.id, rest.find("POST", `/channels/${DM}/messages`).slice(2)), ["-# support\nYou can join our server at (invite link removed) for help."]);
+  assert.equal((await a.db.query("select pending from camel_rule_hits where bot = $1", [BOT])).rows[0].pending, 2);
 });
 
 test("dispatched DMs: a shared-app bot's reply has its name line, shortened to fit with a warning, and is counted; an own app's bot's reply and agent answer have neither", { skip, timeout: 120_000 }, async () => {
@@ -1165,7 +1249,7 @@ test("round 3: tool origins never trust keys; only the recorded voice agent gets
   const { agentToolsHandler } = await import("../src/api/agent-tools.ts");
   const { Versions } = await import("../src/app/versions.ts");
   const events: BotEvent[] = [];
-  const handler = agentToolsHandler({ db, versions: { released: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
+  const handler = agentToolsHandler({ db, versions: { releasedManifest: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
     runtime: runtime.url, tenant: async () => "test", publicUrl: PUBLIC_URL,
     dispatch: async event => { events.push(event); return { ran: false, reason: "captured" }; } });
   const key = `voice-${GUILD}`;
@@ -1203,4 +1287,23 @@ test("round 3: tool origins never trust keys; only the recorded voice agent gets
   await db.query("insert into app_bots (bot, owner) values ($1, 'keyed-owner') on conflict do nothing", [BOT]);
   await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [BOT, GUILD]);
   assert.equal((await call("keyed-owner")).guild, null, "an other server never from a key");
+});
+
+test("a failed tool hands its agent the error's first line only: its stack, naming the bot's files, stays with the owner", async () => {
+  const db = (await testDatabase()).pool(), runtime = await fakeAgentRuntime();
+  after(() => runtime.close());
+  const { agentToolsHandler } = await import("../src/api/agent-tools.ts");
+  const { Versions } = await import("../src/app/versions.ts");
+  const error = "TypeError: Cannot read properties of undefined (reading 'id')\n    at lookup (lib/orders.ts:12)\n    at Object.run (bot.ts:30)";
+  const handler = agentToolsHandler({ db, versions: { releasedManifest: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
+    runtime: runtime.url, tenant: async () => "test", publicUrl: PUBLIC_URL,
+    dispatch: async () => ({ ran: true, node: "node", outcome: { ok: false, reason: "code", error, wallMs: 1, logs: [] } }) });
+  await db.query("insert into bot_agents (bot, name, key, agent_id) values ($1, 'helper', 'k', 'failing')", [BOT]);
+  const token = await runtime.rt.token({ subject: `bot:${BOT}`, agent: "failing", context: { bot: BOT, agent: "helper", key: "k" }, tenant: "test" }, toolsAudience("test", BOT, PUBLIC_URL));
+  const response = await handler(new Request(`${PUBLIC_URL}/agents/mcp/${BOT}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup", arguments: {} } }) }), BOT);
+  assert.equal(response.status, 200);
+  const { result } = await response.json() as { result: { isError?: boolean; content: Array<{ type: string; text: string }> } };
+  assert.equal(result.isError, true);
+  assert.deepEqual(result.content, [{ type: "text", text: "TypeError: Cannot read properties of undefined (reading 'id')" }]);
 });

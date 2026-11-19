@@ -4,7 +4,8 @@
  * characters, and finished with the outcome's whole text. The bot never touches it; the host makes every message, with
  * no mentions allowed.
  */
-import { dmDeliveryRefused, finalDmRefusal } from "../discord/rest.ts";
+import { withoutInvites } from "../discord/camel-app-rules.ts";
+import { dmDeliveryRefused, finalDmRefusal, type RequestOptions } from "../discord/rest.ts";
 import type { Snowflake } from "../types.ts";
 import { FILE_LIMITS, MessageFlags, PersonaGone, asPersonaReply, checkFiles, type BotDirectory, type DiscordRest, type Persona, type Personas } from "../discord/index.ts";
 import type { StreamTarget } from "./agents.ts";
@@ -71,6 +72,8 @@ export interface StreamState {
   shown?: string[];
   /** The agent's tools' own lines for while they run (BotToolSpec.working), by tool name, as the turn started. */
   working?: Record<string, string>;
+  /** A server invite link was taken out of the answer and its owner will be told (`noInvites`): once per turn. */
+  inviteHeld?: boolean;
 }
 
 export interface TurnStreamOptions {
@@ -91,6 +94,8 @@ export interface TurnStreamOptions {
    * as a persona's can't be a Discord reply.
    */
   personas?: { sends: Pick<Personas, "persona" | "send" | "edit" | "delete">; guild: Parameters<Personas["persona"]>[1]; replyLine?: string };
+  /** Whose its persona requests are, for the guard on Discord's refusals (src/discord/invalid-requests.ts), as `rest`'s. */
+  guard?: Pick<RequestOptions, "who" | "actor">;
   /** A presented image's bytes (its signed link), at most `maxBytes`. */
   download?: (image: PresentedImage, maxBytes: number) => Promise<Uint8Array>;
   /** A builder's non-image files, such as HTML and ZIP: fresh download links instead of silently dropping them. */
@@ -102,6 +107,11 @@ export interface TurnStreamOptions {
   nameLine?: string;
   /** Told of each new message the answer posts (the DM counts, src/discord/dm-counts.ts). */
   posted?: () => void;
+  /**
+   * A Camel's-app bot's answer in a DM to someone other than its owner (docs/operations/camel-app-rules.md): server
+   * invite links are taken out of it, and `held` is told the first time one is.
+   */
+  noInvites?: { held: () => void };
   /** Messages the answer may take (STREAM_LIMITS.messages by default), and the line ending the last when it's cut. */
   messages?: number;
   cut?: string;
@@ -262,7 +272,7 @@ export class TurnStream {
           await this.options.directory.recordSent(bot, target.channel, sent.id, this.options.depth).catch(() => {});
         }
       } else if (first?.via === "channel") await rest.patch(`/channels/${target.channel}/messages/${first.id}`, { body, files: checked });
-      else if (first?.via === "webhook") await this.options.personas!.sends.edit(first.webhook!, target.channel, first.id, { ...body, allowed_mentions: NONE }, checked);
+      else if (first?.via === "webhook") await this.options.personas!.sends.edit(first.webhook!, target.channel, first.id, { ...body, allowed_mentions: NONE }, checked, this.options.guard);
       // The interaction's token has run out (or nothing was written): a message of their own, unless it was private.
       else if (!(target.kind === "interaction" && target.ephemeral)) {
         const sent = await rest.post<{ id: Snowflake }>(`/channels/${target.channel}/messages`, {
@@ -322,14 +332,23 @@ export class TurnStream {
    * each starting with the name line (a chunk and the line fit Discord's 2,000 characters).
    */
   private pieces(): string[] {
-    const body = [this.text.trim(), this.status ? `-# ${this.status}` : ""].filter(Boolean).join("\n\n");
+    const clean = (text: string) => this.options.noInvites ? withoutInvites(text) : text;
+    const text = clean(this.text.trim());
+    // Only the answer's own links are told: a status line can name a site it reads ("reading discord.gg"). Saved with
+    // the next message it writes, so a turn another node takes over isn't told again.
+    if (text !== this.text.trim() && !this.state.inviteHeld) {
+      this.state.inviteHeld = true;
+      this.options.noInvites!.held();
+    }
+    const body = [text, this.status ? `-# ${clean(this.status)}` : ""].filter(Boolean).join("\n\n");
     if (!body) return [];
-    const pieces = splitMessage(body);
+    // Again after splitting and cutting: a link glued to a long word reads as another site until a cut frees it.
+    const pieces = splitMessage(body).map(clean);
     const most = this.options.messages ?? STREAM_LIMITS.messages;
     if (pieces.length <= most) return pieces.map(piece => this.lined(piece));
     const kept = pieces.slice(0, most);
     const cut = this.options.cut ?? "-# (cut: the answer is longer than Discord can show)";
-    kept[most - 1] = `${kept[most - 1]!.slice(0, STREAM_LIMITS.chunk - cut.length - 2)}\n${cut}`;
+    kept[most - 1] = `${clean(kept[most - 1]!.slice(0, STREAM_LIMITS.chunk - cut.length - 2))}\n${cut}`;
     return kept.map(piece => this.lined(piece));
   }
 
@@ -350,7 +369,7 @@ export class TurnStream {
           await rest.patch(`${hook}/messages/${index === 0 ? "@original" : message.id}`, { auth: false, body: { content, allowed_mentions: NONE } });
         } else if (message.via === "webhook") {
           // Its webhook deleted: what it wrote stays as it is.
-          await this.options.personas!.sends.edit(message.webhook!, target.channel, message.id, { content: this.withLine(index, content), allowed_mentions: NONE })
+          await this.options.personas!.sends.edit(message.webhook!, target.channel, message.id, { content: this.withLine(index, content), allowed_mentions: NONE }, undefined, this.options.guard)
             .catch(error => { if (!(error instanceof PersonaGone)) throw error; });
         } else {
           await rest.patch(`/channels/${target.channel}/messages/${message.id}`, { body: { content, allowed_mentions: NONE } });
@@ -373,7 +392,7 @@ export class TurnStream {
       const hook = this.hook;
       if (message.via === "hook" && !hook) continue;
       await (message.via === "hook" ? rest.delete(`${hook}/messages/${message.id}`, { auth: false })
-        : message.via === "webhook" ? this.options.personas!.sends.delete(message.webhook!, target.channel, message.id)
+        : message.via === "webhook" ? this.options.personas!.sends.delete(message.webhook!, target.channel, message.id, this.options.guard)
         : rest.delete(`/channels/${target.channel}/messages/${message.id}`)).catch(() => {});
     }
     await this.options.save(this.state);
@@ -408,9 +427,9 @@ export class TurnStream {
     const first = this.state.messages.length === 0;
     const personas = this.options.personas;
     if (personas) {
-      this.persona ??= personas.sends.persona(this.options.bot, personas.guild, target.channel);
+      this.persona ??= personas.sends.persona(this.options.bot, personas.guild, target.channel, undefined, this.options.guard);
       const persona = await this.persona;
-      const id = persona && await personas.sends.send(persona, { content: this.withLine(index, content), allowed_mentions: NONE }, undefined, undefined, this.options.depth);
+      const id = persona && await personas.sends.send(persona, { content: this.withLine(index, content), allowed_mentions: NONE }, undefined, undefined, this.options.depth, this.options.guard);
       if (persona && id) return { id, via: "webhook", webhook: persona.webhook };
     }
     const sent = await rest.post<{ id: Snowflake }>(`/channels/${target.channel}/messages`, {

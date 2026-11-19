@@ -1,0 +1,119 @@
+{
+  "v": 1,
+  "kit": 5,
+  "id": "shown-zones",
+  "title": {
+    "lit": "Kit 5"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "server",
+      "args": {}
+    },
+    {
+      "name": "events",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [
+    "zone"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 5"
+      }
+    },
+    "c": [
+      {
+        "t": "Text",
+        "p": {
+          "format": {
+            "lit": "datetime"
+          },
+          "zone": {
+            "lit": "America/New_York"
+          }
+        },
+        "c": [
+          {
+            "data": 0,
+            "path": [
+              "at"
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Stat",
+        "p": {
+          "label": {
+            "lit": "When"
+          },
+          "value": {
+            "data": 0,
+            "path": [
+              "at"
+            ]
+          },
+          "format": {
+            "lit": "relative"
+          },
+          "zone": {
+            "config": "zone"
+          }
+        }
+      },
+      {
+        "t": "Table",
+        "p": {
+          "of": {
+            "data": 1,
+            "path": [
+              "rows"
+            ]
+          },
+          "columns": {
+            "lit": [
+              {
+                "key": "at",
+                "label": "When",
+                "format": "date"
+              },
+              {
+                "key": "at",
+                "label": "Local",
+                "format": "datetime"
+              },
+              {
+                "key": "at",
+                "label": "Server",
+                "format": "relative"
+              }
+            ]
+          },
+          "columnZones": {
+            "args": {
+              "0": {
+                "lit": "UTC"
+              },
+              "1": {
+                "config": "zone"
+              },
+              "2": {
+                "data": 1,
+                "path": [
+                  "tz"
+                ]
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

@@ -5,7 +5,7 @@ import type { Ctx, InteractionEvent } from "camel-bots";
 import type { Timer } from "../core/index.ts";
 import { DEFAULT_PINGS, PING_MAX } from "./config.ts";
 import { COPY, inWords } from "./copy.ts";
-import { canReview, canReviewAny } from "./reviewers.ts";
+import { canReview, canReviewAny, refuse, type Actor, type Result } from "./reviewers.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
 import { getApp, listPings, listPositions, saveApp, setPing } from "./store.ts";
 import { tell } from "./thread.ts";
@@ -24,11 +24,15 @@ export async function pingTargets(ctx: Ctx, core: AppsCore, guild: string, posit
 }
 
 /** Ping me for new ones / Stop pinging me (`applications:pings`): the presser's own place on the list. */
+export async function setPings(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, on?: boolean): Promise<Result<{ on: boolean }>> {
+  if (!(await canReviewAny(ctx, core, guild, actor.id))) return refuse("reviewer", COPY.notReviewer);
+  on = await setPing(ctx, guild, actor.id, on ?? !(await listPings(ctx, guild)).includes(actor.id));
+  return { ok: true, text: on ? COPY.pingOn : COPY.pingOff, on };
+}
+
 export async function pingsClick(event: InteractionEvent, ctx: Ctx, core: AppsCore): Promise<void> {
-  const guild = event.guild!;
-  if (!(await canReviewAny(ctx, core, guild, event.user.id))) return tell(ctx, COPY.notReviewer);
-  const on = await setPing(ctx, guild, event.user.id, !(await listPings(ctx, guild)).includes(event.user.id));
-  await tell(ctx, on ? COPY.pingOn : COPY.pingOff);
+  const result = await setPings(ctx, core, event.guild!, event.user);
+  await tell(ctx, result.text);
 }
 
 /** The one reminder (`remind` timer), under the card, while it still waits. */

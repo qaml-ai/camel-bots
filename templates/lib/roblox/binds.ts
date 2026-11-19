@@ -49,13 +49,17 @@ const POWER_WORDS: Partial<Record<CommandPermission, string>> = {
   administrator: "Administrator", manageServer: "Manage Server", manageRoles: "Manage Roles", ban: "Ban Members", kick: "Kick Members",
 };
 
+export function dangerousPowers(role: GuildRole | undefined): string[] {
+  return role ? DANGEROUS.filter(permission => role.permissions.includes(permission)).map(permission => POWER_WORDS[permission]!) : [];
+}
+
 /**
  * Why name matching leaves a role alone, or null: it carries one of `DANGEROUS`, which a rank shouldn't grant because
  * the role's name looks like the rank's. Staff add such a role on the Roles page when they mean to.
  */
 export function dangerousMatch(role: GuildRole | undefined): string | null {
   if (!role) return null;
-  const powers = DANGEROUS.filter(permission => role.permissions.includes(permission)).map(permission => POWER_WORDS[permission]!);
+  const powers = dangerousPowers(role);
   return powers.length ? TEXT.refuseDangerous(roleMention(role.id), powers.join(", ")) : null;
 }
 

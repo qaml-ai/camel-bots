@@ -1,0 +1,4 @@
+import { Page, Section, Text, Stat, List, Table, Window, Form, Field, FieldList, Submit, Button, Switch, Tag, Message, Modal, bot, config } from "@camel/ui";
+export default <Page title="Kit 5">
+<List of={bot.data("rows")} opens="edit">{(row) => <Text>{row.name}</Text>}</List><Window id="edit" title="Edit">{(row) => <Section><Text format="datetime" zone={row.tz}>{row.at}</Text><Stat label="When" value={row.at} format="relative" zone={row.tz} /><Table of={bot.data("events",{id:row.id})} columns={[{key:"at",label:"When",format:"date",zone:row.tz}]} /><Form action={bot.method("save")}><Field name="at" label="When" type="time" zone={row.tz} /></Form></Section>}</Window>
+</Page>;

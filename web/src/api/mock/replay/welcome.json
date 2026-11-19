@@ -1,0 +1,3734 @@
+{
+  "module": "welcome",
+  "recordedAt": 1795047227713,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "welcome",
+    "title": {
+      "lit": "Welcome"
+    },
+    "order": 12,
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "welcome_overview",
+        "args": {}
+      },
+      {
+        "name": "welcome_preview",
+        "args": {
+          "kind": {
+            "lit": "welcome"
+          },
+          "part": {
+            "lit": "card"
+          }
+        }
+      },
+      {
+        "name": "welcome_start_preview",
+        "args": {}
+      },
+      {
+        "name": "welcome_preview",
+        "args": {
+          "kind": {
+            "lit": "goodbye"
+          },
+          "part": {
+            "lit": "goodbye"
+          }
+        }
+      },
+      {
+        "name": "welcome_people",
+        "args": {
+          "show": {
+            "lit": "all"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      }
+    ],
+    "methods": [
+      "welcome_save",
+      "welcome_send",
+      "welcome_guide"
+    ],
+    "configKeys": [],
+    "sourceHash": "923f7cf1e6136f7c",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Welcome"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 12
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Joined this week"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "joined"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "user-plus"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Welcomed"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "welcomed"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "party-popper"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Left"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "left"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "user-minus"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Waiting for a card"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "waiting"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "hourglass"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "waiting_hint"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Is it working?"
+            },
+            "icon": {
+              "lit": "circle-check"
+            },
+            "fold": {
+              "lit": true
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "all_ok"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "all_ok_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "List",
+              "p": {
+                "of": {
+                  "data": 0,
+                  "path": [
+                    "checks"
+                  ]
+                }
+              },
+              "row": {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Tag",
+                    "p": {
+                      "text": {
+                        "row": [
+                          "tag"
+                        ]
+                      },
+                      "tone": {
+                        "row": [
+                          "tone"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "channel"
+                      },
+                      "when": {
+                        "row": [
+                          "channel"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "channel"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Is it working?"
+            },
+            "icon": {
+              "lit": "triangle-alert"
+            },
+            "unless": {
+              "data": 0,
+              "path": [
+                "all_ok"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "List",
+              "p": {
+                "of": {
+                  "data": 0,
+                  "path": [
+                    "checks"
+                  ]
+                }
+              },
+              "row": {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Tag",
+                    "p": {
+                      "text": {
+                        "row": [
+                          "tag"
+                        ]
+                      },
+                      "tone": {
+                        "row": [
+                          "tone"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "channel"
+                      },
+                      "when": {
+                        "row": [
+                          "channel"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "channel"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Welcome card"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Welcome card"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "welcome_save"
+                        },
+                        "args": {
+                          "args": {
+                            "part": {
+                              "lit": "card"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "welcome_channel"
+                            },
+                            "label": {
+                              "lit": "Post welcomes in"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "announcement"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "channel"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Leave it empty to use the server's system channel. The bot must be added there."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "welcome_emoji"
+                            },
+                            "label": {
+                              "lit": "Emoji"
+                            },
+                            "type": {
+                              "lit": "emoji"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "emoji"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Shown before the title. Leave it empty for none."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "title"
+                            },
+                            "label": {
+                              "lit": "Title"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "max": {
+                              "lit": 100
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "title"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "{server} puts the server's name in. {name} is the new member's name."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "message"
+                            },
+                            "label": {
+                              "lit": "Message"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "multiline": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 1000
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "message"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "{user} pings them. {name} is their name, {server} the server's, {count} how many members, {nth} like 120th."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "welcome_color"
+                            },
+                            "label": {
+                              "lit": "Card colour"
+                            },
+                            "type": {
+                              "lit": "color"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "color"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "picture"
+                            },
+                            "label": {
+                              "lit": "Picture or GIF"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "max": {
+                              "lit": 300
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "picture"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "A link ending in .png, .jpg, .gif or .webp, shown under the words. Discord file links stop working after a day."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Message",
+                          "p": {
+                            "live": {
+                              "lit": true
+                            },
+                            "of": {
+                              "data": 1,
+                              "path": [
+                                "card"
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "It uses your saved settings. Save first if you changed something."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "welcome_send"
+                        },
+                        "args": {
+                          "args": {
+                            "what": {
+                              "lit": "test"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Send a test"
+                        },
+                        "confirm": {
+                          "lit": "It posts a test welcome with you as the new member, and deletes it after a minute."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Send a test welcome?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "data": 0,
+                              "path": [
+                                "test_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Welcome DM"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "has_dm"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Also DM new members"
+                        },
+                        "hint": {
+                          "lit": "Each new member also gets the welcome in a DM. Some people have DMs from servers off."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "dm"
+                          ]
+                        },
+                        "action": {
+                          "lit": "welcome_save"
+                        },
+                        "args": {
+                          "args": {
+                            "part": {
+                              "lit": "dmOn"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "dm_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "dm_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "welcome_save"
+                        },
+                        "args": {
+                          "args": {
+                            "part": {
+                              "lit": "dm"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "dm_message"
+                            },
+                            "label": {
+                              "lit": "DM words"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "multiline": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 1000
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "dm_message"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "{name}, {server} and {count} fill in."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "When and how"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "welcome_save"
+                        },
+                        "args": {
+                          "args": {
+                            "part": {
+                              "lit": "when"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "when"
+                            },
+                            "label": {
+                              "lit": "Welcome them"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "when"
+                              ]
+                            },
+                            "choices": {
+                              "data": 0,
+                              "path": [
+                                "when_choices"
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Say hi button"
+                        },
+                        "hint": {
+                          "lit": "Members press it to greet a newcomer. It adds their name to the card, with no ping."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "say_hi"
+                          ]
+                        },
+                        "action": {
+                          "lit": "welcome_save"
+                        },
+                        "args": {
+                          "args": {
+                            "part": {
+                              "lit": "sayHi"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Check names first"
+                        },
+                        "hint": {
+                          "lit": "Leaves rude names and ads out of welcomes. An AI check, about 2 credits for 1,000 joins."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "check_names"
+                          ]
+                        },
+                        "action": {
+                          "lit": "welcome_save"
+                        },
+                        "args": {
+                          "args": {
+                            "part": {
+                              "lit": "checkNames"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Roles"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "roles_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "roles_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Form",
+                  "p": {
+                    "action": {
+                      "lit": "welcome_save"
+                    },
+                    "args": {
+                      "args": {
+                        "part": {
+                          "lit": "roles"
+                        }
+                      }
+                    },
+                    "submit": {
+                      "lit": "Save"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "welcome_roles"
+                        },
+                        "label": {
+                          "lit": "Roles for everyone who joins"
+                        },
+                        "type": {
+                          "lit": "role"
+                        },
+                        "multiple": {
+                          "lit": true
+                        },
+                        "max": {
+                          "lit": 5
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "roles"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Bots don't get them. Never pick a role that opens the server when it verifies people."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "welcome_delay"
+                        },
+                        "label": {
+                          "lit": "Wait before giving them"
+                        },
+                        "type": {
+                          "lit": "duration"
+                        },
+                        "min": {
+                          "lit": 0
+                        },
+                        "max": {
+                          "lit": 604800000
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "delay"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "0 gives the roles right away. Wait 10 minutes if new people must read the rules first."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "welcome_bot_roles"
+                        },
+                        "label": {
+                          "lit": "Roles for bots that join"
+                        },
+                        "type": {
+                          "lit": "role"
+                        },
+                        "multiple": {
+                          "lit": true
+                        },
+                        "max": {
+                          "lit": 3
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "bot_roles"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Apps that join get these, and no welcome."
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Agreeing to the rules"
+                    },
+                    "unless": {
+                      "data": 0,
+                      "path": [
+                        "verifies"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "welcome_save"
+                        },
+                        "args": {
+                          "args": {
+                            "part": {
+                              "lit": "agree"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "welcome_agree_role"
+                            },
+                            "label": {
+                              "lit": "Role for agreeing"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "agree_role"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Given when someone presses I agree on the rules. Leave it empty and agreeing just says thanks."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "menus_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "menus_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Start here"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Start here card"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "A card to pin where new people land: your words, where to go first, and the rules with an I agree button."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "welcome_guide"
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "start_text"
+                            },
+                            "label": {
+                              "lit": "Words"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "multiline": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 500
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "start_text"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "{server} fills in."
+                            }
+                          }
+                        },
+                        {
+                          "t": "FieldList",
+                          "p": {
+                            "name": {
+                              "lit": "welcome_guide"
+                            },
+                            "label": {
+                              "lit": "Where to go first"
+                            },
+                            "add": {
+                              "lit": "Add a channel"
+                            },
+                            "max": {
+                              "lit": 5
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "guide"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Shown on welcome cards too."
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "channel"
+                                },
+                                "label": {
+                                  "lit": "Channel"
+                                },
+                                "type": {
+                                  "lit": "channel"
+                                },
+                                "channelTypes": {
+                                  "lit": [
+                                    "text",
+                                    "announcement",
+                                    "forum",
+                                    "voice"
+                                  ]
+                                },
+                                "required": {
+                                  "lit": true
+                                }
+                              }
+                            },
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "note"
+                                },
+                                "label": {
+                                  "lit": "What it's for"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "max": {
+                                  "lit": 80
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "t": "FieldList",
+                          "p": {
+                            "name": {
+                              "lit": "welcome_rules"
+                            },
+                            "label": {
+                              "lit": "Rules"
+                            },
+                            "add": {
+                              "lit": "Add a rule"
+                            },
+                            "max": {
+                              "lit": 15
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "rules"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "One rule a row. Drag to reorder."
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "text"
+                                },
+                                "label": {
+                                  "lit": "Rule"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "max": {
+                                  "lit": 200
+                                },
+                                "required": {
+                                  "lit": true
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "discord_page"
+                            },
+                            "label": {
+                              "lit": "Also point to"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "discord_page"
+                              ]
+                            },
+                            "choices": {
+                              "lit": [
+                                {
+                                  "label": "Nothing more",
+                                  "value": "none"
+                                },
+                                {
+                                  "label": "Channels & Roles",
+                                  "value": "customize"
+                                },
+                                {
+                                  "label": "Browse Channels",
+                                  "value": "browse"
+                                },
+                                {
+                                  "label": "Server Guide",
+                                  "value": "guide"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Message",
+                          "p": {
+                            "live": {
+                              "lit": true
+                            },
+                            "of": {
+                              "data": 2,
+                              "path": [
+                                "card"
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Rules show when someone presses Rules."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "start_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "welcome_send"
+                        },
+                        "args": {
+                          "args": {
+                            "what": {
+                              "lit": "start"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Post the Start here card"
+                        },
+                        "submit": {
+                          "lit": "Post it"
+                        },
+                        "confirm": {
+                          "lit": "The bot posts the card in the channel you pick. Pin it in that channel yourself, so new people see it first. Posting it again replaces the old one."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Post the Start here card"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "welcome_post_channel"
+                            },
+                            "label": {
+                              "lit": "Post it in"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "announcement"
+                              ]
+                            },
+                            "required": {
+                              "lit": true
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Goodbye and log"
+                }
+              },
+              "c": [
+                {
+                  "t": "Switch",
+                  "p": {
+                    "label": {
+                      "lit": "Goodbye messages"
+                    },
+                    "hint": {
+                      "lit": "Says so when someone leaves. Discord can't tell a ban from a leave."
+                    },
+                    "value": {
+                      "data": 0,
+                      "path": [
+                        "goodbye"
+                      ]
+                    },
+                    "action": {
+                      "lit": "welcome_save"
+                    },
+                    "args": {
+                      "args": {
+                        "part": {
+                          "lit": "goodbyeOn"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "t": "Form",
+                  "p": {
+                    "action": {
+                      "lit": "welcome_save"
+                    },
+                    "args": {
+                      "args": {
+                        "part": {
+                          "lit": "goodbye"
+                        }
+                      }
+                    },
+                    "submit": {
+                      "lit": "Save"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "welcome_goodbye_channel"
+                        },
+                        "label": {
+                          "lit": "Post goodbyes in"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text",
+                            "announcement"
+                          ]
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "goodbye_channel"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Leave it empty to use the welcome channel."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "goodbye_message"
+                        },
+                        "label": {
+                          "lit": "Goodbye message"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "max": {
+                          "lit": 300
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "goodbye_message"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "{name} and {count} fill in."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Message",
+                      "p": {
+                        "live": {
+                          "lit": true
+                        },
+                        "of": {
+                          "data": 3,
+                          "path": [
+                            "card"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Join log for staff"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "welcome_save"
+                        },
+                        "args": {
+                          "args": {
+                            "part": {
+                              "lit": "log"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "welcome_log_channel"
+                            },
+                            "label": {
+                              "lit": "Join log"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "log_channel"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Arrivals, account ages, hidden names and waves, once a minute at most. Leave it empty to turn it off."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "People"
+                },
+                "count": {
+                  "data": 0,
+                  "path": [
+                    "hidden"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Chart",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "days"
+                      ]
+                    },
+                    "kind": {
+                      "lit": "bar"
+                    },
+                    "x": {
+                      "lit": "day"
+                    },
+                    "y": {
+                      "lit": [
+                        "joined",
+                        "left"
+                      ]
+                    },
+                    "names": {
+                      "lit": {
+                        "joined": "Joined",
+                        "left": "Left"
+                      }
+                    },
+                    "label": {
+                      "lit": "The last 7 days"
+                    }
+                  }
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 4,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "search": {
+                      "lit": "Search by name"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "Everyone",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Welcomed",
+                              "value": "welcomed"
+                            },
+                            {
+                              "label": "Name hidden",
+                              "value": "hidden"
+                            },
+                            {
+                              "label": "Waiting",
+                              "value": "waiting"
+                            },
+                            {
+                              "label": "Left",
+                              "value": "left"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "name",
+                          "label": "Member",
+                          "avatar": "avatar"
+                        },
+                        {
+                          "key": "joined_at",
+                          "label": "Joined",
+                          "format": "relative"
+                        },
+                        {
+                          "key": "status",
+                          "label": "Status",
+                          "tag": "tone"
+                        },
+                        {
+                          "key": "roles_line",
+                          "label": "Roles"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "Nobody joined in the last 7 days. Joins are kept for 7 days."
+                    }
+                  },
+                  "row": {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "welcome_send"
+                      },
+                      "args": {
+                        "args": {
+                          "what": {
+                            "lit": "name"
+                          },
+                          "member": {
+                            "row": [
+                              "user_id"
+                            ]
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Welcome them by name"
+                      },
+                      "when": {
+                        "row": [
+                          "can_name"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "The check hid their name. This posts a welcome with it."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Welcome "
+                          },
+                          {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          {
+                            "lit": " by name?"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "search": [
+    "kira",
+    "zzzz"
+  ],
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000041",
+        "name": "rules",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000042",
+        "name": "games",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000043",
+        "name": "announcements",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000044",
+        "name": "events",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000045",
+        "name": "clips",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000046",
+        "name": "town-hall",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000047",
+        "name": "staff-lounge",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000048",
+        "name": "counting",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000049",
+        "name": "join-log",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000021",
+        "name": "Lounge",
+        "kind": "voice",
+        "category": null
+      },
+      {
+        "id": "200000000000000050",
+        "name": "Game night",
+        "kind": "voice",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      },
+      {
+        "id": "400000000000000951",
+        "name": "Server Booster",
+        "color": 16023551
+      },
+      {
+        "id": "400000000000000952",
+        "name": "Giveaway Host",
+        "color": 3066993
+      },
+      {
+        "id": "400000000000000956",
+        "name": "VIP",
+        "color": 15844367
+      }
+    ],
+    "members": [
+      {
+        "id": "218340561972840000",
+        "name": "Mika",
+        "username": "mika",
+        "avatar": null
+      },
+      {
+        "id": "218340561972847919",
+        "name": "Rowan",
+        "username": "rowan",
+        "avatar": null
+      },
+      {
+        "id": "218340561972855838",
+        "name": "Ada Lin",
+        "username": "ada_lin",
+        "avatar": null
+      },
+      {
+        "id": "218340561972863757",
+        "name": "Noor",
+        "username": "noor",
+        "avatar": null
+      },
+      {
+        "id": "218340561972871676",
+        "name": "Kai",
+        "username": "kai",
+        "avatar": null
+      },
+      {
+        "id": "218340561972879595",
+        "name": "Jun Park",
+        "username": "jun_park",
+        "avatar": null
+      },
+      {
+        "id": "218340561972887514",
+        "name": "Priya",
+        "username": "priya",
+        "avatar": null
+      },
+      {
+        "id": "218340561972895433",
+        "name": "Theo",
+        "username": "theo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972903352",
+        "name": "Lena",
+        "username": "lena",
+        "avatar": null
+      },
+      {
+        "id": "218340561972911271",
+        "name": "Sam",
+        "username": "sam",
+        "avatar": null
+      },
+      {
+        "id": "218340561972919190",
+        "name": "Yuki",
+        "username": "yuki",
+        "avatar": null
+      },
+      {
+        "id": "218340561972927109",
+        "name": "Ezra",
+        "username": "ezra",
+        "avatar": null
+      },
+      {
+        "id": "218340561972935028",
+        "name": "Mateo",
+        "username": "mateo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972942947",
+        "name": "Inès",
+        "username": "inès",
+        "avatar": null
+      },
+      {
+        "id": "218340561972950866",
+        "name": "Oskar",
+        "username": "oskar",
+        "avatar": null
+      },
+      {
+        "id": "218340561972958785",
+        "name": "Hana",
+        "username": "hana",
+        "avatar": null
+      },
+      {
+        "id": "218340561972966704",
+        "name": "Felix",
+        "username": "felix",
+        "avatar": null
+      },
+      {
+        "id": "218340561972974623",
+        "name": "Zoë",
+        "username": "zoë",
+        "avatar": null
+      },
+      {
+        "id": "218340561972982542",
+        "name": "Ravi",
+        "username": "ravi",
+        "avatar": null
+      },
+      {
+        "id": "218340561972990461",
+        "name": "Nia",
+        "username": "nia",
+        "avatar": null
+      },
+      {
+        "id": "218340561972998380",
+        "name": "Ola",
+        "username": "ola",
+        "avatar": null
+      },
+      {
+        "id": "218340561973006299",
+        "name": "Bea",
+        "username": "bea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973014218",
+        "name": "Leo",
+        "username": "leo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973022137",
+        "name": "Iris",
+        "username": "iris",
+        "avatar": null
+      },
+      {
+        "id": "218340561973030056",
+        "name": "Tomás",
+        "username": "tomás",
+        "avatar": null
+      },
+      {
+        "id": "218340561973037975",
+        "name": "Amara",
+        "username": "amara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973045894",
+        "name": "Finn",
+        "username": "finn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973053813",
+        "name": "Sora",
+        "username": "sora",
+        "avatar": null
+      },
+      {
+        "id": "218340561973061732",
+        "name": "Dax",
+        "username": "dax",
+        "avatar": null
+      },
+      {
+        "id": "218340561973069651",
+        "name": "Elif",
+        "username": "elif",
+        "avatar": null
+      },
+      {
+        "id": "218340561973077570",
+        "name": "Bianca",
+        "username": "bianca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973085489",
+        "name": "Cole",
+        "username": "cole",
+        "avatar": null
+      },
+      {
+        "id": "218340561973093408",
+        "name": "Dina",
+        "username": "dina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973101327",
+        "name": "Emeka",
+        "username": "emeka",
+        "avatar": null
+      },
+      {
+        "id": "218340561973109246",
+        "name": "Freya",
+        "username": "freya",
+        "avatar": null
+      },
+      {
+        "id": "218340561973117165",
+        "name": "Gus",
+        "username": "gus",
+        "avatar": null
+      },
+      {
+        "id": "218340561973125084",
+        "name": "Hiro",
+        "username": "hiro",
+        "avatar": null
+      },
+      {
+        "id": "218340561973133003",
+        "name": "Isla",
+        "username": "isla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973140922",
+        "name": "Jonas",
+        "username": "jonas",
+        "avatar": null
+      },
+      {
+        "id": "218340561973148841",
+        "name": "Kira",
+        "username": "kira",
+        "avatar": null
+      },
+      {
+        "id": "218340561973156760",
+        "name": "Luca",
+        "username": "luca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973164679",
+        "name": "Mina",
+        "username": "mina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973172598",
+        "name": "Nate",
+        "username": "nate",
+        "avatar": null
+      },
+      {
+        "id": "218340561973180517",
+        "name": "Orla",
+        "username": "orla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973188436",
+        "name": "Pia",
+        "username": "pia",
+        "avatar": null
+      },
+      {
+        "id": "218340561973196355",
+        "name": "Quinn",
+        "username": "quinn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973204274",
+        "name": "Rhea",
+        "username": "rhea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973212193",
+        "name": "Soren",
+        "username": "soren",
+        "avatar": null
+      },
+      {
+        "id": "218340561973220112",
+        "name": "Tess",
+        "username": "tess",
+        "avatar": null
+      },
+      {
+        "id": "218340561973228031",
+        "name": "Uri",
+        "username": "uri",
+        "avatar": null
+      },
+      {
+        "id": "218340561973235950",
+        "name": "Vera",
+        "username": "vera",
+        "avatar": null
+      },
+      {
+        "id": "218340561973243869",
+        "name": "Wes",
+        "username": "wes",
+        "avatar": null
+      },
+      {
+        "id": "218340561973251788",
+        "name": "Xena",
+        "username": "xena",
+        "avatar": null
+      },
+      {
+        "id": "218340561973259707",
+        "name": "Yara",
+        "username": "yara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973267626",
+        "name": "Zed",
+        "username": "zed",
+        "avatar": null
+      },
+      {
+        "id": "218340561973275545",
+        "name": "Alma",
+        "username": "alma",
+        "avatar": null
+      },
+      {
+        "id": "218340561973283464",
+        "name": "Bruno",
+        "username": "bruno",
+        "avatar": null
+      },
+      {
+        "id": "218340561973291383",
+        "name": "Cleo",
+        "username": "cleo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973299302",
+        "name": "Dev",
+        "username": "dev",
+        "avatar": null
+      },
+      {
+        "id": "218340561973307221",
+        "name": "Eden",
+        "username": "eden",
+        "avatar": null
+      }
+    ],
+    "emojis": [
+      {
+        "id": "500000000000000001",
+        "name": "camel",
+        "animated": false
+      },
+      {
+        "id": "500000000000000002",
+        "name": "gg",
+        "animated": false
+      },
+      {
+        "id": "500000000000000003",
+        "name": "party",
+        "animated": true
+      }
+    ]
+  },
+  "access": {
+    "data": {
+      "welcome_overview": "guildAdmin",
+      "welcome_people": "guildAdmin",
+      "welcome_preview": "guildAdmin",
+      "welcome_start_preview": "guildAdmin"
+    },
+    "methods": {
+      "welcome_guide": "guildAdmin",
+      "welcome_save": "guildAdmin",
+      "welcome_send": "guildAdmin"
+    }
+  },
+  "empty": {
+    "welcome_overview": {
+      "joined": 0,
+      "welcomed": 0,
+      "left": 0,
+      "waiting": 0,
+      "hidden": 0,
+      "waiting_hint": "None waiting.",
+      "checks": [],
+      "days": [],
+      "channel": "",
+      "title": "Welcome, {name}!",
+      "emoji": "",
+      "message": "Hi {user}, make yourself at home in **{server}**. We're glad you're here!",
+      "color": 5793266,
+      "picture": "",
+      "when": "auto",
+      "when_choices": [
+        {
+          "label": "Automatic (recommended)",
+          "value": "auto"
+        },
+        {
+          "label": "As soon as they join",
+          "value": "join"
+        },
+        {
+          "label": "Once they agree to the rules",
+          "value": "rules"
+        }
+      ],
+      "say_hi": true,
+      "check_names": true,
+      "roles": [],
+      "delay": 0,
+      "bot_roles": [],
+      "agree_role": "",
+      "verifies": false,
+      "start_text": "Welcome to **{server}**! Here's where to begin.",
+      "guide": [],
+      "rules": [],
+      "discord_page": "none",
+      "goodbye": false,
+      "goodbye_channel": "",
+      "goodbye_message": "**{name}** left. We're {count} now.",
+      "log_channel": "",
+      "all_ok": false,
+      "all_ok_line": "",
+      "test_line": "Pick a welcome channel before sending a test.",
+      "start_line": "It isn't posted yet.",
+      "has_dm": false,
+      "dm": false,
+      "dm_message": "Welcome to **{server}**, {name}! Say hi in the server when you're ready."
+    },
+    "welcome_people": {
+      "rows": [],
+      "total": 0
+    },
+    "welcome_preview": {
+      "card": {
+        "layout": [
+          {
+            "type": "text",
+            "content": ""
+          }
+        ]
+      }
+    },
+    "welcome_start_preview": {
+      "card": {
+        "layout": [
+          {
+            "type": "text",
+            "content": ""
+          }
+        ]
+      }
+    }
+  },
+  "answers": [
+    {
+      "name": "welcome_overview",
+      "args": {},
+      "value": {
+        "joined": 40,
+        "welcomed": 38,
+        "left": 3,
+        "waiting": 2,
+        "hidden": 2,
+        "all_ok": true,
+        "all_ok_line": "Everything is working.",
+        "waiting_hint": "One card soon.",
+        "checks": [
+          {
+            "id": "joins",
+            "tag": "Working",
+            "tone": "success",
+            "text": "Joins reach the bot."
+          },
+          {
+            "id": "channel",
+            "tag": "Working",
+            "tone": "success",
+            "text": "Welcomes go to the welcome channel."
+          },
+          {
+            "id": "join-roles",
+            "tag": "Working",
+            "tone": "success",
+            "text": "New members get Member."
+          },
+          {
+            "id": "rules",
+            "tag": "Working",
+            "tone": "success",
+            "text": "6 rules."
+          },
+          {
+            "id": "menus",
+            "tag": "Working",
+            "tone": "success",
+            "text": "1 role menu."
+          }
+        ],
+        "days": [
+          {
+            "id": "2026-11-13",
+            "day": "Fri",
+            "joined": 6,
+            "left": 0
+          },
+          {
+            "id": "2026-11-14",
+            "day": "Sat",
+            "joined": 7,
+            "left": 1
+          },
+          {
+            "id": "2026-11-15",
+            "day": "Sun",
+            "joined": 7,
+            "left": 1
+          },
+          {
+            "id": "2026-11-16",
+            "day": "Mon",
+            "joined": 7,
+            "left": 1
+          },
+          {
+            "id": "2026-11-17",
+            "day": "Tue",
+            "joined": 7,
+            "left": 0
+          },
+          {
+            "id": "2026-11-18",
+            "day": "Wed",
+            "joined": 6,
+            "left": 0
+          },
+          {
+            "id": "2026-11-19",
+            "day": "Thu",
+            "joined": 0,
+            "left": 0
+          }
+        ],
+        "channel": "200000000000000001",
+        "title": "Welcome to {server}, {name}!",
+        "emoji": "🎉",
+        "message": "Hi {user}, make yourself at home in **{server}**. Grab a role in #rules and say hi!",
+        "color": 5763719,
+        "picture": "https://cdn.discordapp.com/embed/avatars/3.png",
+        "when": "auto",
+        "when_choices": [
+          {
+            "label": "Automatic (recommended)",
+            "value": "auto"
+          },
+          {
+            "label": "As soon as they join",
+            "value": "join"
+          },
+          {
+            "label": "Once they agree to the rules",
+            "value": "rules"
+          }
+        ],
+        "say_hi": true,
+        "check_names": true,
+        "roles": [
+          "100000000000000012"
+        ],
+        "delay": 0,
+        "bot_roles": [],
+        "agree_role": "",
+        "verifies": false,
+        "start_text": "Welcome to **{server}**! Here's where to begin.",
+        "guide": [
+          {
+            "id": "200000000000000041",
+            "channel": "200000000000000041",
+            "note": "Read these first, then press I agree."
+          },
+          {
+            "id": "200000000000000001",
+            "channel": "200000000000000001",
+            "note": "Chat about anything, and say hi."
+          },
+          {
+            "id": "200000000000000042",
+            "channel": "200000000000000042",
+            "note": "Find people to play with."
+          }
+        ],
+        "rules": [
+          {
+            "id": "1",
+            "text": "Be kind. No harassment, hate or personal attacks."
+          },
+          {
+            "id": "2",
+            "text": "Keep each channel on its topic. Memes go in #general."
+          },
+          {
+            "id": "3",
+            "text": "No spam, invite links or self-promotion without asking a mod."
+          },
+          {
+            "id": "4",
+            "text": "No NSFW content anywhere in the server."
+          },
+          {
+            "id": "5",
+            "text": "Spoilers go behind spoiler tags for the first week."
+          },
+          {
+            "id": "6",
+            "text": "Listen to the mods. If you disagree, message one of them."
+          }
+        ],
+        "discord_page": "none",
+        "goodbye": true,
+        "goodbye_channel": "200000000000000001",
+        "goodbye_message": "**{name}** left. We're {count} now.",
+        "log_channel": "200000000000000049",
+        "test_line": "It goes to the welcome channel for you to see.",
+        "menus_line": "You have 1 role menu. Change them with /menu in Discord.",
+        "has_dm": false,
+        "dm": false,
+        "dm_message": "Welcome to **{server}**, {name}! Say hi in the server when you're ready.",
+        "start_line": "The Start here card is up in the channel you picked."
+      }
+    },
+    {
+      "name": "welcome_preview",
+      "args": {
+        "kind": "welcome",
+        "part": "card"
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 5763719,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "## 🎉 Welcome to Test server, Ada!",
+                    "Hi <@300000000000000001>, make yourself at home in **Test server**. Grab a role in #rules and say hi!"
+                  ],
+                  "accessory": {
+                    "type": "thumbnail",
+                    "url": "https://cdn.discordapp.com/embed/avatars/0.png"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "**Start here**\n<#200000000000000041> Read these first, then press I agree.\n<#200000000000000001> Chat about anything, and say hi.\n<#200000000000000042> Find people to play with."
+                },
+                {
+                  "type": "gallery",
+                  "items": [
+                    {
+                      "url": "https://cdn.discordapp.com/embed/avatars/3.png"
+                    }
+                  ]
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "welcome:hi",
+                      "label": "Say hi",
+                      "style": "secondary",
+                      "emoji": "👋",
+                      "disabled": true
+                    },
+                    {
+                      "type": "button",
+                      "customId": "welcome:tour:0",
+                      "label": "Pick your roles",
+                      "style": "secondary",
+                      "emoji": "🎭",
+                      "disabled": true
+                    },
+                    {
+                      "type": "button",
+                      "customId": "welcome:rules",
+                      "label": "Rules",
+                      "style": "secondary",
+                      "emoji": "📜",
+                      "disabled": true
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "content": "-# You're member #4."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "users": {
+          "300000000000000001": "Ada"
+        },
+        "channels": {
+          "200000000000000041": "rules",
+          "200000000000000001": "general",
+          "200000000000000042": "games"
+        }
+      }
+    },
+    {
+      "name": "welcome_start_preview",
+      "args": {},
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 5763719,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## 👋 Start here\nWelcome to **Test server**! Here's where to begin."
+                },
+                {
+                  "type": "text",
+                  "content": "<#200000000000000041> Read these first, then press I agree.\n<#200000000000000001> Chat about anything, and say hi.\n<#200000000000000042> Find people to play with."
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "welcome:rules",
+                      "label": "Rules",
+                      "style": "secondary",
+                      "emoji": "📜"
+                    },
+                    {
+                      "type": "button",
+                      "customId": "welcome:tour:0",
+                      "label": "Pick your roles",
+                      "style": "secondary",
+                      "emoji": "🎭"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "content": "-# New here? Press Rules first."
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000041": "rules",
+          "200000000000000001": "general",
+          "200000000000000042": "games"
+        }
+      }
+    },
+    {
+      "name": "welcome_preview",
+      "args": {
+        "kind": "goodbye",
+        "part": "goodbye"
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "**Ada** left. We're 3 now."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "welcome_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561973148841",
+            "user_id": "218340561973148841",
+            "name": "Kira",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1795029303796,
+            "status": "Waiting for a card",
+            "tone": "default",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973140922",
+            "user_id": "218340561973140922",
+            "name": "Jonas",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1795017679894,
+            "status": "Waiting for a card",
+            "tone": "default",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973133003",
+            "user_id": "218340561973133003",
+            "name": "Isla",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1795006055991,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973125084",
+            "user_id": "218340561973125084",
+            "name": "Hiro",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794994432089,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973117165",
+            "user_id": "218340561973117165",
+            "name": "Gus",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794982808186,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973109246",
+            "user_id": "218340561973109246",
+            "name": "Freya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794966084284,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973101327",
+            "user_id": "218340561973101327",
+            "name": "Emeka",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794954460381,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973093408",
+            "user_id": "218340561973093408",
+            "name": "Dina",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794942836479,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973085489",
+            "user_id": "218340561973085489",
+            "name": "Cole",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794931212577,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973077570",
+            "user_id": "218340561973077570",
+            "name": "Bianca",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794919588674,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973069651",
+            "user_id": "218340561973069651",
+            "name": "Elif",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794902864772,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973061732",
+            "user_id": "218340561973061732",
+            "name": "Dax",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794891240869,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973053813",
+            "user_id": "218340561973053813",
+            "name": "Sora",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794879616967,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973045894",
+            "user_id": "218340561973045894",
+            "name": "Finn",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794867993064,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973037975",
+            "user_id": "218340561973037975",
+            "name": "Amara",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794856369162,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973030056",
+            "user_id": "218340561973030056",
+            "name": "Tomás",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794839645259,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973022137",
+            "user_id": "218340561973022137",
+            "name": "Iris",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794828021357,
+            "status": "Left quickly",
+            "tone": "muted",
+            "roles_line": "None",
+            "can_name": false
+          },
+          {
+            "id": "218340561973014218",
+            "user_id": "218340561973014218",
+            "name": "Leo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794816397455,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973006299",
+            "user_id": "218340561973006299",
+            "name": "Bea",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794804773552,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972998380",
+            "user_id": "218340561972998380",
+            "name": "Ola",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794793149650,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972990461",
+            "user_id": "218340561972990461",
+            "name": "Nia",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794776425747,
+            "status": "Name hidden",
+            "tone": "warning",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972982542",
+            "user_id": "218340561972982542",
+            "name": "Ravi",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794764801845,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972974623",
+            "user_id": "218340561972974623",
+            "name": "Zoë",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794753177942,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972966704",
+            "user_id": "218340561972966704",
+            "name": "Felix",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794741554040,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972958785",
+            "user_id": "218340561972958785",
+            "name": "Hana",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794729930138,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          }
+        ],
+        "total": 40
+      }
+    },
+    {
+      "name": "welcome_people",
+      "args": {
+        "limit": 25,
+        "page": 2,
+        "show": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972950866",
+            "user_id": "218340561972950866",
+            "name": "Oskar",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794713206235,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972942947",
+            "user_id": "218340561972942947",
+            "name": "Inès",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794701582333,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972935028",
+            "user_id": "218340561972935028",
+            "name": "Mateo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794689958430,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972927109",
+            "user_id": "218340561972927109",
+            "name": "Ezra",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794678334528,
+            "status": "Left",
+            "tone": "muted",
+            "roles_line": "None",
+            "can_name": false
+          },
+          {
+            "id": "218340561972919190",
+            "user_id": "218340561972919190",
+            "name": "Yuki",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794666710625,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972911271",
+            "user_id": "218340561972911271",
+            "name": "Sam",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794649986723,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972903352",
+            "user_id": "218340561972903352",
+            "name": "Lena",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794638362820,
+            "status": "Name hidden",
+            "tone": "warning",
+            "roles_line": "Given",
+            "can_name": true
+          },
+          {
+            "id": "218340561972895433",
+            "user_id": "218340561972895433",
+            "name": "Theo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794626738918,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972887514",
+            "user_id": "218340561972887514",
+            "name": "Priya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794615115016,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972879595",
+            "user_id": "218340561972879595",
+            "name": "Jun Park",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794603491113,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972871676",
+            "user_id": "218340561972871676",
+            "name": "Kai",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794586767211,
+            "status": "Left",
+            "tone": "muted",
+            "roles_line": "None",
+            "can_name": false
+          },
+          {
+            "id": "218340561972863757",
+            "user_id": "218340561972863757",
+            "name": "Noor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794575143308,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972855838",
+            "user_id": "218340561972855838",
+            "name": "Ada Lin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794563519406,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972847919",
+            "user_id": "218340561972847919",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794551895503,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972840000",
+            "user_id": "218340561972840000",
+            "name": "Mika",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794540271601,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          }
+        ],
+        "total": 40
+      }
+    },
+    {
+      "name": "welcome_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "welcomed"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561973133003",
+            "user_id": "218340561973133003",
+            "name": "Isla",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1795006055991,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973125084",
+            "user_id": "218340561973125084",
+            "name": "Hiro",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794994432089,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973117165",
+            "user_id": "218340561973117165",
+            "name": "Gus",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794982808186,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973109246",
+            "user_id": "218340561973109246",
+            "name": "Freya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794966084284,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973101327",
+            "user_id": "218340561973101327",
+            "name": "Emeka",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794954460381,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973093408",
+            "user_id": "218340561973093408",
+            "name": "Dina",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794942836479,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973085489",
+            "user_id": "218340561973085489",
+            "name": "Cole",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794931212577,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973077570",
+            "user_id": "218340561973077570",
+            "name": "Bianca",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794919588674,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973069651",
+            "user_id": "218340561973069651",
+            "name": "Elif",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794902864772,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973061732",
+            "user_id": "218340561973061732",
+            "name": "Dax",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794891240869,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973053813",
+            "user_id": "218340561973053813",
+            "name": "Sora",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794879616967,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973045894",
+            "user_id": "218340561973045894",
+            "name": "Finn",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794867993064,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973037975",
+            "user_id": "218340561973037975",
+            "name": "Amara",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794856369162,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973030056",
+            "user_id": "218340561973030056",
+            "name": "Tomás",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794839645259,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973014218",
+            "user_id": "218340561973014218",
+            "name": "Leo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794816397455,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973006299",
+            "user_id": "218340561973006299",
+            "name": "Bea",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794804773552,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972998380",
+            "user_id": "218340561972998380",
+            "name": "Ola",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794793149650,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972982542",
+            "user_id": "218340561972982542",
+            "name": "Ravi",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794764801845,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972974623",
+            "user_id": "218340561972974623",
+            "name": "Zoë",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794753177942,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972966704",
+            "user_id": "218340561972966704",
+            "name": "Felix",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794741554040,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972958785",
+            "user_id": "218340561972958785",
+            "name": "Hana",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794729930138,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972950866",
+            "user_id": "218340561972950866",
+            "name": "Oskar",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794713206235,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972942947",
+            "user_id": "218340561972942947",
+            "name": "Inès",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794701582333,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972935028",
+            "user_id": "218340561972935028",
+            "name": "Mateo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794689958430,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972919190",
+            "user_id": "218340561972919190",
+            "name": "Yuki",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794666710625,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          }
+        ],
+        "total": 33
+      }
+    },
+    {
+      "name": "welcome_people",
+      "args": {
+        "limit": 25,
+        "page": 2,
+        "show": "welcomed"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972911271",
+            "user_id": "218340561972911271",
+            "name": "Sam",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794649986723,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972895433",
+            "user_id": "218340561972895433",
+            "name": "Theo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794626738918,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972887514",
+            "user_id": "218340561972887514",
+            "name": "Priya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794615115016,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972879595",
+            "user_id": "218340561972879595",
+            "name": "Jun Park",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794603491113,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972863757",
+            "user_id": "218340561972863757",
+            "name": "Noor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794575143308,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972855838",
+            "user_id": "218340561972855838",
+            "name": "Ada Lin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794563519406,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972847919",
+            "user_id": "218340561972847919",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794551895503,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972840000",
+            "user_id": "218340561972840000",
+            "name": "Mika",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794540271601,
+            "status": "Welcomed",
+            "tone": "success",
+            "roles_line": "Given",
+            "can_name": false
+          }
+        ],
+        "total": 33
+      }
+    },
+    {
+      "name": "welcome_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "hidden"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972990461",
+            "user_id": "218340561972990461",
+            "name": "Nia",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794776425747,
+            "status": "Name hidden",
+            "tone": "warning",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561972903352",
+            "user_id": "218340561972903352",
+            "name": "Lena",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794638362820,
+            "status": "Name hidden",
+            "tone": "warning",
+            "roles_line": "Given",
+            "can_name": true
+          }
+        ],
+        "total": 2
+      }
+    },
+    {
+      "name": "welcome_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "waiting"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561973148841",
+            "user_id": "218340561973148841",
+            "name": "Kira",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1795029303796,
+            "status": "Waiting for a card",
+            "tone": "default",
+            "roles_line": "Given",
+            "can_name": false
+          },
+          {
+            "id": "218340561973140922",
+            "user_id": "218340561973140922",
+            "name": "Jonas",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1795017679894,
+            "status": "Waiting for a card",
+            "tone": "default",
+            "roles_line": "Given",
+            "can_name": false
+          }
+        ],
+        "total": 2
+      }
+    },
+    {
+      "name": "welcome_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "left"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561973022137",
+            "user_id": "218340561973022137",
+            "name": "Iris",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794828021357,
+            "status": "Left quickly",
+            "tone": "muted",
+            "roles_line": "None",
+            "can_name": false
+          },
+          {
+            "id": "218340561972927109",
+            "user_id": "218340561972927109",
+            "name": "Ezra",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794678334528,
+            "status": "Left",
+            "tone": "muted",
+            "roles_line": "None",
+            "can_name": false
+          },
+          {
+            "id": "218340561972871676",
+            "user_id": "218340561972871676",
+            "name": "Kai",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1794586767211,
+            "status": "Left",
+            "tone": "muted",
+            "roles_line": "None",
+            "can_name": false
+          }
+        ],
+        "total": 3
+      }
+    },
+    {
+      "name": "welcome_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "kira",
+        "show": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561973148841",
+            "user_id": "218340561973148841",
+            "name": "Kira",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "joined_at": 1795029303796,
+            "status": "Waiting for a card",
+            "tone": "default",
+            "roles_line": "Given",
+            "can_name": false
+          }
+        ],
+        "total": 1
+      }
+    },
+    {
+      "name": "welcome_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    }
+  ],
+  "done": [
+    {
+      "method": "welcome_save",
+      "args": {
+        "on": true,
+        "part": "sayHi"
+      },
+      "done": "Turned on the Say hi button."
+    }
+  ]
+}

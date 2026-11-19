@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
-import { CAMEL_APP_RULES as limits, camelRuleMessage, hasDmInvite, type CamelRule } from "../src/discord/camel-app-rules.ts";
+import { CAMEL_APP_RULES as limits, INVITE_REMOVED, camelRuleMessage, hasDmInvite, withoutInvites, type CamelRule } from "../src/discord/camel-app-rules.ts";
 import type { OutgoingMail } from "../src/api/mail.ts";
 import { TurnStream, type StreamState } from "../src/app/stream.ts";
 import { resumeDmStop } from "./discord/dm-stops.ts";
@@ -17,6 +17,7 @@ import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import { appNews, ownerNoticeDm } from "../src/ops/owner-notices.ts";
 import { classOf, digest, dmAlerts, notify, OpsWatcher, reconcile } from "../src/ops/watcher.ts";
 import { FakeRest, snowflake, until } from "./discord/fakes.ts";
+import { resetDiscordGuard } from "../src/discord/invalid-requests.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
@@ -42,6 +43,8 @@ const alerts: OutgoingMail[] = [];
 const mail = { from: "ops@example.test", to: ["team@example.test"], mailer: { async send(message: OutgoingMail) { alerts.push(message); } } };
 let first: PgBotDirectory, second: PgBotDirectory;
 beforeEach(async () => {
+  // A test's refusals aren't the next test's (invalid-requests.ts remembers them for the same request).
+  resetDiscordGuard();
   await db.query("truncate discord_actions, camel_rule_hits, bot_choosers, app_dm_stops, ops_events, ops_findings");
   await db.query("delete from ops_state where key = 'camel_app_dm_ceiling'");
   alerts.length = 0;
@@ -213,6 +216,26 @@ test("invite hosts and paths are normalized in displayed URLs", () => {
   assert.equal(hasDmInvite({ components: [{ custom_id: "discord.gg/abc" }] }), false);
 });
 
+test("an AI's streamed DM answer loses every invite link hasDmInvite finds, and nothing else", () => {
+  for (const url of ["www.discord.gg/join", "discord.com//invite/x", "discord.com/%2F/invite/x",
+    "https://dsc.gg/abc", "discord.me/abc", "discord.io/abc", "invite.gg/abc",
+    "https://www.disboard.org/server/join/123", "https://discord.gg:443/abc", "discord.gg!", "discord.com:443/invite/abc",
+    "https://discord.com/./invite/abc", "https://discord.com/a/%2e%2e/%69nvite%2Fabc",
+    "https://%64iscord.gg/abc", "discord%2Egg/abc", "canary.discordapp.com/INVITE/abc", "ptb.discord.com:8443/invite/abc"]) {
+    for (const text of [`Join us: ${url}. See you there!`, `[Join](${url})`, `**${url}**`, `Two: ${url} and https://discord.gg/second`]) {
+      const out = withoutInvites(text);
+      assert.equal(hasDmInvite({ content: out }), false, `${text} -> ${out}`);
+      assert.ok(out.includes(INVITE_REMOVED), out);
+    }
+    // The words around it stay; trailing punctuation stays after the note ("discord.gg!" keeps its "!").
+    const kept = withoutInvites(`Join us: ${url}. See you there!`);
+    assert.ok(kept.startsWith(`Join us: ${INVITE_REMOVED}`) && kept.endsWith(". See you there!"), kept);
+  }
+  for (const text of ["https://example.com/discord.gg/abc is a page", "Roll with /roll, e.g. 2d6.", "https://discord.com/channels/1/2", "No links here.", "https://discordapp.com/about"]) {
+    assert.equal(withoutInvites(text), text);
+  }
+});
+
 test("current choices can be answered at every cap, but invite and target checks still apply", async () => {
   await seed("dm", limits.dmPerDay);
   await seed("dm", limits.allDmsPerHour, "1 minute", "fleet");
@@ -322,11 +345,11 @@ test("each refusal counts; builder news groups rules and claims counts once per 
   const claimed = (await Promise.all([news(),news()])).filter(Boolean);
   assert.equal(claimed.length, 1);
   assert.match(claimed[0]!, /shared is on Camel's app.*2 DMs to people who hadn't used it.*switch_app/);
-  assert.match(claimed[0]!, /1 DM containing server invites/);
+  assert.match(claimed[0]!, /1 DM with server invite links \(not sent, or sent without the link\)/);
   await assert.rejects(host().dm(ana,"discord.gg/abc"), refusal("camel_app_dm_invite"));
   assert.equal(await news(), null);
   await db.query("update camel_rule_hits set told_at = now() - interval '25 hours'");
-  assert.match((await news())!, /1 DM containing server invites/);
+  assert.match((await news())!, /1 DM with server invite links \(not sent, or sent without the link\)/);
 });
 
 test("builder news skips a banned bot when offering to move bots that hit a limit", async () => {

@@ -1,0 +1,64 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "kit4-only",
+  "title": {
+    "lit": "Kit 5"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [
+    "id"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 5"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          },
+          "args": {
+            "args": {
+              "id": {
+                "config": "id"
+              },
+              "color": {
+                "lit": 1
+              }
+            }
+          },
+          "submit": {
+            "lit": "Save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "color"
+              },
+              "label": {
+                "lit": "Colour"
+              },
+              "type": {
+                "lit": "color"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

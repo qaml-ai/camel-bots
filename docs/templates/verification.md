@@ -327,8 +327,8 @@ Which path someone gets is decided in code from what is known for free: their ac
 | Path | When | What they do |
 |---|---|---|
 | Quick | Everyone else | The challenge setting: tap an emoji (default), or just Verify, or answer the question |
-| Question | Account younger than "New accounts" (7 days); a miss today; answered too fast; raid mode (stricter) | The emoji, then the question |
-| Staff | Staff review "Everyone"; account younger than "Staff check accounts younger than"; a name the check flags; a game account linked to someone else; raid mode (stricter) and an account under 7 days; raid mode (staff); an answer the AI isn't sure of; two missed answers | The path above first, then a staff review |
+| Question | An account under "Ask the question to accounts under" (7 days); a miss today; answered too fast; raid mode (stricter) | The emoji, then the question |
+| Staff | Staff review "Everyone"; an account under "Staff let in accounts under"; a name the check flags; a game account linked to someone else; raid mode (stricter) and an account under 7 days; raid mode (staff); an answer the AI isn't sure of; two missed answers | The path above first, then a staff review |
 
 **Tap the emoji** (default):
 
@@ -428,7 +428,7 @@ A staff member will check and let you in soon. You'll see the server as soon as 
 
 Without a staff channel and with staff review on, the same text: the request waits in `/verify pending`, and /settings
 shows "3 people are waiting for staff, and no staff channel is set." When the reason is the account's age and staff
-review is off ("Staff check accounts younger than" set): "Your account is very new. Please come back {in 9 hours},
+review is off ("Staff let in accounts under" set): "Your account is very new. Please come back {in 9 hours},
 when it's a day old."
 
 When staff decide, a private reply can't be changed any more (Platform gaps), so the bot posts in #verify: "{user},
@@ -501,8 +501,8 @@ to verify today", "no profile picture" (Discord's default avatar), "turned away 
 - **Deny** (danger): opens `verification-deny`: "Reason (they'll see it)", optional, 200 characters; with `KICKS`, a
   checkbox "Also remove them from the server". The card: "🛑 {staff} said no {time}. They were told “{reason}”."
 - **More**: their record (below), privately.
-- Two staff at once: the second gets "{staff} already let them in." Someone who left: "They left the server. If they
-  come back, they'll get in with one tap." (status `approved`).
+- Two staff at once: the second gets "{staff} already let them in." Someone who left: "They aren't in the server."
+  (Approve refuses; they stay waiting, and Deny still records a decision).
 
 ### Staff: commands (group `verify`, all private)
 
@@ -593,9 +593,9 @@ The Verification page of /settings, in this order. Defaults are what most server
 | Challenge | choice | Tap the emoji | Two taps stop button-pressing scripts and bother nobody. Also "Just press Verify", "Answer the question". |
 | Question | text (200) | "What brings you to this server? A few words is fine." | Easy for a person, useful for staff to read, hard for a script. |
 | What counts as a good answer | text (300) | empty: any real answer | "It mentions Minecraft", "they name a rule". |
-| New accounts | duration | 7d | Raid and spam accounts are usually days old. Younger ones also answer. 0s: never. |
+| Ask the question to accounts under | duration | 7d | Raid and spam accounts are usually days old. Younger ones also answer. 0s: never. |
 | Staff review | choice | When the checks aren't sure | A human for the unclear cases only. Also "Never", "Everyone". |
-| Staff check accounts younger than | duration | 0s (off) | For servers that want brand-new accounts held. |
+| Staff let in accounts under | duration | 0s (off) | For servers that want brand-new accounts held. |
 | Check names | toggle | on | Fake staff and ad names are a common scam. |
 | Agree to the rules | toggle | off | 8% ask; on, the emoji tap is the agreement. |
 | Rules | text (1000) | "Be kind. No spam, ads or scams. Keep it safe for work. Listen to staff. Follow Discord's rules." | Shown in the check. With welcome in the bot, unused: help "This bot's rules are on the Welcome page." |
@@ -722,7 +722,7 @@ queries and a reply.
    the bot).
 8. **"Welcome them after they verify, not when they join."** Welcome's "Welcome them" setting, "Once verification lets
    them in"; welcome listens for `verification:verified` (section 12). Nothing to change here.
-9. **"Block accounts under 7 days."** "Staff check accounts younger than" 7d, or with no staff, the "come back when
+9. **"Block accounts under 7 days."** "Staff let in accounts under" 7d, or with no staff, the "come back when
    it's old enough" path (`gate.ts`); with `KICKS`, removing them is one line there.
 10. **"DM them when they're approved."** `messages: true` and a `ctx.discord.dm` in `grant` in `gate.ts`. Say it asks
     servers for Manage Messages.
@@ -941,8 +941,7 @@ Settings are their defaults unless said. "Fresh" means an account 3 years old, n
 27. Given a review card, when staff press Deny with "Please read the rules first", then the card says so; when the
     person presses Verify, then "Staff couldn't let you in. They said “Please read the rules first.”"
 28. Given two staff press Approve on the same card, then the second gets "… already let them in."
-29. Given the person left before Approve, then "They left the server. If they come back, they'll get in with one tap.",
-    and their next press is one step.
+29. Given the person left before Approve, then "They aren't in the server.", and they're still waiting for staff.
 30. Given 14 waiting, when staff run `/verify pending` and press **Deny all 14** then **Deny all**, then all 14 are
     denied, their cards updated, and no pings posted.
 31. Given `/verify lookup` on a verified member, when a staff member presses **Remove verification**, then their roles

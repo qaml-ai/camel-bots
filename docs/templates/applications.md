@@ -552,7 +552,9 @@ days`), role select `Reviewers instead of the usual ones` (0-5), channel select 
 
 Refusals (private): `Pick one needs 2 to 25 choices, one per line.`, `{name} has 25 questions, the most it can have.`,
 `A new question needs its words.`, `A new position needs a name.`, `{role} is a bot's or an integration's role, so
-nobody can give it.`, `@everyone can't be given.`
+nobody can give it or take it away.` and `@everyone can't be given or taken away.` (roles it gives and takes away),
+`Everyone has @everyone, so it can't be a role to apply or review with. Pick another role.` (Needs one of these roles
+and Reviewers instead: a bot's or an integration's role is fine there, as Server Booster or Twitch Subscriber).
 
 Confirmations: `Remove {name}? It leaves the panel. Applications already sent stay in records.` (`Remove`, `Keep
 it`). `Use the bot's version of {name}? The changes made here to its name, description, what staff look for and
@@ -921,14 +923,15 @@ edited answers), `send.ts`, `views.ts` (cards), `votes.ts`, `pings.ts` (the ping
 
 - **Joining the server.** Discord's Apply to Join does that before someone is a member; a bot can't see them.
 - **Ban appeals.** The banned person isn't in the server. Tickets has an appeal type for warnings and mutes.
-- **Web forms, dashboards and CSV exports.** camel-bots has no web dashboards; records live in Discord (a CSV file
-  from records is a later item).
+- **CSV exports.** A CSV file from records is a later item.
 - **Automatic decisions.** No AI or score accepts or denies, by design.
 - **Staff management after hiring.** Promotions, strikes, shifts and leave belong to the rp-community and staff
   tools, which listen to `applications:decided`.
 - **Interview scheduling.** Times and reminders are the events template's.
 - **DMs by default.** They cost Manage Messages and fail when DMs are closed; the thread does the job.
 - **Edits after Send.** The review card is the record; the check card says answers can't change after Send.
+
+The module has a web dashboard for server managers with Waiting, History, Positions and Settings.
 
 **Seams with other templates.**
 

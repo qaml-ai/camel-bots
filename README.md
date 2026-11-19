@@ -146,6 +146,24 @@ exact HTTPS hostname of the operator's object-store image host. The proxy also a
 `media.discordapp.net`. It rejects redirects, credentials in URLs, non-default ports and images over 5 MB, and sniffs
 PNG, JPEG, GIF, WebP and AVIF; SVG is not served.
 
+`PAGES_PICTURE_BUCKET` names a separate private, unversioned S3 bucket for dashboard pictures. Without it the picture
+routes return 503 `pictures_off`. `PAGES_ENABLED=false` disables them too. Uploads send only redrawn bytes to
+camelRun's image moderation route and fail closed if it is unavailable, takes over five seconds, or does not confirm
+sexual-category image coverage. A sexual flag or score of at least 0.2 refuses the picture. The decoder runs in the image
+launcher's parse sandbox at low CPU priority when supported. Uploads are limited to 4,194,304 input pixels (2048 by
+2048) and flattened onto #2b2d31 before encoding as JPEG; moderation sees exactly those stored bytes. Pictures get
+private S3 GET links lasting 10 minutes. Removal deletes the object immediately. Daily cleanup deletes previews
+older than 30 days and live pictures 30 days after
+their bot leaves the server or is deleted. Removed rows keep the first remover and reason for 90 days after removal.
+Live uploads, listings and removal require the bot's owner or editors to be in that server, or the person to manage
+it with open, unblocked page rights. Previews belong to the owner/editor's selected test server. Each bot keeps
+50 pictures (100 MB) per server, with live and preview pictures counted and listed separately; a different test
+server's previews use none of the selected server's quota. A person can attempt 5 uploads in a rolling minute and
+30 in a rolling hour across bots, including refusals before decoding or scanning. Daily cleanup removes expired attempt rows. Every refusal logs
+its reason and scope; scan refusals also log the moderation id and sexual score, never bytes or links.
+Pictures attach only in their own server (DMs use the event's server). Each event, including a preview, reads at most
+10 pictures; extras are left out with an activity warning. There is no daily cap or picture block list.
+
 Page reads use the released version, or only the current draft and preview generation when `preview=true`.
 Choose an installed server with `guild`; a preview can omit it to select the test server. A preview version is a
 numeric fingerprint of draft source and generation. Live versions are release numbers. The API prunes inaccessible

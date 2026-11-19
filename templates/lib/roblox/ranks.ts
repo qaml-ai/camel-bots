@@ -8,7 +8,7 @@ import { emitRoblox } from "./api.ts";
 import { TEXT } from "./config.ts";
 import type { RobloxCore, Values } from "./settings.ts";
 import { addRankRow, getPerson, savePerson } from "./store.ts";
-import { isRobloxBusy, logLine, rankingKey } from "./reads.ts";
+import { isRobloxBusy, logLine, markCounter, noteKey, rankingBlocked, rankingKey } from "./reads.ts";
 
 export interface RankChangeAsk {
   /** Whose rank: their Roblox id and name, and their Discord id when they're a member here. */
@@ -23,21 +23,34 @@ export interface RankChangeAsk {
   kind: "staff" | "application";
   application?: number;
 }
-export type RankChangeResult = { ok: true; from: RobloxRole; to: RobloxRole; changed: boolean } | { ok: false; text: string };
+export type RankChangeResult = { ok: true; from: RobloxRole; to: RobloxRole; changed: boolean }
+  | { ok: false; text: string; code: "noKey" | "keyRefused" | "paused" | "theyNotIn" | "noRank" | "busy" | "refused" | "othersServer" | "notHere" };
 
 /** Set a rank, record it and say so. Refusals come back as the sentence to show (5.6); a bug in the bot throws. */
 export async function changeRank(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, ask: RankChangeAsk): Promise<RankChangeResult> {
+  // Only from this server's own event, and only where the owner's key may rank (rankingBlocked): before the key is read.
+  const blocked = rankingBlocked(ctx, core, guild);
+  if (blocked) return { ok: false, code: blocked, text: blocked === "othersServer" ? TEXT.othersServerRank : TEXT.rankNotHere };
   const secret = rankingKey(ctx, settings);
-  if (!secret) return { ok: false, text: TEXT.noKey };
+  if (!secret) {
+    await noteKey(ctx, guild, settings);
+    return { ok: false, code: "noKey", text: TEXT.noKey };
+  }
   let from: RobloxRole, to: RobloxRole, changed: boolean;
   try {
     const reason = `${ask.byLabel}: ${ask.reason || "no reason given"}`.slice(0, 400);
     ({ from, to, changed } = await ctx.roblox.setRank(ask.group, ask.roblox, ask.to, { reason, guild, secret }));
   } catch (error) {
     const said = errorText(error);
-    if (/refused the API key/i.test(said)) await core.problem(guild, "roblox-key", TEXT.problemKey);
-    return { ok: false, text: refusalText(said, ask) };
+    if (/refused the API key/i.test(said)) {
+      await core.problem(guild, "roblox-key", TEXT.problemKey);
+      await markCounter(ctx, guild, `key_refused:${secret}`);
+    }
+    if (/stopped this bot's/i.test(said)) await markCounter(ctx, guild, "key_paused");
+    return refusalText(said, ask);
   }
+  // The key worked (whether the rank moved or not): a refusal recorded before is over.
+  await ctx.sql.exec("delete from roblox_counters where guild_id = ? and name = ?", guild, `key_refused:${secret}`);
   if (from.rank < 0) from = { id: 0, name: ask.from.name, rank: ask.from.rank };
   if (!changed) return { ok: true, from, to, changed };
   await core.problem(guild, "roblox-key", null);
@@ -69,13 +82,13 @@ async function holdRank(ctx: Ctx, guild: string, user: string, group: number, to
 }
 
 /** What Roblox or camel said about a rank change, in plain words. */
-function refusalText(said: string, ask: RankChangeAsk): string {
-  if (/refused the API key/i.test(said)) return TEXT.keyRefused;
-  if (/stopped this bot's/i.test(said)) return TEXT.rankPaused;
-  if (/isn't in group/i.test(said)) return TEXT.targetNotInGroup(escapeMarkdown(ask.name), ask.groupName);
-  if (/needs the group's Open Cloud API key|needs the bot's secrets/i.test(said)) return TEXT.noKey;
-  if (/has no role/i.test(said)) return TEXT.noSuchRank(String(ask.to), ask.groupName);
-  if (isRobloxBusy(said)) return TEXT.busy;
+function refusalText(said: string, ask: RankChangeAsk): Extract<RankChangeResult, { ok: false }> {
+  if (/refused the API key/i.test(said)) return { ok: false, code: "keyRefused", text: TEXT.keyRefused };
+  if (/stopped this bot's/i.test(said)) return { ok: false, code: "paused", text: TEXT.rankPaused };
+  if (/isn't in group/i.test(said)) return { ok: false, code: "theyNotIn", text: TEXT.targetNotInGroup(escapeMarkdown(ask.name), ask.groupName) };
+  if (/needs the group's Open Cloud API key|needs the bot's secrets/i.test(said)) return { ok: false, code: "noKey", text: TEXT.noKey };
+  if (/has no role/i.test(said)) return { ok: false, code: "noRank", text: TEXT.noSuchRank(String(ask.to), ask.groupName) };
+  if (isRobloxBusy(said)) return { ok: false, code: "busy", text: TEXT.busy };
   // A 403 or 400 from Open Cloud, the guest or owner rank: Roblox refused it.
-  return TEXT.rankRefused(ask.groupName);
+  return { ok: false, code: "refused", text: TEXT.rankRefused(ask.groupName) };
 }

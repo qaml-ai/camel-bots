@@ -2,7 +2,7 @@
 // answer changeable before Send (reply to its question, press another choice, or Change an answer on the check card),
 // and the one cheap AI check that may hold back an obvious non-answer ("brb") with a button to keep it.
 import type { Ctx, InteractionEvent, Message, MessageEvent, Questions } from "camel-bots";
-import { errorText, fitText, privately } from "../core/index.ts";
+import { errorText, fitText, isBusy, privately } from "../core/index.ts";
 import { HASH_MIN, HOLD_NON_ANSWERS, LONG_MAX, NOT_ANSWER_AT, NOT_ANSWER_LENGTH, SHORT_MAX } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { armDraft } from "./end.ts";
@@ -26,9 +26,28 @@ export async function say(ctx: Ctx, core: AppsCore, app: App, message: Message):
   }
 }
 
-/** A short private answer to a click. */
+/**
+ * A reply or redraw that comes after the event changed Discord: a busy Discord there is let go, as a thrown busy would
+ * undo the event's writes while Discord kept the change.
+ */
+export const orBusy = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, error => { if (!isBusy(error)) throw error; });
+
+/** A short private answer to a click: often after the click changed Discord (Accept, Reopen, Post again), so orBusy. */
 export async function tell(ctx: Ctx, text: string): Promise<void> {
-  await ctx.reply(privately(text));
+  await orBusy(ctx.reply(privately(text)));
+}
+
+/**
+ * A setup card drawn and shown after a setup step changed Discord (ruling 59): any failure there, busy or not, is
+ * logged and never fails the event, so a retry makes nothing twice; they're told the change is saved instead.
+ */
+export async function showAfterChange(ctx: Ctx, core: AppsCore, show: () => Promise<unknown>): Promise<void> {
+  try {
+    await show();
+  } catch (error) {
+    core.log(`the setup card wasn't shown again: ${errorText(error)}`);
+    await ctx.reply(privately(COPY.setupSaved)).catch(() => undefined);
+  }
 }
 
 /** The application a thread button names, for its applicant only: null once it has said why not. */
@@ -179,7 +198,7 @@ export async function pickClick(event: InteractionEvent, ctx: Ctx, core: AppsCor
   if (app.held) await saveApp(ctx, app, { held: null });
   if (i === currentOf(app)) return answered(ctx, core, app, i, answer, event.message?.id);
   await markChoice(ctx, app, i, answer, event.message?.id);
-  await ctx.reply(privately(COPY.changed(i + 1)));
+  await orBusy(ctx.reply(privately(COPY.changed(i + 1))));
   if (atCheck(app)) await postCheckCard(ctx, core, app);
 }
 
@@ -192,7 +211,7 @@ export async function skipClick(event: InteractionEvent, ctx: Ctx, core: AppsCor
   await clearAnswer(ctx, app.guild_id, number, app.questions[i]!.id);
   if (i === currentOf(app)) return answered(ctx, core, app, i, null);
   await markChoice(ctx, app, i, null);
-  await ctx.reply(privately(COPY.changed(i + 1)));
+  await orBusy(ctx.reply(privately(COPY.changed(i + 1))));
   if (atCheck(app)) await postCheckCard(ctx, core, app);
 }
 

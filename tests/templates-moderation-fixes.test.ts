@@ -3,7 +3,7 @@
 // third should-fix group, N the nice-to-haves). The rig is the acceptance tests' (templates-moderation-rig.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assembleTemplate } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { BotHost, DecisionItem } from "../src/types.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
@@ -458,6 +458,51 @@ test("S2: an admin or moderator by Discord permission presses the cards' buttons
     const undone = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: mod });
     assert.match(replyText(undone), /^Undone by you/);
     assert.equal(cases(rig, IDS.cy)[0]!.status, "undone");
+  } finally { rig.close(); }
+});
+
+// keeper: a test module that hears General's staff roles and lets each into #levels (as verification's #verify and
+// applications' review channel follow them), noting what it let in.
+const KEEPER = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "keeper", title: "Keeper", staff: true,
+  migrations: ["create table if not exists keeper_log (n integer primary key, role text not null)"],
+  manifest: { manageChannels: true },
+  async settingsChanged(guild, changed, ctx, core) {
+    if (!changed.includes("core.staffRoles")) return;
+    for (const role of await core.staffRoles(guild)) {
+      await ctx.discord.setPermissions("${LOG}", { role }, { allow: ["view"] });
+      await ctx.sql.exec("insert into keeper_log (role) values (?)", role);
+    }
+  },
+});`;
+
+test("core-7 ruling 1: /mod setup's card that can't be drawn again never undoes what was done: staff roles another module's hook acted on stay saved, and a #mod-alerts made stays the channel", { skip, timeout: 60_000 }, async () => {
+  const { files, modules } = await assembleTemplate(["moderation"]);
+  const rig = await TemplateRig.start({ ...files, "bot.ts": botTs([...modules, "keeper"], true), "lib/keeper/index.ts": KEEPER }, pool);
+  try {
+    const id = rig.lastMessageId(await rig.command("mod setup"));
+    rig.refusals.set("edit", "slow down: a bot can make 200 Discord actions per 10 s");
+    const staff = await rig.click("moderation:setup:staff", { values: [MODERATOR], messageId: id, user: ADA });
+    ok(staff);
+    assert.deepEqual(calls(staff, "setPermissions").map(call => call.args.slice(0, 2)), [[LOG, { role: MODERATOR }]], "keeper's hook changed Discord");
+    assert.deepEqual(JSON.parse(rig.query<{ value: string }>("select value from core_settings where module = 'core'")[0]!.value).staffRoles, [MODERATOR]);
+    assert.deepEqual(rig.query("select role from keeper_log"), [{ role: MODERATOR }], "and keeper's own note is kept");
+    assert.equal(replyText(staff), "Your change is saved. The card shows it next time.");
+    // A #mod-alerts made while the card can't be drawn: it stays the Mod alerts channel, so the next press makes none.
+    const make = await rig.click("moderation:setup:make", { messageId: id, user: ADA });
+    ok(make);
+    assert.equal(calls(make, "createChannel").length, 1);
+    const made = rowValue(rig, IDS.guildA, "alerts_made").channel as string;
+    assert.equal(JSON.parse(rig.query<{ value: string }>("select value from core_settings where module = 'moderation'")[0]!.value).alertChannel, made);
+    assert.equal(replyText(make), `✅ Made <#${made}>. The card shows it next time.`);
+    rig.refusals.delete("edit");
+    const again = await rig.click("moderation:setup:make", { messageId: id, user: ADA });
+    ok(again);
+    assert.deepEqual([calls(again, "createChannel").length, calls(again, "edit").length], [0, 1]);
+    // A press that changed nothing still fails as before when the card can't be drawn (nothing to keep).
+    rig.refusals.set("edit", "slow down: a bot can make 200 Discord actions per 10 s");
+    assert.equal((await rig.click("moderation:setup:go:3", { messageId: id, user: ADA })).outcome.ok, false);
   } finally { rig.close(); }
 });
 

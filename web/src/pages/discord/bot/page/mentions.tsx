@@ -12,6 +12,11 @@ import type { DataState } from "./host";
 const NONE: PageMentions = {};
 export const MentionsContext = createContext<PageMentions>(NONE);
 export const useMentions = () => useContext(MentionsContext);
+/**
+ * Kit 5: what is drawn inside names no one (a `<Modal>`'s text: no lookups, no name paths). A mention there is a
+ * plain pill of its kind ("@member", "@role", "#channel"), never a name, whatever names the answers around it brought.
+ */
+export const NamelessContext = createContext(false);
 
 /** `b`'s names over `a`'s. The same object when there is nothing to add, so a part's names keep their identity. */
 export function mergeMentions(a: PageMentions, b: PageMentions | undefined): PageMentions {

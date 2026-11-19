@@ -1,5 +1,6 @@
 import { resolveConfig } from "../shared/bot-config.ts";
 import { PAGE_LIMITS, READ_ONLY_REFUSAL, accessAllows, jsonValueProblem, pageCallProblem, type PageHandlerSpec } from "../shared/bot-ui.ts";
+import { serverCommandCaller } from "../discord/server-commands.ts";
 import { PAGE_LIMITS as PAGE_TREE_LIMITS } from "../shared/pages/tree.ts";
 import { readFileSync } from "node:fs";
 import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type PageEvent, type SqlRow, type SqlValue } from "../types.ts";
@@ -14,6 +15,7 @@ import { imageInfo } from "./image-info.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 import { EventSecrets, usesSecrets } from "./secrets.ts";
 import { EventClock } from "./event-clock.ts";
+import { mapStack } from "./source-map.ts";
 
 /** The sandbox's side of an event (prelude.js): a function expression, called with the event, script, handler and limits. */
 export const PRELUDE = readFileSync(new URL("./prelude.js", import.meta.url), "utf8");
@@ -70,6 +72,12 @@ function visible(event: BotEvent): BotVisibleEvent {
 const literal = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 type Log = EventOutcome["logs"][number];
+/**
+ * A log line kept: at most EVENT_LIMITS.logLength characters and "…", as the prelude cuts its own. Text the bot wrote
+ * itself is cut the same way, so no place in the script (bot.js:LINE:COL) is ever left cut short where it would read
+ * as another place: the host maps none followed by "…" (source-map.ts). The prelude's cut lines pass unchanged.
+ */
+const logLine = (text: string) => text.length > EVENT_LIMITS.logLength + 1 ? `${text.slice(0, EVENT_LIMITS.logLength)}…` : text;
 /** What the sandbox returned. `refused` is what a page call's `call.refuse` was given (prelude.js), not yet cleaned. */
 type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: unknown; others?: unknown; tools?: unknown; ui?: unknown; result?: unknown } | { ok: false; error: { message: string; stack: string }; refused?: unknown };
 
@@ -91,26 +99,40 @@ export function refusalWords(value: unknown): string | null {
   return line.length > PAGE_TREE_LIMITS.refusalCharacters ? `${line.slice(0, PAGE_TREE_LIMITS.refusalCharacters - 1).join("").trimEnd()}…` : text;
 }
 
-/**
- * Load a bot's script in a fresh v8-exec process and call one handler (or, with `handler` null, describe it: its
- * manifest, which of HANDLERS it has, and its default export's other functions).
- */
-export async function execute(options: {
+/** What one run of a bot's script is: its script, event and handler, limits, and what the prelude is handed besides. */
+export interface ScriptRun {
   script: string; event: unknown; handler: HandlerName | null; limits: EventLimits;
-  bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
   /** ctx.secrets: each name's stand-in (src/runtime/secrets.ts), never its value. */
   secrets?: Record<string, string>;
   commandPrefix?: string;
+  /** ctx.othersServer (BotHost.othersServer). */
+  othersServer?: boolean;
   config?: import("../shared/bot-config.ts").ConfigValues;
   /** A page's data handler: ctx.kv reads without creating its table (the host refuses everything but reads). */
   readOnly?: boolean;
   /** The shared SQL host is a different database from the event SQL host. */
   separateSharedStorage?: boolean;
+}
+
+/**
+ * The code v8-exec runs for one run: the prelude, called with the script and the rest as JSON literals. Its length is
+ * what SANDBOX_LIMITS.codeCharacters (codemode.ts) bounds, so a script too long for it can't load or run at all.
+ */
+export function sandboxCode(run: ScriptRun): string {
+  return `return (\n${PRELUDE}\n)(${[run.event ?? null, run.script, run.handler, { ...run.limits, logLength: EVENT_LIMITS.logLength, readOnly: run.readOnly === true, separateSharedStorage: run.separateSharedStorage === true }, HANDLERS, run.secrets ?? {}, run.commandPrefix ?? "", run.config ?? {}, run.othersServer === true].map(literal).join(", ")});`;
+}
+
+/**
+ * Load a bot's script in a fresh v8-exec process and call one handler (or, with `handler` null, describe it: its
+ * manifest, which of HANDLERS it has, and its default export's other functions).
+ */
+export async function execute(options: ScriptRun & {
+  bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
   /** The event's time, when it can grow past `limits.wallMs`. */
   clock?: EventClock;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength, readOnly: options.readOnly === true, separateSharedStorage: options.separateSharedStorage === true }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? "", options.config ?? {}].map(literal).join(", ")});`;
+  const code = sandboxCode(options);
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
   const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === "page" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
@@ -125,8 +147,8 @@ export async function execute(options: {
       // Its cut notice is one past the count.
       if (++logs > limits.logs + 1) return;
       const log: Log = typeof value?.level === "string" && ["info", "warn", "error"].includes(value.level) && typeof value.message === "string"
-        ? { level: value.level, message: value.message.slice(0, EVENT_LIMITS.logLength + 1), at: Date.now() }
-        : { level: "info", message: text.slice(0, EVENT_LIMITS.logLength + 1), at: Date.now() };
+        ? { level: value.level, message: logLine(value.message), at: Date.now() }
+        : { level: "info", message: logLine(text), at: Date.now() };
       options.onLog?.(log);
     },
   });
@@ -167,7 +189,9 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const readOnly = event.kind === "page" && event.op === "data";
   const started = performance.now();
   const logs: Log[] = [];
-  const log = (line: Log) => {
+  // A logged error's stack names the bot's files and lines, as the event's error does.
+  const log = (logged: Log) => {
+    const line = { ...logged, message: mapStack(logged.message, options.version) };
     logs.push(line);
     try { host.log(line.level, line.message); } catch {}
   };
@@ -187,9 +211,11 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     let commandPrefix = "";
     try { commandPrefix = await host.commandPrefix?.() ?? ""; }
     catch { log({ level: "warn", message: "Couldn't read the bot's command prefix; using an empty prefix", at: Date.now() }); }
+    // Not guessed when it can't be read: the event fails (reason "host") rather than run told it is the owner's server.
+    const othersServer = await host.othersServer?.() === true;
     const { result, cpuMs } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, clock, bridge: tools,
-      commandPrefix, readOnly, separateSharedStorage: !!host.shared && host.shared.sql !== host.sql,
+      commandPrefix, othersServer, readOnly, separateSharedStorage: !!host.shared && host.shared.sql !== host.sql,
       config: event.kind === "configChanged" ? event.newValues : host.config ? await host.config() : resolveConfig(options.version.manifest.config).values,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log,
@@ -216,7 +242,8 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
       if (words !== null) return outcome({ ok: false, reason: "refused", error: words, ...cpu });
       return outcome({ ok: false, reason: "code", error: "call.refuse was given no words to show: give it a short line of plain text", ...cpu });
     }
-    return outcome({ ok: false, reason: "code", error: [result.error.message, result.error.stack].filter(Boolean).join("\n"), ...cpu });
+    // Its stack's places in the script, said as the bot's files and lines (source-map.ts): what everyone reads of it.
+    return outcome({ ok: false, reason: "code", error: [result.error.message, mapStack(result.error.stack, options.version)].filter(Boolean).join("\n"), ...cpu });
   } catch (error) {
     const message = errorText(error);
     if (/CPU limit exceeded|SIGXCPU/.test(message)) return outcome({ ok: false, reason: "cpu", error: `CPU limit exceeded: the handler used over ${limits.cpuMs} ms of CPU`, cpuMs: limits.cpuMs });
@@ -236,14 +263,19 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   }
 }
 
+/** The manifest's own `ui.data` or `ui.methods` entry by that name, never an inherited one such as `toString`. */
+export function pageSpec(manifest: Pick<BotVersion["manifest"], "ui">, op: "data" | "method", name: string): PageHandlerSpec | undefined {
+  const items = op === "data" ? manifest.ui?.data : manifest.ui?.methods;
+  return items && Object.hasOwn(items, name) ? items[name] : undefined;
+}
+
 /**
  * Whether a page call may run, before anything of it is recorded or run: a declared handler, for a call the server
  * built (pageCallProblem), by someone its access lets in, with args its input takes. The dispatcher asks before it
  * claims a method's call id; runEvent asks again.
  */
 export function pageProblem(version: Pick<BotVersion, "manifest">, event: PageEvent): { spec: PageHandlerSpec } | { problem: string } {
-  const items = event.op === "data" ? version.manifest.ui?.data : event.op === "method" ? version.manifest.ui?.methods : undefined;
-  const spec = items && Object.hasOwn(items, event.name) ? items[event.name] : undefined;
+  const spec = event.op === "data" || event.op === "method" ? pageSpec(version.manifest, event.op, event.name) : undefined;
   const kind = event.op === "data" ? "data" : "method";
   if (!spec) return { problem: `This bot has no page ${kind} ${String(event.name).slice(0, 64)}` };
   const problem = pageCallProblem(event.call, event) ?? (event.user?.id !== event.call.user.id ? "the call is for another user than its event" : null)
@@ -257,7 +289,7 @@ export function pageProblem(version: Pick<BotVersion, "manifest">, event: PageEv
 export const TOOL_NAMES = ["error_info", "reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_bot_role", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member",
-  "discord_get_role", "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker",
+  "discord_get_role", "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker", "discord_set_server_commands", "discord_set_server_forms",
   "discord_list_events", "discord_create_event", "discord_edit_event", "discord_delete_event", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
   "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
   "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
@@ -272,7 +304,7 @@ export const READ_TOOLS: ReadonlySet<string> = new Set<(typeof TOOL_NAMES)[numbe
   "error_info", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "file_put", "file_read", "file_info", "crypto_hmac", "crypto_equal",
   "discord_get_channel", "discord_fetch_messages", "discord_list_roles", "discord_bot_role", "discord_get_role", "discord_fetch_member",
   "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites",
-  "discord_fetch_audit_log", "discord_list_pins", "discord_list_emojis", "discord_list_stickers", "discord_list_events",
+  "discord_fetch_audit_log", "discord_list_pins", "discord_list_emojis", "discord_list_stickers", "discord_list_events", "voice_list",
 ]);
 /** A refused tool as the bot called it. */
 const CTX_OF: Record<string, string> = {
@@ -716,6 +748,8 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     discord_authorize_link: args => host.discord.authorizeLink(record(args.options ?? {}, "options")),
     discord_move_member: args => host.discord.moveMember(string(args.guild, "guild"), string(args.user, "user"), optional(args.channel, "channel", string) ?? null, record(args.options ?? {}, "options")),
     discord_leave_server: args => host.discord.leaveServer(string(args.guild, "guild")),
+    discord_set_server_commands: args => host.discord.setServerCommands(args.commands as never),
+    discord_set_server_forms: args => host.discord.setServerForms(args.forms as never),
     discord_add_to_server: args => host.discord.addToServer(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options")),
     discord_pin: args => host.discord.pin(channel(args.channel), string(args.messageId, "messageId"), record(args.options ?? {}, "options")),
     discord_unpin: args => host.discord.unpin(channel(args.channel), string(args.messageId, "messageId"), record(args.options ?? {}, "options")),
@@ -1011,6 +1045,9 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
   return {
     names: [...TOOL_NAMES],
     async call(name, args) {
+      // These calls give the same specific refusal through ctx and a direct bridge call, including data handlers.
+      if (name === "discord_set_server_commands") serverCommandCaller(event, "setServerCommands");
+      if (name === "discord_set_server_forms") serverCommandCaller(event, "setServerForms");
       // A page's data handler reads: anything else is refused here, before the host sees it, whether the bot called it
       // through ctx or the sandbox's `tools` directly. SQL writes are refused by SQLite too (query_only, local-db.ts).
       if (readOnly && !READ_TOOLS.has(name)) throw new Error(`${CTX_OF[name] ?? name}: ${READ_ONLY_REFUSAL}`);
