@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { Ctx } from "camel-bots";
 import type { PageCaller } from "../templates/lib/core/index.ts";
-import { cleanValue } from "../templates/lib/core/settings.ts";
+import { checkSetting, cleanValue } from "../templates/lib/core/settings.ts";
 import { Permissions } from "../src/discord/api.ts";
 import { memberPermissions } from "../src/discord/manage.ts";
 import { compilePages } from "../src/api/pages.ts";
@@ -138,14 +138,10 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     const rig = await characterRig(storage);
     try {
       await ready(rig);
-      const cases = [
-        ["character_chatChannels", "Chat channels takes up to 10 channels of this server that the bot can see (text, thread or voice)."],
-        ["character_quietChannels", "Quiet channels takes up to 25 channels of this server that the bot can see."],
-      ] as const;
-      for (const [key, words] of cases) {
+      for (const key of ["character_chatChannels", "character_quietChannels"]) {
         // The rig calls the method directly, without the page API's picker check.
         const run = await act(rig, "set", { [key]: [IDS.otherGeneral] });
-        said(run, words);
+        said(run, PAGE.channelsNotListed);
         assert.deepEqual(run.calls.filter(call => call.method === "listChannels").map(call => call.args), [[IDS.guildA]]);
         assert.deepEqual(storedSettings(rig), {});
         assert.deepEqual((await read(rig, "overview")).changes, []);
@@ -218,7 +214,7 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
       for (const id of [OTHER_THREAD, IDS.otherGeneral, CATEGORY]) {
         assert.equal(check({ character_chatChannels: [THREAD, id] }), wrong, id);
       }
-      assert.equal(check({ character_quietChannels: [THREAD] }), wrong);
+      assert.equal(check({ character_quietChannels: [THREAD] }), null);
       const saved = await act(rig, "set", args);
       done(saved, PAGE.saved);
       assert.deepEqual(saved.calls.map(call => call.method), ["memberPermissions", "listChannels"]);
@@ -233,6 +229,43 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
       assert.equal(NEW_THREAD.length, 18);
       assert.notEqual(rig.version.manifest.channels, true);
       assert.notEqual(rig.version.manifest.manageChannels, true);
+    } finally { rig.close(); }
+  });
+
+  test("a thread saved by /settings in Quiet channels passes the page's picker check and saves without a channel read", options, async () => {
+    const rig = await characterRig(storage);
+    try {
+      await ready(rig);
+      const THREAD = "200000000000000099";
+      const opened = await rig.command("settings"); ok(opened);
+      const messageId = rig.lastMessageId(opened);
+      ok(await rig.click("core:s:go", { messageId, values: ["character"] }));
+      ok(await rig.click("core:s:set:character:quietChannels", { messageId, values: [THREAD] }));
+      assert.deepEqual(storedSettings(rig).quietChannels, [THREAD]);
+
+      const compiled = compilePages(await characterFiles(storage), rig.version.manifest);
+      assert.deepEqual(compiled.problems, []);
+      const page = compiled.pages.find(page => page.id === "character");
+      assert.ok(page);
+      const trees = [page], method = "character_set", fields = offeredFields(trees, trees, method);
+      assert.deepEqual(fields.find(field => field.name === "character_quietChannels")?.channelTypes, ["text", "announcement", "voice", "stage", "thread"]);
+      const args = { character_quietChannels: [THREAD] };
+      const values = pageFieldValues(fields, pageNormalizedArgs(fields, pageVisibleArgs(trees, method, args)));
+      assert.equal(values.length, 1);
+      const targets: PagePickerTargets = { channels: [{ id: IDS.general, kind: "text" }] };
+      for (const { field, value } of values) {
+        assert.equal(field.name, "character_quietChannels");
+        assert.equal(pagePickerProblem(field, value), null);
+        assert.equal(pagePickerProblem(field, value, targets), "That channel isn't in this server. Pick another.");
+      }
+      // As for Chat channels, the platform adds this target only after confirming the thread is this server's.
+      targets.channels = [...targets.channels!, { id: THREAD, kind: "thread" }];
+      for (const { field, value } of values) assert.equal(pagePickerProblem(field, value, targets), null);
+      const saved = await act(rig, "set", args);
+      done(saved, PAGE.saved);
+      assert.deepEqual(saved.calls.map(call => call.method), ["memberPermissions"]);
+      assert.deepEqual(storedSettings(rig).quietChannels, [THREAD]);
+      assert.deepEqual((await read(rig, "overview")).changes, []);
     } finally { rig.close(); }
   });
 
@@ -261,7 +294,7 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
       const before = snapshot(rig), settings = storedSettings(rig);
       const cases: Array<[Record<string, unknown>, keyof typeof SETTINGS | null]> = [
         [{ dailyReplies: 5 }, "dailyReplies"], [{ serverNotes: "x".repeat(1001) }, "serverNotes"],
-        [{ character_chatChannels: ["abc"] }, "chatChannels"], [{}, null],
+        [{ character_chatChannels: ["abc"] }, "chatChannels"], [{ character_quietChannels: ["abc"] }, "quietChannels"], [{}, null],
         [{ character_chatChannels: Array.from({ length: 11 }, (_, n) => String(400000000000000001n + BigInt(n))) }, "chatChannels"],
         [{ character_quietChannels: Array.from({ length: 26 }, (_, n) => String(400000000000000001n + BigInt(n))) }, "quietChannels"],
         // Memory is written first. The later refusal must roll that write back too.
@@ -412,7 +445,7 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
   });
 });
 
-test("every setting refusal uses the core checker's safe sentence, falling back to Reload for unsafe words", async () => {
+test("setting refusals use safe core words, Reload for unsafe words, or page guidance for unlisted channels", async () => {
   const handler = dashboardUi.methods!.set!.run;
   const who = { guild: { id: IDS.guildA, name: "Guild A" }, user: PAGE_PEOPLE.owner.user, refuse(words: string): never { throw new Error(words); } } as PageCaller;
   // Call the handler directly for 2.5: its integer schema normally stops that value earlier.
@@ -420,12 +453,19 @@ test("every setting refusal uses the core checker's safe sentence, falling back 
   const refused = async (key: keyof typeof SETTINGS, value: unknown, words: string | undefined, expected: string) => {
     const checked: unknown[][] = [];
     const core = { settings: async () => ({ serverNotes: "" }), setSetting: async () => { assert.fail("a refused setting cannot be stored"); },
-      checkSetting: (key: string, value: unknown) => { checked.push([key, value]); return { ok: false, words }; },
+      checkSetting: (key: string, value: unknown) => {
+        checked.push([key, value]);
+        if (key === "chatChannels" || key === "quietChannels") {
+          const result = checkSetting({ id: "character", title: "Character", settings: SETTINGS }, key, value);
+          if (result.ok) return result;
+        }
+        return { ok: false, words };
+      },
       checkSettingIn: async (guild: string, key: string, value: unknown) => { checked.push([guild, key, value]); return { ok: false, words }; },
     } as unknown as CharacterCore;
     const channel = key === "chatChannels" || key === "quietChannels", input = channel ? `character_${key}` : key;
     await assert.rejects(async () => handler({ [input]: value }, who, {} as Ctx, core), error => error instanceof Error && error.message === expected);
-    assert.deepEqual(checked, [channel ? [IDS.guildA, key, value] : [key, value]]);
+    assert.deepEqual(checked, channel ? [[IDS.guildA, key, value], [key, value]] : [[key, value]]);
     refusals.push(expected);
   };
   for (const words of [undefined, "", "x".repeat(201), "Missing period", "Bad <@123>.", "Bad <#123>.", "Bad <t:123:R>.", "Bad </settings:123>.", "Bad 123456789012345."]) {
@@ -439,7 +479,8 @@ test("every setting refusal uses the core checker's safe sentence, falling back 
     await refused(key, ids, "Please choose fewer channels.", "Please choose fewer channels.");
     await refused(key, ["abc"], "Please choose a channel.", "Please choose a channel.");
     // Good ids core refused: not this server's (or not ones the bot can see).
-    await refused(key, ids.map(() => IDS.general), "Please choose a channel.", "Please choose a channel.");
+    await refused(key, [IDS.otherGeneral], "Please choose a channel.", PAGE.channelsNotListed);
+    await refused(key, ids.map(() => IDS.general), "Please choose a channel.", PAGE.channelsNotListed);
   }
 });
 
@@ -476,6 +517,7 @@ test("forgetServer rejects the DM scope before reading, and an empty server does
 test.after(() => {
   // Sweep every refusal collected above, including the timeout gate, channel reads and both checkers' guarded words.
   assert.ok(refusals.length > 0);
+  assert.ok(refusals.includes(PAGE.channelsNotListed));
   for (const words of refusals) {
     assert.ok(words.length > 0 && words.length <= 200 && words.endsWith("."), words);
     assert.doesNotMatch(words, /<@|<#|<t:|<\/|\d{15,}/);

@@ -95,9 +95,10 @@ it remembers, Notes kept), three tabs, and a fold, Changes made on this page.
 - **In this server**: Memory, Pictures and Starts conversations switches (with a warning while Starts conversations
   is on and no chat channel is picked: the starter needs one); chat channels and quiet channels, each with its own
   Save; Joining in, Content and Replies a day; What it should know. Each saves through `character_set`, which does
-  what /settings does. The Chat channels picker takes the setting's own kinds, threads included, so a thread already
-  there saves with the page. A new thread is added in Discord, with the bot's settings command: checking one picked on
-  the page needs a channel read the character's permissions don't cover (neither `channels` nor `manageChannels`).
+  what /settings does. The Chat channels picker takes the setting's own kinds, threads included, and Quiet channels
+  (whose setting takes any kind) the kinds a message can be in, threads included, so a thread already in either saves
+  with the page. A new thread is added in Discord, with the bot's settings command: checking one picked on the page
+  needs a channel read the character's permissions don't cover (neither `channels` nor `manageChannels`).
 - **Memory**: who it keeps notes about here, 25 a page, newest talk first, with how many notes, days talked and last
   talked; the "Memory off for them" filter lists those who turned it off themselves. No search box: an owner knows
   names, not IDs, and a page can't search the server's members by name (no SDK call; `listMembers` needs the Server
@@ -136,7 +137,8 @@ Methods (both `needs: ["manageServer"]`):
   of this server's channels the bot can see, at one read, and an id the setting already holds costs none, a thread
   included; the handler can't count on the page's picker check, since a bot can have these handlers without
   `ui/character.tsx`) and stored with `core.setSetting`; a refusal is core's own sentence
-  ("Replies a day takes …"). An emptied What it should know arrives as "" (the Form's `args`; the web leaves an empty
+  ("Replies a day takes …"), except well-formed channels that aren't this server's listed ones (from the page, a newly
+  picked thread), which get "Pick channels from this server's list." and where new threads are added. An emptied What it should know arrives as "" (the Form's `args`; the web leaves an empty
   text field out). Then `settingsChanged` in `settings.ts` runs for the keys that changed, the same function /settings
   calls (Memory off notes the day for the sweep and tells DMs again; chat channels or Starts conversations arm the
   starter). As from /settings, a failure there is logged and the save stays. Pictures is refused while `PICTURES` is
