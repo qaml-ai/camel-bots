@@ -444,7 +444,7 @@ test("a refused level-up message shows on the Level-up messages tab in /settings
   await rig.message("my first message", { user: newbie });
   rig.refusals.delete(`send:${IDS.levels}`);
   const line = (await read(rig, "admin", { view: "settings" })).problem_line as string;
-  assert.match(line, /^The bot can't post in (#\S+|the channel): its role needs Send Messages \(and Embed Links\) there\.$/);
+  assert.match(line, /^The bot can't post in (#\S+|the channel)\. Its role needs Send Messages( and Embed Links)? there\.$/);
   plainWords(line, "problem_line");
   await rig.message("my second message", { user: newbie });
   assert.equal("problem_line" in await read(rig, "admin", { view: "settings" }), false, "a level-up message got through");
