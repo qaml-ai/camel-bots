@@ -89,7 +89,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
     async listTools(context): Promise<McpTool[]> {
       const identity = context?.identity;
       if (identity?.context?.preview !== undefined) return identity.context.bot === bot ? ((await previewTools(bot, identity.agent)) ?? []).map(asTool) : [];
-      const version = await versions.released(bot);
+      const version = await versions.releasedManifest(bot);
       return (version?.manifest.tools ?? []).map(asTool);
     },
     async callTool(name: string, args: Record<string, unknown>, context: ToolContext): Promise<CallToolResult> {
@@ -103,7 +103,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
       const owner = rows[0]?.owner ?? `bot:${bot}`;
       if (identity.subject !== owner || !rows[0]?.known) return failure("This agent is not one of this bot's");
       if (rows[0]?.paused) return failure("The bot is paused: its tools are not available");
-      const version = await versions.released(bot);
+      const version = await versions.releasedManifest(bot);
       const declared = version?.manifest.agents?.[agent];
       if (!version?.manifest.tools?.some(tool => tool.name === name) || (declared?.tools && !declared.tools.includes(name))) return failure(`This agent has no tool ${name}`);
       const turn = await db.query(`

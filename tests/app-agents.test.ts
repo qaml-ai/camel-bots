@@ -1165,7 +1165,7 @@ test("round 3: tool origins never trust keys; only the recorded voice agent gets
   const { agentToolsHandler } = await import("../src/api/agent-tools.ts");
   const { Versions } = await import("../src/app/versions.ts");
   const events: BotEvent[] = [];
-  const handler = agentToolsHandler({ db, versions: { released: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
+  const handler = agentToolsHandler({ db, versions: { releasedManifest: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
     runtime: runtime.url, tenant: async () => "test", publicUrl: PUBLIC_URL,
     dispatch: async event => { events.push(event); return { ran: false, reason: "captured" }; } });
   const key = `voice-${GUILD}`;
@@ -1211,7 +1211,7 @@ test("a failed tool hands its agent the error's first line only: its stack, nami
   const { agentToolsHandler } = await import("../src/api/agent-tools.ts");
   const { Versions } = await import("../src/app/versions.ts");
   const error = "TypeError: Cannot read properties of undefined (reading 'id')\n    at lookup (lib/orders.ts:12)\n    at Object.run (bot.ts:30)";
-  const handler = agentToolsHandler({ db, versions: { released: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
+  const handler = agentToolsHandler({ db, versions: { releasedManifest: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
     runtime: runtime.url, tenant: async () => "test", publicUrl: PUBLIC_URL,
     dispatch: async () => ({ ran: true, node: "node", outcome: { ok: false, reason: "code", error, wallMs: 1, logs: [] } }) });
   await db.query("insert into bot_agents (bot, name, key, agent_id) values ($1, 'helper', 'k', 'failing')", [BOT]);

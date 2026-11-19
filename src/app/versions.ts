@@ -208,6 +208,17 @@ export class Versions {
     return rows[0] ? this.get(bot, rows[0].version) : null;
   }
 
+  /**
+   * The released version's number, manifest and handlers, for readers that need no code (agents' tools and turns, voice
+   * calls): neither its script nor its source map is read. Null when the bot has none released.
+   */
+  async releasedManifest(bot: string): Promise<Pick<BotVersion, "version" | "manifest" | "handlers"> | null> {
+    const { rows } = await this.db.query(`select v.version, v.manifest, v.handlers from bot_releases r
+      join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
+    const row = rows[0];
+    return row ? { version: row.version, manifest: row.manifest, ...(row.handlers ? { handlers: row.handlers } : {}) } : null;
+  }
+
   /** Page checks need the released trees and manifest; live dispatch loads its own shared script. */
   async releasedPage(bot: string): Promise<Pick<BotVersion, "version" | "manifest" | "pages"> | null> {
     const { rows } = await this.db.query(`select v.version, v.manifest, v.pages from bot_releases r

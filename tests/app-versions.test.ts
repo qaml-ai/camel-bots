@@ -102,6 +102,17 @@ test("a version keeps its script's source map beside the script, read back with 
   assert.equal(await room.shared("mapped", made.version), await room.shared("mapped", made.version), "room for its text and its parsed runs keeps it");
 });
 
+test("the released manifest is read without the script or its source map, for readers that need no code", async () => {
+  const versions = new Versions(db);
+  const made = await versions.create("manifested", "a large script", { agents: { helper: { instructions: "Help." } } }, { handlers: ["message"], sourceMap: "{\"version\":3}" });
+  await versions.release("manifested", made.version);
+  const queries: string[] = [];
+  const watched = new Versions({ query: (sql: string, values: unknown[]) => { queries.push(sql); return db.query(sql, values); } } as pg.Pool);
+  assert.deepEqual(await watched.releasedManifest("manifested"), { version: made.version, manifest: { agents: { helper: { instructions: "Help." } } }, handlers: ["message"] });
+  assert.equal(await watched.releasedManifest("never-released"), null);
+  for (const sql of queries) assert.doesNotMatch(sql, /\bscript\b|source_map|select\s+\*/i);
+});
+
 
 test("concurrent version creation assigns distinct numbers across instances", async () => {
   // Delay insertion after its statement snapshot is taken so simultaneous publishes overlap.
