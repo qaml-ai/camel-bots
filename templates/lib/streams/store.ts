@@ -108,6 +108,8 @@ export async function counts(ctx: Ctx, guild: string): Promise<{ server: number;
  * in others' pool, so a server not seen since this release counts as someone else's until it is (it fails closed).
  */
 const ownPrefix = "streams:own:";
+/** The pool's SQL reads the kv table, which camel makes at the store's first kv call: a bot that never made one yet. */
+const kvReady = (ctx: Ctx) => ctx.shared.kv.get(`${ownPrefix}`);
 /** The parameters of the SQL's "not one of the owner's noted servers" (written out in each query). */
 const notOwn = [ownPrefix.length + 1, ownPrefix, "streams:own;"] as const;
 /**
@@ -123,6 +125,7 @@ export async function noteOwn(ctx: Ctx, guild: string): Promise<void> {
  * FEATURED row (the manifest's own, source config) costs camel nothing new and isn't counted.
  */
 async function othersPool(ctx: Ctx, key: string | null): Promise<{ feeds: number; twitch: number; has: boolean; hasShorts: boolean }> {
+  await kvReady(ctx);
   const [row] = await ctx.shared.sql.query<{ feeds: number; twitch: number; has: number | null; shorts: number | null }>(`select
       count(distinct case when platform = 'youtube' then key end) + count(distinct case when platform = 'youtube' and shorts = 1 then key end) as feeds,
       count(distinct case when platform = 'twitch' then key end) as twitch,
@@ -147,6 +150,7 @@ export async function overShare(ctx: Ctx, guild: string, platform: Platform, key
 /** Whether turning Shorts on in this others' server would: one feed more for each of its YouTube channels without one in the pool. */
 export async function shortsOverShare(ctx: Ctx, guild: string): Promise<boolean> {
   if (ctx.othersServer !== true) { await noteOwn(ctx, guild); return false; }
+  await kvReady(ctx);
   const [row] = await ctx.shared.sql.query<{ n: number }>(`select count(distinct key) as n from streams_channels
     where guild_id = ? and platform = 'youtube' and state <> 'blocked' and source <> 'config' and shorts = 0
       and key not in (select key from streams_channels where platform = 'youtube' and shorts = 1 and state <> 'blocked'
