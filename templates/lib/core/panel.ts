@@ -232,28 +232,31 @@ export async function settingsClick(scope: Scope, event: InteractionEvent): Prom
   const setting = module && action !== "go" && action !== "recheck" ? (module.settings as Record<string, Setting> | undefined)?.[key] : undefined;
   let notice: string | undefined;
   let page: number | undefined;
-  // Set once a module's hook has run (settingsChanged after a save, or recheck): it may have changed Discord.
-  let acted = false;
+  // Set once a module's hook has run (settingsChanged after a save, or recheck), which may have changed Discord: what to
+  // tell the person if the panel can't be shown again. A Recheck's own words already say what happens next.
+  let done: string | undefined;
   if (!module) notice = "That part of the settings is gone: here are the others.";
   else if (action === "go") page = Number(rest[0] ?? 0) || 0;
-  else if (action === "recheck") {
-    notice = await recheck(scope, module, guild, key);
-    acted = true;
-  } else if (!setting) notice = "That setting is gone: here are the others.";
-  else ({ notice, saved: acted } = await change(scope, module, guild, key, setting, action ?? "", event));
+  else if (action === "recheck") done = notice = await recheck(scope, module, guild, key);
+  else if (!setting) notice = "That setting is gone: here are the others.";
+  else {
+    const changing = await change(scope, module, guild, key, setting, action ?? "", event);
+    notice = changing.notice;
+    if (changing.saved) done = `Your change to **${setting.label}** is saved. The page shows it next time.`;
+  }
   const redraw = async () => {
     const panel = await settingsPanel(scope, guild, { ...(module ? { module: module.id } : {}), ...(page !== undefined ? { page } : {}), ...(setting ? { key } : {}), ...(notice ? { notice } : {}) });
     if (event.message) await scope.ctx.discord.edit(event.message.id, panel);
     else await scope.ctx.reply({ ...panel, ephemeral: true });
   };
-  if (!acted) return redraw();
+  if (done === undefined) return redraw();
   // After a hook ran, a redraw that throws (Discord busy, or anything) must not fail the event: that would undo the save
   // while Discord keeps what the hook did there (a staff channel left open to a role the setting no longer names).
   try {
     await redraw();
   } catch (error) {
     console[isBusy(error) ? "warn" : "error"](`[core] /settings: done, but the panel couldn't be shown again: ${errorText(error)}`);
-    await scope.ctx.reply(privately(`${notice ?? "Saved."} The page shows it next time.`)).catch(() => undefined);
+    await scope.ctx.reply(privately(done)).catch(() => undefined);
   }
 }
 
@@ -306,8 +309,8 @@ export async function setGeneral(scope: Scope, caller: AnyModule, guild: string,
 /** Recheck: post()'s stop on that purpose is cleared, then the module's own `recheck` resumes what it paused. */
 async function recheck(scope: Scope, module: AnyModule, guild: string, purpose: string): Promise<string> {
   await clearProblem(scope, guild, module.id, purpose);
-  if (!module.recheck || scope.broken.has(module.id)) return "Cleared: the bot tries again next time.";
+  if (!module.recheck || scope.broken.has(module.id)) return "Cleared. The bot tries again next time.";
   const said = await isolated(scope, module, "recheck", guild, () => module.recheck!(guild, purpose, scope.ctx, coreFor(scope, module)));
-  if (said === FAILED || said === BUSY) return "Cleared, but resuming it went wrong: the bot tries again next time.";
-  return typeof said === "string" && said.trim() ? said : "Cleared: the bot tries again now.";
+  if (said === FAILED || said === BUSY) return "Cleared, but resuming it went wrong. The bot tries again next time.";
+  return typeof said === "string" && said.trim() ? said : "Cleared. The bot tries again now.";
 }

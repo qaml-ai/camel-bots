@@ -301,7 +301,7 @@ test("/settings: once a change is saved and its hook has changed Discord, a redr
     assert.deepEqual([saved(), letIn()], [[IDS.roleA], [IDS.roleA]], "the save and the hook's own note are kept");
     const shownBy = (run: Run) => run.actions.filter(action => action.type === "reply" || action.type === "edit").map(action => action.type);
     assert.deepEqual(shownBy(picked), ["reply"], "no panel edit went through");
-    assert.equal(textOf(lastMessage(picked)), "Saved: Gate role. The page shows it next time.");
+    assert.equal(textOf(lastMessage(picked)), "Your change to **Gate role** is saved. The page shows it next time.");
     assert.equal((lastMessage(picked) as { ephemeral?: boolean }).ephemeral, true);
     assert.equal(logged(picked, /\[core\] \/settings: done, but the panel couldn't be shown again: slow down/).length, 1);
     // Any other error in the redraw is the same: the save stays.
@@ -309,7 +309,7 @@ test("/settings: once a change is saved and its hook has changed Discord, a redr
     const again = await rig.click("core:s:set:gate:role", { messageId: id, values: [IDS.roleB] });
     ok(again);
     assert.deepEqual([saved(), letIn()], [[IDS.roleB], [IDS.roleA, IDS.roleB]]);
-    assert.equal(textOf(lastMessage(again)), "Saved: Gate role. The page shows it next time.");
+    assert.equal(textOf(lastMessage(again)), "Your change to **Gate role** is saved. The page shows it next time.");
     // Before any change (a page turn, a value that doesn't fit), nothing is kept that a failed event would undo: it
     // still fails as before.
     rig.refusals.set("edit", BUSY);
@@ -319,6 +319,12 @@ test("/settings: once a change is saved and its hook has changed Discord, a redr
       assert.equal(failed.outcome.ok, false, customId);
     }
     assert.deepEqual([saved(), letIn()], [[IDS.roleB], [IDS.roleA, IDS.roleB]]);
+    // A Recheck (its module's hook may resume something in Discord) is the same, and its own words say what happens next.
+    rig.exec("insert into core_problems (guild, module, purpose, channel_id, failures, kind, detail, at) values (?, 'gate', 'posts', ?, 3, 'not_added', 'The bot isn''t added there.', ?)", IDS.guildA, IDS.levels, Date.now());
+    const rechecked = await rig.click("core:s:recheck:gate:posts", { messageId: id });
+    ok(rechecked);
+    assert.deepEqual(rig.query("select purpose from core_problems"), [], "the problem stays cleared");
+    assert.equal(textOf(lastMessage(rechecked)), "Cleared. The bot tries again next time.");
     rig.refusals.delete("edit");
     const shown = await rig.click("core:s:go", { messageId: id, values: ["gate"] });
     assert.deepEqual(shownBy(shown), ["edit"]);
