@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planUpdate, autoUpdatesFromEnv, type PlanInput } from "../src/templates/update.ts";
+import { planUpdate, autoUpdatesFromEnv, moved, type PlanInput } from "../src/templates/update.ts";
 import { fileHash } from "../src/templates/record.ts";
 import { botTs, PAGES_CORE, type CatalogEntry } from "../src/templates/assemble.ts";
 
@@ -16,6 +16,15 @@ function input(overrides: Partial<PlanInput> = {}): PlanInput {
     ...overrides,
   };
 }
+
+test("moved writes a plan's files over the bot's: an after replaces, none removes, the rest stay, the input untouched", () => {
+  const sources = { "bot.ts": "bot", "lib/core/panel.ts": "old", "lib/core/gone.ts": "gone" };
+  const before = structuredClone(sources);
+  assert.deepEqual(moved(sources, [{ path: "lib/core/panel.ts", after: "new" }, { path: "lib/core/gone.ts" }, { path: "ui/extra.tsx", after: "page" }]),
+    { "bot.ts": "bot", "lib/core/panel.ts": "new", "ui/extra.tsx": "page" });
+  assert.deepEqual(sources, before);
+  assert.deepEqual(moved(sources, []), sources);
+});
 
 test("automatic updates require the exact opt-in", () => {
   for (const value of [undefined, "", "off", "ON", "true"]) assert.equal(autoUpdatesFromEnv({ TEMPLATE_AUTO_UPDATES: value }), false);

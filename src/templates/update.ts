@@ -156,6 +156,7 @@ function planPages(input: PlanInput, after: Readonly<Record<string, string>>, in
 
 const READY = "Every pending fix is a safety fix without data changes, and every changed file is untouched.";
 
+
 /** Plan from the live sources. No reads, writes, or changes to the input. */
 export function planUpdate(input: PlanInput): UpdatePlan {
   const { sources, latest, released, changelog, catalog } = input;
@@ -243,11 +244,7 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   if (result.pending.some(fix => fix.data)) return { ...result, state: "manual_data", reasons: ["A pending fix changes stored data. This update path cannot apply it; it needs a manual update."] };
   // The pages, on the bot as this move leaves it. They ride the same move (one release, one decision, one undo), and
   // only on the owner's request: they change bot.ts, and what the bot answers on the web.
-  const after: Record<string, string> = { ...sources };
-  for (const file of result.files) {
-    if (file.after === undefined) delete after[file.path];
-    else after[file.path] = file.after;
-  }
+  const after = moved(sources, result.files);
   const installed = resolveModules([...modules].filter(id => id !== "core"), catalog).modules.map(entry => entry.id).filter(id => modules.has(id));
   const pages = planPages(input, after, installed, new Set(records.keys()));
   result.pages = pages.plan;
@@ -584,14 +581,7 @@ export class TemplateUpdates {
       // an automatic update of normal fixes alone stays held for those, as before, and tells nobody (owner-notices.ts).
       const limit = await this.fit(plan, sources!);
       if (limit) return this.record(plan, options.mode, "held", "too_big", UPDATE_WAITS[limit], { limit });
-      const write = (planned: readonly UpdateFile[]) => {
-        const files = { ...sources! };
-        for (const file of planned) {
-          if (file.after === undefined) delete files[file.path];
-          else files[file.path] = file.after;
-        }
-        return files;
-      };
+      const write = (planned: readonly UpdateFile[]) => moved(sources!, planned);
       const removed = plan.files.filter(file => file.after === undefined).map(file => file.path);
       const release = (files: Record<string, string>) => this.options.bots.releaseSources(bot, files, {
         ...(options.mode === "request" ? { user: options.user } : {}), ...(removed.length ? { removed } : {}), expectedVersion: live.version!,
