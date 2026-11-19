@@ -336,10 +336,11 @@ function coreApiProblems(id: string, files: Readonly<Record<string, string>>, pa
 test("a catalog module calls no core API newer than every core use_template can add it to (CORE_API_SINCE): PAGES_CORE's with a page, release 19's without", () => {
   const oldest = coreVersion(release19Core()["lib/core/version.ts"]);
   assert.equal(oldest, 3);
-  // The table has every call core gained since release 19's core, and only those (storage is a value: see the table).
+  // The table has every call core gained since release 19's core, and only those (storage and eventGuild are values:
+  // see the table).
   const members = (moduleTs: string) => [...(/export interface Core<[^{]*\{([\s\S]*?)\n\}/.exec(moduleTs)?.[1] ?? "").matchAll(/^  (?:readonly )?(\w+)[<(:?]/gm)].map(found => found[1]!);
   const then = new Set(members(release19Core()["lib/core/module.ts"]!));
-  const gained = [...new Set(members(readFileSync(join(TEMPLATES, "lib", "core", "module.ts"), "utf8")))].filter(name => !then.has(name) && name !== "storage");
+  const gained = [...new Set(members(readFileSync(join(TEMPLATES, "lib", "core", "module.ts"), "utf8")))].filter(name => !then.has(name) && name !== "storage" && name !== "eventGuild");
   assert.deepEqual(gained.sort(), Object.keys(CORE_API_SINCE).sort());
   for (const [api, since] of Object.entries(CORE_API_SINCE)) assert.ok(since > oldest! && since <= templatesCoreVersion(), api);
   const problems = readCatalog().filter(entry => entry.kind === "module").flatMap(entry => {

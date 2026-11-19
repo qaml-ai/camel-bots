@@ -215,8 +215,9 @@ export const PAGES_CORE = 6;
  * The core version that first had each call a module can make on core (`core.<name>(…)`), for those core gained after
  * release 19's core (3). An add never writes over the lib/core a bot has, so a catalog module calls one only when every
  * core use_template adds it to has it: PAGES_CORE's for a module with a page, release 19's for one without
- * (tests/templates-pages-copy.test.ts scans their code). `core.storage` (5) is a value, not a call: a core before it
- * gives undefined, which reads as "bot", as every bot on those cores is.
+ * (tests/templates-pages-copy.test.ts scans their code). `core.storage` (5) and `core.eventGuild` (release 27) are
+ * values, not calls: a core before them leaves them undefined, and a module reading them says what that means
+ * (storage: "bot", as every bot on those cores is; eventGuild: roblox's reads.ts, character's store.ts).
  */
 export const CORE_API_SINCE: Readonly<Record<string, number>> = { checkSetting: 6, checkSettingIn: 6, problems: 6, checkIdsIn: 7 };
 
