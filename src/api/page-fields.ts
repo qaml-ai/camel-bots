@@ -193,6 +193,10 @@ export function pageOfferedArgs(trees: readonly PageTree[], op: "data" | "method
   cache.set(key, names); argsCache.set(trees, cache);
   return names;
 }
+/** For tests: the names the arg and Field caches hold for these trees. A name a caller made up must never be one. */
+export function pageCachedNames(trees: readonly PageTree[]): string[] {
+  return [...argsCache.get(trees)?.keys() ?? [], ...[...declarationCache.get(trees)?.keys() ?? []].map(method => JSON.stringify(["fields", method]))];
+}
 
 /**
  * Drop a field only when there is an offering on the caller's pages and every offering hides it. No defaults, data,

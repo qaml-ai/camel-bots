@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { pageOfferedArgs } from "../src/api/page-fields.ts";
+import { pageCachedNames, pageOfferedArgs } from "../src/api/page-fields.ts";
 import { PageRoutes } from "../src/api/page-routes.ts";
 import { compilePages } from "../src/api/pages.ts";
 import type { PageTree } from "../src/shared/pages/tree.ts";
@@ -60,7 +60,7 @@ function serving(files: Record<string, string> | PageTree[], methods: Record<str
   };
   const read = async (name: string, args: Record<string, unknown> = {}, scope: object = {}) =>
     (await routes.data(session, "bot", { guild: G, preview: false, version: 1, fetches: [{ name, args }], ...scope }))[0]!;
-  return { state, pages, call, refused, read };
+  return { state, pages, routes, call, refused, read };
 }
 /** Every way a test looks at a page: live as each of its people, and the owner's preview as each of them. */
 const VIEWS = [
@@ -86,6 +86,27 @@ test("an arg name no offering sends is refused as a missing method and never run
     for (const args of [{ id: 1, text: "Hi" }, { id: 1 }, {}]) assert.deepEqual(await call("save", args, scope), ok, label);
     assert.deepEqual(state.runs.splice(0), [["method", "save", { id: 1, text: "Hi" }], ["method", "save", { id: 1 }], ["method", "save", {}]], label);
   }
+});
+
+test("a made-up name builds and caches nothing: the index is built only for a declared handler a page names", async () => {
+  const page = ui('<Form action={bot.method("save")}><Field name="text" label="Text" type="text" /></Form>');
+  const { state, routes, call, refused, read } = serving({ "ui/index.tsx": page }, { save: "member", close: "member" }, { stats: "member" });
+  // Made-up names, as methods and reads, with args and without; and declared ones no page names (close, stats).
+  for (let i = 0; i < 10; i++) {
+    assert.deepEqual(await refused(`made_up_${i}`, { text: "Hi", [`made_${i}`]: 1 }), missing);
+    assert.deepEqual(await refused(`made_up_${i}`), missing);
+    assert.deepEqual(await read(`made_up_${i}`, { [`made_${i}`]: 1 }), { ok: false, error: missing });
+  }
+  assert.deepEqual(await refused("close", { text: "Hi" }), missing);
+  assert.deepEqual(await read("stats", { text: "Hi" }), { ok: false, error: missing });
+  const views = [...(routes as any).views.values()] as Array<{ all: PageTree[] }>;
+  assert.equal(views.length, 1);
+  assert.deepEqual(pageCachedNames(views[0]!.all), []);
+  // A declared handler a page names: its index is built once, and its Fields' declarations with it.
+  assert.deepEqual(await call("save", { text: "Hi" }), ok);
+  assert.deepEqual(await call("save", { text: "Again" }), ok);
+  assert.deepEqual(pageCachedNames(views[0]!.all).sort(), [JSON.stringify(["fields", "save"]), JSON.stringify(["method", "save"])]);
+  assert.equal(state.runs.length, 2);
 });
 
 test("a page that kept the method but lost the picker Field: the arg it checked is refused, never run unchecked", async () => {

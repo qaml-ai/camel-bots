@@ -397,10 +397,10 @@ export class PageRoutes {
     // So is a read no tree fetches (`tree.data`: a Window's, a `when`'s, a label's and a live part's reads too).
     // A call carrying an argument name that no offering of the handler sends (pageOfferedArgs, bot-level too) is
     // missing as well: a page that still names the method but lost the Field checking one of its args never lets that
-    // arg through unchecked. Names only: what each holds is the call's, and the Field checks' below.
-    const sent = pageOfferedArgs(loaded.all, op, name);
-    const offered = loaded.all.some(tree => op === "data" ? tree.data.some(fetch => fetch.name === name) : tree.methods.includes(name))
-      && Object.keys(args).every(key => sent.has(key));
+    // arg through unchecked. Names only: what each holds is the call's, and the Field checks' below. The index is cached
+    // per name, so it's built only for a handler the manifest declares and a page names: a made-up name caches nothing.
+    const named = loaded.all.some(tree => op === "data" ? tree.data.some(fetch => fetch.name === name) : tree.methods.includes(name));
+    const offered = !!spec && named && Object.keys(args).every(key => pageOfferedArgs(loaded.all, op, name).has(key));
     if (!spec || !offered || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (!scope.preview) {
       const current = await this.rights(session, bot, loaded.guild.id, judgedServers(loaded.servers));
