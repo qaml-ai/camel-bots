@@ -289,6 +289,7 @@ export class Turns {
     // A shared-app bot's answer in a DM starts each message with its name line, as its other DM messages do.
     const from = !preview ? await this.dmSender(row) : null;
     const dm = from ? { nameLine: nameLine(from.bot, from.chats), posted: () => this.options.dms?.add("bot_reply") } : {};
+    const invites = await this.invitesOut(row) ? { noInvites: { held: () => this.inviteHeld(row.bot) } } : {};
     // Its requests are the bot's agents' (`bot:stream`, so a stranger's turns can't hold back the bot's own events) and
     // the person's who started it, for the guard on Discord's refusals (src/discord/invalid-requests.ts).
     const guard = { who: () => `${row.bot}:stream`, ...(row.user_id ? { actor: () => row.user_id! } : {}) };
@@ -298,8 +299,27 @@ export class Turns {
       ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
       save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },
       download: (image, maxBytes) => this.options.agents.camelRun.download(row.agent_id, image, maxBytes),
-      ...dm,
+      ...dm, ...invites,
     });
+  }
+
+  /**
+   * Whether a turn's answer in a DM loses its server invite links (docs/operations/camel-app-rules.md): on Camel's app,
+   * unless the DM is its owner's. A bot that can't be looked up counts as on Camel's app.
+   */
+  private async invitesOut(row: TurnRow): Promise<boolean> {
+    if (row.preview || !inDm(row)) return false;
+    const profile = await this.options.directory.bot(row.bot).catch(() => null);
+    if (profile?.app) return false;
+    if (!row.user_id) return true;
+    return !await this.options.directory.dmRecipient(row.bot, row.user_id, null).then(recipient => recipient.owner, () => false);
+  }
+
+  /** A server invite link was taken out of a shared-app bot's DM answer: camel-builder tells its owner, as for a refused send. */
+  private inviteHeld(bot: string) {
+    limitHit("camel_app_dm_invite", bot, null);
+    void this.options.directory.recordCamelHit(bot, "camel_app_dm_invite")
+      .catch(error => console.error(JSON.stringify({ type: "camel_rule_hit_failed", bot, rule: "camel_app_dm_invite", error: (error as Error).message })));
   }
 
   /**

@@ -32,7 +32,7 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "Dice roller", exact: true }).click();
     await shot(page, "02-create-describe", width);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Choose your bot's Discord app" })).toBeVisible();
     await shot(page, "03-create-app", width);
 
     // Home: the chat with camel-builder.

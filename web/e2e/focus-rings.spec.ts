@@ -118,7 +118,7 @@ test("Get help's ×, the create flow's dots and its preview, and the bot page's 
   await page.goto("/new?mock=seeded&fast");
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Choose your bot's Discord app" })).toBeFocused();
   const done = page.getByRole("navigation", { name: "Steps" }).getByRole("button", { name: /go back$/ });
   await tabTo(page, done);
   await expectRing(done);

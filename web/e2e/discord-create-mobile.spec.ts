@@ -33,7 +33,7 @@ test("phone: a full-screen sheet with Back and Continue docked on every step, an
 
   await page.getByRole("button", { name: "Trivia night" }).tap();
   await page.getByRole("button", { name: "Continue" }).tap();
-  await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Choose your bot's Discord app" })).toBeVisible();
   await docked(page);
   await noSideScroll(page);
   // The cards stack.
@@ -127,7 +127,7 @@ test("phone: a double tap on Continue goes one step, and never makes the bot", a
   });
   const url = () => page.evaluate(() => location.pathname + location.search);
   await page.getByRole("button", { name: "Trivia night" }).tap();
-  await doubleTap(page, "Choose how your bot appears in Discord");
+  await doubleTap(page, "Choose your bot's Discord app");
   expect(await url()).toBe("/new?step=app");
   // The second tap lands on Create (which also ignores a tap counted as a double tap's second).
   await doubleTap(page, "Name your bot");
@@ -136,12 +136,12 @@ test("phone: a double tap on Continue goes one step, and never makes the bot", a
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("brainy");
 });
 
-test("phone: step 2 has the cards first, then the preview; the comparison stacks", async ({ page }) => {
+test("phone: the cards precede the preview and each comparison option has a label", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/new?mock=seeded&fast");
   await page.getByRole("button", { name: "Trivia night" }).tap();
   await page.getByRole("button", { name: "Continue" }).tap();
-  const cards = (await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).boundingBox())!;
+  const cards = (await page.getByRole("radiogroup", { name: "Your bot's Discord app" }).boundingBox())!;
   const compare = (await page.getByRole("button", { name: "See every difference" }).boundingBox())!;
   const tabs = (await page.getByRole("tablist", { name: "What changes" }).boundingBox())!;
   expect(compare.y).toBeGreaterThan(cards.y + cards.height);
@@ -155,14 +155,14 @@ test("phone: step 2 has the cards first, then the preview; the comparison stacks
   await page.getByRole("button", { name: "See every difference" }).tap();
   const dialog = page.getByRole("dialog", { name: "Camel's app or your own?" });
   await expect(dialog.locator("[data-slot=compare-head]")).toBeHidden();
-  const row = dialog.getByRole("region", { name: "Who replies" });
+  const row = dialog.getByRole("region", { name: "Getting started" }).getByRole("group", { name: "Setting it up" });
   await expect(row.getByText("Camel's app", { exact: true })).toBeVisible();
   await expect(row.getByText("Your own app", { exact: true })).toBeVisible();
   const box = (await dialog.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(375);
   await noSideScroll(page);
-  await dialog.getByRole("button", { name: "More differences (9)" }).tap();
+  await dialog.getByRole("button", { name: "More differences (7)" }).tap();
   await dialog.getByRole("button", { name: "Use your own app" }).tap();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("navigation", { name: "Steps" }).getByRole("button")).toHaveCount(4);
@@ -176,7 +176,7 @@ test("phone: the longest name still fits step 2's cards, preview and comparison"
   await page.getByRole("button", { name: "Continue" }).tap();
   await page.getByRole("textbox", { name: "Name" }).fill("a-very-long-trivia-bot-name-here");
   await page.getByRole("button", { name: "Back", exact: true }).tap();
-  await expect(page.getByText("Commands like /a-very-long-trivia-bot-name-here trivia")).toBeVisible();
+  await expect(page.getByText("Commands look like /a-very-long-trivia-bot-name-here trivia")).toBeVisible();
   await noSideScroll(page);
   // On Camel's app the replies and its profile carry its name too.
   for (const tab of ["Chatting", "Profile", "DMs"]) {
@@ -184,7 +184,7 @@ test("phone: the longest name still fits step 2's cards, preview and comparison"
     await noSideScroll(page);
   }
   await page.getByRole("button", { name: "See every difference" }).tap();
-  await page.getByRole("dialog").getByRole("button", { name: "More differences (9)" }).tap();
+  await page.getByRole("dialog").getByRole("button", { name: "More differences (7)" }).tap();
   const dialog = page.getByRole("dialog");
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await dialog.locator(".overflow-y-auto").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -196,7 +196,7 @@ test("phone: connecting your own app and naming it fit, with Back and Continue d
   await page.goto("/new?mock=free-app&fast");
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
   await page.getByRole("button", { name: "Continue" }).tap();
-  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).tap();
+  await page.getByRole("radiogroup", { name: "Your bot's Discord app" }).getByText("Your own app", { exact: true }).tap();
   await page.getByRole("button", { name: "Continue" }).tap();
   await expect(page.getByRole("heading", { name: "Connect your Discord app" })).toBeVisible();
   await docked(page);

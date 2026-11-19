@@ -793,7 +793,7 @@ async function claimCamelRuleNews(db: Db, owner: string, limit: number, name: (n
     returning due.bot, due.name, due.rule, due.pending, due.since`, [owner, limit]);
   const words: Record<string, string> = {
     camel_app_dm_not_used: "DMs to people who hadn't used it", camel_app_dm_count: "DMs over the bot's limit",
-    camel_app_dm_invite: "DMs containing server invites", camel_app_kick_ban: "kicks or bans over the limit",
+    camel_app_dm_invite: "DMs with server invite links (not sent, or sent without the link)", camel_app_kick_ban: "kicks or bans over the limit",
     camel_app_dm_ceiling: "DMs over the shared app's limit",
   };
   const bots = new Map<string, { name: string; since: number; counts: string[] }>();
