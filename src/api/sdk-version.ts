@@ -51,8 +51,6 @@ export const SDK_CHANGES: readonly SdkChange[] = [
   { date: "2026-10-28", what: "`ctx.discord.fetchMember` needs no manifest flag: a staff check by role asks servers for nothing (`read_sdk_reference`)" },
   { date: "2026-10-28", what: "`messageEvents: \"addressed\"` in the manifest: only messages addressed to the bot reach it (`read_guide` messages)" },
   { date: "2026-10-28", what: "`ctx.decide`: typed decisions (moderate, classify, route, score), not `ctx.ai` (`read_guide` ai)" },
-  { date: "2026-10-21", what: "own apps: `ctx.discord.authorizeLink`, `addToServer`, the `authorized` event (`read_guide` join-servers)" },
-  { date: "2026-10-21", what: "`userInstall: true`: commands from \"Add to my apps\", `event.context` \"user\" (`read_guide` module)" },
 ];
 /** How old an entry of SDK_CHANGES may be. */
 export const SDK_CHANGE_DAYS = 30;
