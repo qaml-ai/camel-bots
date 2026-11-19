@@ -99,9 +99,12 @@ test("the compiled page has 118 parts, seven fetches in order, five methods and 
   assert.deepEqual([...page.methods].sort(), ["streams_add", "streams_edit", "streams_remove", "streams_run", "streams_settings"]);
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
   const channelTab = [...nodes(page.root)].find(node => node.t === "Tab" && lit(node.p?.title) === "Channels")!;
-  const troubleTile = [...nodes(page.root)].find(node => node.t === "Stat" && lit(node.p?.label) === "Needs a look")!;
+  // The tile and the Channels tab show one count; the notice box shows while it has a line.
+  const troubleTile = [...nodes(page.root)].find(node => node.t === "Stat" && lit(node.p?.label) === "Channels with a problem")!;
   assert.deepEqual(channelTab.p?.count, { data: 0, path: ["own_trouble"] });
-  assert.deepEqual(troubleTile.p?.value, { data: 0, path: ["trouble"] });
+  assert.deepEqual(troubleTile.p?.value, { data: 0, path: ["own_trouble"] });
+  const box = [...nodes(page.root)].find(node => node.t === "Section" && lit(node.p?.title) === "Needs a look")!;
+  assert.deepEqual(box.p?.when, { data: 0, path: ["notices"] });
 });
 
 test("the notice and channel windows put actions beside their rows", options, async () => {
@@ -223,7 +226,7 @@ test("the shared replay seed needs no Twitch or feeds and supplies 25 own channe
 test("the overview shows grouped notices, room, ping settings and time live", options, async () => {
   const { rig, now, ids, settings, alert } = await board();
   assert.deepEqual(await read(rig, "overview"), {
-    own: 25, own_max: 25, members: 11, members_max: 25, live: 1, trouble: 4, own_trouble: 5, held: 1,
+    own: 25, own_max: 25, members: 11, members_max: 25, live: 1, own_trouble: 5, held: 1,
     own_hint: "of 25", members_hint: "of 25", twitch_on: true, member_adds: true, member_role_anyone: true, can_make_role: false,
     full: true, room_line: PAGE.full, members_line: PAGE.membersOn, ping_mode: "role", own_ping_line: PAGE.ownPing(1),
     notices: [{ id: `row:${ids.pixel}`, line: PAGE.feedQuiet("Pixel Workshop", 3) },
@@ -354,7 +357,9 @@ test("real core problems come first in Needs a look, each with its channel, a li
   // The server's own problems come first, each with the channel it is about.
   assert.deepEqual(withTest.notices[0], { id: "problem:test", line: PAGE.postProblem("test", "no_permission", { test: true, pick: "alerts" }), channel_id: ALERTS, can_test: true });
   assert.deepEqual(rig.runs.at(-1)!.calls, []);
-  assert.equal(withTest.trouble, 5); assert.equal(withTest.own_trouble, 5);
+  // The tile counts channels (Ari and Nova share a line but count two) and the server's own problem.
+  // A server-wide problem is a notice line, not a channel: the tile's count stays the channels'.
+  assert.equal(withTest.own_trouble, 5);
   rig.execIn(IDS.guildA, "delete from core_problems where purpose = 'test'");
   ok(await rig.click("streams:who", { values: [QUIET] }));
   const withRole = await read(rig, "overview");

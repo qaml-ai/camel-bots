@@ -6,10 +6,10 @@ export default (
       <Stat label="Following" value={bot.data("streams_overview").own} hint={bot.data("streams_overview").own_hint} format="number" />
       <Stat label="Live now" value={bot.data("streams_overview").live} format="number" />
       <Stat label="Members' channels" value={bot.data("streams_overview").members} hint={bot.data("streams_overview").members_hint} format="number" />
-      <Stat label="Needs a look" value={bot.data("streams_overview").trouble} format="number" />
+      <Stat label="Channels with a problem" value={bot.data("streams_overview").own_trouble} format="number" />
     </Section>
 
-    <Section title="Needs a look" when={bot.data("streams_overview").trouble}>
+    <Section title="Needs a look" when={bot.data("streams_overview").notices}>
       <List of={bot.data("streams_overview").notices}>
         {(row) => (
           <Section>
