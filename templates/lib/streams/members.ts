@@ -6,7 +6,7 @@ import type { Ctx, InteractionEvent, Questions } from "camel-bots";
 import { errorText, isBusy, isDayBudget, privately } from "../core/index.ts";
 import { CODE_MS, CODES_PER_HOUR, COOLDOWN, LIMITS, TITLE_CHECK, TWITCH } from "./config.ts";
 import type { StreamsCore, StreamsSettings } from "./settings.ts";
-import { counts, deleteRow, getRow, memberRow, newRow, OVER_SHARE, overShare, saveRow, type Channel } from "./store.ts";
+import { counts, deleteRow, getRow, memberRow, newRow, OVER_SHARE, overShare, saveRow, spendLookup, type Channel } from "./store.ts";
 import { stopHearing, twitchTrouble, type LiveStream } from "./deliver.ts";
 import { namesOf, readRoles } from "./pings.ts";
 import { twitchLogin } from "./links.ts";
@@ -133,6 +133,8 @@ export async function checkProof(event: InteractionEvent, ctx: Ctx, core: Stream
   const settings = await core.settings(guild);
   const { refusal, mine } = await gate(ctx, core, guild, user, settings);
   if (refusal || mine?.state === "blocked") return void await say(refusal ?? BLOCKED);
+  // In a server the owner doesn't run, the Twitch read counts in others' shared lookups (store.ts spendLookup).
+  if (ctx.othersServer === true && await spendLookup(ctx, guild)) return void await say("Lots of channels are being added right now. Try again in a minute.");
   let channel;
   try { channel = await ctx.twitch.channel(proof.login); } catch (error) { return void await say(twitchTrouble(error, false)); }
   if (!channel) return void await say(`Twitch has no channel called **${proof.login}**. Press Link my channel to try another name.`);
