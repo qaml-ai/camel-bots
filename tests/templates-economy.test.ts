@@ -608,6 +608,25 @@ test("a fresh shop holds the two default items, and staff who delete them don't 
   } finally { rig.close(); }
 });
 
+test("Starter shop's role is made once even when its card can't be redrawn: the items stay, and a second press says it was used", { skip }, async () => {
+  const rig = await start();
+  try {
+    await warm(rig);
+    setEconomy(rig, { logChannel: IDS.levels });
+    const msg = await manage(rig);
+    rig.refusals.set("edit", "Missing Access");
+    const made = await rig.click("economy:m:starter", { messageId: msg });
+    ok(made);
+    assert.equal(made.calls.filter(call => call.method === "createRole").length, 1);
+    assert.equal(rig.query("select count(*) as n from economy_items where created_by != ''")[0]!.n, 2, "the items stay");
+    assert.equal(storedSettings(rig).starterUsed, true);
+    const again = await rig.click("economy:m:starter", { messageId: msg });
+    ok(again);
+    assert.equal(again.calls.filter(call => call.method === "createRole").length, 0, "no second role");
+    assertLedger(rig);
+  } finally { rig.close(); }
+});
+
 test("Starter shop makes its VIP role and its two items once", { skip }, async () => {
   const rig = await start();
   try {
