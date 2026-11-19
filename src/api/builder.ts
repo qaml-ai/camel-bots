@@ -3240,7 +3240,7 @@ export class Builder {
           const updates = this.config.templateUpdates;
           if (!updates) throw new Error("Template updates are off on this node.");
           const plan = await updates.preview(found.id);
-          const canApply = (plan.state === "ready" || plan.state === "held") && !plan.draftInProgress;
+          const canApply = (plan.state === "ready" || plan.state === "held") && !plan.draftInProgress && !plan.tooBig;
           return {
             bot: found, pending: plan.pending.map(({ version, kind, summary }) => ({ version, kind, summary })),
             manifestChanges: plan.manifestChanges,
@@ -3248,6 +3248,8 @@ export class Builder {
               whatHappens: file.action === "edited" ? "you edited it" : file.action === "deleted" ? "you deleted it" : file.action === "removed" ? "the templates removed it" : "will change",
               ...(file.manualMerge ? { why: "This file needs a manual merge." } : {}), preview: file.preview })),
             canApply, why: canApply ? null : plan.draftInProgress ? "The draft is in progress. Publish or discard it and wait for its worker before updating templates." : plan.reason,
+            // Modules whose update would take the bot past what loads: left out, in words for the owner (src/templates/fit.ts).
+            ...(plan.held?.length ? { leftOut: plan.held.map(entry => entry.why) } : {}),
             lastUpdate: await updates.lastUpdate(found.id),
           };
         },
@@ -3268,6 +3270,7 @@ export class Builder {
             const result = await updates.apply(found.id, { mode: "request", user: caller.owner });
             return { bot: found, status: result.status, version: result.row?.to_version ?? null,
               ...(result.manifestChanges ? { manifestChanges: result.manifestChanges } : {}),
+              ...(result.plan?.held?.length ? { leftOut: result.plan.held.map(entry => entry.why) } : {}),
               whatHappened: result.status === "applied" ? `The bot is live at version ${result.row!.to_version}.`
                 : result.status === "blocked" ? `These files need a manual merge: ${result.plan.files.filter(file => file.action === "edited" || file.action === "deleted").map(file => file.path).join(", ")}. Your edits were kept.`
                   : result.status === "failed" ? `The new version failed its checks. The bot was left as it was. ${result.reason}` : result.reason };

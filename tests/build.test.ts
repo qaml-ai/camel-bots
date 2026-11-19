@@ -10,6 +10,8 @@ import ts from "typescript";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { BUNDLE_LIMITS, Builds, BundleError } from "../src/runtime/build.ts";
 import { checkTypes, libPath } from "../src/runtime/typecheck.ts";
+import { assembleTemplate, sizeProblems } from "../src/templates/assemble.ts";
+import { ALL_IN_ONE } from "./template-harness.ts";
 
 const LIB_DIR = realpathSync(dirname(createRequire(import.meta.url).resolve("typescript/lib/lib.es2023.d.ts")));
 
@@ -116,11 +118,39 @@ test("a bot's files add up to at most BUNDLE_LIMITS.totalBytes, checked before a
   const file = "//".padEnd(BUNDLE_LIMITS.fileBytes - 1024, "x");
   const sources = Object.fromEntries(Array.from({ length: Math.ceil(BUNDLE_LIMITS.totalBytes / file.length) + 1 }, (_, index) => [`f${index}.ts`, file]));
   sources["bot.ts"] = "export default {};";
-  assert.equal(BUNDLE_LIMITS.totalBytes, 2 * 1024 * 1024);
+  assert.equal(BUNDLE_LIMITS.totalBytes, 2.5 * 1024 * 1024);
   // With no workers, a typecheck that got past the limits would wait forever.
-  await assert.rejects(builds.typecheck(sources), /^BundleError: Too large:\nA bot's files add up to at most 2097152 bytes$/m);
-  await assert.rejects(builds.bundle(sources, "bot.ts"), /A bot's files add up to at most 2097152 bytes/);
+  await assert.rejects(builds.typecheck(sources), /^BundleError: Too large:\nA bot's files add up to at most 2621440 bytes$/m);
+  await assert.rejects(builds.bundle(sources, "bot.ts"), /A bot's files add up to at most 2621440 bytes/);
   await assert.rejects(builds.bundle({ "bot.ts": "x".repeat(BUNDLE_LIMITS.fileBytes + 1) }, "bot.ts"), /A file is too large:\nbot.ts: at most/);
+});
+
+/** Main's all-in-one template (tests/template-harness.ts ALL_IN_ONE) with files added under lib/, until its files add up to `bytes`. */
+async function allInOneOf(bytes: number) {
+  const { files } = await assembleTemplate(ALL_IN_ONE);
+  const own = Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+  assert.ok(own < bytes, `${own} bytes already`);
+  for (let left = bytes - own, n = 0; left > 0; n++) {
+    const size = Math.min(left, 200 * 1024);
+    const head = `export const part${n} = 0;\n`;
+    files[`lib/extra/part${n}.ts`] = size > head.length ? head.padEnd(size, " ") : " ".repeat(size);
+    left -= size;
+  }
+  assert.equal(Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0), bytes);
+  return files;
+}
+
+test("the all-in-one template with every module's dashboard page fits the files' total; past 2.5 MiB is refused as before", async () => {
+  const builds = new Builds({ workers: 0 });
+  const code = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
+  // 2,217,834 bytes: its files as measured on 2026-11-18, with each batch's pages and their modules' code (notes and
+  // pages count in use_template's total, sizeProblems; the bundle's own check sees the code alone).
+  const measured = await allInOneOf(2_217_834);
+  assert.deepEqual(sizeProblems(measured), []);
+  assert.equal(typeof await builds.bundle(code(measured), "bot.ts"), "string");
+  const over = await allInOneOf(BUNDLE_LIMITS.totalBytes + 1);
+  assert.deepEqual(sizeProblems(over), [`The files add up to ${BUNDLE_LIMITS.totalBytes + 1} bytes: a bot's are ${BUNDLE_LIMITS.totalBytes} at most`]);
+  await assert.rejects(builds.bundle(over, "bot.ts"), /^BundleError: Too large:\nA bot's files add up to at most 2621440 bytes$/m);
 });
 
 test("the typecheck reads only the bot's files, the SDK and the standard library: paths climbing out reach nothing", async () => {

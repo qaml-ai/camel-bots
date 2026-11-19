@@ -11,7 +11,13 @@ import type { Job, Response } from "./typecheck-worker.ts";
 // 4 MB, not 1 MB: a bot's bundle is compiled once per version and every event reuses it (prelude.js), so the cost of a
 // bigger script is memory while the version runs and a few tens of milliseconds at publish, not per event. Templates that
 // ship complete (an all-in-one is 891 KB today) stop being near a wall that costs us nothing.
-export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, totalBytes: 2 * 1024 * 1024, scriptBytes: 4 * 1024 * 1024 });
+// 2.5 MiB of files, not 2 (2026-11-18): the all-in-one template with every module's dashboard page is 2,217,834 bytes
+// of files (1,885,023 of code; notes and pages count here too), and was refused at 2 MiB. Measured on a sprite, its cold
+// typecheck took 5.2-5.5 s and 192-196 MB of the worker's heap, and a 2.6 MB set 5.8-6.3 s and 218 MB: well inside
+// BUILD_LIMITS. What stops a bigger bot is v8-exec's code size (SANDBOX_LIMITS.codeCharacters, bundle.ts's
+// loadCharacters), which that all-in-one comes within 4% of: template modules are checked against it before they are
+// written (src/templates/fit.ts).
+export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, totalBytes: 2.5 * 1024 * 1024, scriptBytes: 4 * 1024 * 1024 });
 
 /** What one bundle or typecheck may take: wall time, and (a typecheck) its worker process's heap. */
 export const BUILD_LIMITS = Object.freeze({ wallMs: 15_000, memoryMb: 384 });

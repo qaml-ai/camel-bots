@@ -462,6 +462,41 @@ test("a bot of a module that gets a page later: an automatic update moves the mo
   assert.deepEqual(live, { ...files, "lib/plain/index.ts": LATER });
 });
 
+test("an update that would take a bot past what loads leaves that module out, in words, and the rest still applies", options, async t => {
+  // Release 1: today's tree with a test-only module. Release 2 is a safety fix to lib/core and a far bigger module: with
+  // both, the bot's code would be past what v8-exec takes (src/templates/fit.ts), so the module stays as the bot has it
+  // and lib/core's fix goes alone.
+  const dir = treeWithPlain();
+  const one = currentRelease(dir);
+  const big = Array.from({ length: 6 }, (_, n) => [`lib/plain/big${n}.ts`, `export const big${n} = ${JSON.stringify("x".repeat(240_000))};\n`] as const);
+  const BIGGER = PLAIN
+    .replace('import { defineModule } from "../core/index.ts";', `import { defineModule } from "../core/index.ts";\n${big.map((_, n) => `import { big${n} } from "./big${n}.ts";`).join("\n")}`)
+    .replace('    if (event.name === "hello")', `    if (event.name === "sizes") return ctx.reply({ content: String([${big.map((_, n) => `big${n}`).join(", ")}].length), ephemeral: true });\n    if (event.name === "hello")`);
+  assert.notEqual(BIGGER, PLAIN);
+  writeFileSync(join(dir, "lib", "plain", "index.ts"), BIGGER);
+  for (const [path, content] of big) writeFileSync(join(dir, path), content);
+  const FIXED = `${readFileSync(join(dir, PANEL), "utf8")}\n// A safety fix.\n`;
+  writeFileSync(join(dir, PANEL), FIXED);
+  const changelog: Changelog = { baseline: 1, entries: [{ version: 2, kind: "safety", data: false, files: [PANEL, "lib/plain/index.ts", ...big.map(([path]) => path)], summary: "A core fix, and Plain grows." }] };
+  const files = { ...(await assembleTemplate([])).files, "lib/plain/index.ts": PLAIN, "bot.ts": botTs(["plain"]) };
+  const w = await rig(t, { files, config: { dir, changelog, released: { versions: { 1: one, 2: currentRelease(dir) } } } });
+
+  const why = "The plain update would make this bot too big, so it's left out. The rest of the update still goes.";
+  const preview = await w.service.preview(BOT);
+  assert.deepEqual(preview.held, [{ module: "plain", limit: "size", why }]);
+  assert.deepEqual(preview.files.map(file => file.path), [PANEL], "only lib/core's fix moves");
+  assert.deepEqual(preview.pending.map(entry => entry.version), [2]);
+  assert.equal(preview.state, "ready");
+  const result = await w.service.apply(BOT, { mode: "auto" });
+  assert.equal(result.status, "applied", result.reason);
+  assert.equal(await w.live(), 2);
+  const live = await w.liveFiles();
+  assert.equal(live[PANEL], FIXED);
+  assert.equal(live["lib/plain/index.ts"], PLAIN);
+  assert.ok(!Object.keys(live).some(path => path.startsWith("lib/plain/big")), Object.keys(live).join());
+  assert.deepEqual((await w.rows())[0].detail.held, [{ module: "plain", limit: "size", why }]);
+});
+
 test("two concurrent sweeps make one release", options, async t => {
   const w = await rig(t);
   const other = w.makeService();
@@ -570,9 +605,9 @@ test("dryRun and the ops route page three bots two at a time without writes or l
 
 test("a bot's files past their total, or its bundle past the script limit, fail before a snapshot, version, or publish", options, async t => {
   const { files } = await assembleTemplate([]);
-  // Each file is legal, and the sources are past the 2 MB they may add up to: no bundle of a bot that big is possible.
+  // Each file is legal, and the sources are past the 2.5 MiB they may add up to: no bundle of a bot that big is possible.
   const parts: Record<string, string> = {};
-  for (let n = 0; n < 9; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(250_000)}';\n`;
+  for (let n = 0; n < 11; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(250_000)}';\n`;
   const imports = Object.keys(parts).map((_, n) => `import { large${n} } from './large${n}.ts';`).join("\n");
   parts[PANEL] = `${imports}\n${files[PANEL]}\nconsole.log(${Object.keys(parts).filter(path => path !== PANEL).map((_, n) => `large${n}`).join(", ")});\n`;
   assert.ok(Object.values(parts).every(text => Buffer.byteLength(text) < BUNDLE_LIMITS.fileBytes));
