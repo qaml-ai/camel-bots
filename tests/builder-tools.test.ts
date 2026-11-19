@@ -825,36 +825,30 @@ test("use_template when camelRun refuses a file: nothing is taken after it, bot.
   assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
 });
 
-test("use_template and create_bot's templates write the heaviest real set, which fits the 4 MB script limit", async () => {
-  // The refusal itself (a bot over the limit, the weights it names, dropping the largest) is proved in
-  // tests/templates-draft.test.ts with a smaller limit: no real combination of modules reaches 4 MB (the heaviest is about
-  // 1.1 MB), so the refusal cannot be provoked here any more.
-  // What binds first is a bot's 2 MB of files (BUNDLE_LIMITS.totalBytes), so the set is as heavy as that allows, with
-  // room for another module's page (HEAVY in tests/templates-draft.test.ts; trivia went when tickets' and helpdesk's
-  // pages took the eight past it). The bot gets the page of each module that has one, and bot.ts's ui export.
+test("use_template and create_bot's templates refuse a set that wouldn't load in plain words, and write nothing", async () => {
+  // The refusals' words, and which modules they name, are proved in tests/templates-draft.test.ts: here, that they reach
+  // the builder from the tools as they are, before anything is written, and the sandbox's own words never do.
   const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
-  const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "voice"];
-  const expected = await assembleTemplate(heavy);
-  assert.deepEqual(expected.problems, []);
-  const pages = Object.keys(expected.files).filter(path => path.startsWith("ui/")).sort();
-  for (const id of ["moderation", "tickets", "helpdesk"]) assert.ok(pages.includes(`ui/${id}.tsx`), pages.join(", "));
-  assert.match(expected.files["bot.ts"]!, /^export const ui = bot\.ui satisfies Ui;$/m);
-  const written = async (bot: string) => {
-    const files = (await volume(bot)).files;
-    assert.equal(files.get("/bot.ts")?.content.toString(), expected.files["bot.ts"]);
-    for (const path of pages) assert.equal(files.get(`/${path}`)?.content.toString(), expected.files[path], path);
-  };
+  const text = async (bot: string, path: string) => (await volume(bot)).files.get(`/${path}`)?.content.toString();
   const bot = (await tool("create_bot", { description: "Heavy", name: "heavyweight" })).value.bot.id;
   const seq = (await volume(bot)).seq;
-  const added = await tool("use_template", { bot: "heavyweight", templates: heavy }, { manager: true });
-  assert.equal(added.error, false, added.value);
-  assert.ok((await volume(bot)).seq > seq, "the files were written");
-  await written(bot);
-  assert.deepEqual([...added.value.pages.files].sort(), pages);
-  const made = await tool("create_bot", { description: "Heavy", name: "heavier", templates: heavy });
+  // The heaviest real set: within the files' limits and v8-exec's, with more forms (named modals) than a bot may have.
+  const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
+  const forms = await tool("use_template", { bot: "heavyweight", templates: heavy }, { manager: true });
+  assert.equal(forms.error, true);
+  assert.equal(forms.value, "Error: These modules have too many forms for one bot together, so nothing was written. Drop moderation or tickets, which have the most, or pick fewer.");
+  // Real modules past v8-exec's code size (1,518,352 characters on 2026-11-18): its "Invalid or oversized code" never comes.
+  const big = ["moderation", "trivia", "roblox", "applications", "tickets", "verification", "helpdesk", "welcome"];
+  const size = await tool("use_template", { bot: "heavyweight", templates: big }, { manager: true });
+  assert.equal(size.error, true);
+  assert.match(size.value, /^Error: These modules are too big for one bot together, so nothing was written\. Drop \w+ or \w+, the largest, or pick fewer\.$/);
+  assert.doesNotMatch(size.value, /oversized|invalid/i);
+  assert.equal((await volume(bot)).seq, seq, "nothing was written");
+  // create_bot's templates: the bot is made from the starter, and the same words say why its templates aren't there.
+  const made = await tool("create_bot", { description: "Big", name: "bigger", templates: big });
   assert.equal(made.error, false, made.value);
-  assert.ok((await volume(made.value.bot.id)).seq > 0, "its template files were written too");
-  await written(made.value.bot.id);
+  assert.match(made.value.template.error, /^These modules are too big for one bot together, so nothing was written\. Drop \w+ or \w+, the largest, or pick fewer\. The bot is made, from the starter: call use_template once that is fixed$/);
+  assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
 });
 
 test("template update tools explain manual merges, enforce ownership and use the approval card once", async t => {
