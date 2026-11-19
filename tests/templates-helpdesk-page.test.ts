@@ -61,12 +61,16 @@ test("the compiled page has its tab and note-window fetches, four methods and th
   const counts: Record<string, number> = {};
   for (const node of tree) counts[node.t] = (counts[node.t] ?? 0) + 1;
   assert.deepEqual(counts, { Page: 1, Section: 35, Text: 81, Button: 19, Chart: 1, DiscordLink: 3, Field: 36, FieldList: 1, Form: 7,
-    List: 5, Person: 7, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 6, Window: 2 });
+    List: 5, Person: 7, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 7, Window: 2 });
   assert.deepEqual(page.data.slice(0, -1).map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, literal(v)]))]), fetches);
   assert.deepEqual(page.data.at(-1), { name: "helpdesk_questions", args: { view: { lit: "rated" }, note: { row: ["id"] } } });
   const methods = ["helpdesk_add", "helpdesk_note", "helpdesk_question", "helpdesk_settings"];
   assert.deepEqual([...page.methods].sort(), methods);
   const ui = bot.manifest!.ui!;
+  for (const form of ["helpdesk-teach", "helpdesk-teach-private"]) {
+    const title = bot.manifest!.modals![form]!.fields.find(field => field.id === "title");
+    assert.ok(title && "required" in title && title.required, form);
+  }
   assert.deepEqual(Object.keys(ui.data).sort(), ["helpdesk_notes", "helpdesk_overview", "helpdesk_questions"]);
   assert.deepEqual(Object.keys(ui.methods).sort(), methods);
   assert.deepEqual(pageBudgetProblems({ helpdesk: ui }), []);
@@ -124,8 +128,19 @@ test("follow-up buttons, warning tags and the marker's name are bound inside the
     } else assert.equal(help, undefined);
     const tag = children.find(n => n.t === "Tag" && literal(n.p?.text) === "Check on them")!;
     assert.deepEqual([literal(tag.p?.tone), tag.p?.when], ["warning", { row: ["checked"] }]);
+    const tags = children.filter(n => n.t === "Tag");
+    if (part === all) {
+      assert.deepEqual(tags.map(n => n.p?.text), [{ row: ["tag"] }, { lit: "Check on them" }, { row: ["rating_tag"] }]);
+      assert.deepEqual(tags[0]?.p?.unless, { row: ["checked"] });
+      assert.deepEqual(tags[2]?.p?.when, { row: ["rating_tag"] });
+    }
+    if (part === question) {
+      const status = tags.find(n => n.p?.text && "row" in n.p.text)!;
+      assert.deepEqual([status.p?.text, status.p?.tone, status.p?.when, status.p?.unless], [{ row: ["tag"] }, { row: ["tone"] }, undefined, undefined]);
+    }
     const by = children.find(n => n.t === "Text" && n.c?.some(c => !isPageNode(c) && "row" in c && c.row[0] === "checked_by"))!;
     assert.deepEqual(by.p?.when, { row: ["checked"] });
+    if (part === waiting) assert.deepEqual(children[children.indexOf(by) - 1]?.p?.when, { row: ["stands_line"] });
     assert.deepEqual(rows.map(row => by.c!.map(c => !isPageNode(c) && resolveValue(c, { row })).join("")),
       ["Marked by @Bo.", `Marked by ${IDS.cy}.`]);
   }
@@ -192,7 +207,7 @@ test("the page binds the AI bar, staff form and question windows to their displa
   const question = part("Window", "id", "question");
   const buttons = tree.filter(n => n.t === "Button" && ["Answer", "Teach me the answer"].includes(String(literal(n.p?.label))));
   assert.equal(buttons.length, 4);
-  for (const button of buttons.filter(n => literal(n.p?.label) === "Answer")) {
+  for (const button of buttons) {
     const title = [...nodes(button)].find(n => n.t === "Field" && literal(n.p?.name) === "title")!;
     assert.deepEqual([literal(title.p?.label), title.p?.default, literal(title.p?.showIf), literal(title.p?.required)],
       ["Note title", { row: ["title_default"] }, { key: "save", equals: true }, true]);

@@ -179,10 +179,18 @@ export async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string,
   if (!synced.includes(channel) && synced.length < 10) await core.setSetting(guild, "syncChannels", [...synced, channel]);
   await ctx.kv.set(trustKey(guild, channel), [...people].slice(0, 100));
   const existing = (await allNotes(ctx, guild)).filter(note => note.source === "import" && note.source_channel === channel);
+  // Discord history can show an edit before its event arrives. A reread must skip that question too.
+  const edited = messages.filter(message => message.editedAt).map(message => message.id);
+  const erased = new Set((await ctx.sql.query<{ message_id: string }>(
+    `select message_id from helpdesk_questions where guild_id = ? and channel_id = ? and message_id in (select value from json_each(?))
+     and (prompt in ('edited', 'deleted') or message_id in (select value from json_each(?)))`,
+    guild, channel, JSON.stringify(messages.map(message => message.id)), JSON.stringify(edited)))
+    .map(row => row.message_id));
   const totals = { updated: 0, added: 0, removed: 0, used: 0, skipped: 0, pictures: 0, full: false };
   let more = false;
   for (const message of messages) {
     if (outOfRoom(core)) { more = true; break; }
+    if (erased.has(message.id)) continue;
     const text = messageText(message.content, message.embeds);
     if (!message.author.bot && !people.has(message.author.id)) totals.skipped += text.trim() ? 1 : 0;
     else if (!text.trim()) totals.pictures += message.attachments?.length ? 1 : 0;
@@ -198,7 +206,7 @@ export async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string,
     // Notes whose message is gone: within what was read (all of it, or from its oldest message on).
     const read = new Set(messages.map(message => message.id));
     const oldest = BigInt(messages[0]?.id ?? "0");
-    const gone = existing.filter(note => !read.has(note.source_message) && (all || BigInt(note.source_message || "0") > oldest)).map(note => note.id);
+    const gone = existing.filter(note => erased.has(note.source_message) || (!read.has(note.source_message) && (all || BigInt(note.source_message || "0") > oldest))).map(note => note.id);
     await removeNotes(ctx, guild, gone);
     totals.removed += gone.length;
   }
@@ -328,7 +336,7 @@ export async function syncEdited(event: MessageEditedEvent, ctx: Ctx, core: Help
 }
 
 /** Messages deleted in a synced channel: their notes go. */
-export async function syncDeleted(event: MessageDeletedEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+export async function syncDeleted(event: Pick<MessageDeletedEvent, "guild" | "channel" | "messages">, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   if (!(await core.settings(event.guild)).syncChannels.includes(event.channel)) return;
   const notes = await ctx.sql.query<{ id: number }>(
     "select id from helpdesk_notes where guild_id = ? and source_message in (select value from json_each(?))", event.guild, JSON.stringify(event.messages));

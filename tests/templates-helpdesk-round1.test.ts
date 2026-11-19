@@ -400,8 +400,10 @@ test("B1. a question's id is never used twice: a deleted question's old card can
     const oldCard = (sends(passed, STAFF)[0] as { id: string }).id;
     assert.equal(lastQuestion(rig).card_id, oldCard);
 
-    // Bo deletes his question: its row, and the bot's reply, go. The next question is not number 1.
+    // Bo deletes his question. The open request stays until Done, then its old id is gone for good.
     ok(await deleted(rig, first.message_id));
+    assert.equal(lastQuestion(rig).text, "");
+    ok(await rig.click(`helpdesk:card:done:${first.id}`, { user: cy, channel: STAFF, messageId: oldCard }));
     assert.equal(questions(rig).length, 0);
     later(rig);
     await rig.message("is there a voice chat on weekends?", { user: cy });

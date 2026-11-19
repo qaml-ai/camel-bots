@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { COPY, LIMITS, PAGE } from "../templates/lib/helpdesk/config.ts";
-import type { Question } from "../templates/lib/helpdesk/store.ts";
+import { MARKED_ROW, SHOWN, type Question } from "../templates/lib/helpdesk/store.ts";
 import { BOT, components, IDS, PAGE_PEOPLE, textOf, type Run, type TemplateRig } from "./template-harness.ts";
 import {
   ADA, ASKER, BO, CY, DAY, DEE, FAQ, HELP, KAI, RULES, STAFF, TIMED_OUT, act, cardPress, doneOf, emptyDay, isoDay, liveQuestion, liveWords, ok, read, refusalOf, requestProblem,
@@ -47,6 +47,12 @@ const notes = (rig: TemplateRig) => rig.query<{ id: number; title: string; body:
   "select id, title, body, also, source, source_message, author_name from helpdesk_notes where guild_id = ? order by id", guild);
 const posted = (run: Run) => run.actions.filter(a => a.type === "send");
 const edits = (run: Run) => run.actions.filter(a => a.type === "edit");
+const messageEvent = (rig: TemplateRig, event: Record<string, unknown>) => (rig as unknown as { run(e: unknown): Promise<Run> }).run({
+  bot: BOT, guild, channel: HELP, at: Date.now(), ...event,
+});
+const editQuestion = (rig: TemplateRig, id: string, content: string) => messageEvent(rig, {
+  kind: "messageEdited", user: ASKER, message: { id, content, editedAt: Date.now() },
+});
 function storedChecks(rig: TemplateRig, server: string = guild): Record<string, string> {
   const record = kvRows(rig, server).find(row => row.key === `helpdesk:checks:${server}`);
   return JSON.parse(record?.value ?? "{}");
@@ -145,6 +151,10 @@ for (const storage of ["bot", "server"] as const) {
     assert.deepEqual(storedChecks(rig), {});
     assert.equal(questions(rig)[0]!.status, "answered");
     assert.deepEqual(notes(rig), []);
+    await done(rig, "question", { action: "check", question: row.id }, PAGE.done.check);
+    rig.exec("update helpdesk_questions set card_lines = '[]' where guild_id = ? and id = ?", guild, row.id);
+    await no(rig, "question", { action: "answer", question: row.id, answer }, PAGE.staffAnsweredAlready);
+    await done(rig, "question", { action: "uncheck", question: row.id }, PAGE.done.uncheck);
     const { questions: [id] } = writeRows(rig, guild, { questions: [{ text: "Are guests welcome?", status: "unknown" }] });
     await done(rig, "question", { action: "check", question: id }, PAGE.done.check);
     rig.refuse.set(HELP, "Missing Permissions");
@@ -153,6 +163,28 @@ for (const storage of ["bot", "server"] as const) {
     assert.deepEqual(posted(failed), []);
     assert.deepEqual(storedChecks(rig), { [id]: ADA.id });
     assert.equal(notes(rig)[0]!.body, answer);
+    const untold = questions(rig).find(q => q.id === id)!;
+    assert.deepEqual([untold.staff_answer, JSON.parse(untold.card_lines)], ["", ["-# Done by " + ADA.name + ".", COPY.savedAsNote]]);
+    rig.refuse.delete(HELP);
+    postInHelp(await done(rig, "question", { action: "answer", question: id, answer }, PAGE.done.posted(ASKER.name) + " The mark is cleared."));
+  });
+
+  test(`Teach records Done for a voice question or an expired tell, and the older asker can still get a follow-up (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    const [old, voice] = writeRows(rig, guild, { questions: [
+      { text: "When is boarding?", status: "unknown", asked_at: Date.now() - 8 * DAY },
+      { text: "Which dock?", status: "unsure", mode: "agent", channel_id: "", message_id: "" },
+    ] }).questions;
+    for (const id of [old, voice]) {
+      await done(rig, "question", { action: "check", question: id }, PAGE.done.check);
+      const saved = await done(rig, "question", { action: "teach", question: id, answer, title, save: true, tell: true }, PAGE.done.taught(title));
+      assert.deepEqual(posted(saved), []);
+      const q = questions(rig).find(q => q.id === id)!;
+      assert.deepEqual([q.staff_answer, JSON.parse(q.card_lines)], ["", [`-# Done by ${ADA.name}.`, COPY.savedAsNote]]);
+    }
+    const rows = (await read(rig, "questions", { view: "waiting" })).rows;
+    assert.deepEqual(rows.map((q: Args) => [q.id, q.can_answer]), [[old, true], [voice, false]]);
+    postInHelp(await done(rig, "question", { action: "answer", question: old, answer }, PAGE.done.posted(ASKER.name) + " The mark is cleared."));
   });
 
   for (const editWorks of [true, false]) test(`when the answer post fails and editing the reply ${editWorks ? "works" : "fails"}, staff hear what happened (${storage} storage)`, options, async t => {
@@ -167,8 +199,9 @@ for (const storage of ["bot", "server"] as const) {
     const reply = edits(run).find(e => e.channel === HELP && e.messageId === row.answer_id);
     assert.equal(Boolean(reply), editWorks);
     assert.deepEqual(storedChecks(rig), editWorks ? {} : { [row.id]: ADA.id });
-    assert.ok(questions(rig)[0]!.staff_answer.includes(answer));
+    assert.equal(questions(rig)[0]!.staff_answer.includes(answer), editWorks);
     if (reply) assert.ok(reply.message.content!.includes(questions(rig)[0]!.staff_answer));
+    else assert.equal((await read(rig, "questions", { view: "waiting" })).rows[0].can_answer, true);
   });
 
   test(`managers mark, clear and answer questions in Waiting without creating a help request (${storage} storage)`, options, async t => {
@@ -202,10 +235,12 @@ for (const storage of ["bot", "server"] as const) {
     for (const row of [first, last]) {
       assert.deepEqual([row.checked, row.checked_by, row.can_check, row.can_uncheck], [true, BO.id, false, true]);
       assert.deepEqual([row.can_answer, row.can_take, row.can_done, row.can_teach, row.can_dismiss], [true, true, false, row === last, row === last]);
+      assert.equal(row.stands_line, "Nobody has taken it yet.");
     }
     assert.equal(first.tell_ok, false, "Teach's seven-day tell limit has passed");
     const wording = (await read(rig, "questions", { view: "unanswered" })).rows[0];
     assert.deepEqual([wording.id, wording.can_check, wording.can_uncheck, wording.can_teach, wording.can_dismiss], [later, false, false, true, true]);
+    assert.deepEqual([wording.can_take, wording.can_answer], [false, false]);
     assert.deepEqual([middle.checked, middle.can_answer, middle.can_take, middle.can_done], [true, true, true, true]);
     // A second manager's stale Check keeps the original attribution.
     await done(rig, "question", { action: "check", question: earlier }, PAGE.done.check);
@@ -214,6 +249,7 @@ for (const storage of ["bot", "server"] as const) {
     assert.equal((await waiting(earlier, request, later))[1].checked, false);
     await mark("check", request);
     await mark("uncheck", later, "Mark cleared. It's out of Waiting.");
+    for (const action of ["take", "answer"]) await no(rig, "question", { action, question: later, answer }, "It isn't in Waiting any more.");
     await waiting(earlier, request);
     const [cleared] = (await read(rig, "questions", { view: "all", q: "late ferry" })).rows;
     assert.deepEqual([cleared.checked, cleared.checked_by, cleared.can_check, cleared.can_uncheck], [false, "", true, false]);
@@ -226,7 +262,7 @@ for (const storage of ["bot", "server"] as const) {
     postInHelp(await done(rig, "question", { action: "answer", question: earlier, answer }, PAGE.done.posted(ASKER.name) + " The mark is cleared."));
     await no(rig, "question", { action: "answer", question: earlier, answer }, "This question was answered already.");
     await waiting(request);
-    await done(rig, "question", { action: "done", question: request }, PAGE.done.done);
+    await done(rig, "question", { action: "done", question: request }, "Done. It stays in Waiting while it's marked.");
     assert.equal((await waiting(request))[0].can_done, false);
     await mark("check", later);
     await done(rig, "question", { action: "dismiss", question: later }, PAGE.done.dismissed(1));
@@ -246,6 +282,81 @@ for (const storage of ["bot", "server"] as const) {
     assert.deepEqual(storedChecks(rig), { [other]: ADA.id });
     const { rows } = await read(rig, "questions", { view: "waiting" });
     assert.equal(rows.find((r: Question) => r.id === row.id).checked, false);
+  });
+
+  test(`a claim leaves with its mark, or follows the question onto its help request card (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    const { row } = await liveQuestion(rig, "unanswered");
+    const work = (action: string, words: string) => done(rig, "question", { action, question: row.id }, words);
+    const waiting = async () => (await read(rig, "questions", { view: "waiting" })).rows[0];
+    await work("check", PAGE.done.check);
+    await work("take", PAGE.done.take);
+    await work("uncheck", PAGE.done.uncheck);
+    assert.equal(questions(rig)[0]!.claimed_by, "");
+    await work("check", PAGE.done.check);
+    const reopened = await waiting();
+    assert.deepEqual([reopened.can_take, reopened.stands_line], [true, PAGE.nobody]);
+    await work("take", PAGE.done.take);
+    const passed = await rig.click(`helpdesk:staff:${row.id}`, { user: ASKER, channel: HELP, messageId: row.answer_id });
+    ok(passed);
+    const card = posted(passed).find(p => p.channel === STAFF)!;
+    const who = ADA.name + " is on it.";
+    assert.ok(textOf(card.message).includes(who));
+    assert.ok(!components(card.message).some(b => b.label === "I'll take it"));
+    assert.equal((await waiting()).stands_line, who);
+    await work("uncheck", PAGE.done.uncheckRequest);
+    assert.equal((await waiting()).stands_line, who);
+    await no(rig, "question", { action: "take", question: row.id }, PAGE.refusal.claimed(ADA.name));
+  });
+
+  test(`a staff name cannot record delivery, and a delayed card cannot forget delivery (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    const { row } = await liveQuestion(rig, "unanswered");
+    const mark = () => done(rig, "question", { action: "check", question: row.id }, PAGE.done.check);
+    await mark();
+    // The claim line starts like an answer line because this is the staff member's display name.
+    const name = "Answered by Bo";
+    rig.exec("update helpdesk_questions set claimed_by = ?, card_lines = ? where guild_id = ? and id = ?",
+      name, JSON.stringify([`-# ${name} is on it.`]), guild, row.id);
+    assert.equal((await read(rig, "questions", { view: "waiting" })).rows[0].can_answer, true);
+    rig.refuse.set(STAFF, "slow down: Discord is rate limiting this bot");
+    ok(await rig.click(`helpdesk:staff:${row.id}`, { user: ASKER, channel: HELP, messageId: row.answer_id }));
+    assert.deepEqual(JSON.parse(questions(rig)[0]!.cards).map((c: string[]) => c[1]), ["unanswered"]);
+    const reply = { action: "answer", question: row.id, answer };
+    postInHelp(await done(rig, "question", reply, PAGE.done.posted(ASKER.name) + " The mark is cleared."));
+    rig.refuse.delete(STAFF);
+    rig.exec("update core_timers set due = ? where guild = ? and kind = 'card'", Date.now() - 1_000, guild);
+    rig.alarms.set("core:timer", Date.now() - 1_000);
+    const retried = await rig.alarm();
+    ok(retried!);
+    const card = posted(retried!).find(a => a.channel === STAFF)!;
+    assert.ok(!components(card.message).some(b => b.label === "Answer"));
+    assert.deepEqual(JSON.parse(questions(rig)[0]!.card_lines), [`-# ${name} is on it.`]);
+    await mark();
+    await no(rig, "question", reply, PAGE.staffAnsweredAlready);
+    setStaff(rig, CY);
+    const stale = await cardPress(rig, `helpdesk:card:answer:${row.id}`, card.id, CY, { modal: "helpdesk-reply", fields: { answer } });
+    ok(stale);
+    assert.deepEqual([replied(stale), posted(stale)], [COPY.handledAlready, []]);
+  });
+
+  test(`the card answers a deleted request and skips an untitled note (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    setStaff(rig, CY);
+    const { row, card } = await liveQuestion(rig, "request");
+    await done(rig, "question", { action: "check", question: row.id }, PAGE.done.check);
+    ok(await messageEvent(rig, { kind: "messageDeleted", user: null, messages: [row.message_id] }));
+    await done(rig, "question", { action: "uncheck", question: row.id }, PAGE.done.uncheckRequest);
+    const waiting = (await read(rig, "questions", { view: "waiting" })).rows[0];
+    assert.deepEqual([waiting.id, waiting.text, waiting.checked], [row.id, "They deleted their message.", false]);
+    const run = await cardPress(rig, `helpdesk:card:answer:${row.id}`, card, CY, { modal: "helpdesk-reply", fields: { answer, title: "  " }, checked: { save: true } });
+    ok(run); postInHelp(run);
+    assert.equal(replied(run), "Answered. No note was saved, because it had no title.");
+    assert.deepEqual([notes(rig), storedChecks(rig), questions(rig)], [[], {}, []]);
+    const closed = edits(run)[0]!.message;
+    assert.ok(textOf(closed).includes("They deleted their message."));
+    assert.doesNotMatch(textOf(closed), /Saved as a note|Go to the question/);
+    assert.deepEqual(components(closed), []);
   });
 
   test(`Answer closes the marked question's unanswered card and a second mark permits only manual follow-up (${storage} storage)`, options, async t => {
@@ -276,8 +387,8 @@ for (const storage of ["bot", "server"] as const) {
       assert.deepEqual([q.checked, q.can_answer, q.missing_line], [true, false, words]);
       await no(rig, "question", { ...reply, title }, words);
     };
-    await hasAnswer(); // Only the card line records the staff answer that was posted.
-    rig.exec("update helpdesk_questions set card_lines = ? where guild_id = ? and id = ?", JSON.stringify(["Answered by Bo."]), guild, row.id);
+    await hasAnswer();
+    rig.exec("update helpdesk_questions set card_lines = '[]' where guild_id = ? and id = ?", guild, row.id);
     await hasAnswer();
     rig.exec("update helpdesk_questions set staff_answer = ?, card_lines = '[]' where guild_id = ? and id = ?", answer, guild, row.id);
     await hasAnswer(); // An answer added to the bot's reply also counts on its own.
@@ -285,10 +396,11 @@ for (const storage of ["bot", "server"] as const) {
 
   test(`the AI's current turn cannot be marked, and stale marks cannot bring private or expired questions into Waiting (${storage} storage)`, options, async t => {
     const rig = await start({ storage }); t.after(() => rig.close());
-    const [active, expired, byMode, byShape, request] = writeRows(rig, guild, { questions: [
+    const [active, expired, byMode, byShape, request, queued] = writeRows(rig, guild, { questions: [
       { text: "When do we meet?", status: "answering" }, { text: "Last month's walk?" },
       { text: "An old private question", status: "unknown" }, { text: "Another private question", status: "unsure" },
       { text: "An open request", status: "handed", handed_at: Date.now() },
+      { text: "Is there a queue?", status: "waiting" },
     ] }).questions;
     for (const id of [expired, byMode, byShape]) await done(rig, "question", { action: "check", question: id }, PAGE.done.check);
     rig.exec("update helpdesk_questions set asked_at = ? where guild_id = ? and id in (?, ?)", Date.now() - 31 * DAY, guild, expired, request);
@@ -297,16 +409,24 @@ for (const storage of ["bot", "server"] as const) {
     const { rows, total } = await read(rig, "questions", { view: "waiting" });
     assert.deepEqual([rows.map((q: Question) => q.id), total, (await read(rig, "overview")).waiting], [[request], 1, 1]);
     const all = (await read(rig, "questions", { view: "all" })).rows;
-    for (const id of [active, byMode, byShape]) {
+    for (const id of [active, queued, byMode, byShape]) {
       const q = all.find((q: Question) => q.id === id);
       assert.deepEqual([q.can_check, q.checked, q.checked_by], [false, false, ""]);
     }
-    await no(rig, "question", { action: "check", question: active }, "The AI is still answering it. Try again in a moment.");
+    for (const id of [active, queued]) {
+      rig.exec("update helpdesk_questions set handed_at = ? where guild_id = ? and id = ?", Date.now(), guild, id);
+      const q = (await read(rig, "questions", { view: "waiting" })).rows.find((r: Question) => r.id === id);
+      assert.equal(q.can_answer, false);
+      for (const action of ["check", "answer"]) await no(rig, "question", { action, question: id, answer }, "The AI is still answering it. Try again in a moment.");
+    }
     await no(rig, "question", { action: "check", question: expired }, "It's older than 30 days, so it can't be marked.");
     for (const id of [expired, byMode, byShape]) {
-      await no(rig, "question", { action: "take", question: id }, PAGE.refusal.doneAlready);
-      await no(rig, "question", { action: "answer", question: id, answer }, PAGE.refusal.doneAlready);
+      await no(rig, "question", { action: "take", question: id }, PAGE.refusal.leftWaiting);
+      await no(rig, "question", { action: "answer", question: id, answer }, PAGE.refusal.leftWaiting);
     }
+    const [fresh] = writeRows(rig, guild, { questions: [{ text: "What time is the next walk?" }] }).questions;
+    await done(rig, "question", { action: "check", question: fresh }, PAGE.done.check);
+    assert.deepEqual(storedChecks(rig), { [fresh]: ADA.id });
   });
 
   test(`staff answers and tells mention the asker without repeating edited or deleted words (${storage} storage)`, options, async t => {
@@ -317,13 +437,10 @@ for (const storage of ["bot", "server"] as const) {
       text: original, message_id: m.id, status: "unknown", mode: "reply",
     })) }).questions;
     for (const question of [teachId, answerId]) await done(rig, "question", { action: "check", question }, PAGE.done.check);
-    const event = (e: Record<string, unknown>) => (rig as unknown as { run(e: unknown): Promise<Run> }).run({
-      bot: BOT, guild, channel: HELP, at: Date.now(), ...e,
-    });
     changed.content = edited;
-    ok(await event({ kind: "messageEdited", user: ASKER, message: { id: changed.id, content: edited, editedAt: Date.now() } }));
-    const current = (await read(rig, "questions", { view: "waiting", q: edited })).rows;
-    assert.deepEqual(current.map((r: Question) => [r.id, r.text]), [[teachId, edited]]);
+    ok(await editQuestion(rig, changed.id, edited));
+    const current = (await read(rig, "questions", { view: "waiting" })).rows.find((q: Question) => q.id === teachId);
+    assert.deepEqual([current.text, current.message_id, current.title_default], ["They edited their message.", changed.id, undefined]);
     const told = await done(rig, "question", { action: "teach", question: teachId, answer, save: false, tell: true },
       PAGE.done.told(ASKER.name) + " " + PAGE.done.noNote);
     assert.equal(postInHelp(told), `<@${ASKER.id}>, the staff added an answer to your question.\n${answer}`);
@@ -332,8 +449,116 @@ for (const storage of ["bot", "server"] as const) {
     const sent = await done(rig, "question", { action: "answer", question: answerId, answer },
       PAGE.done.posted(ASKER.name) + " The mark is cleared.");
     assert.equal(postInHelp(sent), `<@${ASKER.id}>, ${ADA.name} answered your question.\n${answer}`);
-    ok(await event({ kind: "messageDeleted", user: null, messages: [gone.id] }));
+    ok(await messageEvent(rig, { kind: "messageDeleted", user: null, messages: [gone.id] }));
     await no(rig, "question", { action: "answer", question: answerId, answer }, PAGE.refusal.gone);
+  });
+
+  test(`both pending AI states refuse a card Answer, and an edit discards the pending wording (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    setStaff(rig, CY);
+    const { row, card } = await liveQuestion(rig, "request");
+    for (const status of ["answering", "waiting"]) {
+      rig.exec("update helpdesk_questions set status = ?, prompt = ? where guild_id = ? and id = ?", status, JSON.stringify({ text: row.text }), guild, row.id);
+      const before = snapshot(rig);
+      const run = await cardPress(rig, `helpdesk:card:answer:${row.id}`, card, CY, { modal: "helpdesk-reply", fields: { answer, title }, checked: { save: true } });
+      ok(run);
+      assert.deepEqual([posted(run), replied(run), snapshot(rig)], [[], PAGE.refusal.answering, before]);
+    }
+    const erased = await editQuestion(rig, row.message_id, "Read https://example.test/private");
+    ok(erased);
+    const q = questions(rig)[0]!;
+    assert.deepEqual([q.text, q.norm, q.answer, q.answer_id, q.status], ["", "", "", "", "unknown"]);
+    assert.ok(!q.prompt.includes(row.text));
+    assert.doesNotMatch(JSON.stringify([q, erased.agentSends]), /example\.test/);
+  });
+
+  test(`edits keep the link and erase the wording from notes, posts and later AI checks (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    setStaff(rig, CY);
+    const { row, card } = await liveQuestion(rig, "unanswered");
+    const injected = "Call 555-0147 or use https://example.test/private";
+    const edited = await editQuestion(rig, row.message_id, injected);
+    ok(edited);
+    assert.deepEqual([edited.agentSends, posted(edited)], [[], []]);
+    const [other] = writeRows(rig, guild, { questions: [{ text: "Can a friend join?", status: "unknown" }] }).questions;
+    const second = questions(rig).find(q => q.id === other)!;
+    ok(await editQuestion(rig, second.message_id, injected));
+    const listed = await read(rig, "questions", { view: "unanswered" });
+    assert.equal(listed.total, 2, "erased questions do not share a wording");
+    for (const q of listed.rows) assert.deepEqual([q.text, q.title_default, q.times], ["They edited their message.", undefined, undefined]);
+    for (const q of questions(rig)) assert.deepEqual([q.text, q.norm], ["", ""]);
+    assert.equal((await read(rig, "overview")).unanswered, 2);
+    const teach = { action: "teach", question: row.id, answer, save: true, tell: true };
+    await no(rig, "question", teach, COPY.noteNeedsTitle);
+    const noTitle = await cardPress(rig, `helpdesk:card:teach:${row.id}`, card, CY, { modal: "helpdesk-teach", fields: { answer }, checked: { tell: true } });
+    ok(noTitle);
+    assert.deepEqual([replied(noTitle), posted(noTitle), notes(rig)], [COPY.noteNeedsTitle, [], []]);
+    const told = await done(rig, "question", { ...teach, title }, PAGE.done.taught(title) + " " + PAGE.done.told(ASKER.name));
+    postInHelp(told);
+    assert.equal(questions(rig).find(q => q.id === other)!.status, "unknown");
+    await done(rig, "question", { action: "check", question: other }, PAGE.done.check);
+    const sent = await done(rig, "question", { action: "answer", question: other, answer, title, save: true },
+      PAGE.done.posted(ASKER.name) + " " + PAGE.done.savedToo + " The mark is cleared.");
+    postInHelp(sent);
+    assert.deepEqual(notes(rig).map(n => [n.title, n.also]), [[title, ""], [title, ""]]);
+    const decisions: unknown[] = [];
+    const decide = rig.decide!;
+    rig.decide = async request => { decisions.push(request); return decide(request); };
+    const later = await rig.message("mochi, can we meet at the gate?", { user: ASKER, channel: HELP, mentionsBot: true });
+    ok(later);
+    assert.ok(decisions.length);
+    assert.doesNotMatch(JSON.stringify([listed, told.actions, sent.actions, decisions, later.agentSends, notes(rig)]), /555-0147|example\.test\/private/);
+  });
+
+  test(`deleted and emptied questions keep their follow-ups until staff finish (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    const [marked, both, request, neither] = writeRows(rig, guild, { questions: [
+      { text: "Which gate?", status: "unknown" }, { text: "Where is the ferry?", handed_at: Date.now(), status: "handed" },
+      { text: "Can you help?", handed_at: Date.now(), status: "handed" }, { text: "Move my booking?", status: "unknown" },
+    ] }).questions;
+    for (const id of [marked, both]) {
+      await done(rig, "question", { action: "check", question: id }, PAGE.done.check);
+      await done(rig, "question", { action: "take", question: id }, PAGE.done.take);
+    }
+    const messages = new Map(questions(rig).map(q => [q.id, q.message_id]));
+    const removed = [marked, request, neither].map(id => messages.get(id)!);
+    ok(await messageEvent(rig, { kind: "messageDeleted", user: null, messages: removed }));
+    ok(await editQuestion(rig, messages.get(both)!, "<@123456789012345678> "));
+    const rows = (await read(rig, "questions", { view: "waiting" })).rows;
+    assert.equal(rows.length, 3);
+    for (const q of rows) {
+      assert.deepEqual([q.text, q.message_id, q.title_default], ["They deleted their message.", undefined, undefined]);
+      assert.deepEqual([q.checked_by, q.stands_line], q.id === request ? ["", PAGE.nobody] : [ADA.id, ADA.name + " is on it."]);
+    }
+    assert.ok(!questions(rig).some(q => q.id === neither));
+    assert.ok(questions(rig).every(q => q.text === "" && q.norm === ""));
+    await done(rig, "question", { action: "done", question: both }, PAGE.done.doneMarked);
+    assert.ok(questions(rig).some(q => q.id === both));
+    await done(rig, "question", { action: "uncheck", question: both }, PAGE.done.uncheck);
+    await done(rig, "question", { action: "done", question: request }, PAGE.done.done);
+    const sent = await done(rig, "question", { action: "answer", question: marked, answer }, PAGE.done.posted(ASKER.name) + " The mark is cleared.");
+    assert.equal(postInHelp(sent), `<@${ASKER.id}>, ${ADA.name} answered your question.\n${answer}`);
+    assert.deepEqual([questions(rig), storedChecks(rig), (await read(rig, "overview")).waiting], [[], {}, 0]);
+  });
+
+  test(`followed channels and reimports skip edits to kept questions (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    const original = "Can I bring a friend to this event?";
+    const message = rig.addHistory(HELP, original, { user: ADA });
+    const rule = rig.addHistory(HELP, "**East gate**\nUse this gate for the walks.", { user: ADA });
+    writeRows(rig, guild, { questions: [{ text: original, message_id: message.id, user_id: ADA.id, status: "unknown" }] });
+    const importNotes = () => rig.command("faq import-notes", { channel: HELP }, { user: ADA });
+    ok(await importNotes());
+    assert.ok(notes(rig).some(n => n.source_message === message.id));
+    message.content = "**Call 555-0133**\nGo to https://example.test/private";
+    message.editedAt = Date.now();
+    // A history read can see the edit before the edit handler runs.
+    ok(await importNotes());
+    assert.deepEqual(notes(rig).map(n => n.source_message), [rule.id]);
+    ok(await messageEvent(rig, { kind: "messageEdited", user: ADA, message: { id: message.id, content: message.content, editedAt: message.editedAt } }));
+    ok(await importNotes());
+    assert.deepEqual(notes(rig).map(n => [n.title, n.source_message]), [["East gate", rule.id]]);
+    assert.deepEqual(questions(rig).map(q => [q.text, q.norm]), [["", ""]]);
   });
 
   test(`check and uncheck refuse private, hidden and other-server questions and timed-out managers (${storage} storage)`, options, async t => {
@@ -382,7 +607,8 @@ for (const storage of ["bot", "server"] as const) {
     await check(ids[0]);
     const first199 = Object.fromEntries(ids.slice(0, 199).map(id => [id, ADA.id]));
     rig.execIn(guild, "update kv set value = ? where key = ?", JSON.stringify(first199), `helpdesk:checks:${guild}`);
-    await check(ids[199]);
+    const capped = await check(ids[199]);
+    assert.ok(capped.sql.some(sql => sql.includes(SHOWN) && sql.includes(MARKED_ROW)), "pruning uses the same visibility and age rules as Waiting");
     await no(rig, "question", { action: "check", question: ids[200] }, "Too many questions are marked already. Clear some first.");
     assert.equal(Object.keys(storedChecks(rig)).length, 200);
     await done(rig, "question", { action: "uncheck", question: ids[199] }, PAGE.done.uncheck);
@@ -392,11 +618,14 @@ for (const storage of ["bot", "server"] as const) {
     assert.ok(storedChecks(rig)[ids[0]]);
     await check(ids[199]);
     assert.deepEqual(storedChecks(rig), Object.fromEntries(ids.slice(1).map(id => [id, ADA.id])));
+    await done(rig, "question", { action: "take", question: ids[1] }, PAGE.done.take);
     rig.exec("update helpdesk_questions set quiet = 1 where guild_id = ? and id = ?", guild, ids[1]);
     const [fresh] = writeRows(rig, guild, { questions: [{ text: "Another booking?" }] }).questions;
     await check(fresh);
     assert.equal(Object.keys(storedChecks(rig)).length, 200);
     assert.equal(storedChecks(rig)[ids[1]], undefined);
+    const released = questions(rig).find(q => q.id === ids[1])!;
+    assert.deepEqual([released.claimed_by, JSON.parse(released.card_lines)], ["", []]);
     rig.exec("delete from helpdesk_questions where guild_id = ? and id = ?", guild, fresh);
     await done(rig, "question", { action: "uncheck", question: ids[2] }, PAGE.done.uncheck);
     assert.deepEqual(storedChecks(rig), Object.fromEntries(ids.slice(3).map(id => [id, ADA.id])));
@@ -759,7 +988,7 @@ for (const storage of ["bot", "server"] as const) test(`a stale faq unanswered l
   const two = await rig.command("faq unanswered", {}, { channel: STAFF, user: DEE, permissions: ["manageMessages"] });
   ok(one); ok(two);
   assert.doesNotMatch(JSON.stringify(one.actions), /check on them|clear the mark|marked by/i);
-  const teachForm = (answer: string) => ({ modal: "helpdesk-teach", fields: { answer, title: "" }, checked: { tell: true } });
+  const teachForm = (answer: string) => ({ modal: "helpdesk-teach", fields: { answer, title }, checked: { tell: true } });
   const staffNotes = () => rig.query<{ body: string }>("select body from helpdesk_notes where guild_id = ? and source = 'staff' order by id", guild).map(n => n.body);
   const first = await cardPress(rig, `helpdesk:teach:${a.id}`, rig.lastMessageId(one), DEE, teachForm("Yes, one friend each."));
   ok(first);

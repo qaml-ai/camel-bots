@@ -5,7 +5,7 @@ import type { Ctx, LayoutComponent, LayoutContainer, LayoutMessage, Row } from "
 import { COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, pager, roleMention, timestamp } from "../core/index.ts";
 import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { allNotes, teachForm, unansweredGroups, weekCounts, type Note } from "./store.ts";
+import { allNotes, questionWords, teachForm, unansweredGroups, weekCounts, type Note } from "./store.ts";
 
 /** Copy that names the help desk's commands, as people type them in this bot ("/notes" alone, "/faq notes" with others). */
 export const named = (core: HelpdeskCore, text: string) => fillTemplate(text, {
@@ -65,7 +65,7 @@ export async function unansweredCard(ctx: Ctx, core: HelpdeskCore, guild: string
     { type: "text", content: fillTemplate(COPY.unansweredSub, { n: groups.length }) },
   ];
   for (const row of groups.slice(at * 5, at * 5 + 5)) {
-    const question = escapeMarkdown(fitText(row.text.replace(/\s+/g, " "), 300));
+    const question = escapeMarkdown(fitText(questionWords(row).replace(/\s+/g, " "), 300));
     components.push({ type: "text", content: fillTemplate(COPY.unansweredItem, { question, name: escapeMarkdown(row.user_name), time: timestamp(row.asked_at), times: times(row.times) }) });
     components.push({ type: "row", components: [
       { type: "button", customId: `helpdesk:teach:${row.id}`, label: COPY.answer, style: "primary", modal: teachForm(row) },

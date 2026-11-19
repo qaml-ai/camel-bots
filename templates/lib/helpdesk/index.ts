@@ -4,10 +4,10 @@ import type { Command, Modal } from "camel-bots";
 import { defineModule, idParts, pageOf, privately } from "../core/index.ts";
 import { ADDRESSED_ONLY, LIMITS, ROLE_PINGS } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
-import { MIGRATIONS, readState, setStaffDown, utcDay } from "./store.ts";
-import { askCommand, onMessage } from "./ask.ts";
+import { MIGRATIONS, questionBy, readState, setStaffDown, utcDay } from "./store.ts";
+import { askCommand, asked, onMessage } from "./ask.ts";
 import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts";
-import { answerClick, questionsDeleted, ticketOpened } from "./answers.ts";
+import { answerClick, eraseQuestion, questionsDeleted, ticketOpened } from "./answers.ts";
 import { cardClick, cardTimer, redrawTimer, settingsChanged, staffPress, weeklySummary, workQuestion } from "./staff.ts";
 import { noteFormSent, notesClick, notesCommand, saveTicked, tipFor } from "./notes.ts";
 import { exportCommand, importCommand, importTimer, syncDeleted, syncEdited } from "./importer.ts";
@@ -15,7 +15,6 @@ import { panelLines, unansweredCard } from "./views.ts";
 import { helpdeskApi } from "./api.ts";
 import { TOOLS } from "./tools.ts";
 import { dashboardUi } from "./dashboard.ts";
-import { normalize } from "./words.ts";
 
 const STAFF = { requires: ["manageMessages" as const], ephemeral: true };
 const COMMANDS: Command[] = [
@@ -46,7 +45,7 @@ const FORMS: Record<string, Modal> = {
   ] },
   "helpdesk-teach": { title: "Teach me the answer", fields: [
     { id: "answer", label: "The answer", style: "paragraph", max: LIMITS.noteChars, required: true },
-    { id: "title", label: "Note title", style: "short", max: 100, required: false, description: "Leave it empty to use their question." },
+    { id: "title", label: "Note title", style: "short", max: 100, required: true, description: "What the note answers, in a few words." },
     { type: "checkbox", id: "tell", label: "Tell the person who asked", default: true, description: "Only for questions from the last 7 days." },
   ] },
   // A question asked privately (`faq ask`): they can't be told where they asked, so the answer helps only as a note,
@@ -54,7 +53,7 @@ const FORMS: Record<string, Modal> = {
   "helpdesk-teach-private": { title: "Teach me the answer", fields: [
     { id: "answer", label: "The answer", style: "paragraph", max: LIMITS.noteChars, required: true },
     { type: "checkbox", id: "save", label: "Save it as a note for everyone", default: false, description: "Everyone can get a note's answer, so leave out anything private." },
-    { id: "title", label: "Note title", style: "short", max: 100, required: false, description: "They asked privately, so write your own. I won't use their words." },
+    { id: "title", label: "Note title", style: "short", max: 100, required: true, description: "They asked privately, so write your own. I won't use their words." },
   ] },
 };
 
@@ -129,14 +128,19 @@ export default defineModule({
   async messageEdited(event, ctx, core) {
     if (!event.guild) return;
     const { id, content } = event.message;
-    await ctx.sql.exec("update helpdesk_questions set text = ?, norm = ? where guild_id = ? and channel_id = ? and message_id = ?",
-      content, normalize(content), event.guild, event.channel, id);
+    const row = await questionBy(ctx, event.guild, "message_id", id);
+    if (row && row.channel_id === event.channel) {
+      await eraseQuestion(ctx, core, event.guild, row, !asked(content, true));
+      // A staff member can also ask a question in a followed notes channel. Its edit must never become a note.
+      await syncDeleted({ guild: event.guild, channel: event.channel, messages: [id] }, ctx, core);
+      return;
+    }
     await syncEdited(event, ctx, core);
   },
 
   async messageDeleted(event, ctx, core) {
     await syncDeleted(event, ctx, core);
-    await questionsDeleted(event, ctx);
+    await questionsDeleted(event, ctx, core);
   },
 
   settingsChanged,

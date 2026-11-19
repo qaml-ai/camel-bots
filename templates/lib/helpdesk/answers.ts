@@ -2,10 +2,11 @@
 // question's row whenever it changes (rated, passed to the staff). Its buttons: That helped and That didn't help (only
 // the asker), and Ask the staff whenever the server has a way to reach them: tickets, or the help requests channel.
 import type { Button, ContentMessage, Ctx, InteractionEvent, MessageDeletedEvent, Row } from "camel-bots";
-import { escapeMarkdown, fillTemplate, fitText, idParts, privately } from "../core/index.ts";
+import { escapeMarkdown, fillTemplate, fitText, idParts, isBusy, privately } from "../core/index.ts";
 import { COPY, LIMITS, ROLE_PINGS, TICKETS_TYPE } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { bumpDay, bumpNotes, getQuestion, idList, notesById, readState, unlessBusy, updateQuestion, type Note, type Question, type State } from "./store.ts";
+import { aiPending, bumpDay, bumpNotes, dropFinishedDeletion, getQuestion, idList, notesById, readState, replyBlock,
+  unlessBusy, updateQuestion, type Note, type Question, type QuestionChange, type State } from "./store.ts";
 import { learnWords } from "./words.ts";
 import { postCard } from "./staff.ts";
 
@@ -48,7 +49,8 @@ export function answerMessage(guild: string, row: Answered, used: readonly Note[
   const lines = footer ? [row.answer, footer] : [row.answer];
   if (row.rating) lines.push(fillTemplate(row.rating === 1 ? COPY.helpedLine : COPY.unhelpedLine, { name }));
   if (row.handed_at) lines.push(COPY.passedLine);
-  if (row.staff_answer) lines.push("", row.staff_answer);
+  const staff = replyBlock(row);
+  if (staff) lines.push("", staff);
   const buttons: Button[] = isAnswer(row.mode) && !row.rating
     ? [button(`helpdesk:helped:${row.id}`, COPY.helped, "👍"), button(`helpdesk:unhelped:${row.id}`, COPY.unhelped, "👎")] : [];
   if (hasWay(way) && !row.handed_at && row.rating !== 1) buttons.push(staffButton(row.id));
@@ -141,18 +143,31 @@ export async function passToStaff(ctx: Ctx, core: HelpdeskCore, guild: string, r
   return "posted";
 }
 
-/**
- * Messages deleted: a deleted question takes its row and the bot's answer with it; a deleted answer (staff removed it)
- * marks its question removed and counts as a 👎 for the notes it used, so a bad note shows in `faq notes`.
- */
-export async function questionsDeleted(event: MessageDeletedEvent, ctx: Ctx): Promise<void> {
+/** Erase a member's words, including a queued prompt. An in-flight turn then has no question left to answer. */
+export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, deleted: boolean, replyGone = false): Promise<void> {
+  if (row.prompt === "deleted") return;
+  const pending = aiPending(row);
+  const change: QuestionChange = { text: "", norm: "", prompt: deleted ? "deleted" : "edited",
+    ...(deleted || pending ? { answer_id: "" } : {}), ...(pending ? { status: "unknown", answer: "" } : {}) };
+  await updateQuestion(ctx, guild, row.id, change);
+  if (deleted) await dropFinishedDeletion(ctx, guild, { ...row, ...change }, (await core.settings(guild)).helpChannels);
+  if ((deleted || pending) && row.answer_id && !replyGone) {
+    await ctx.discord.delete(row.answer_id, row.channel_id).catch(async error => {
+      if (!isBusy(error)) return unlessBusy("answer not deleted")(error);
+      await core.timers.set({ guild, kind: "show", key: String(row.id), when: 30_000, data: { message: row.answer_id, channel: row.channel_id } });
+    });
+  }
+}
+
+/** A deleted answer still counts as a 👎 for the notes it used. */
+export async function questionsDeleted(event: MessageDeletedEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   const ids = JSON.stringify(event.messages);
   const rows = await ctx.sql.query<Question>(
-    "select * from helpdesk_questions where guild_id = ? and (message_id in (select value from json_each(?)) or answer_id in (select value from json_each(?)))", event.guild, ids, ids);
+    "select * from helpdesk_questions where guild_id = ? and channel_id = ? and (message_id in (select value from json_each(?)) or answer_id in (select value from json_each(?)))",
+    event.guild, event.channel, ids, ids);
   for (const row of rows) {
     if (event.messages.includes(row.message_id)) {
-      await ctx.sql.exec("delete from helpdesk_questions where guild_id = ? and id = ?", event.guild, row.id);
-      if (row.answer_id && !event.messages.includes(row.answer_id)) await ctx.discord.delete(row.answer_id, row.channel_id).catch(unlessBusy("answer not deleted"));
+      await eraseQuestion(ctx, core, event.guild, row, true, event.messages.includes(row.answer_id));
     } else if (row.mode) {
       await updateQuestion(ctx, event.guild, row.id, { status: "removed" });
       if (isAnswer(row.mode) && row.rating !== -1) await bumpNotes(ctx, event.guild, idList(row.notes), "unhelpful");

@@ -7,10 +7,11 @@ import type { Button, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import {
   COLORS, card, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, idParts, isBusy, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
 } from "../core/index.ts";
-import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
+import { COPY, LIMITS, PAGE, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import {
-  askedPrivately, closeSameWording, getQuestion, readState, setQuestionCheck, setStaffDown, shownRow, teachForm, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question,
+  STAFF_POSTED, aiPending, askedPrivately, closeSameWording, dropFinishedDeletion, getQuestion, helpRequest, questionMessage, questionWords, readState, setQuestionCheck,
+  setStaffDown, shownRow, staffAnswered, teachForm, unansweredGroups, unlessBusy, updateQuestion, waiting, weekCounts, withoutClaim, type Question, type QuestionChange,
 } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
 import { saveNote, saveTicked, teachQuestion } from "./notes.ts";
@@ -25,7 +26,7 @@ export type Actor = { id: string; name: string };
  * unsaved, untitled: Teach on a question asked privately, with no note asked for, or no title of the staff's own.
  * done: a help request that's done (or went to a ticket). claimed: Take on a request someone has already.
  */
-export type Why = "staff" | "timedOut" | "gone" | "handled" | "done" | "claimed" | "cap" | "nothing" | "unsaved" | "untitled" | "noteNeedsTitle";
+export type Why = "staff" | "timedOut" | "gone" | "handled" | "done" | "claimed" | "cap" | "nothing" | "unsaved" | "untitled" | "noteNeedsTitle" | "answering";
 export type Refused = { ok: false; why: Why; text: string };
 /** Done (`text`: what the card or command says to the presser, "" for nothing), or refused (`text`: the card's words). */
 export type Result<T = unknown> = ({ ok: true; text: string } & T) | Refused;
@@ -72,8 +73,6 @@ export async function setPing(ctx: Ctx, guild: string, user: string, on?: boolea
 export type CardKind = "request" | "unanswered";
 /** A question's cards in the help requests channel, oldest first: each message's id and kind. */
 export const cardsOf = (row: Pick<Question, "cards">) => JSON.parse(row.cards || "[]") as Array<[string, CardKind]>;
-/** A card's state before staff did anything: not done, no lines. The row keeps its newest card's. */
-const CLEAN = { card_done: 0, card_lines: "[]" };
 /** Refusals that mean the channel won't work until staff fix it: answers stop offering it until then. */
 const DOWN: readonly string[] = ["stopped", "not_added", "no_permission", "no_access", "gone"];
 
@@ -82,25 +81,18 @@ export const quoted = (text: string) => unmentioned(text).split("\n").map(line =
 /** Staff can answer back in the question's channel: not a private question (by its mode or its shape), nor a voice call's. */
 const canAnswer = (row: Question) => !askedPrivately(row) && row.channel_id !== "" && row.user_id !== "";
 
-/** A staff answer to this person. An AI answer or a note saved for the same wording also sets status to answered. */
-export function staffAnswered(row: Question): boolean {
-  const [before = "", after = ""] = COPY.answeredBy.replace(/^-# /, "").split("{staff}");
-  return Boolean(row.staff_answer) || (JSON.parse(row.card_lines || "[]") as string[]).some(line =>
-    line.replace(/^-# /, "").startsWith(before) && line.endsWith(after));
-}
-
 /** Where a question was asked, as a card's small line. */
 function whereLine(core: HelpdeskCore, guild: string, row: Question): string {
   const values = { channel: channelMention(row.channel_id), time: timestamp(row.asked_at), link: messageLink(guild, row.channel_id, row.message_id) };
   if (row.mode === "private") return named(core, COPY.askedPrivately);
-  if (row.message_id) return fillTemplate(COPY.askedIn, values);
+  if (questionMessage(row)) return fillTemplate(COPY.askedIn, values);
   return fillTemplate(row.channel_id ? COPY.askedThrough : COPY.askedInVoice, values);
 }
 
 /** A card, from its question's row. `mentions`: the line above its heading, when it's first posted. */
 function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: CardKind, mentions = ""): LayoutMessage {
   const title = { unanswered: COPY.unansweredTitle, request: row.user_id ? COPY.requestTitle : COPY.someoneInVoice }[kind];
-  const texts = [mentions, `## ${fillTemplate(title, { name: escapeMarkdown(row.user_name) })}`, quoted(fitText(row.text, 500))];
+  const texts = [mentions, `## ${fillTemplate(title, { name: escapeMarkdown(row.user_name) })}`, quoted(fitText(questionWords(row), 500))];
   texts.push(`${COPY.iSaid}\n${isAnswer(row.mode) && row.answer ? fitText(row.answer, 300) : COPY.iDidntKnow}`);
   texts.push(whereLine(core, guild, row), (JSON.parse(row.card_lines || "[]") as string[]).join("\n"));
   const button = (action: string, label: string, style: Button["style"], modal?: string): Button =>
@@ -109,7 +101,7 @@ function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: Car
     ? [button(`teach:${row.id}`, COPY.answer, "primary", teachForm(row)), button(`dismiss:${row.id}`, COPY.dismiss, "secondary")]
     : [
       ...(row.claimed_by ? [] : [button(`take:${row.id}`, COPY.take, "primary")]),
-      ...(kind === "request" && canAnswer(row) ? [button(`answer:${row.id}`, COPY.answer, "secondary", "helpdesk-reply")] : []),
+      ...(canAnswer(row) && !aiPending(row) && !staffAnswered(row) ? [button(`answer:${row.id}`, COPY.answer, "secondary", "helpdesk-reply")] : []),
       button(`done:${row.id}`, COPY.done, "success"),
     ];
   return { layout: [{ type: "container", accentColor: row.card_done ? COLORS.muted : COLORS.brand, components: [
@@ -130,11 +122,13 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
   // The one place a role is mentioned, where the ping is meant (mentionRoles makes role mentions ping bot-wide).
   const role = ROLE_PINGS && settings.pingRole ? [roleMention(settings.pingRole)] : [];
   const mentions = [...people.map(person => userMention(person.user_id)), ...role].join(" ");
-  // A new card starts clean: the done state and lines on the row are the question's newest card's, not an older one's.
-  const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, { ...row, ...CLEAN }, kind, mentions));
+  // A new card gets its own history. A claim already made in Waiting still belongs to the question.
+  const claim = kind === "request" && row.claimed_by ? [fillTemplate(COPY.onIt, { staff: escapeMarkdown(row.claimed_by) })] : [];
+  const fresh = { card_done: 0, card_lines: JSON.stringify(claim) };
+  const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, { ...row, ...fresh }, kind, mentions));
   if (posted.ok) {
     const cards = cardsOf(row);
-    await updateQuestion(ctx, guild, id, { cards: JSON.stringify([...cards, [posted.id, kind]]), ...CLEAN });
+    await updateQuestion(ctx, guild, id, { cards: JSON.stringify([...cards, [posted.id, kind]]), ...fresh });
     // A person asked for help: the "I couldn't answer" card for the same question has done its job, so its buttons go.
     if (kind !== "unanswered") for (const [message, before] of cards) if (before === "unanswered") await closeCard(ctx, core, guild, channel, message, row);
     return "posted";
@@ -210,12 +204,11 @@ export async function workQuestion(
    */
   let delivered = false;
   const afterPost = (what: string, message: string) => async (error: unknown) => {
-    if (!delivered || !isBusy(error)) throw error;
-    console.warn(`[helpdesk] ${what} after a post, Discord busy: ${errorText(error)}`);
-    if (message) await core.timers.set({ guild, kind: "redraw", key: `${id}-${message}`, when: 30_000 });
+    if (!delivered) throw error;
+    console.warn(`[helpdesk] ${what} after a post: ${errorText(error)}`);
+    if (message && isBusy(error)) await core.timers.set({ guild, kind: "redraw", key: `${id}-${message}`, when: 30_000 });
   };
   const finish = async (result: Result<Worked>): Promise<Result<Worked>> => {
-    if (delivered) await setQuestionCheck(ctx, guild, id, "", helpChannels);
     if (result.text && options.say) await options.say(result.text).catch(afterPost("private reply", ""));
     return result;
   };
@@ -237,8 +230,9 @@ export async function workQuestion(
   if (action === "teach" || action === "dismiss") {
     if (row.status !== "unknown" && row.status !== "unsure") return finish(refuse("handled", COPY.handledAlready));
   } else {
+    if (action === "answer" && aiPending(row)) return finish(refuse("answering", PAGE.refusal.answering));
     const followUp = options.marked && (action === "take" || action === "answer");
-    if (!followUp && !(row.handed_at > 0 && row.handoff_at === 0 && row.card_done === 0)) return finish(refuse("done", COPY.doneAlready));
+    if (!followUp && !waiting(row)) return finish(refuse("done", COPY.doneAlready));
     if (action === "take" && row.claimed_by) return finish(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
     // Answer needs it still unanswered, as Teach and Dismiss do: no second mention or note for one question.
     if (action === "answer" && (staffAnswered(row) || (!followUp && row.status === "answered"))) return finish(refuse("handled", COPY.handledAlready));
@@ -246,17 +240,21 @@ export async function workQuestion(
   const closesUnanswered = options.marked && action === "answer" && kind === "unanswered" && !row.card_done;
   const fits = closesUnanswered || kind === (action === "teach" || action === "dismiss" ? "unanswered" : "request");
   const staff = escapeMarkdown(actor.name);
-  const lines = JSON.parse(row.card_lines || "[]") as string[];
   /** The card with more lines (and changes), saved, then shown. */
-  const update = async (added: string[], change: { card_done?: number; claimed_by?: string; status?: string }) => {
+  const update = async (added: string[], change: QuestionChange) => {
+    const release = delivered && !helpRequest(row) && row.claimed_by !== "";
+    if (release) change.claimed_by = "";
+    const lines = release ? withoutClaim(row) : JSON.parse(row.card_lines || "[]") as string[];
     const next = { ...row, ...change, card_lines: JSON.stringify([...lines, ...added]) };
     await updateQuestion(ctx, guild, row.id, { card_lines: next.card_lines, ...change });
+    if (delivered) await setQuestionCheck(ctx, guild, next, "", helpChannels);
     if (pressed !== undefined && kind) await ctx.discord.edit(pressed, cardMessage(core, guild, next, kind)).catch(afterPost("card", pressed));
     else if (current && fits) {
       const settings = await core.settings(guild);
       await ctx.discord.edit(current[0], cardMessage(core, guild, next, current[1]), settings.staffChannel ?? undefined)
         .catch(unlessBusy("staff card not updated")).catch(afterPost("card", current[0]));
     }
+    await dropFinishedDeletion(ctx, guild, next, helpChannels);
   };
   if (action === "take") {
     await update([fillTemplate(COPY.onIt, { staff })], { claimed_by: actor.name });
@@ -267,7 +265,7 @@ export async function workQuestion(
     return { ok: true, text: "" };
   }
   if (action === "dismiss") {
-    const same = await closeSameWording(ctx, guild, row.norm, "dismissed", helpChannels);
+    const same = await closeSameWording(ctx, guild, row, "dismissed", helpChannels);
     await update([fillTemplate(COPY.dismissedBy, { staff })], { card_done: 1, status: "dismissed" });
     return { ok: true, text: "", same };
   }
@@ -275,7 +273,8 @@ export async function workQuestion(
     const result = await teachQuestion(ctx, core, guild, actor, row, { ...work, answer: work.answer ?? "", save: work.save ?? true });
     delivered = result.ok && result.told;
     await finish(result);
-    if (result.ok) await update([fillTemplate(COPY.answeredBy, { staff }), ...(result.saved ? [COPY.savedAsNote] : [])], { card_done: 1 });
+    if (result.ok) await update([fillTemplate(delivered ? COPY.answeredBy : COPY.doneBy, { staff }), ...(result.saved ? [COPY.savedAsNote] : [])],
+      { card_done: 1, ...(delivered ? { staff_answer: STAFF_POSTED } : {}) });
     return result;
   }
   if (action !== "answer" || !canAnswer(row)) return refuse("nothing", "");
@@ -285,27 +284,39 @@ export async function workQuestion(
   const answer = (work.answer ?? "").trim();
   if (!answer) return refuse("nothing", "");
   const title = work.title?.trim() ?? "";
-  if (work.save && !title) return finish(refuse("noteNeedsTitle", COPY.noteNeedsTitle));
-  const saved = work.save === true
+  const untitled = work.save === true && !title;
+  if (untitled && pressed === undefined) return finish(refuse("noteNeedsTitle", COPY.noteNeedsTitle));
+  const saved = work.save === true && !untitled
     && (await saveNote(ctx, guild, { title, body: answer, also: row.text, source: "staff", author: actor })) !== null;
-  if (saved) await closeSameWording(ctx, guild, row.norm, "answered", helpChannels);
+  if (saved) await closeSameWording(ctx, guild, row, "answered", helpChannels);
   const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${answer}`;
   // Posted before the card says "Answered by": Discord too busy for the post stops the event with the card as it was.
-  delivered = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
+  const posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
     unlessBusy("staff answer not posted")(error);
     return false;
   });
-  await update([fillTemplate(COPY.answeredBy, { staff }), ...(saved ? [COPY.savedAsNote] : [])],
-    { status: "answered", ...(closesUnanswered ? { card_done: 1 } : {}) });
-  if (delivered) return finish({ ok: true, text: "", posted: true, saved });
+  delivered = posted;
   const where = channelMention(row.channel_id);
-  if (!row.answer_id) return finish({ ok: true, text: fillTemplate(COPY.couldntReach, { channel: where }), posted: false, saved, fallback: "none" });
   const block = `${fillTemplate(COPY.staffAnsweredHere, { staff })}\n${fitText(answer, 1_200)}`;
-  await updateQuestion(ctx, guild, row.id, { staff_answer: block });
-  // The card says it went into the reply whatever the edit did (as before); a page says what happened.
-  delivered = await refreshAnswer(ctx, guild, { ...row, staff_answer: block }, staffWay(core, await core.settings(guild), await readState(ctx, guild)));
-  const fallback = delivered ? "reply" as const : "none" as const;
-  return finish({ ok: true, text: fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) }), posted: false, saved, fallback });
+  if (!posted && row.answer_id) {
+    delivered = await refreshAnswer(ctx, guild, { ...row, staff_answer: block }, staffWay(core, await core.settings(guild), await readState(ctx, guild)));
+  }
+  if (delivered || saved) {
+    const change: QuestionChange = {};
+    const added: string[] = [];
+    if (delivered) {
+      change.status = "answered";
+      change.staff_answer = posted ? STAFF_POSTED : block;
+      if (closesUnanswered || row.prompt === "deleted") change.card_done = 1;
+      added.push(fillTemplate(COPY.answeredBy, { staff }));
+    }
+    if (saved) added.push(COPY.savedAsNote);
+    await update(added, change);
+  }
+  if (posted) return finish({ ok: true, text: untitled ? COPY.answeredWithoutTitle : "", posted, saved });
+  const feedback = delivered ? fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) })
+    : fillTemplate(COPY.couldntReach, { channel: where });
+  return finish({ ok: true, text: untitled && delivered ? `${COPY.answeredWithoutTitle} ${feedback}` : feedback, posted, saved, fallback: delivered ? "reply" : "none" });
 }
 
 /**
@@ -338,7 +349,7 @@ export async function weeklySummary(timer: Timer, ctx: Ctx, core: HelpdeskCore):
   const week = await weekCounts(ctx, guild, settings.helpChannels);
   if (settings.unknownToStaff !== "weekly" || !settings.staffChannel || !week.asked) return;
   const top = (await unansweredGroups(ctx, guild, Date.now() - 7 * 86_400_000, settings.helpChannels)).sort((a, b) => b.times - a.times).slice(0, 5);
-  const asked = top.map(row => fillTemplate(COPY.weeklyLine, { question: unmentioned(fitText(row.text.replace(/\s+/g, " "), 100)), times: times(row.times) }));
+  const asked = top.map(row => fillTemplate(COPY.weeklyLine, { question: unmentioned(fitText(questionWords(row).replace(/\s+/g, " "), 100)), times: times(row.times) }));
   await core.post({ guild, channel: settings.staffChannel, purpose: "weekly" }, card({
     title: COPY.weeklyTitle,
     text: [fillTemplate(COPY.weeklyAnswered, { a: week.answered, h: week.helpful, u: week.unhelpful }), [fillTemplate(COPY.weeklyUnknown, { k: week.unanswered }), ...asked].join("\n")],

@@ -145,6 +145,9 @@ export const COPY = {
   /** A stale list, card or page pressed after someone else acted (staff.ts workQuestion). */
   handledAlready: "Someone answered or dismissed this question already.",
   noteNeedsTitle: "Write a note title before saving it.",
+  answeredWithoutTitle: "Answered. No note was saved, because it had no title.",
+  editedMessage: "They edited their message.",
+  deletedMessage: "They deleted their message.",
   doneAlready: "This request is done already.",
   claimedAlready: "{staff} is on it already.",
 
@@ -359,6 +362,7 @@ export const PAGE = {
   /** What it said, when it posted nothing: a help channel's question it didn't know stays quiet. */
   quiet: "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
   nobody: "Nobody has taken it yet.",
+  onIt: (staff: string) => `${staff} is on it.`,
   /**
    * Teach's window: who asked this one (none in a voice call) and, when the wording was asked more than once, how often.
    * Its Tell switch tells this one's asker only, as a card's Teach tells its own question's (the switch's hint says so).
@@ -379,6 +383,7 @@ export const PAGE = {
   done: {
     take: "You're on it.",
     done: "Marked done.",
+    doneMarked: "Done. It stays in Waiting while it's marked.",
     check: "Marked. It's in Waiting now.",
     uncheck: "Mark cleared. It's out of Waiting.",
     uncheckRequest: "Mark cleared. It's still waiting as a help request.",
@@ -420,6 +425,7 @@ export const PAGE = {
     answering: "The AI is still answering it. Try again in a moment.",
     checkOld: "It's older than 30 days, so it can't be marked.",
     answeredAlready: "This question was answered already.",
+    leftWaiting: "It isn't in Waiting any more.",
     noteGone: "That note isn't here any more. Reload the page.",
     reload: "This page changed. Reload it and try again.",
     staff: "Only staff can do this.",

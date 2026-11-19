@@ -181,14 +181,15 @@ export async function teachQuestion(
   if (!answer) return refuse("nothing", "");
   const secret = askedPrivately(row);
   if (secret && work.save === false) return refuse("unsaved", COPY.privateUnsaved);
-  const title = clean({ title: work.title?.trim() || (secret ? "" : row.text), body: "" }).title;
+  const title = clean({ title: work.title ?? "", body: "" }).title;
   if (secret && !title) return refuse("untitled", COPY.privateUntitled);
-  await ensureState(ctx, core, guild);
   const saved = work.save !== false;
+  if (saved && !title) return refuse("noteNeedsTitle", COPY.noteNeedsTitle);
+  await ensureState(ctx, core, guild);
   if (saved && (await saveNote(ctx, guild, { title, body: answer, also: secret ? "" : row.text, source: "staff", author: actor })) === null) {
     return refuse("cap", named(core, COPY.noteCap));
   }
-  const same = await closeSameWording(ctx, guild, row.norm, "answered", (await core.settings(guild)).helpChannels);
+  const same = await closeSameWording(ctx, guild, row, "answered", (await core.settings(guild)).helpChannels);
   let told = false;
   if (work.tell !== false && Date.now() - row.asked_at < LIMITS.tellMs && !secret && row.channel_id && row.user_id) {
     const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${answer}`;

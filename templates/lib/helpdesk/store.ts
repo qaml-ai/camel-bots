@@ -1,8 +1,8 @@
 // The help desk's tables, and the queries most files share. Every key starts with guild_id; Discord ids are TEXT; times
 // are epoch ms. The word index (helpdesk_terms) is written by words.ts.
 import type { Ctx } from "camel-bots";
-import { errorText, isBusy } from "../core/index.ts";
-import { LIMITS } from "./config.ts";
+import { errorText, escapeMarkdown, fillTemplate, isBusy } from "../core/index.ts";
+import { COPY, LIMITS } from "./config.ts";
 
 export const MIGRATIONS = [
   `create table if not exists helpdesk_notes (guild_id text not null, id integer not null, title text not null, body text not null,
@@ -91,6 +91,19 @@ export const SHOWN = "not (quiet = 1 and channel_id not in (select value from js
 export const shownIn = (helpChannels: readonly string[]) => JSON.stringify(helpChannels);
 /** SHOWN for one row read by its id (the page's actions on a question). */
 export const shownRow = (q: Pick<Question, "quiet" | "channel_id">, helpChannels: readonly string[]) => !(q.quiet === 1 && !helpChannels.includes(q.channel_id));
+export const WAITING = "handed_at > 0 and handoff_at = 0 and card_done = 0";
+export const helpRequest = (q: Pick<Question, "handed_at" | "handoff_at">) => q.handed_at > 0 && q.handoff_at === 0;
+export const waiting = (q: Question) => helpRequest(q) && q.card_done === 0;
+export const aiPending = (q: Question) => q.status === "waiting" || q.status === "answering";
+
+// A queued prompt is JSON. Once the words are cleared, this field records why; the message id still identifies
+// the public question on repeated events, even after its link is gone.
+export const questionWords = (q: Question) => q.prompt === "deleted" ? COPY.deletedMessage : q.prompt === "edited" ? COPY.editedMessage : q.text;
+export const questionMessage = (q: Question) => q.prompt === "deleted" ? "" : q.message_id;
+// staff_answer holds the block added to a bot reply, or this receipt when staff reached the asker in a separate post.
+export const STAFF_POSTED = "posted";
+export const replyBlock = (q: Pick<Question, "staff_answer">) => q.staff_answer === STAFF_POSTED ? "" : q.staff_answer;
+export const staffAnswered = (q: Question) => Boolean(q.staff_answer);
 /** Teach's form for a question: one asking for a title of the staff's own when it was asked privately (its words stay out). */
 export const teachForm = (q: Pick<Question, "mode" | "message_id" | "channel_id">) => (askedPrivately(q) ? "helpdesk-teach-private" : "helpdesk-teach");
 /** The ids in a JSON list (a question's notes). */
@@ -167,23 +180,49 @@ export async function questionChecks(ctx: Ctx, guild: string): Promise<Record<st
 
 export const checkedIds = (checks: Record<string, string>) => JSON.stringify(Object.keys(checks).map(Number));
 
+/** Release the claim while preserving the card's other history. */
+export function withoutClaim(q: Pick<Question, "claimed_by" | "card_lines">): string[] {
+  const claim = fillTemplate(COPY.onIt, { staff: escapeMarkdown(q.claimed_by) });
+  return (JSON.parse(q.card_lines || "[]") as string[]).filter(line => line !== claim);
+}
+
 /** Set a mark, or clear it with an empty user id. A repeated press keeps the first marker. */
-export async function setQuestionCheck(ctx: Ctx, guild: string, id: number, by: string, helpChannels: readonly string[]): Promise<boolean> {
+export async function setQuestionCheck(ctx: Ctx, guild: string, row: Question, by: string, helpChannels: readonly string[]): Promise<boolean> {
+  const { id } = row;
   const checks = await questionChecks(ctx, guild);
   if (Boolean(checks[id]) === Boolean(by)) return true;
   delete checks[id];
   // A channel can leave the help desk or a question can age out before the daily sweep.
   const kept = await ctx.sql.query<{ id: number }>(
-    `select id from helpdesk_questions where guild_id = ?
-     and not (quiet = 1 and channel_id not in (select value from json_each(?)))
-     and id in (select value from json_each(?)) and asked_at >= ?
-     and mode != 'private' and not (message_id = '' and mode != 'agent' and channel_id != '')`,
+    `select id from helpdesk_questions where guild_id = ? and ${SHOWN} and ${MARKED_ROW}`,
     guild, shownIn(helpChannels), checkedIds(checks), Date.now() - LIMITS.keepMs);
   if (by && kept.length >= LIMITS.markedQuestions) return false;
   const next = Object.fromEntries(kept.map(row => [row.id, checks[row.id]!]));
   if (by) next[id] = by;
   await ctx.kv.set(`helpdesk:checks:${guild}`, next);
+  // A pruned mark releases the same work as one cleared by hand. Read only those rows, not every kept card.
+  const pruned = Object.keys(checks).filter(key => !next[key]).map(Number);
+  const released = pruned.length ? await ctx.sql.query<Pick<Question, "id" | "claimed_by" | "card_lines" | "handed_at" | "handoff_at">>(
+    "select id, claimed_by, card_lines, handed_at, handoff_at from helpdesk_questions where guild_id = ? and id in (select value from json_each(?)) and claimed_by != ''",
+    guild, JSON.stringify(pruned)) : [];
+  if (!by && row.claimed_by) released.push(row);
+  const claims = released.filter(q => !helpRequest(q)).map(q => [q.id, withoutClaim(q)]);
+  if (claims.length) {
+    await ctx.sql.exec(`update helpdesk_questions set claimed_by = '', card_lines = json_extract(j.value, '$[1]')
+      from json_each(?) j where guild_id = ? and helpdesk_questions.id = json_extract(j.value, '$[0]')`, JSON.stringify(claims), guild);
+  }
+  if (pruned.length) {
+    await ctx.sql.exec(`delete from helpdesk_questions where guild_id = ? and prompt = 'deleted' and not (${WAITING}) and id in (select value from json_each(?))`,
+      guild, JSON.stringify(pruned));
+  }
   return true;
+}
+
+/** A deleted question stays only while someone still has a follow-up to do. */
+export async function dropFinishedDeletion(ctx: Ctx, guild: string, row: Question, helpChannels: readonly string[]): Promise<void> {
+  if (row.prompt !== "deleted" || waiting(row)) return;
+  if (shownRow(row, helpChannels) && !askedPrivately(row) && row.asked_at >= Date.now() - LIMITS.keepMs && (await questionChecks(ctx, guild))[row.id]) return;
+  await ctx.sql.exec("delete from helpdesk_questions where guild_id = ? and id = ?", guild, row.id);
 }
 
 const BY = {
@@ -257,7 +296,8 @@ export async function addQuestion(ctx: Ctx, guild: string, id: number, q: NewQue
     JSON.stringify(q.notes ?? []), q.best ?? 0, q.bestConf ?? 0, q.answer ?? "", q.answerId ?? "", q.handedAt ?? 0, Date.now());
 }
 
-export type QuestionChange = Partial<Omit<Question, "id" | "user_id" | "user_name" | "channel_id" | "message_id" | "text" | "norm" | "asked_at">> & { answered_at?: number };
+export type QuestionChange = Partial<Omit<Question, "id" | "user_id" | "user_name" | "channel_id" | "message_id" | "text" | "norm" | "asked_at">>
+  & { text?: ""; norm?: ""; answered_at?: number };
 
 /** Change a question's row. The column names are the typed keys its callers wrote, never people's input. */
 export async function updateQuestion(ctx: Ctx, guild: string, id: number, change: QuestionChange): Promise<void> {
@@ -285,7 +325,9 @@ export async function bumpDay(ctx: Ctx, guild: string, counts: DayCounts): Promi
 const WEEK_SQL = `select coalesce(sum(asked), 0) as asked, coalesce(sum(written + quoted), 0) as answered, coalesce(sum(helpful), 0) as helpful,
   coalesce(sum(unhelpful), 0) as unhelpful, (select count(*) from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure')
   and asked_at >= ? and ${SHOWN}) as unanswered from helpdesk_days where guild_id = ? and day >= ?`;
-const UNANSWERED_SQL = `select * from (select *, count(*) over (partition by norm) as times, row_number() over (partition by norm order by asked_at desc, id desc) as place
+// An erased question has no wording to share with another one. SQLite keeps its integer id distinct from text.
+export const WORDING = "case when text = '' then id else norm end";
+const UNANSWERED_SQL = `select * from (select *, count(*) over (partition by ${WORDING}) as times, row_number() over (partition by ${WORDING} order by asked_at desc, id desc) as place
   from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure') and asked_at >= ? and ${SHOWN}) where place = 1 order by asked_at desc, id desc`;
 
 /** The last 7 days (the weekly summary, the settings page). `helpChannels`: today's, for SHOWN. */
@@ -301,13 +343,13 @@ export function unansweredGroups(ctx: Ctx, guild: string, since: number, helpCha
   return ctx.sql.query<Question & { times: number }>(UNANSWERED_SQL, guild, since, shownIn(helpChannels));
 }
 
-const CLOSE_SQL = `update helpdesk_questions set status = ? where guild_id = ? and norm = ? and status in ('unknown', 'unsure') and ${SHOWN}`;
+const CLOSE_SQL = `update helpdesk_questions set status = ? where guild_id = ? and ${WORDING} = ? and status in ('unknown', 'unsure') and ${SHOWN}`;
 
 /**
  * Close the unanswered questions worded the same way, returning how many changed: only those the lists show (SHOWN,
  * with today's `helpChannels`), so the count is the one the window gave. Hidden ones are left to age out.
  */
-export async function closeSameWording(ctx: Ctx, guild: string, norm: string, status: "answered" | "dismissed", helpChannels: readonly string[]): Promise<number> {
-  const { changes } = await ctx.sql.exec(CLOSE_SQL, status, guild, norm, shownIn(helpChannels));
+export async function closeSameWording(ctx: Ctx, guild: string, row: Question, status: "answered" | "dismissed", helpChannels: readonly string[]): Promise<number> {
+  const { changes } = await ctx.sql.exec(CLOSE_SQL, status, guild, row.text ? row.norm : row.id, shownIn(helpChannels));
   return changes;
 }

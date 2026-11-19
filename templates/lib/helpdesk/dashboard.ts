@@ -6,9 +6,10 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { canonicalZone, fitText, isBusy, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, DAILY_ANSWERS, LIMITS, PAGE, ROLE_PINGS, STARTER_NOTES, TICKETS_TYPE } from "./config.ts";
 import { SETTINGS, type HelpdeskCore, type HelpdeskSettings } from "./settings.ts";
-import { MARKED_ROW, NOT_PRIVATE, SHOWN, askedPrivately, checkedIds, getNote, getQuestion, idList, questionChecks, readState, setQuestionCheck, shownIn, shownRow, utcDay, weekCounts, type Note, type Question } from "./store.ts";
+import { MARKED_ROW, NOT_PRIVATE, SHOWN, WAITING, WORDING, aiPending, askedPrivately, checkedIds, dropFinishedDeletion, getNote, getQuestion, helpRequest, idList,
+  questionChecks, questionMessage, questionWords, readState, replyBlock, setQuestionCheck, shownIn, shownRow, staffAnswered, utcDay, waiting, weekCounts, type Note, type Question } from "./store.ts";
 import { addNotes, clean, deleteNote, editNote, ensureState } from "./notes.ts";
-import { mayStaff, recheckRequests, setPing, settingsChanged, staffAnswered, workQuestion, type Refused } from "./staff.ts";
+import { mayStaff, recheckRequests, setPing, settingsChanged, workQuestion, type Refused } from "./staff.ts";
 import { importChannel, type Imported } from "./importer.ts";
 import { aiPaused } from "./agent.ts";
 
@@ -42,21 +43,19 @@ const plainOf = (text: string, zone?: string) => tidy(text)
 const ROW_TEXT = 500;
 const nameOf = (text: string) => fitText(plainOf(text).trim(), 32);
 const titleOf = (text: string) => fitText(plainOf(text).trim(), 60);
-const waiting = (q: Question) => q.handed_at > 0 && q.handoff_at === 0 && q.card_done === 0;
 const open = (q: Question) => q.status === "unknown" || q.status === "unsure";
 /** Staff can answer back where it was asked: never a private question (by its mode or its shape), nor a voice call's. */
 const canAnswer = (q: Question) => !askedPrivately(q) && q.channel_id !== "" && q.user_id !== "";
 const tellOk = (q: Question, now: number) => now - q.asked_at < LIMITS.tellMs && canAnswer(q);
-const WAITING = "handed_at > 0 and handoff_at = 0 and card_done = 0";
 const WAITING_OR_CHECKED = `(${WAITING} or (${MARKED_ROW}))`;
 const QUESTION_ACTIONS = ["take", "done", "answer", "teach", "dismiss", "ping", "check", "uncheck"] as const;
 const OPEN = "status in ('unknown', 'unsure')";
 // The reads of kept questions below, made of fixed pieces only: SHOWN (store.ts) is fixed text with its own `?`.
 const COUNTS_SQL = `select coalesce(sum(${WAITING_OR_CHECKED}), 0) as waiting,
-  count(distinct case when status in ('unknown', 'unsure') and asked_at >= ? then norm end) as unanswered,
+  count(distinct case when status in ('unknown', 'unsure') and asked_at >= ? then ${WORDING} end) as unanswered,
   coalesce(sum(status in ('unknown', 'unsure') and asked_at >= ?), 0) as unanswered_times from helpdesk_questions where guild_id = ? and ${SHOWN}`;
 const USED_SQL = `select count(distinct j.value) as total from helpdesk_questions q, json_each(q.notes) j where q.guild_id = ? and q.asked_at >= ? and ${SHOWN}`;
-const SAME_SQL = `select norm, count(*) as total from helpdesk_questions where guild_id = ? and ${SHOWN} and status in ('unknown', 'unsure')
+const SAME_SQL = `select norm, count(*) as total from helpdesk_questions where guild_id = ? and ${SHOWN} and status in ('unknown', 'unsure') and text != ''
   and norm in (select value from json_each(?)) group by norm`;
 const RECENT_SQL = `select j.value as id, count(distinct q.id) as total from helpdesk_questions q, json_each(q.notes) j
   where q.guild_id = ? and ${SHOWN} and q.asked_at >= ? and j.value in (select value from json_each(?)) group by j.value`;
@@ -127,6 +126,7 @@ function refused(who: PageCaller, result: Refused, note = false): never {
     case "unsaved": return who.refuse(PAGE.refusal.privateUnsaved);
     case "untitled": return who.refuse(PAGE.refusal.privateUntitled);
     case "noteNeedsTitle": return who.refuse(COPY.noteNeedsTitle);
+    case "answering": return who.refuse(PAGE.refusal.answering);
   }
 }
 
@@ -149,7 +149,7 @@ function pageWords(...lines: string[]): { done: string } {
 }
 
 /** The stored card escaped staff names for Discord. Here each name is plain and short. */
-function standsLine(q: Question): string {
+function standsLine(q: Question, checked: boolean): string {
   const lines = (JSON.parse(q.card_lines || "[]") as string[]).map(line => {
     let text = line.replace(/^-# /, "").replace(/\\(.)/g, "$1");
     for (const template of [COPY.onIt, COPY.answeredBy, COPY.doneBy, COPY.dismissedBy]) {
@@ -161,6 +161,9 @@ function standsLine(q: Question): string {
     }
     return plainOf(text).trim();
   }).filter(Boolean);
+  // The claim belongs to the question. Older cards sometimes started with empty lines even when it was taken.
+  const claim = q.claimed_by ? PAGE.onIt(nameOf(q.claimed_by)) : PAGE.nobody;
+  if ((checked || waiting(q)) && !lines.includes(claim) && (checked || q.claimed_by || !lines.length)) lines.push(claim);
   // A line a press, as on the card: the newest are kept whole, up to 400 characters, and "…" says there were more.
   const kept: string[] = [];
   for (let length = 0, at = lines.length - 1; at >= 0 && length + lines[at]!.length + 1 <= 400; at--) {
@@ -174,20 +177,21 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
   const isPrivate = askedPrivately(q), voice = q.channel_id === "", waits = waiting(q), unanswered = open(q);
   const recent = q.asked_at >= now - LIMITS.keepMs;
   const checked = !isPrivate && recent && Boolean(checkedBy);
+  const followUp = checked && markWindow;
   const answered = staffAnswered(q);
   const tell = tellOk(q, now), ask = `/${core.command("ask")}`;
-  const text = fitText(plainOf(q.text, zone), ROW_TEXT), stands = standsLine(q);
-  const tag = q.status === "waiting" || q.status === "answering" ? "answering"
+  const text = fitText(plainOf(questionWords(q), zone), ROW_TEXT), stands = standsLine(q, checked);
+  const tag = aiPending(q) ? "answering"
     : q.status === "answered" && q.mode !== "notes" && q.mode !== "general" ? "staffAnswered" : q.status;
   const tone = tag === "answered" || tag === "staffAnswered" ? "success" : tag === "unknown" || tag === "unsure" ? "warning"
     : tag === "removed" ? "danger" : ["answering", "staff", "limited", "dismissed"].includes(tag) ? "muted" : "default";
   const row: Row = {
     id: q.id, at: q.asked_at, name: voice ? PAGE.someoneInVoice : nameOf(q.user_name) || PAGE.someone,
     said: fitText(tidy(q.answer || (q.quiet ? PAGE.quiet : COPY.iDidntKnow)), ROW_TEXT), tag: PAGE.tag[tag]!, tone,
-    checked, checked_by: checked ? checkedBy : "", can_check: markWindow && !checked && !isPrivate && recent && q.status !== "answering",
+    checked, checked_by: checked ? checkedBy : "", can_check: markWindow && !checked && !isPrivate && recent && !aiPending(q),
     can_uncheck: markWindow && checked,
-    tell_ok: tell, can_take: (waits || checked) && !q.claimed_by,
-    can_answer: (waits || checked) && canAnswer(q) && !answered && (checked || q.status !== "answered"), can_done: waits,
+    tell_ok: tell, can_take: (waits || followUp) && !q.claimed_by,
+    can_answer: (waits || followUp) && !aiPending(q) && canAnswer(q) && !answered && (followUp || q.status !== "answered"), can_done: waits,
     can_teach: unanswered, can_dismiss: unanswered, save_default: !isPrivate,
   };
   if (text) row[q.text.includes("||") ? "spoiler_text" : "text"] = text;
@@ -196,19 +200,19 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
     row.rating_tone = q.rating === 1 ? "success" : "danger";
   }
   if (!isPrivate && q.channel_id) row.channel_id = q.channel_id;
-  if (q.message_id) row.message_id = q.message_id;
+  if (questionMessage(q)) row.message_id = q.message_id;
   if (isPrivate) row.where_line = PAGE.privately(ask);
   else if (voice) row.where_line = PAGE.inVoice;
   if (q.mode === "notes" || q.mode === "quote") {
     const sources = idList(q.notes).map(id => titles.get(id)).filter(Boolean).join(" · ");
     if (sources) row.sources_line = fitText(sources, 300);
   }
-  if (stands || waits) row.stands_line = stands || PAGE.nobody;
-  const answer = fitText(tidy(q.staff_answer), ROW_TEXT);
+  if (stands) row.stands_line = stands;
+  const answer = fitText(tidy(replyBlock(q)), ROW_TEXT);
   if (answer) row.staff_answer = answer;
   if (times > 1) Object.assign(row, { times, times_line: PAGE.timesLine(times) });
-  if (checked && answered) row.missing_line = PAGE.staffAnsweredAlready;
-  else if ((waits || checked) && !canAnswer(q)) row.missing_line = isPrivate ? PAGE.answerPrivate(ask) : PAGE.answerVoice;
+  if (followUp && answered) row.missing_line = PAGE.staffAnsweredAlready;
+  else if ((waits || followUp) && !canAnswer(q)) row.missing_line = isPrivate ? PAGE.answerPrivate(ask) : PAGE.answerVoice;
   // A question asked privately never lends its words to a note: no title from them, and Save starts off.
   const title = isPrivate ? "" : plainOf(clean({ title: q.text, body: "" }).title, zone);
   if (title) row.title_default = title;
@@ -330,8 +334,8 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     } else {
       params.push(now - LIMITS.keepMs);
       if (view === "unanswered") {
-        from = `from (select *, count(*) over (partition by norm) as times,
-          row_number() over (partition by norm order by asked_at desc, id desc) as place
+        from = `from (select *, count(*) over (partition by ${WORDING}) as times,
+          row_number() over (partition by ${WORDING} order by asked_at desc, id desc) as place
           from helpdesk_questions where guild_id = ? and ${SHOWN} and asked_at >= ? and ${OPEN}) where place = 1`;
       } else {
         from = `from helpdesk_questions where guild_id = ? and ${SHOWN} and asked_at >= ?
@@ -350,7 +354,7 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     const rowsSql = `select * ${from} order by ${view === "waiting" ? "coalesce(nullif(handed_at, 0), asked_at), id" : "asked_at desc, id desc"} limit ? offset ?`;
     const [count] = await ctx.sql.query<{ total: number }>(countSql, ...params);
     const rows = await ctx.sql.query<Question & { times?: number }>(rowsSql, ...params, limit, offset);
-    const norms = [...new Set(rows.filter(open).map(row => row.norm))];
+    const norms = [...new Set(rows.filter(row => open(row) && row.text).map(row => row.norm))];
     const same = view !== "unanswered" && norms.length ? await ctx.sql.query<{ norm: string; total: number }>(SAME_SQL, guild, shown, JSON.stringify(norms)) : [];
     const byWording = new Map(same.map(row => [row.norm, row.total]));
     const ids = [...new Set(rows.filter(row => row.mode === "notes" || row.mode === "quote").flatMap(row => idList(row.notes)))];
@@ -359,7 +363,7 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     const titles = new Map(sources.map(row => [row.id, plainOf(row.title)]));
     // Times members wrote as Discord chips read in the server's own zone (one read of General's setting).
     const zone = await core.timezone(guild);
-    return { rows: rows.map(row => questionRowOf(row, core, now, open(row) ? row.times ?? byWording.get(row.norm) ?? 1 : 1,
+    return { rows: rows.map(row => questionRowOf(row, core, now, open(row) && row.text ? row.times ?? byWording.get(row.norm) ?? 1 : 1,
       titles, zone, checks[row.id] ?? "", view === "all" || view === "waiting")), total: count!.total };
   });
 }
@@ -452,17 +456,20 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     if (action === "check" || action === "uncheck") {
       if (askedPrivately(row)) who.refuse(PAGE.refusal.gone);
       if (action === "check" && !recent) who.refuse(PAGE.refusal.checkOld);
-      if (action === "check" && row.status === "answering") who.refuse(PAGE.refusal.answering);
-      if (!(await setQuestionCheck(ctx, guild, id, action === "check" ? who.user.id : "", helpChannels))) who.refuse(PAGE.refusal.checksFull);
+      if (action === "check" && aiPending(row)) who.refuse(PAGE.refusal.answering);
+      if (!(await setQuestionCheck(ctx, guild, row, action === "check" ? who.user.id : "", helpChannels))) who.refuse(PAGE.refusal.checksFull);
+      if (action === "uncheck") await dropFinishedDeletion(ctx, guild, row, helpChannels);
       return pageWords(action === "uncheck" && waiting(row) ? PAGE.done.uncheckRequest : PAGE.done[action]);
     }
     // The question's state (answered, dismissed, done, taken) is workQuestion's to check, for the cards and lists too;
     // the form's own checks below are for a question still in that state, so a stale one hears that first.
-    const marked = (action === "answer" || action === "take") && recent && !askedPrivately(row) && Boolean((await questionChecks(ctx, guild))[id]);
+    const marked = (action === "answer" || action === "take" || action === "done") && recent && !askedPrivately(row) && Boolean((await questionChecks(ctx, guild))[id]);
+    if (action === "answer" && aiPending(row)) who.refuse(PAGE.refusal.answering);
     if (action === "answer" && recent && !askedPrivately(row) && staffAnswered(row)) {
       if (marked) who.refuse(PAGE.staffAnsweredAlready);
-      if (!row.handed_at) who.refuse(PAGE.refusal.answeredAlready);
+      if (!helpRequest(row)) who.refuse(PAGE.refusal.answeredAlready);
     }
+    if ((action === "answer" || action === "take") && !marked && !helpRequest(row)) who.refuse(PAGE.refusal.leftWaiting);
     const current = action === "teach" || action === "dismiss" ? open(row) : waiting(row) || marked;
     if (current && action === "answer" && !canAnswer(row)) who.refuse(askedPrivately(row) ? PAGE.answerPrivate(`/${core.command("ask")}`) : PAGE.answerVoice);
     if (current && (action === "answer" || action === "teach") && !answer) who.refuse(PAGE.refusal.writeAnswer);
@@ -480,7 +487,7 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     if (!result.ok) refused(who, result);
     const name = nameOf(row.user_name) || PAGE.them;
     if (action === "take") return pageWords(PAGE.done.take);
-    if (action === "done") return pageWords(PAGE.done.done);
+    if (action === "done") return pageWords(marked ? PAGE.done.doneMarked : PAGE.done.done);
     if (action === "dismiss") return pageWords(PAGE.done.dismissed(result.same ?? 1));
     if (action === "teach") {
       // Told when it could be: the switch on (or not shown) and the question still where it was asked.

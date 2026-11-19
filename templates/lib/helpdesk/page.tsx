@@ -86,7 +86,7 @@ export default (
                 <Field name="answer" label="The answer" type="text" multiline max={1500} required />
                 <Field name="save" label="Save it as a note for everyone" type="boolean" default={row.save_default}
                   hint="Everyone can get a note's answer, so leave out anything private." />
-                <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }}
+                <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }} required
                   hint="What the note answers, in a few words." />
                 <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok}
                   hint="I'll mention them where they asked, and nobody else." />
@@ -178,9 +178,9 @@ export default (
           {(row) => (
             <Section>
               <Person name={row.name} time={row.at} />
-              <Tag text={row.tag} tone={row.tone} />
-              <Tag text={row.rating_tag} tone={row.rating_tone} when={row.rating_tag} />
+              <Tag text={row.tag} tone={row.tone} unless={row.checked} />
               <Tag text="Check on them" tone="warning" when={row.checked} />
+              <Tag text={row.rating_tag} tone={row.rating_tone} when={row.rating_tag} />
               <Text quote when={row.text}>{row.text}</Text>
               <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
               <Text size="sm" tone="muted" format="channel" when={row.channel_id}>{row.channel_id}</Text>
@@ -255,6 +255,7 @@ export default (
       {(row) => (
         <Section>
           <Person name={row.name} time={row.at} />
+          <Tag text={row.tag} tone={row.tone} />
           <Tag text="Check on them" tone="warning" when={row.checked} />
           <Text size="sm" tone="muted" when={row.checked}>Marked by {row.checked_by}.</Text>
           <Text quote when={row.text}>{row.text}</Text>
@@ -311,7 +312,7 @@ export default (
             <Field name="answer" label="The answer" type="text" multiline max={1500} required />
             <Field name="save" label="Save it as a note for everyone" type="boolean" default={row.save_default}
               hint="Everyone can get a note's answer, so leave out anything private." />
-            <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }}
+            <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }} required
               hint="What the note answers, in a few words." />
             <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok}
               hint="I'll mention them where they asked, and nobody else." />

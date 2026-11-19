@@ -78,7 +78,8 @@ for (const first of ["dismiss", "teach"] as const) {
       const card = sends(asked, STAFF).find(action => /couldn't answer/.test(text(action))) as { id: string };
       const q = questions(rig).at(-1)!;
       if (first === "dismiss") ok(await rig.click(`helpdesk:card:dismiss:${q.id}`, { user: cy, channel: STAFF, messageId: card.id }));
-      else ok(await rig.click(`helpdesk:card:teach:${q.id}`, { user: cy, channel: STAFF, messageId: card.id, modal: "helpdesk-teach", fields: { answer: "Dogs on leads are fine." } }));
+      else ok(await rig.click(`helpdesk:card:teach:${q.id}`, { user: cy, channel: STAFF, messageId: card.id, modal: "helpdesk-teach",
+        fields: { answer: "Dogs on leads are fine.", title: "Dogs at the meetup" }, checked: { tell: false } }));
       const answerId = rig.query<{ answer_id: string }>("select answer_id from helpdesk_questions where id = ?", q.id)[0]!.answer_id;
       const pressed = await rig.click(`helpdesk:staff:${q.id}`, { user: bo, messageId: answerId });
       assert.match(text(replies(pressed)[0]), /Someone will answer you here/);

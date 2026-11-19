@@ -397,11 +397,15 @@ test("15. day one with no notes: two questions, no button, listed; taught, the n
     assert.match(textOf(lastMessage(list)), /“what's the server IP\?”/);
     assert.match(textOf(lastMessage(list)), /Tip\. Import #rules or #faq/);
     const [answer] = components(lastMessage(list)).filter(button => String(button.customId).startsWith("helpdesk:teach:"));
-    const taught = await submit(rig, String(answer!.customId), { modal: "helpdesk-teach", fields: { answer: "It's play.example.net.", title: "" }, checked: { tell: true } });
+    const teach = (title: string) => submit(rig, String(answer!.customId), { modal: "helpdesk-teach", fields: { answer: "It's play.example.net.", title }, checked: { tell: true } });
+    const refused = await teach("");
+    assert.equal(text(replies(refused)[0]), "Write a note title before saving it.");
+    assert.deepEqual([notes(rig), sends(refused, HELP)], [[], []]);
+    const taught = await teach("Server IP");
     ok(taught);
-    assert.equal(notes(rig)[0]!.title, "what's the server IP?");
+    assert.equal(notes(rig)[0]!.title, "Server IP");
     assert.equal(text(sends(taught, HELP)[0]), `<@${IDS.bo}>, the staff added an answer to your question.\nIt's play.example.net.`);
-    assert.match(text(replies(taught)[0]), /^Saved \*\*what's the server IP\?\*\*\. I'll answer from it from now on\./);
+    assert.match(text(replies(taught)[0]), /^Saved \*\*Server IP\*\*\. I'll answer from it from now on\./);
     assert.equal(lastQuestion(rig).status, "answered");
     await rig.message("mochi, what's the server IP?", { user: bo, mentionsBot: true });
     assert.deepEqual(Object.keys(asked[1]!.questions.best.criteria), ["n1", "none"]);
@@ -660,7 +664,7 @@ test("each unanswered question to staff, and the weekly summary", { skip, timeou
     assert.match(text(card), /## ❓ I couldn't answer Bo/);
     const taught = await submit(rig, `helpdesk:card:teach:${lastQuestion(rig).id}`, { modal: "helpdesk-teach", fields: { answer: "Dogs are welcome.", title: "Dogs" }, checked: { tell: false }, user: cy, messageId: (card as { id: string }).id, channel: STAFF });
     ok(taught);
-    assert.match(text(edits(taught)[0]), /-# Answered by Cy\.\n-# Saved as a note\./);
+    assert.match(text(edits(taught)[0]), /-# Done by Cy\.\n-# Saved as a note\./);
     assert.equal(sends(taught, HELP).length, 0, "not told: the box wasn't ticked");
 
     settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "weekly" });
