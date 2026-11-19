@@ -54,7 +54,7 @@ the page shows the module's data on the web to the people it lets in (server man
 README says), and bot.ts's export hands the pages every composed module's page handlers. `template_updates` lists each page a request adds, and why any is not added (`templates/README.md`,
 “Updating live bots”). If the check refuses a page, the fixes are applied without it and `detail.pagesDropped` says
 why. The owner may say no to the pages and still get every fix: `update_templates` takes `pages`, the module ids
-they said yes to (`[]` for the fixes alone; left out, every page offered). The dry run's `pages`, on each bot, and
+they said yes to, and adds only those (left out or `[]`, the fixes alone). The dry run's `pages`, on each bot, and
 `totals.byPages` (counted in bots) say what requests would add.
 “Undo the update on @bot” uses `undo_template_update`, with approval. It releases the previous code as a new version:
 the whole update goes, its fixes too, and the sweep doesn't apply that templates version again. The fixes come back

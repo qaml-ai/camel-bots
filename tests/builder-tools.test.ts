@@ -889,7 +889,7 @@ test("template update tools explain manual merges, enforce ownership and use the
   const by = { via: "api", from: USERS.ana.id };
   const approved = await Promise.all([1, 2].map(() => tool("update_templates", { bot }, { key: "template-apply", approvedBy: by })));
   assert.equal(applied.mock.callCount(), 1);
-  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id }]);
+  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: [] }]);
   assert.deepEqual(approved[0].value, approved[1].value);
   assert.equal(approved[0].value.version, 9);
   const undo = await tool("undo_template_update", { bot }, { key: "template-undo", approvedBy: by });
@@ -951,8 +951,8 @@ test("template update tools say which module pages an update adds, why any isn't
   assert.match(TEMPLATE_PAGES_WHAT, /where it shows the module's data to the people the page lets in \(server managers, or members too/);
   assert.match(TEMPLATE_PAGES_WHAT, /every composed module's page handlers, a module of the bot's own included\. Where the data is kept doesn't change\./);
   assert.doesNotMatch(TEMPLATE_PAGES_WHAT, /data and where it is kept don't change/);
-  // The words say the owner can take the fixes without the pages, and what an undo takes out.
-  assert.match(TEMPLATE_PAGES_WHAT, /say no to the pages and still get the fixes: update_templates with pages: \[\]/);
+  // The words say a page goes in only when named, and what an undo takes out.
+  assert.match(TEMPLATE_PAGES_WHAT, /A page goes in only when its module id is in update_templates' pages, with the owner's yes: left out or \[\], the fixes go alone\./);
   assert.match(TEMPLATE_PAGES_WHAT, /takes the whole update out, its fixes too, and those come back only when the owner asks/);
 
   // A plan with no page to add or skip says nothing about pages.
@@ -961,10 +961,10 @@ test("template update tools say which module pages an update adds, why any isn't
 
   const by = { via: "api", from: USERS.ana.id };
   const applied = t.mock.method(updates, "apply", async () => ({ status: "applied", row: { to_version: 4 }, manifestChanges, plan: { pages } } as never));
-  const answer = await tool("update_templates", { bot }, { key: "template-pages-apply", approvedBy: by });
+  const answer = await tool("update_templates", { bot, pages: ["moderation"] }, { key: "template-pages-apply", approvedBy: by });
   assert.equal(answer.error, false, answer.value);
   assert.equal(applied.mock.callCount(), 1);
-  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id }], "no pages given: every page the update offers");
+  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: ["moderation"] }]);
   assert.deepEqual(answer.value.pages.added, ["moderation"]);
   assert.deepEqual(answer.value.pages.notAdded.map((skip: any) => skip.module), ["tickets", "welcome"]);
   assert.equal(answer.value.whatHappened, `The bot is live at version 4. ${DASHBOARD_NEXT}`);
@@ -975,11 +975,15 @@ test("template update tools say which module pages an update adds, why any isn't
   assert.deepEqual(applied.mock.calls[1].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: [] }]);
   assert.equal(fixes.value.whatHappened, "The bot is live at version 6.");
   assert.deepEqual(fixes.value.pages, { added: [], notAdded: [{ module: "moderation", why: PAGE_NOT_ASKED }] });
+  // pages left out is none, never every page: the same call as [] (code review finding 1), and the fixes alone go.
+  const unnamed = await tool("update_templates", { bot }, { key: "template-pages-unnamed", approvedBy: by });
+  assert.deepEqual(applied.mock.calls[2].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: [] }]);
+  assert.deepEqual(unnamed.value.pages, fixes.value.pages);
   // A page the click's plan has that template_updates didn't show: apply leaves it out, and the answer says so.
   const later = { add: ["ui/moderation.tsx"], botTs: "added", skipped: [{ path: "ui/tickets.tsx", reason: "not_asked", why: PAGE_NOT_ASKED }] };
   applied.mock.mockImplementation(async () => ({ status: "applied", row: { to_version: 8 }, plan: { pages: later } } as never));
   const shown = await tool("update_templates", { bot, pages: ["moderation"] }, { key: "template-pages-shown", approvedBy: by });
-  assert.deepEqual(applied.mock.calls[2].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: ["moderation"] }]);
+  assert.deepEqual(applied.mock.calls[3].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: ["moderation"] }]);
   assert.deepEqual(shown.value.pages, { added: ["moderation"], notAdded: [{ module: "tickets", why: PAGE_NOT_ASKED }] });
   assert.match(PAGE_NOT_ASKED, /isn't among the pages the owner said yes to, so it isn't added/);
   applied.mock.restore();

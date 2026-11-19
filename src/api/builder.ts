@@ -370,7 +370,7 @@ const WHAT_HAPPENS: Record<UpdateFile["action"], string> = {
  * The template tools' `pages`: module pages the bot never had, by module id, added with the owner's yes, and why any
  * other isn't. The owner may say no to them and still get every fix (update_templates' `pages: []`).
  */
-export const TEMPLATE_PAGES_WHAT = "Each is its module's dashboard on the bot's page on the web, where it shows the module's data to the people the page lets in (server managers, or members too, as the module's README says), and lets them act on it as its buttons do. bot.ts's ui export hands the pages every composed module's page handlers, a module of the bot's own included. Where the data is kept doesn't change. The owner may say no to the pages and still get the fixes: update_templates with pages: [] (or only the ones they want). undo_template_update takes the whole update out, its fixes too, and those come back only when the owner asks for the update again.";
+export const TEMPLATE_PAGES_WHAT = "Each is its module's dashboard on the bot's page on the web, where it shows the module's data to the people the page lets in (server managers, or members too, as the module's README says), and lets them act on it as its buttons do. bot.ts's ui export hands the pages every composed module's page handlers, a module of the bot's own included. Where the data is kept doesn't change. A page goes in only when its module id is in update_templates' pages, with the owner's yes: left out or [], the fixes go alone. undo_template_update takes the whole update out, its fixes too, and those come back only when the owner asks for the update again.";
 export const TEMPLATE_PAGES_THEN = "With the owner's yes, put that in bot.ts and publish; then update_templates adds the page.";
 /** Each page not added, and why. `then` (update_templates adds it) only for the owner, the one who can call it. */
 const notAddedPages = (pages: PagePlan, owner = true) => pages.skipped.map(skip => ({ module: templateModule(skip.path) ?? skip.path, why: skip.why,
@@ -3255,7 +3255,7 @@ export class Builder {
     const templateList = schema.Array(schema.String(), { description: `Template ids: ${catalog.map(entry => entry.id).join(", ")}` });
     const useTemplate: Record<string, Tool> = templates ? {
       template_updates: tool({
-        description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. `pages`: its modules' dashboard pages it never had (module ids), which the update adds with the two lines bot.ts needs, and why any isn't added (tell the owner). The owner may take the fixes without the pages. Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
+        description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. `pages`: its modules' dashboard pages it never had (module ids), which the update adds with the two lines bot.ts needs, and why any isn't added (tell the owner). The owner may take the fixes without the pages: a page goes in only when update_templates names it. Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
@@ -3281,7 +3281,7 @@ export class Builder {
       update_templates: tool({
         description: "Apply all pending template fixes together, and add the modules' dashboard pages template_updates lists that the owner wants (`pages`). Never overwrites the owner's edits. Call it for the owner's yes in the card, rather than asking in words; don't call it again after a decline. Checks before publishing and fails safe, keeping the bot as it was if checks fail; a page that fails them is left out and the fixes still go. Takes the bot's id (template_updates or list_bots).",
         input: schema.Object({ bot: botId,
-          pages: schema.Optional(schema.Array(schema.String(), { description: "The module ids of template_updates' pages.add the owner said yes to; [] for the fixes without any page. Pass it whenever template_updates listed pages: a page the owner wasn't shown (a newer release since) is then not added. Left out: every page the update offers when it runs." })) }),
+          pages: schema.Optional(schema.Array(schema.String(), { description: "The module ids of template_updates' pages.add the owner said yes to. Only those pages are added: a page the owner wasn't shown (a newer release since) never is. Left out or []: the fixes without any page." })) }),
         needsApproval: true,
         timeoutMs: 120_000,
         execute: async (args, context) => {
@@ -3292,7 +3292,8 @@ export class Builder {
           // It writes the draft too: not while its manager agent works on it.
           await this.notHeld({}, found);
           return this.once(context, caller, "update_templates", async () => {
-            const result = await updates.apply(found.id, { mode: "request", user: caller.owner, ...(args.pages ? { pages: args.pages } : {}) });
+            // Only the pages named: a list left out is none, so no page goes in that the owner wasn't shown and said yes to.
+            const result = await updates.apply(found.id, { mode: "request", user: caller.owner, pages: args.pages ?? [] });
             const planned = result.status === "applied" ? result.plan?.pages : undefined;
             const pages = planned && (planned.add.length || planned.skipped.length) ? planned : null;
             return { bot: found, status: result.status, version: result.row?.to_version ?? null,
