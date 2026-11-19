@@ -79,7 +79,7 @@ test("every setting's Switch or Field holds its label and bounds exactly once, w
     if (setting.kind === "channels") {
       assert.equal(lit(control.p?.max), setting.max, name);
       if (name === "chatChannels") assert.deepEqual(lit(control.p?.channelTypes), SETTINGS.chatChannels.channelTypes, name);
-      else if (name === "quietChannels") assert.deepEqual(lit(control.p?.channelTypes), ["text", "announcement", "voice", "stage", "thread"], name);
+      else if (name === "quietChannels") assert.deepEqual(lit(control.p?.channelTypes), ["text", "announcement", "voice", "stage", "forum", "media", "category", "thread"], name);
       else assert.equal(control.p?.channelTypes, undefined, name);
     } else if (setting.kind === "number") assert.deepEqual([lit(control.p?.min), lit(control.p?.max)], [setting.min, setting.max]);
     else if (setting.kind === "text") assert.equal(lit(control.p?.max), setting.max);

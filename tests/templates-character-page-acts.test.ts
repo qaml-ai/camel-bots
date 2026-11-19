@@ -248,7 +248,7 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
       const page = compiled.pages.find(page => page.id === "character");
       assert.ok(page);
       const trees = [page], method = "character_set", fields = offeredFields(trees, trees, method);
-      assert.deepEqual(fields.find(field => field.name === "character_quietChannels")?.channelTypes, ["text", "announcement", "voice", "stage", "thread"]);
+      assert.deepEqual(fields.find(field => field.name === "character_quietChannels")?.channelTypes, ["text", "announcement", "voice", "stage", "forum", "media", "category", "thread"]);
       const args = { character_quietChannels: [THREAD] };
       const values = pageFieldValues(fields, pageNormalizedArgs(fields, pageVisibleArgs(trees, method, args)));
       assert.equal(values.length, 1);
@@ -265,6 +265,46 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
       done(saved, PAGE.saved);
       assert.deepEqual(saved.calls.map(call => call.method), ["memberPermissions"]);
       assert.deepEqual(storedSettings(rig).quietChannels, [THREAD]);
+      assert.deepEqual((await read(rig, "overview")).changes, []);
+    } finally { rig.close(); }
+  });
+
+  test("a forum, media channel or category saved by /settings in Quiet channels passes the page's picker check and saves without a read", options, async () => {
+    const rig = await characterRig(storage);
+    try {
+      await ready(rig);
+      // Quiet channels' setting takes any kind, so /settings can hold these; the page's Field names every kind too.
+      const FORUM = "200000000000000089", MEDIA = "200000000000000088", CATEGORY = "200000000000000087";
+      const held = [FORUM, MEDIA, CATEGORY];
+      const opened = await rig.command("settings"); ok(opened);
+      const messageId = rig.lastMessageId(opened);
+      ok(await rig.click("core:s:go", { messageId, values: ["character"] }));
+      ok(await rig.click("core:s:set:character:quietChannels", { messageId, values: held }));
+      assert.deepEqual(storedSettings(rig).quietChannels, held);
+
+      const compiled = compilePages(await characterFiles(storage), rig.version.manifest);
+      assert.deepEqual(compiled.problems, []);
+      const page = compiled.pages.find(page => page.id === "character");
+      assert.ok(page);
+      const trees = [page], method = "character_set", fields = offeredFields(trees, trees, method);
+      const args = { character_quietChannels: held };
+      const values = pageFieldValues(fields, pageNormalizedArgs(fields, pageVisibleArgs(trees, method, args)));
+      assert.equal(values.length, 1);
+      // The platform's targets are this server's listed channels, with their kinds.
+      const targets: PagePickerTargets = { channels: [
+        { id: IDS.general, kind: "text" }, { id: FORUM, kind: "forum" }, { id: MEDIA, kind: "media" }, { id: CATEGORY, kind: "category" },
+      ] };
+      for (const { field, value } of values) {
+        assert.equal(field.name, "character_quietChannels");
+        assert.equal(pagePickerProblem(field, value), null);
+        assert.equal(pagePickerProblem(field, value, targets), null);
+        // With only the kinds a message can be in, the held forum would block Save quiet channels.
+        assert.notEqual(pagePickerProblem({ ...field, channelTypes: ["text", "announcement", "voice", "stage", "thread"] }, value, targets), null);
+      }
+      const saved = await act(rig, "set", args);
+      done(saved, PAGE.saved);
+      assert.deepEqual(saved.calls.map(call => call.method), ["memberPermissions"]);
+      assert.deepEqual(storedSettings(rig).quietChannels, held);
       assert.deepEqual((await read(rig, "overview")).changes, []);
     } finally { rig.close(); }
   });
