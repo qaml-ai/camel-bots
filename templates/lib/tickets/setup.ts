@@ -138,8 +138,10 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Ticket
     const check = await core.checkSettingIn(guild, "staffRoles", picked);
     if (!check.ok) view = { notice: check.words };
     else {
+      // Then as /settings and the page: the module's settingsChanged, so a busy Discord keeps the change and the staff
+      // channel follows by the `sync` timer. The card's words claim nothing about the channel.
       await core.setSetting(guild, "staffRoles", check.value as string[]);
-      await syncStaffChannel(ctx, core, guild);
+      await settingsChanged(guild, ["staffRoles"], ctx, core);
       view = { tip: picked.length > 0 };
     }
   } else if (action === "channel" && picked[0]) view = await useChannel(ctx, core, guild, picked[0], false);

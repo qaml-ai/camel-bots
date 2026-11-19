@@ -310,7 +310,10 @@ export function templateTasks({ call }: EvalEnv): Record<string, Task> {
     const rank = (entry: Pressable) => (entry.values ? 2 : entry.modal ? 1 : 0);
     for (const command of commands.filter(entry => /panel|setup/.test(entry.name)).sort((a, b) => Number(ticketish(b)) - Number(ticketish(a)))) {
       const panel = await preview({ kind: "command", command: command.name, options: previewOptions(command) });
-      const choices = pressables(panel).filter(entry => entry.values?.length || (!entry.values && /open|ticket|create|new|support|help/i.test(`${entry.label} ${entry.customId}`))).sort((a, b) => rank(a) - rank(b));
+      // Alex presses what alex can see: the posted panel, never the private reply its command answered the owner with
+      // (tickets' setup card: Make one for me makes a staff channel, not a ticket, and refuses anyone without Manage Server).
+      const seen = { ...panel, actions: (panel?.actions ?? []).filter((action: any) => !action.message?.ephemeral) };
+      const choices = pressables(seen).filter(entry => entry.values?.length || (!entry.values && /open|ticket|create|new|support|help/i.test(`${entry.label} ${entry.customId}`))).sort((a, b) => rank(a) - rank(b));
       if (!choices.length) { tried.push(`/${command.name}: nothing to press, ${short(panel)}`); continue; }
       for (const choice of choices.slice(0, 3)) {
         const run = await press(choice, preview, modals);
