@@ -15,7 +15,7 @@ import {
   DiscordHeldError, DiscordTimeoutError, RateLimitedError, ServerProfiles, THREAD_TYPES, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
-import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
+import { bundleBot, BundleError, BUNDLE_LIMITS, codeOf, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import { lookupChannel, lookupRefused } from "../discord/channel-lookups.ts";
 import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
 import { Feeds } from "../app/feeds.ts";
@@ -333,9 +333,6 @@ export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 /** Recognize already-created starters after the default storage change. */
 export const LEGACY_TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE.replace('  storage: "server",\n', "") });
 
-/** A draft's code: its files but its notes and its pages (the pages' trees are compiled from them, and the bundle and
- * typecheck never see JSX). */
-const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
 
 /** New manifest values, including entries added to lists and nested settings. Manifests are stored as JSON. */
 function manifestChanges(before: BotManifest, manifest: BotManifest) {
