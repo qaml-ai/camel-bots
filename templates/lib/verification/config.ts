@@ -328,9 +328,14 @@ export const TEXT = {
   roleOrder: (role: string) => `My role is above ${role}, so I can give it.`,
   testRefused: (role: string) => `I couldn't give you ${role}. In Server Settings > Roles, drag the bot's role above ${role}, and check it has Manage Roles.`,
   panelPosted: "Posted the Verify button here.",
+  panelAlready: "The Verify button is already here.",
   panelRefused: "I couldn't post the Verify button here. Add the bot to this channel, then press the button again.",
   notYourSetup: "This setup card is someone else's. Run setup to get your own.",
   setupNeedsManager: "You need Manage Server to use this setup card. Ask someone who has it.",
+  /** The checklist couldn't be shown again after a step (the step is kept). */
+  setupSaved: "Done. I couldn't show the setup card again just now, but nothing needs doing twice. Run setup again to see where things are.",
+  /** Step 1 stopped partway (Discord didn't answer); what it did is kept, so the next press goes on from there. */
+  setupStopped: "Discord didn't answer in time, so I stopped there. Press it again to go on. Nothing is made twice.",
   needManageChannels: (setup: string) => `I need Manage Channels to make #verify. You can make it yourself and run /${setup} there.`,
   verifyTopic: "Press Verify to get in.",
 

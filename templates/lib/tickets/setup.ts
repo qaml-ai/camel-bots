@@ -7,7 +7,7 @@ import { COLORS, card, channelMention, errorText, fitText, formatNumber, isBusy,
 import { PANELS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
 import type { SETTINGS, TicketsCore } from "./settings.ts";
 import { countOpen, dropPanel, getFaq, getState, listPanels, pingList, saveFaq, savePanel, saveState, setPings } from "./store.ts";
-import { button, fill, mentions, orBusy, orNull, panelMessage, panelVersion, row, showPrivately, staffChannelFirst, tell, typeOf } from "./cards.ts";
+import { button, fill, mentions, orBusy, orNull, panelMessage, panelVersion, row, showAfterChange, showPrivately, staffChannelFirst, tell, typeOf } from "./cards.ts";
 import { refuse, rolePing, setAccess, type Result } from "./staff.ts";
 
 /** What the card says besides its parts: the panel was updated, warnings, one notice, a channel to "Use it anyway". */
@@ -74,14 +74,16 @@ export async function postPanelNow(ctx: Ctx, core: TicketsCore, guild: string, c
   return { ok: true, said: updated ? "updated" : "posted", text: "", updated, warnings };
 }
 
-async function postPanel(ctx: Ctx, core: TicketsCore, guild: string, channel: string, user: string, panel: Panel): Promise<LayoutMessage> {
+/** Post the panel, then `show` the setup card: after the post, a failed card never fails the event (showAfterChange). */
+async function postPanel(ctx: Ctx, core: TicketsCore, guild: string, channel: string, user: string, panel: Panel, show: (message: LayoutMessage) => Promise<unknown>): Promise<void> {
   const result = await postPanelNow(ctx, core, guild, channel, user, panel);
-  return result.ok ? setupCard(ctx, core, guild, user, result) : card({ text: result.text, color: COLORS.bad, ephemeral: true });
+  if (!result.ok) return orBusy(show(card({ text: result.text, color: COLORS.bad, ephemeral: true })));
+  await showAfterChange(ctx, core, async () => show(await setupCard(ctx, core, guild, user, result)));
 }
 
 export async function panelCommand(event: CommandEvent, ctx: Ctx, core: TicketsCore): Promise<void> {
   if (!event.guild) return tell(ctx, TEXT.notInServer);
-  if (PANELS.length === 1) return orBusy(ctx.reply(await postPanel(ctx, core, event.guild, event.channel, event.user.id, PANELS[0]!)));
+  if (PANELS.length === 1) return postPanel(ctx, core, event.guild, event.channel, event.user.id, PANELS[0]!, message => ctx.reply(message));
   const options = PANELS.slice(0, 25).map(panel => ({
     label: fitText(panel.title, 100), value: panel.id, description: fitText(fill(TEXT.panelOffers, { types: joinList(panel.types.map(id => typeOf(id)?.name ?? id)) }), 100),
   }));
@@ -138,7 +140,7 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Ticket
   let view: View = {};
   if (action === "panel") {
     const panel = PANELS.find(found => found.id === picked[0]);
-    return panel ? showPrivately(ctx, event, await postPanel(ctx, core, guild, event.channel, user, panel)) : undefined;
+    return panel ? postPanel(ctx, core, guild, event.channel, user, panel, message => showPrivately(ctx, event, message)) : undefined;
   }
   if (action === "roles") {
     // As /settings and the page check it: this server's roles, never @everyone or a bot's or an integration's.
@@ -157,7 +159,8 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Ticket
   else if (action === "faq") {
     view = { notice: (await saveFaqText(ctx, guild, event.fields?.faq ?? "")).text };
   }
-  await showPrivately(ctx, event, await setupCard(ctx, core, guild, user, view));
+  // A press may have changed Discord (a channel made, staff let in, a panel posted): a failed card never undoes it.
+  await showAfterChange(ctx, core, async () => showPrivately(ctx, event, await setupCard(ctx, core, guild, user, view)));
 }
 
 /** The Tickets page's lines: panels, the FAQ, who is pinged, how many are open; a Ping a role that can't ping. */

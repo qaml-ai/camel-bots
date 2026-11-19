@@ -37,6 +37,19 @@ export async function tell(ctx: Ctx, text: string): Promise<void> {
   await orBusy(ctx.reply(privately(text)));
 }
 
+/**
+ * A setup card drawn and shown after a setup step changed Discord (ruling 59): any failure there, busy or not, is
+ * logged and never fails the event, so a retry makes nothing twice; they're told the change is saved instead.
+ */
+export async function showAfterChange(ctx: Ctx, core: AppsCore, show: () => Promise<unknown>): Promise<void> {
+  try {
+    await show();
+  } catch (error) {
+    core.log(`the setup card wasn't shown again: ${errorText(error)}`);
+    await ctx.reply(privately(COPY.setupSaved)).catch(() => undefined);
+  }
+}
+
 /** The application a thread button names, for its applicant only: null once it has said why not. */
 export async function applicantApp(event: InteractionEvent, ctx: Ctx, number: number): Promise<App | null> {
   const app = await getApp(ctx, event.guild!, number);

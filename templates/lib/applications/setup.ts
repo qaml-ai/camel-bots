@@ -11,7 +11,7 @@ import { refuse, type Actor, type Result } from "./reviewers.ts";
 import { postMissingCards } from "./send.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
 import { getState, listPositions, savePosition, setPing, setState } from "./store.ts";
-import { orBusy, tell } from "./thread.ts";
+import { showAfterChange, tell } from "./thread.ts";
 import { box, button, inPlace, roleList, row, small, text } from "./views.ts";
 
 /** What only the first setup card says: the channel was made just now (or couldn't be), and threads are closed here. */
@@ -20,8 +20,8 @@ type Notes = { made?: boolean; failed?: string; noThreads?: boolean };
 export async function postPanel(event: CommandEvent, ctx: Ctx, core: AppsCore): Promise<void> {
   const result = await postPanelIn(ctx, core, event.guild!, event.user, event.channel);
   if (!result.ok) return tell(ctx, result.text);
-  // After the panel's post (and maybe a channel made): a busy Discord on this answer must not undo them.
-  await orBusy(ctx.reply(await setupCard(ctx, core, event.guild!, event.user.id, result.firstId, result)));
+  // After the panel's post (and maybe a channel made): a failed answer must not undo them.
+  await showAfterChange(ctx, core, async () => ctx.reply(await setupCard(ctx, core, event.guild!, event.user.id, result.firstId, result)));
 }
 
 export async function postPanelIn(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, channel: string):
@@ -218,9 +218,11 @@ export async function setupPick(event: InteractionEvent, ctx: Ctx, core: AppsCor
     await core.setSetting(guild, "reviewChannel", values[0]);
     await settingsChanged(guild, ["reviewChannel"], ctx, core, before);
   }
-  // A pick may have changed Discord: a busy Discord on the redraw must not undo it (the card then stays as it was).
-  const card = await setupCard(ctx, core, guild, event.user.id, positionId);
-  await orBusy(event.message ? ctx.discord.edit(event.message.id, inPlace(card)) : ctx.reply(card));
+  // A pick may have changed Discord: a failed redraw must not undo it.
+  await showAfterChange(ctx, core, async () => {
+    const card = await setupCard(ctx, core, guild, event.user.id, positionId);
+    await (event.message ? ctx.discord.edit(event.message.id, inPlace(card)) : ctx.reply(card));
+  });
 }
 
 /**

@@ -41,6 +41,7 @@ export const COPY = {
   othersPing: "Other staff can press Ping me for new ones on any application to hear about the next.",
   noThreadSend: "Members can't send messages in threads in this channel, so they couldn't answer. Allow Send Messages in Threads for @everyone here, or post the panel in another channel.",
   panelNotPosted: (why: string) => `I couldn't post the panel here. ${why}`,
+  setupSaved: "Saved. I couldn't show the setup card again just now, but nothing needs doing twice.",
   /** The review channel the bot made, when Discord refused to change who sees it (/settings shows it). */
   reviewAccess: (channel: string, notIn: string, stillIn: string) => `I couldn't change who can see ${channel}.${notIn ? ` ${notIn} can't see new applications there.` : ""}${stillIn
     ? ` ${stillIn} can still read new applications there, though they don't review any more.` : ""} Give my role Manage Roles and Manage Channels there, or change it by hand.`,

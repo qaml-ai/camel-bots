@@ -143,6 +143,8 @@ export const TEXT = {
   /** A press on `/ticket panel`'s setup card by someone without Manage Server now (as verification's setup card says it). */
   setupNeedsManager: "You need Manage Server to use this setup card. Ask someone who has it.",
   setupUpdated: "✅ The panel here is up to date",
+  /** The setup card couldn't be shown again after a step changed Discord (the step is kept). */
+  setupSaved: "Saved. I couldn't show the setup card again just now, but nothing needs doing twice.",
   howThread: "Members press a button on it to open a private ticket. It opens as a thread in this channel, and only they and the staff can see it.",
   howChannel: "Members press a button on it to open a private ticket. It opens as a private channel in {category}, and only they and the staff can see it.",
   howChannelTop: "Members press a button on it to open a private ticket. It opens as a private channel at the top of your channel list. Pick a category on the Tickets page of /settings to keep them together.",

@@ -6,7 +6,7 @@
 // not exist yet on day one.
 // Also the daily safety check, which notices a gate whose #verify new people can't see.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutMessage } from "camel-bots";
-import { COLORS, channelMention, idParts, isBusy, privately, roleMention, type Timer } from "../core/index.ts";
+import { COLORS, channelMention, errorText, idParts, isBusy, privately, roleMention, type Timer } from "../core/index.ts";
 import { CHANNELS, DAY, GAME, GIVE_ALL_MAX, ROLE_CHANGES_PER_MINUTE, SAFETY_DAYS, SAFETY_GROWTH, TEXT } from "./config.ts";
 import type { VerificationCore, VerificationSettings } from "./settings.ts";
 import { countEvents, getServer, saveServer, type Server } from "./store.ts";
@@ -71,19 +71,30 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Verifi
     await ctx.reply(privately(TEXT.setupNeedsManager));
     return;
   }
-  const edit = async (message: LayoutMessage) => (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message).then(() => undefined));
-  if (step === "here" || step === "make" || step === "use" || step === "role") return edit(await checklist(ctx, core, guild, caller, await stepOne(event, ctx, core, guild, step)));
-  if (step === "post") return edit(await checklist(ctx, core, guild, caller, [await postPanel(ctx, core, guild, event.channel)]));
+  // The checklist drawn and shown again after the step: a step may have changed Discord (a role made, a panel posted),
+  // so any failure here is only logged and said, never the event's (a retry would make them twice).
+  const edit = (draw: () => Promise<LayoutMessage>) => showAfterChange(ctx, core, async () => {
+    const message = await draw();
+    await (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message));
+  });
+  if (step === "here" || step === "make" || step === "use" || step === "role") {
+    const notes = await stepOne(event, ctx, core, guild, step);
+    return edit(() => checklist(ctx, core, guild, caller, notes));
+  }
+  if (step === "post") {
+    const note = await postPanel(ctx, core, guild, event.channel);
+    return edit(() => checklist(ctx, core, guild, caller, [note]));
+  }
   if (step === "staff") {
     const channel = event.values?.[0];
     if (channel) await core.setSetting(guild, "staffChannel", channel);
-    return edit(await checklist(ctx, core, guild, caller, []));
+    return edit(() => checklist(ctx, core, guild, caller, []));
   }
   if (step === "how") {
     await ctx.reply(await stepTwoCard(ctx, core, guild, caller, []));
     return;
   }
-  if (step === "back") return edit(await stepTwoCard(ctx, core, guild, caller, []));
+  if (step === "back") return edit(() => stepTwoCard(ctx, core, guild, caller, []));
   if (step === "heads") {
     await ctx.reply(privately(TEXT.headsUpText));
     return;
@@ -95,13 +106,29 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Verifi
     // people who joined since look like members from before setup.
     const server = await saveServer(ctx, guild, { step2_at: now, ...((before?.step2_at ?? null) === null ? { started_at: now } : {}) });
     await armCleanup(core, guild);
-    return edit(await checklist(ctx, core, guild, caller, await gateWarnings(ctx, guild, await core.settings(guild), server)));
+    return edit(async () => checklist(ctx, core, guild, caller, await gateWarnings(ctx, guild, await core.settings(guild), server)));
   }
-  if (step === "give") return edit(await stepTwoCard(ctx, core, guild, caller, [await giveEveryone(ctx, core, guild)]));
+  if (step === "give") {
+    const note = await giveEveryone(ctx, core, guild);
+    return edit(() => stepTwoCard(ctx, core, guild, caller, [note]));
+  }
   // With CHANNELS: Keep these open, Hide picked channels instead, its preview, Hide them, Undo.
   if (CHANNELS) {
     const done = await channelsClick(event, ctx, core, guild, step, caller);
-    await edit(done.card ?? (await stepTwoCard(ctx, core, guild, caller, done.notes)));
+    await edit(async () => done.card ?? (await stepTwoCard(ctx, core, guild, caller, done.notes)));
+  }
+}
+
+/**
+ * A setup card drawn and shown after a setup step (ruling 59): any failure there, busy or not, is logged and never
+ * fails the event, so a retry makes nothing twice; they're told the step is kept instead.
+ */
+async function showAfterChange(ctx: Ctx, core: VerificationCore, show: () => Promise<unknown>): Promise<void> {
+  try {
+    await show();
+  } catch (error) {
+    core.log("the setup card wasn't shown again:", errorText(error));
+    await ctx.reply(privately(TEXT.setupSaved)).catch(() => undefined);
   }
 }
 
@@ -221,7 +248,20 @@ async function stepOne(event: InteractionEvent, ctx: Ctx, core: VerificationCore
       core.log("couldn't make the Verified role:", String(error));
       return [TEXT.testRefused("@Verified")];
     }
+    // Kept at once (View Channels only, so never refused below): the next press uses it, never a second one.
+    await core.setSetting(guild, "verifiedRole", role);
   }
+  // From here a step may have changed Discord (the role made or given, #verify made, the panel posted): a failure, a
+  // busy Discord's too, stops here with what's done kept, and the next press goes on from there.
+  try {
+    return await stepOneRest(event, ctx, core, guild, step, role, picked, notes);
+  } catch (error) {
+    core.log("setup stopped partway:", errorText(error));
+    return [...notes, TEXT.setupStopped];
+  }
+}
+
+async function stepOneRest(event: InteractionEvent, ctx: Ctx, core: VerificationCore, guild: string, step: string, role: string, picked: string | undefined, notes: string[]): Promise<string[]> {
   // A role that can manage the server or ban people (or one an integration manages) would hand that to everyone who
   // passes: refuse it before anything is stored or given.
   const refusal = await roleRefusal(ctx, core, guild, role);
@@ -254,7 +294,9 @@ async function stepOne(event: InteractionEvent, ctx: Ctx, core: VerificationCore
     const done = await verifyChannelRights(ctx, core, guild, channel, await core.settings(guild));
     if (!done) return [...notes, TEXT.needManageChannels(core.command("setup"))];
   }
-  notes.push(await postPanel(ctx, core, guild, channel));
+  // Pressed again (a card that wasn't redrawn, a retry): the panel already here isn't posted twice. Post again does that.
+  const kept = await getServer(ctx, guild);
+  notes.push(kept?.panel_message && kept.panel_channel === channel ? TEXT.panelAlready : await postPanel(ctx, core, guild, channel));
   await saveServer(ctx, guild, { setup_by: event.user.id, ...(CHANNELS && step === "make" ? { made_channel: 1 } : {}) });
   await armCleanup(core, guild);
   return notes;
