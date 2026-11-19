@@ -2829,6 +2829,7 @@ export class Bots {
     const made = await this.deps.drafts.withReleaseSnapshot(bot, files, options.snapshot, pin =>
       labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, async version => ({
         sourceHash: sourceHash(files), snapshot: await pin(version), handlers: bundled.handlers, pages: bundled.pages,
+        ...(bundled.sourceMap ? { sourceMap: bundled.sourceMap } : {}),
         ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
       }))));
     return { version: made.version, warnings: [...bundled.warnings, ...modelWarnings(bundled.manifest, sources)] };
@@ -2942,7 +2943,7 @@ export class Bots {
     // has on this runtime.
     let handlers: HandlerName[];
     try {
-      const loaded = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
+      const loaded = await loadScript(target.script, { ...(this.deps.pool ? { pool: this.deps.pool } : {}), ...(target.sourceMap ? { sourceMap: target.sourceMap } : {}) });
       if (!isDeepStrictEqual(JSON.parse(JSON.stringify(loaded.manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
       handlers = loaded.handlers;
     } catch (error) {
@@ -2958,7 +2959,7 @@ export class Bots {
         : "Ask the builder to bring its code back instead, then publish.";
       throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
-    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers, pages: target.pages });
+    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers, pages: target.pages, ...(target.sourceMap ? { sourceMap: target.sourceMap } : {}) });
     await options.beforePublish?.();
     if (options.expectedVersion !== undefined && (await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
       throw new ApiError(409, "changed_meanwhile", "You've published since; roll back from the versions list instead.");

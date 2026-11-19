@@ -79,6 +79,25 @@ test("failed, missing and oversized bundles do not remain cached", async () => {
   assert.equal(calls, 4);
 });
 
+test("a version keeps its script's source map beside the script, read back with it and counted in the cache; one made without has none", async () => {
+  const map = JSON.stringify({ version: 3, sources: ["bot.ts"], names: [], mappings: "AAAA" });
+  const versions = new Versions(db);
+  const made = await versions.create("mapped", "the script", {}, { sourceMap: map });
+  assert.equal(made.sourceMap, map);
+  assert.equal((await versions.get("mapped", made.version))!.sourceMap, map);
+  assert.equal((await db.query("select source_map from bot_versions where bot = 'mapped'")).rows[0].source_map, map);
+  await versions.release("mapped", made.version);
+  assert.equal((await versions.released("mapped"))!.sourceMap, map);
+  assert.equal((await versions.shared("mapped", made.version))!.sourceMap, map);
+  const plain = await versions.create("mapped", "the script", {});
+  assert.equal(plain.sourceMap, undefined);
+  assert.equal(Object.hasOwn((await versions.get("mapped", plain.version))!, "sourceMap"), false);
+  // The cache counts the map's characters with the script's: 2 bytes each, so a bundle whose map is past the room isn't kept.
+  const tight = new Versions(db, 2 * ("the script".length + "{}".length) + 1);
+  assert.equal(await tight.shared("mapped", plain.version), await tight.shared("mapped", plain.version), "the plain one fits and is kept");
+  assert.notEqual(await tight.shared("mapped", made.version), await tight.shared("mapped", made.version), "its map makes it too big to keep");
+});
+
 
 test("concurrent version creation assigns distinct numbers across instances", async () => {
   // Delay insertion after its statement snapshot is taken so simultaneous publishes overlap.

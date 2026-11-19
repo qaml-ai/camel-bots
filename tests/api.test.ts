@@ -12,6 +12,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { definitionKey, draftKey, userAgentKey } from "../src/api/builder.ts";
 import { PREVIEW_CHANNEL, PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE, sourceHash, TEMPLATE } from "../src/api/bots.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { BundleMap } from "../src/runtime/source-map.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { openapi } from "../scripts/openapi.ts";
@@ -871,8 +872,11 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(await filesOf(`/api/bots/${bot.id}/files`), v1);
   assert.deepEqual(Object.fromEntries([...volume.files].map(([path, file]) => [path.slice(1), file.content.toString()])), v1);
   assert.equal((await db.query("select saved_seq from app_bots where bot = $1", [bot.id])).rows[0].saved_seq, String(volume.seq));
-  const v1Script = (await db.query("select version, script from bot_versions where bot = $1 and version in (1, 3) order by version", [bot.id])).rows;
+  const v1Script = (await db.query("select version, script, source_map from bot_versions where bot = $1 and version in (1, 3) order by version", [bot.id])).rows;
   assert.equal(v1Script[1].script, v1Script[0].script);
+  // A publish keeps its script's map, and a rollback copies it with the script.
+  assert.ok(BundleMap.parse(v1Script[0].source_map), "the release kept its map");
+  assert.equal(v1Script[1].source_map, v1Script[0].source_map);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body.map((entry: { version: number; released: boolean }) => [entry.version, entry.released]), [[3, true], [2, false], [1, false]]);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/versions/9/rollback`)).status, 404);
   // The old re-pointing rollback is gone.
@@ -1075,6 +1079,26 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await tool("versions", { bot: "bnope" })).error, true);
   assert.match((await tool("read_version_file", { bot: bot.id, version: 1, path: "bot.ts" }, { subject: USERS.bo.id, context: { builder: "user" }, agent: agent.id })).value, /not its person's camel-builder/);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`)).body.version, 5);
+  // The map stays on the server: no version API and no builder tool carries it, nor any part of it.
+  const stored = (await db.query("select source_map from bot_versions where bot = $1 and source_map is not null", [bot.id])).rows.map(row => row.source_map as string);
+  assert.equal(stored.length, 5, "each release and rollback kept a map");
+  const pieces = stored.flatMap(map => { const { mappings } = JSON.parse(map) as { mappings: string }; return [mappings.slice(0, 40), mappings.slice(-40)]; });
+  const answers: Record<string, unknown> = {
+    versions: (await call(ana, "GET", `/api/bots/${bot.id}/versions`)).body,
+    label: (await call(ana, "PATCH", `/api/bots/${bot.id}/versions/5`, { label: null })).body,
+    files: (await call(ana, "GET", `/api/bots/${bot.id}/versions/5/files`)).body,
+    bot: (await call(ana, "GET", `/api/bots/${bot.id}`)).body,
+    changes: (await call(ana, "GET", `/api/bots/${bot.id}/changes`)).body,
+    builderVersions: (await tool("versions", { bot: "counter-bot" })).value,
+    builderList: (await tool("list_bots", {})).value,
+    builderLogs: (await tool("logs", { bot: "counter-bot" })).value,
+    builderFile: (await tool("read_version_file", { bot: "counter-bot", version: 5, path: "bot.ts" })).value,
+  };
+  for (const [name, answer] of Object.entries(answers)) {
+    const text = JSON.stringify(answer);
+    assert.doesNotMatch(text, /source_?map/i, name);
+    for (const piece of pieces) assert.ok(!text.includes(piece), `${name}: a piece of a map`);
+  }
   assert.equal((await tool("logs", { bot: "counter-bot" })).value.events.length, 5);
   assert.equal((await tool("logs", { bot: "counter-bot" })).value.notAdded, undefined);
   // Live events refused for a channel the bot isn't added to: the builder's list_bots, open_bot and logs name it (and
