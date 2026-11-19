@@ -19,7 +19,7 @@ import { builds } from "../src/runtime/build.ts";
 import type { Ownership } from "../src/storage/index.ts";
 import {
   assembleTemplate, BOT_TS_MAX, botTs, isTemplatePath, pagePath, PAGES_CORE, readCatalog, resolveModules, templateFiles, TEMPLATES, templateSource,
-  UI_EXPORT, UI_EXPORT_HOW, uiExportEdit, type CatalogEntry,
+  UI_EXPORT, UI_EXPORT_HOW, UI_EXPORT_OTHERWISE, uiExportEdit, type CatalogEntry,
 } from "../src/templates/assemble.ts";
 import { readChangelog, type Changelog } from "../src/templates/changelog.ts";
 import { fileHash, readCopies } from "../src/templates/record.ts";
@@ -265,6 +265,15 @@ test("doing what a skip's add says is never met with the same skip: the next req
       const next = asked({ ...files, "bot.ts": byHand(text, line) });
       assert.deepEqual([next.state, moves(next), next.pages], ["held", [[PAGE, "page"]], { add: [PAGE], botTs: "has", skipped: [] }], `${shape}: ${line}`);
     }
+  }
+  // The export typed another way (code review finding 4): the words name the one line to make, with no second line to
+  // add beside it, and making it brings the page.
+  for (const typed of ["export const ui: Ui = bot.ui;", "export const ui = bot.ui as Ui;", "export const ui = bot.ui satisfies Ui", "export const ui : Ui = bot.ui // pages"]) {
+    const text = byHand(generated, typed);
+    const first = asked({ ...files, "bot.ts": text });
+    assert.deepEqual(first.pages?.skipped, [{ path: PAGE, reason: "bot_ts", why: UI_EXPORT_OTHERWISE }], typed);
+    const made = asked({ ...files, "bot.ts": text.replace(typed, UI_EXPORT) });
+    assert.deepEqual([made.pages?.add, made.pages?.botTs], [[PAGE], "has"], typed);
   }
   // A ui of its own: the add says to spread both halves into it, and then the page comes.
   const own = asked({ ...files, "bot.ts": `${generated}export const ui = { data: {}, methods: {} };\n` });

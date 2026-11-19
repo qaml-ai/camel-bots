@@ -260,6 +260,10 @@ export const BOT_TS_MAX = 16 * 1024;
  * Ui`, with a comment after it, or ending in CRLF's \r. So doing what a skip's `add` says is never met with that skip.
  */
 const EXPORTS_BOT_UI = /^export const ui = bot\.ui(?: satisfies Ui)?;(?:[ \t]*\/\/.*)?$/;
+/** The export typed another way (`: Ui =`, `as Ui`, no `;`): one `export const ui ... = bot.ui` line, read in one pass. */
+const EXPORTS_BOT_UI_OTHERWISE = /^export const ui\b[^=\n]*=\s*bot\.ui\b/;
+/** Its words: the one line to make of it, never a second export beside it (a skip's `add` would ask for that). */
+export const UI_EXPORT_OTHERWISE = `bot.ts's ui export isn't the usual line: make that line exactly ${UI_EXPORT} (with Ui in the camel-bots type import), and the next update adds the page.`;
 
 /**
  * bot.ts with its comments blanked out, strings kept and every line where it was: what uiExportEdit looks for its
@@ -318,6 +322,7 @@ export function uiExportEdit(text: string | undefined): { has: true } | { botTs:
   const code = withoutComments(text);
   const codeLines = code.split("\n");
   if (codeLines.some(line => EXPORTS_BOT_UI.test(line.trimEnd())) || (/^export const ui\b/m.test(code) && /\.\.\.bot\.ui\.data\b/.test(code) && /\.\.\.bot\.ui\.methods\b/.test(code))) return { has: true };
+  if (codeLines.some(line => EXPORTS_BOT_UI_OTHERWISE.test(line))) return { why: UI_EXPORT_OTHERWISE, byHand: false };
   if (codeLines.some(exportsUi)) return { why: "bot.ts has a ui export of its own.", byHand: true };
   // A `ui` of the bot's own would be declared twice by the export.
   if (/\bUi\b|\bbot\.ui\b|\b(?:const|let|var|function|class)\s+ui\b/.test(code)) return { why: "bot.ts already names ui, Ui or bot.ui.", byHand: true };
