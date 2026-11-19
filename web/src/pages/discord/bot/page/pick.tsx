@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Folder, Hash, Image, Megaphone, MessagesSquare, Radio, Volume2, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, Folder, Hash, Image, Megaphone, MessageSquare, MessagesSquare, Radio, Volume2, X, type LucideIcon } from "lucide-react";
 import { Popover } from "radix-ui";
 import { ApiError } from "@/api/types";
 import { Button } from "@/components/ui/button";
@@ -33,8 +33,8 @@ type Line = { key: string; id: string; target?: PickerTarget; none?: true };
 /** Discord's colour for a role as CSS; a role with none keeps the pill's own grey. */
 const roleColour = (color: number | undefined): CSSProperties | undefined => (color ? { "--role": `#${color.toString(16).padStart(6, "0")}` } as CSSProperties : undefined);
 
-/** A channel's mark by its kind, as Discord's channel list draws it. */
-const KIND_MARK: Readonly<Record<string, LucideIcon>> = { text: Hash, announcement: Megaphone, voice: Volume2, stage: Radio, forum: MessagesSquare, media: Image, category: Folder };
+/** A channel's mark by its kind, as Discord's channel list draws it. A thread (a page's field that takes them) is set in under its channel. */
+const KIND_MARK: Readonly<Record<string, LucideIcon>> = { text: Hash, announcement: Megaphone, voice: Volume2, stage: Radio, forum: MessagesSquare, media: Image, category: Folder, thread: MessageSquare };
 
 /** The people whose name or username has what was typed (case aside, an "@" before it or not), or whose id it is. */
 export function searchPeople(people: PickerTarget[], query: string): PickerTarget[] {
@@ -326,7 +326,7 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
             const head = group && group !== (lines[index - 1]?.target?.group ?? null) ? <div className="dash-pick-head" aria-hidden="true">{group}</div> : null;
             return <Fragment key={line.key}>
               {head}
-              <div id={`${listId}-${index}`} role="option" className={cn("dash-pick-line", look === "member" && "is-person")} aria-selected={picked(line)} aria-disabled={blocked(line) || undefined}
+              <div id={`${listId}-${index}`} role="option" className={cn("dash-pick-line", look === "member" && "is-person", inForm && line.target?.kind === "thread" && "is-thread")} aria-selected={picked(line)} aria-disabled={blocked(line) || undefined}
                 data-active={index === at || undefined} onPointerMove={() => { if (!blocked(line)) setActive(index); }} onClick={() => pick(line)}>
                 <span className="dash-pick-value">{line.none ? <span className="dash-pick-name">{none}</span> : name(line.id, line.target, "line")}</span>
                 {group ? <span className="sr-only">, {group}</span> : null}

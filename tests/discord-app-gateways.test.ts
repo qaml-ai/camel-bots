@@ -679,6 +679,27 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
   assert.deepEqual(app.commands.map(c => c.name), ["roll"]);
   assert.equal(await problem(), null);
 
+  // Server page failures belong to the worker, never the app's global registration problem.
+  await pg!.db.query("insert into app_bots (bot, owner) values ('mochi', $1) on conflict do nothing", [ANA]);
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  await directory.bind("mochi", "100000000000000099", []);
+  await directory.serverCommands.replace("mochi", GUILD, ANA, "commands", [{ name: "rules", description: "Page rules" }]);
+  const baseHandler = rest.handler;
+  let guildCalls = 0;
+  try {
+    for (const [status, code] of [[403, 50001], [404, 10004], [400, 50035]]) {
+      rest.handler = req => {
+        if (req.path.startsWith(`/applications/${app.id}/guilds/`)) { guildCalls++; return { status, body: { code, message: "Server commands refused" } }; }
+        return baseHandler(req);
+      };
+      await pg!.db.query("delete from server_command_syncs where app_id = $1", [app.id]);
+      await audit();
+      assert.equal(await problem(), null);
+      assert.deepEqual((await pg!.db.query("select guild_id from server_command_syncs where app_id = $1", [app.id])).rows, [{ guild_id: GUILD }]);
+    }
+    assert.equal(guildCalls, 0);
+  } finally { rest.handler = baseHandler; }
+
   // A save of the portal's General Information page from a stale tab empties the endpoint: set again at the next check.
   app.endpoint = null;
   await audit();

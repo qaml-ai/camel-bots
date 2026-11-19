@@ -1,3 +1,4 @@
+import { PreviewServerCommands, previewServerManifest } from "../app/preview-server-commands.ts";
 import { otherServerSql } from "./other-servers.ts";
 import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
 import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
@@ -11,10 +12,11 @@ import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotMod
 import { COMMAND_PERMISSIONS } from "../types.ts";
 import {
   ALL_CHANNELS, AppError, AppUnavailable, BotChatBreaker, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
+  DiscordHeldError, DiscordTimeoutError, RateLimitedError, ServerProfiles, THREAD_TYPES, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
-import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
+import { bundleBot, BundleError, BUNDLE_LIMITS, codeOf, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
+import { lookupChannel, lookupRefused } from "../discord/channel-lookups.ts";
 import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
 import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
@@ -36,6 +38,7 @@ import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { camelLookingName, PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
 import { OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { publicStorageProblem } from "../discord/public-consent.ts";
+import type { CommandWorkLane } from "../discord/command-work.ts";
 import { botAccess, ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
 import { labelProblem } from "../shared/version-label.ts";
@@ -48,7 +51,7 @@ import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from
 import { ExportTooLarge, exportBotData } from "../app/export.ts";
 import { AUDIT_ACTIONS, COMMAND_PERMISSION_BITS, notAddedChannel } from "../discord/manage.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
-import { commandPath, fileTypeFits, findCommand, missingPermissions } from "../discord/commands.ts";
+import { commandPath, fileTypeFits, findCommand, mergeServerCommands, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
 import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
@@ -330,9 +333,6 @@ export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 /** Recognize already-created starters after the default storage change. */
 export const LEGACY_TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE.replace('  storage: "server",\n', "") });
 
-/** A draft's code: its files but its notes and its pages (the pages' trees are compiled from them, and the bundle and
- * typecheck never see JSX). */
-const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
 
 /** New manifest values, including entries added to lists and nested settings. Manifests are stored as JSON. */
 function manifestChanges(before: BotManifest, manifest: BotManifest) {
@@ -767,8 +767,12 @@ export class Bots {
   private readonly listings = new Map<string, ReturnType<Bots["listGuildChannels"]>>();
   /** Channel and role names for settings' pickers, by kind, app and server, for CONFIG_LABELS_MS (`labels`): names, never who may see them. */
   private readonly configLabels = new Map<string, { at: number; value: unknown[] }>();
-  /** A page call's picker check's last read of a server's channels or roles, by kind, app and server, for PICKER_REREAD_MS (`pickerList`), failed ones too. */
-  private readonly pickerReads = new Map<string, { at: number; value: Promise<unknown[]>; pending: boolean }>();
+  /**
+   * A page call's picker check's last read of a server's channels or roles, by kind, app and server, or of one thread,
+   * by id, app and server, and the threads route's last read of a server's active threads (`configThreads`), for
+   * PICKER_REREAD_MS (`reread`), failed ones too.
+   */
+  private readonly pickerReads = new Map<string, { at: number; value: Promise<unknown>; pending: boolean }>();
   /** Member search answers by app, server and words, for MEMBER_SEARCH_MS (`configMembers`). */
   private readonly memberSearches = new Map<string, { at: number; value: Promise<ConfigMember[]> }>();
   /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
@@ -1051,12 +1055,16 @@ export class Bots {
     return { ...build, config, guild: { id: guild, name: guild }, generation: undefined };
   }
 
-  /** The open draft against its isolated preview database, with the same authorization and read-only runtime as pages. */
+  /**
+   * The open draft against its isolated preview database, with the same authorization and read-only runtime as pages:
+   * for its owner and a shared bot's collaborators (and its manager agent, as a brief's person), as the web's preview.
+   */
   async previewUi(user: { id: string; name: string }, bot: string, input: PreviewUiInput, draft: Draft) {
-    const { previewGeneration: generation } = await this.owned(user.id, bot);
+    const { previewGeneration: generation, owner } = await this.worked(user.id, bot);
     const revision = await this.pageRevision(bot);
+    // Builds count against the bot's owner, whoever asks, as pageBuild's do.
     const build = draft.problems.length ? { ok: false as const, problems: draft.problems }
-      : await this.pagePreviewBuild(user.id, bot, sourceHash(draft.files), generation, revision?.savedHash, draft.files);
+      : await this.pagePreviewBuild(owner, bot, sourceHash(draft.files), generation, revision?.savedHash, draft.files);
     if (!build.ok) return { mode: "browserless" as const, as: input.as ?? "owner", compileErrors: build.problems, warnings: "warnings" in build ? build.warnings ?? [] : [],
       tree: null, data: [], dataErrors: [], callErrors: [], stepErrors: [], assertions: [], pages: [], outline: "Fix the compile errors before previewing this page." };
     const loaded = await this.pageBuild(user.id, bot, true, null, { draft, build });
@@ -1073,13 +1081,13 @@ export class Bots {
     return row;
   }
 
-  async runPage(bot: string, user: string, build: { script: string; manifest: BotManifest; generation: number } | { generation: undefined } | undefined, event: import("../types.ts").PageEvent) {
+  async runPage(bot: string, user: string, build: { script: string; sourceMap?: string; manifest: BotManifest; generation: number } | { generation: undefined } | undefined, event: import("../types.ts").PageEvent) {
     if (event.call.preview) {
       if (build?.generation === undefined) throw new ApiError(409, "version_changed", "This page was updated. Reload");
       // Preview versions identify source + generation, not a released version number.
       const { version: _version, ...previewEvent } = event;
       return (await this.deps.dispatcher.preview({ bot, owner: user, store: previewStore(bot, build.generation),
-        script: build.script, manifest: build.manifest, event: previewEvent,
+        script: build.script, ...(build.sourceMap ? { sourceMap: build.sourceMap } : {}), manifest: build.manifest, event: previewEvent,
         preview: { generation: build.generation, code: "draft", actor: "person" } })).outcome;
     }
     const result = await this.deps.dispatcher.dispatch(event);
@@ -1114,6 +1122,12 @@ export class Bots {
       throw new ApiError(409, "config_conflict", "The preview server changed. Reload the settings and try again.");
     }
     return { guilds: [{ id: copied?.copy?.guild ?? PREVIEW_GUILD, name: copied?.copy?.server.name ?? "Test server" }], selection };
+  }
+
+  /** Pictures use the page preview's test server, including a copied server, without compiling the draft. */
+  async pagePictureGuild(user: string, bot: string): Promise<string> {
+    await this.worked(user, bot);
+    return (await this.configGuildChoices(user, bot, true)).guilds[0].id;
   }
 
   private async previewConfigDeclaration(bot: string, generation: number) {
@@ -1816,7 +1830,7 @@ export class Bots {
   }
 
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
-  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; transient?: true; warnings?: string[]; built?: { script: string; manifest: BotManifest; handlers: HandlerName[] } }> {
+  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; sourceMap?: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; transient?: true; warnings?: string[]; built?: { script: string; manifest: BotManifest; handlers: HandlerName[] } }> {
     try {
       const files = sources ?? await this.saved(bot);
       const bundled = await bundleBot(codeOf(files), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
@@ -2060,6 +2074,7 @@ export class Bots {
     const where = { ...(person ? { as: person.name } : pip ? { as: PREVIEW_BOT.name } : {}), ...(channel === PREVIEW_CHANNELS.general ? { channel: "general" as const } : {}) };
     // The event as asked, with the ids it gets: checked before anything is recorded.
     let event: (bundled: { manifest: BotManifest }) => BotEvent;
+    let pageCommandNames = new Set<string>();
     let taken: PreviewSchedule | null = null;
     let preparedBundle: Awaited<ReturnType<Bots["bundle"]>> | undefined;
     let request: PreviewRunRequest;
@@ -2106,6 +2121,8 @@ export class Bots {
       // An ephemeral command's replies are private, as the live edge defers it.
       event = bundled => {
         const spec = previewCommand(bundled.manifest, command);
+        // Page commands have no options, as in the live edge's event, even when the preview supplies stale values.
+        const values: NonNullable<PreviewInput["options"]> = spec && !spec.group && pageCommandNames.has(spec.name) ? {} : input.options ?? {};
         // As live: whoever may not use it is refused before its form opens.
         if (spec) refuse(spec, command);
         restricted = spec ? missingPermissions(spec, { permissions: everyoneBits }) : [];
@@ -2336,7 +2353,7 @@ export class Bots {
           const given = previewForm(form, { fields, selected, checked }, uploads, base.user, made);
           return {
             // A select's form carries what was chosen, as live; a command's, the command's name and group.
-            ...base, kind: "interaction", customId: spec?.name ?? customId, permissions, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
+            ...base, kind: "interaction", customId: spec && !spec.group && pageCommandNames.has(spec.name) ? `/${spec.name}` : spec?.name ?? customId, permissions, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : typeof spec?.modal === "string" ? { modal: spec.modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
             interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
           };
         };
@@ -2359,7 +2376,7 @@ export class Bots {
           if (form) {
             refuse(spec!, customId);
             const given = previewForm(form, {}, [], base.user, made);
-            return { ...base, kind: "interaction", customId: spec!.name, permissions, ...(spec!.group ? { group: spec!.group } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
+            return { ...base, kind: "interaction", customId: !spec!.group && pageCommandNames.has(spec!.name) ? `/${spec!.name}` : spec!.name, permissions, ...(spec!.group ? { group: spec!.group } : {}), ...(typeof spec!.modal === "string" ? { modal: spec!.modal } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
           }
           return {
             ...base, kind: "interaction", customId, permissions, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
@@ -2388,8 +2405,10 @@ export class Bots {
       if (!bundled.ok) {
         return await runs.finish(bot, seq, { ok: false, reason: "build", error: `The ${draft ? "draft" : "saved code"} does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`, wallMs: 0, logs: [] }, []);
       }
+      const pageSet = base.guild ? await new PreviewServerCommands(this.deps.db).read(bot, previewGeneration, base.guild) : { commands: [], forms: {} };
+      pageCommandNames = new Set(mergeServerCommands(bundled.manifest, pageSet.commands).commands.map(command => command.name));
       const result = await this.deps.dispatcher.preview({
-        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled),
+        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, sourceMap: bundled.sourceMap, manifest: bundled.manifest, event: event({ ...bundled, manifest: previewServerManifest(bundled.manifest, pageSet) }),
         ...(copied ? { copied } : {}),
         preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
       });
@@ -2480,7 +2499,7 @@ export class Bots {
     let result;
     try {
       result = await this.deps.dispatcher.preview({
-        bot, owner: preview.owner, store: previewStore(bot, preview.generation), script: bundled.script, manifest: bundled.manifest, event,
+        bot, owner: preview.owner, store: previewStore(bot, preview.generation), script: bundled.script, sourceMap: bundled.sourceMap, manifest: bundled.manifest, event,
         preview: { generation: preview.generation, code: preview.code, actor: preview.actor },
       });
     } catch (error) {
@@ -2512,7 +2531,9 @@ export class Bots {
       const { previewGeneration } = await this.worked(user, bot);
       const bundled = draft?.problems.length ? null : await this.bundle(bot, draft?.files);
       if (!bundled?.ok) return undefined;
-      const { manifest } = bundled;
+      const copied = await this.deps.copies?.read(user, bot).catch(() => null);
+      const pageSet = await new PreviewServerCommands(this.deps.db).read(bot, previewGeneration, copied?.copy?.guild ?? PREVIEW_GUILD);
+      const manifest = previewServerManifest(bundled.manifest, pageSet);
       const [set, { rows }] = await Promise.all([
         this.schedules.list(bot, previewGeneration),
         this.deps.db.query<{ actions: PreviewAction[] }>("select actions from preview_runs where bot = $1 and kind = 'run' and actions is not null order by seq desc limit 20", [bot]),
@@ -2808,6 +2829,7 @@ export class Bots {
     const made = await this.deps.drafts.withReleaseSnapshot(bot, files, options.snapshot, pin =>
       labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, async version => ({
         sourceHash: sourceHash(files), snapshot: await pin(version), handlers: bundled.handlers, pages: bundled.pages,
+        ...(bundled.sourceMap ? { sourceMap: bundled.sourceMap } : {}),
         ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
       }))));
     return { version: made.version, warnings: [...bundled.warnings, ...modelWarnings(bundled.manifest, sources)] };
@@ -2921,7 +2943,7 @@ export class Bots {
     // has on this runtime.
     let handlers: HandlerName[];
     try {
-      const loaded = await loadScript(target.script, this.deps.pool ? { pool: this.deps.pool } : {});
+      const loaded = await loadScript(target.script, { ...(this.deps.pool ? { pool: this.deps.pool } : {}), ...(target.sourceMap ? { sourceMap: target.sourceMap } : {}) });
       if (!isDeepStrictEqual(JSON.parse(JSON.stringify(loaded.manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
       handlers = loaded.handlers;
     } catch (error) {
@@ -2937,7 +2959,7 @@ export class Bots {
         : "Ask the builder to bring its code back instead, then publish.";
       throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
-    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers, pages: target.pages });
+    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers, pages: target.pages, ...(target.sourceMap ? { sourceMap: target.sourceMap } : {}) });
     await options.beforePublish?.();
     if (options.expectedVersion !== undefined && (await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
       throw new ApiError(409, "changed_meanwhile", "You've published since; roll back from the versions list instead.");
@@ -2953,6 +2975,13 @@ export class Bots {
       console.error(JSON.stringify({ type: "rollback_publish_sync_failed", bot, version: copy.version, error: (error as Error).message }));
     }
     await recordChange(this.deps.db, bot, user, "rolled_back", { version: copy.version, copyOf: version });
+    // A version from before a template update added a module's page doesn't have it, and nobody deleted it: its record
+    // goes, as an undo's does, so the page counts as never had and the owner's next request offers it again. A page the
+    // owner took out after it was added (the version rolled back to was made after its record) stays out.
+    await this.deps.db.query(`delete from bot_template_files f using bot_versions v
+      where f.bot = $1 and v.bot = $1 and v.version = $2 and f.path like 'ui/%' and f.copied_at > v.created_at and not (f.path = any($3::text[]))`,
+      [bot, version, (target.pages ?? []).map(page => `ui/${page.id}.tsx`)])
+      .catch(error => console.error(JSON.stringify({ type: "rollback_page_records_failed", bot, version, error: (error as Error).message })));
     // A failed restore does not undo the release. Template undo also leaves a newly edited draft alone.
     if (options.restoreIf) {
       await this.restoreReleased(bot, copy.version, () => options.restoreIf!(copy.version))
@@ -3171,8 +3200,8 @@ export class Bots {
     };
   }
 
-  async syncServer(bot: string, guild: string): Promise<void> {
-    await this.deps.admin.registrar.syncGuild(guild, bot);
+  async syncServer(bot: string, guild: string, lane: CommandWorkLane = "interactive"): Promise<void> {
+    await this.deps.admin.registrar.syncGuild(guild, bot, lane);
   }
 
   async unbindServer(bot: string, guild: string): Promise<void> {
@@ -3297,6 +3326,33 @@ export class Bots {
   }
 
   /**
+   * A server's active threads, for a page's channel field that takes threads (docs/design/pages.md §10, "Pickers"):
+   * through the bot's app, as `configChannels` reads, and only those whose parent `configChannels` offers. A private
+   * thread only when Discord says the app is in it: else whether the app can see it isn't known, and it is left out, as a
+   * channel whose view check couldn't be made is. Archived threads aren't offered. One read of Discord's active threads
+   * per app and server: kept CONFIG_LABELS_MS (`labels`); and, as the picker check's lists, at most once per app and
+   * server in PICKER_REREAD_MS whoever asks (`reread`), a read under way or one that ended in that time answering the
+   * others, its failure too: a server that refuses isn't asked again on each request (security review of threads, L1).
+   */
+  async configThreads(guild: string, bot: string): Promise<ConfigThread[]> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
+    const key = `threads:${app ?? ""}:${guild}`, kept = this.configLabels.get(key);
+    if (kept && kept.at > Date.now() - CONFIG_LABELS_MS) return kept.value as ConfigThread[];
+    return this.reread(key, () => this.labels("threads", guild, bot, true, async () => {
+      const [channels, active] = await Promise.all([this.configChannels(guild, bot), this.restOf(app).then(async rest => {
+        try { return await rest.get<{ threads?: RawThread[]; members?: Array<{ id?: string }> }>(`/guilds/${guild}/threads/active`); }
+        catch (error) { throw channelsError(error, !!app); }
+      })]);
+      const offered = new Set(channels.map(channel => channel.id));
+      const joined = new Set((active.members ?? []).map(member => member.id));
+      const value = (active.threads ?? []).filter(thread => THREAD_TYPES.has(thread.type) && !thread.thread_metadata?.archived
+        && !!thread.parent_id && offered.has(thread.parent_id) && (thread.type !== PRIVATE_THREAD || joined.has(thread.id)))
+        .map(thread => ({ id: thread.id, name: thread.name, parent: thread.parent_id! }));
+      return { value, keep: true };
+    }));
+  }
+
+  /**
    * A server's roles a role setting may offer, highest first: never @everyone, nor a bot's or integration's own (managed).
    * As `configChannels`, read through the bot's app alone (`appRest`), without listing the server's channels.
    */
@@ -3331,37 +3387,101 @@ export class Bots {
   }
 
   /**
+   * A page call's picker check of a channel id its list lacks, for a field that takes threads (docs/design/pages.md §10,
+   * "Pickers"): whether Discord says it is a thread of `guild` (a thread type, and that server's `guild_id`). One read
+   * of the channel, through the bot's app as `listGuildChannels` reads, under the lists' rule (`reread`): at most once
+   * per id, app and server in PICKER_REREAD_MS whoever asks, a read under way or one that ended in that time answering
+   * the others, its failure too. Gone, not the app's to see, or not an id: false. Discord failing is channelsError's
+   * answer. The caller pays before it asks for an id `pickerThreadsKnown` can't answer (PageRoutes.checkFields,
+   * PICKER_THREAD_CHECKS); `spend`, for one it could, is told of a request its read sends after all (that memory ended
+   * between the two).
+   *
+   * Another server's channel is a 403, which counts against the node's address (invalid-requests.ts). So the read is the
+   * bot's page traffic (`<bot>:page`, as the host's page lookups are), and the guard holds that bot's checks long before
+   * the node's ceiling: false, the usual refusal. A hold of the node or the address is thrown as the DiscordHeldError
+   * it is, which the page routes answer busy (PageRoutes.checkFields). Neither is kept. And it goes through `lookupChannel`, which remembers a 403 or 404 for a
+   * minute, whoever asks: an id refused once isn't asked again in that time.
+   */
+  async pickerThread(guild: string, bot: string, id: string, waiting?: () => void, spend?: () => void): Promise<boolean> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
+    try {
+      return await this.reread(threadKey(app, guild, id), async () => {
+        const rest = pickerRest(await this.restOf(app), spend).within({ who: () => `${bot}:page` });
+        let channel: { type?: number; guild_id?: string };
+        try { channel = await lookupChannel<{ type?: number; guild_id?: string }>(rest, bot, id); }
+        catch (error) {
+          if (error instanceof DiscordHeldError) throw error;
+          if (error instanceof DiscordApiError && [400, 403, 404].includes(error.status)) return false;
+          throw channelsError(error, !!app);
+        }
+        return channel.type !== undefined && THREAD_TYPES.has(channel.type) && channel.guild_id === guild;
+      }, waiting);
+    } catch (error) {
+      // Held by the guard: no answer of Discord's, so not kept (`reread`), and the next asker checks for itself. The
+      // bot's own hold is the usual refusal; the node's or the address's goes to the caller as itself (the page routes
+      // answer it busy).
+      if (error instanceof DiscordHeldError && error.scope === "bot") return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Which of `ids` `pickerThread` can answer now without asking Discord: a read of the last PICKER_REREAD_MS, under way
+   * or ended (`reread`), or a refusal `lookupChannel` remembers. A page call pays only for the others, as `present`
+   * pays only for people it doesn't know.
+   */
+  async pickerThreadsKnown(guild: string, bot: string, ids: readonly string[]): Promise<Set<string>> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
+    const { baseUrl } = await this.restOf(app), now = Date.now();
+    return new Set(ids.filter(id => (this.pickerReads.get(threadKey(app, guild, id))?.at ?? -Infinity) > now - PICKER_REREAD_MS || lookupRefused(baseUrl, bot, id, now)));
+  }
+
+  /**
    * What a page call's picker check reads: the pickers' copy (`labels`, CONFIG_LABELS_MS) when it has every one of `ids`
    * or is under PICKER_REREAD_MS old. Else Discord is asked again, at most once per kind, app and server in
-   * PICKER_REREAD_MS whoever asks: a read under way, or one that ended in that time, answers the others, its failure too.
-   * So ids that aren't there (made up, or another server's) can't make each call read the server. A read that is kept
-   * fills the pickers' copy.
+   * PICKER_REREAD_MS whoever asks (`reread`). So ids that aren't there (made up, or another server's) can't make each
+   * call read the server. A read that is kept fills the pickers' copy.
    */
   private async pickerList<T extends { id: string }>(kind: "channels" | "roles" | "emojis" | "displayRoles", guild: string, bot: string, ids: readonly string[], read: (app: string | null) => Promise<{ value: T[]; keep: boolean }>, waiting?: () => void): Promise<T[]> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     const key = `${kind}:${app ?? ""}:${guild}`, now = Date.now();
     const kept = this.configLabels.get(key) as { at: number; value: T[] } | undefined;
     if (kept && kept.at > now - CONFIG_LABELS_MS && (kept.at > now - PICKER_REREAD_MS || ids.every(id => kept.value.some(entry => entry.id === id)))) return kept.value;
-    const recent = this.pickerReads.get(key);
-    if (recent && recent.at > now - PICKER_REREAD_MS) {
-      if (recent.pending) waiting?.();
-      return recent.value as Promise<T[]>;
-    }
-    // Bounded by the reads of the last PICKER_REREAD_MS: one per kind, app and server.
-    for (const [old, entry] of this.pickerReads) if (entry.at <= now - PICKER_REREAD_MS) this.pickerReads.delete(old);
-    waiting?.();
-    const value = read(app).then(({ value, keep }) => {
+    return this.reread(key, () => read(app).then(({ value, keep }) => {
       if (!keep) this.configLabels.delete(key);
       else {
         this.configLabels.set(key, { at: Date.now(), value });
         for (const [old, entry] of this.configLabels) if (entry.at <= Date.now() - CONFIG_LABELS_MS) this.configLabels.delete(old);
       }
       return value;
-    });
+    }), waiting);
+  }
+
+  /**
+   * A picker check's read of Discord, at most once per `key` in PICKER_REREAD_MS whoever asks: a read under way, or one
+   * that ended in that time, answers the others, its failure too. `waiting` runs before a read starts, or while the one
+   * that answers is still under way.
+   */
+  private reread<T>(key: string, read: () => Promise<T>, waiting?: () => void): Promise<T> {
+    const now = Date.now();
+    const recent = this.pickerReads.get(key);
+    if (recent && recent.at > now - PICKER_REREAD_MS) {
+      if (recent.pending) waiting?.();
+      return recent.value as Promise<T>;
+    }
+    // Bounded by the reads of the last PICKER_REREAD_MS: one per key.
+    for (const [old, entry] of this.pickerReads) if (entry.at <= now - PICKER_REREAD_MS) this.pickerReads.delete(old);
+    waiting?.();
+    const value = read();
     const entry = { at: now, value, pending: true };
     this.pickerReads.set(key, entry);
     // Each asker is told the failure; kept, it answers the next ones in PICKER_REREAD_MS without an unhandled rejection.
-    void value.then(() => { entry.pending = false; }, () => { entry.pending = false; });
+    // A request the guard held (DiscordHeldError) isn't Discord's answer, and may be the first asker's bot's own hold:
+    // it isn't kept.
+    void value.then(() => { entry.pending = false; }, error => {
+      entry.pending = false;
+      if (error instanceof DiscordHeldError && this.pickerReads.get(key) === entry) this.pickerReads.delete(key);
+    });
     return value;
   }
 
@@ -3398,7 +3518,7 @@ export class Bots {
       username: member.user.username, avatar: member.avatar || member.user.avatar ? discordAvatar(member.user, member, guild) : null }));
   }
 
-  private async labels<T>(kind: "channels" | "roles", guild: string, bot: string, fresh: boolean, read: () => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
+  private async labels<T>(kind: "channels" | "roles" | "threads", guild: string, bot: string, fresh: boolean, read: () => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? "";
     const key = `${kind}:${app}:${guild}`;
     const kept = this.configLabels.get(key);
@@ -3639,6 +3759,11 @@ export const CONFIG_LABELS_MS = 30_000;
 /** How often a page call's picker check may read one server's channels, or its roles, again for ids its copy lacks (`pickerList`). */
 export const PICKER_REREAD_MS = 5_000;
 /**
+ * The most channel ids one page call may have checked as threads (`pickerThread`): the ids its thread fields name that
+ * the server's list lacks, all a Field's `multiple` holds. Each is paid for from the viewer's page budget before any is read.
+ */
+export const PICKER_THREAD_CHECKS = 25;
+/**
  * A picker check's Discord requests: none waits on a rate limit or its turn longer than PICKER_WAIT_MS, and all of one
  * read are done within PICKER_READ_MS (past either: a failure to check, never a pass).
  */
@@ -3649,9 +3774,9 @@ export const MEMBER_SEARCH_MS = 10_000;
 export const MEMBER_SEARCHES = 1_000;
 
 /** A picker check's client: bounded waits (PICKER_WAIT_MS, PICKER_READ_MS), and `spend` told of each request sent to Discord. */
-function pickerRest(rest: DiscordRest, spend: () => void): DiscordRest {
+function pickerRest(rest: DiscordRest, spend?: () => void): DiscordRest {
   const by = Date.now() + PICKER_READ_MS;
-  return rest.within({ maxWaitMs: () => PICKER_WAIT_MS, sendBy: () => by, observe: call => { if (call.sentMs > 0) spend(); } });
+  return rest.within({ maxWaitMs: () => PICKER_WAIT_MS, sendBy: () => by, observe: call => { if (call.sentMs > 0) spend?.(); } });
 }
 
 /**
@@ -3686,6 +3811,13 @@ async function offeredEmojis(guild: string, rest: DiscordRest, own: boolean): Pr
   return emojis.flatMap(emoji => emoji.name === null ? [] : [{ id: emoji.id, name: emoji.name, animated: emoji.animated === true }]);
 }
 export interface ConfigEmoji { id: string; name: string; animated: boolean }
+/** A thread check's key in `reread`: its id, app and server. */
+const threadKey = (app: string | null, guild: string, id: string) => `thread:${app ?? ""}:${guild}:${id}`;
+/** An active thread a page's channel field may offer (`configThreads`), under its parent channel. */
+export interface ConfigThread { id: string; name: string; parent: string }
+/** Discord's private thread type, among THREAD_TYPES. */
+const PRIVATE_THREAD = 12;
+interface RawThread { id: string; name: string; type: number; parent_id?: string | null; thread_metadata?: { archived?: boolean } }
 export interface ConfigChannel {
   id: string; name: string; kind: ConfigChannelKind; category: string | null;
   /** Internal only: everyone in the server sees it (everyoneSees). Missing when that can't be told: no one does. */

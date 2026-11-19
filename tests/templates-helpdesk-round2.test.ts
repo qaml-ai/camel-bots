@@ -278,13 +278,17 @@ test("nice. a staff answer Discord is too busy to post leaves the card as it was
 
 const UNDER_HELP = "200000000000000091", UNDER_OTHER = "200000000000000092";
 
-test("order. thread parents arrive on the event: a help thread uses the question path, and neither needs a channels flag or a REST lookup", { skip, timeout: 60_000 }, async () => {
+test("order. thread parents arrive on the event: a help thread uses the question path only when the bot is addressed, and neither needs a channels flag or a REST lookup", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     assert.equal(rig.version.manifest.channels, undefined);
     const other = await rig.message("ok thanks", { user: bo, channel: UNDER_OTHER, parent: STAFF });
     assert.deepEqual(other.actions, [], "another channel's thread");
-    const run = await rig.message("how can i join the server?", { user: cy, channel: UNDER_HELP, parent: HELP });
+    // The event doesn't say whether a thread is private: quiet talk in one stays out of the help desk (security ruling 24).
+    const quiet = await rig.message("how can i join the server?", { user: cy, channel: UNDER_HELP, parent: HELP });
+    ok(quiet);
+    assert.ok(!quiet.sql.some(sql => sql.includes("helpdesk_state")), "no help-channel path for a quiet thread message");
+    const run = await rig.message("mochi, how can i join the server?", { user: cy, channel: UNDER_HELP, parent: HELP, mentionsBot: true });
     ok(run);
     assert.ok(run.sql.some(sql => sql.includes("helpdesk_state")), "the help-channel path ran");
     assert.equal(run.calls.filter(call => call.method === "getChannel").length, 0);

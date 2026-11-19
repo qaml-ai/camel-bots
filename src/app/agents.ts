@@ -401,7 +401,7 @@ export class BotAgents {
     const unused: DefinitionsSweep["unused"] = [];
     for (const row of recorded) {
       if (!names.has(row.bot)) {
-        const released = await versions.released(row.bot);
+        const released = await versions.releasedManifest(row.bot);
         const exists = (await db.query("select 1 from discord_bots where bot = $1", [row.bot])).rowCount;
         names.set(row.bot, released && exists ? new Set(Object.keys(released.manifest.agents ?? {})) : null);
       }
@@ -465,7 +465,7 @@ export class BotAgents {
 
   /** The manifest agent `name` names (its only one, when null) and its configuration in the released version. */
   private async declared(bot: string, name: string | null): Promise<{ name: string; config: BotAgentConfig; manifest: BotManifest }> {
-    const version = await this.options.versions.released(bot);
+    const version = await this.options.versions.releasedManifest(bot);
     return pickAgent(version?.manifest ?? {}, name);
   }
 
@@ -594,7 +594,7 @@ export class BotAgents {
    */
   async voiceAgent(bot: string, guild: Snowflake): Promise<VoiceAgent> {
     const { db } = this.options;
-    const manifest = (await this.options.versions.released(bot))?.manifest ?? {};
+    const manifest = (await this.options.versions.releasedManifest(bot))?.manifest ?? {};
     const { rows: [row] } = await db.query<{ name: string; description: string | null }>("select name, description from discord_bots where bot = $1", [bot]);
     const botName = row?.name ?? bot;
     const voice = voiceAgentConfig(manifest, botName, row?.description ?? null);
@@ -710,7 +710,7 @@ export class BotAgents {
    * (deleted, or never published), or that version declares no agents. A setting to fix, not a failure of bots' AI.
    */
   async smokeUnusable(bot: string): Promise<string | null> {
-    const version = await this.options.versions.released(bot);
+    const version = await this.options.versions.releasedManifest(bot);
     if (!version) return `SMOKE_BOT ${bot} has no released version (deleted, or never published)`;
     if (!Object.keys(version.manifest?.agents ?? {}).length) return `SMOKE_BOT ${bot}'s released version ${version.version} declares no agents`;
     return null;
@@ -726,7 +726,7 @@ export class BotAgents {
     const started = Date.now();
     const { name, manifest } = await this.declared(bot, null).catch(async () => {
       // A bot with several agents: its first.
-      const version = await this.options.versions.released(bot);
+      const version = await this.options.versions.releasedManifest(bot);
       return pickAgent(version?.manifest ?? {}, Object.keys(version?.manifest?.agents ?? {})[0] ?? null);
     });
     const agentId = await this.agentFor(bot, name, SMOKE_KEY, manifest);

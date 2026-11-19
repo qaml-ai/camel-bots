@@ -79,6 +79,40 @@ test("failed, missing and oversized bundles do not remain cached", async () => {
   assert.equal(calls, 4);
 });
 
+test("a version keeps its script's source map beside the script, read back with it and counted in the cache; one made without has none", async () => {
+  const map = JSON.stringify({ version: 3, sources: ["bot.ts"], names: [], mappings: "AAAA" });
+  const versions = new Versions(db);
+  const made = await versions.create("mapped", "the script", {}, { sourceMap: map });
+  assert.equal(made.sourceMap, map);
+  assert.equal((await versions.get("mapped", made.version))!.sourceMap, map);
+  assert.equal((await db.query("select source_map from bot_versions where bot = 'mapped'")).rows[0].source_map, map);
+  await versions.release("mapped", made.version);
+  assert.equal((await versions.released("mapped"))!.sourceMap, map);
+  assert.equal((await versions.shared("mapped", made.version))!.sourceMap, map);
+  const plain = await versions.create("mapped", "the script", {});
+  assert.equal(plain.sourceMap, undefined);
+  assert.equal(Object.hasOwn((await versions.get("mapped", plain.version))!, "sourceMap"), false);
+  // The cache counts the map twice with the script (2 bytes a character): its text, and what it is parsed to.
+  const tight = new Versions(db, 2 * ("the script".length + "{}".length) + 1);
+  assert.equal(await tight.shared("mapped", plain.version), await tight.shared("mapped", plain.version), "the plain one fits and is kept");
+  assert.notEqual(await tight.shared("mapped", made.version), await tight.shared("mapped", made.version), "its map makes it too big to keep");
+  const textOnly = new Versions(db, 2 * ("the script".length + map.length + "{}".length));
+  assert.notEqual(await textOnly.shared("mapped", made.version), await textOnly.shared("mapped", made.version), "room for its text alone is not room for it");
+  const room = new Versions(db, 2 * ("the script".length + 2 * map.length + "{}".length));
+  assert.equal(await room.shared("mapped", made.version), await room.shared("mapped", made.version), "room for its text and its parsed runs keeps it");
+});
+
+test("the released manifest is read without the script or its source map, for readers that need no code", async () => {
+  const versions = new Versions(db);
+  const made = await versions.create("manifested", "a large script", { agents: { helper: { instructions: "Help." } } }, { handlers: ["message"], sourceMap: "{\"version\":3}" });
+  await versions.release("manifested", made.version);
+  const queries: string[] = [];
+  const watched = new Versions({ query: (sql: string, values: unknown[]) => { queries.push(sql); return db.query(sql, values); } } as pg.Pool);
+  assert.deepEqual(await watched.releasedManifest("manifested"), { version: made.version, manifest: { agents: { helper: { instructions: "Help." } } }, handlers: ["message"] });
+  assert.equal(await watched.releasedManifest("never-released"), null);
+  for (const sql of queries) assert.doesNotMatch(sql, /\bscript\b|source_map|select\s+\*/i);
+});
+
 
 test("concurrent version creation assigns distinct numbers across instances", async () => {
   // Delay insertion after its statement snapshot is taken so simultaneous publishes overlap.

@@ -117,7 +117,7 @@ export interface State {
   lastWave: { at: number; n: number } | null;
   lastLog: number;
   logDue: number | null;
-  start: { channel: string; message: string; ok: boolean } | null;
+  start: { channel: string; message: string; ok: boolean; gone?: boolean } | null;
   /** The highest role menu id ever made, so a deleted menu's id (still in a posted message's buttons) is never reused. */
   menuSeq: number;
   /** Whether joins reach the bot ("" not known yet): yes after a join in the last day, else as Discord last answered. */

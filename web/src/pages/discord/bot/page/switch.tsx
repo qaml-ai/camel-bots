@@ -31,7 +31,8 @@ export function SwitchView({ props, place }: { props: Record<string, unknown>; p
   const args = props.args && typeof props.args === "object" && !Array.isArray(props.args) ? props.args as Record<string, unknown> : {};
   const label = props.label === undefined || props.label === null ? "" : plain(props.label);
   const hint = props.hint === undefined || props.hint === null ? "" : plain(props.hint);
-  const disabled = !method || isSomething(props.disabled);
+  // Kit 5: `disabled={!row.x}` (`disabledUnless`) fades it while the value is nothing, as `disabled` does.
+  const disabled = !method || isSomething(props.disabled) || (Object.hasOwn(props, "disabledUnless") && !isSomething(props.disabledUnless));
   // What the switch shows: what was pressed until the server catches up, then the server's (saves.ts, `usePressed`).
   const { shown: on, press: save } = usePressed(isSomething(props.value), method);
   // In a row's window, held back while a Form there has unsaved changes (unsaved-guard.tsx, `useHeldPress`).

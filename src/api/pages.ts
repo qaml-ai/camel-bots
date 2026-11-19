@@ -6,7 +6,7 @@ import type { BotUi } from "../shared/bot-ui.ts";
 import { PAGE_LIMITS, prunePage, type PageTree } from "../shared/pages/tree.ts";
 
 /** Field types the server checks before a method runs (src/api/page-fields.ts): pickers, dates and durations. */
-const CHECKED_FIELD_TYPES: ReadonlySet<string> = new Set(["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time", "FieldList"]);
+const CHECKED_FIELD_TYPES: ReadonlySet<string> = new Set(["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time", "picture", "FieldList"]);
 const pageAccess = (ui: BotUi | null | undefined) => ({
   data: Object.fromEntries(Object.entries(ui?.data ?? {}).map(([key, spec]) => [key, spec.access])),
   methods: Object.fromEntries(Object.entries(ui?.methods ?? {}).map(([key, spec]) => [key, spec.access])),

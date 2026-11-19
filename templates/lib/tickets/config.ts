@@ -140,7 +140,11 @@ export const TEXT = {
   notText: "Private threads can only be made in a text channel. Run this in a text channel, or switch tickets to channels on the Tickets page of /settings.",
   cantPostPanel: "I couldn't post the panel here. {why}",
   setupUp: "✅ Your ticket panel is up",
+  /** A press on `/ticket panel`'s setup card by someone without Manage Server now (as verification's setup card says it). */
+  setupNeedsManager: "You need Manage Server to use this setup card. Ask someone who has it.",
   setupUpdated: "✅ The panel here is up to date",
+  /** The setup card couldn't be shown again after a step changed Discord (the step is kept). */
+  setupSaved: "Saved. I couldn't show the setup card again just now, but nothing needs doing twice.",
   howThread: "Members press a button on it to open a private ticket. It opens as a thread in this channel, and only they and the staff can see it.",
   howChannel: "Members press a button on it to open a private ticket. It opens as a private channel in {category}, and only they and the staff can see it.",
   howChannelTop: "Members press a button on it to open a private ticket. It opens as a private channel at the top of your channel list. Pick a category on the Tickets page of /settings to keep them together.",
@@ -173,6 +177,7 @@ export const TEXT = {
   cantPostStaff: "I can't post in {channel}. Add me to that channel, or press Make one for me.",
   made: "Made {channel}. Only staff can see it.",
   madeAlone: "Made {channel}. Only you can see it for now. Pick staff roles above and they'll be let in.",
+  staffChannelAlready: "The staff channel is {channel} already, so I didn't make another.",
   staffTopic: "New tickets show up here. Only staff can see this channel.",
   accessProblem: "I couldn't change who can see {channel}. {why} Give my role Manage Roles and Manage Channels there, or change it by hand.",
   faqSaved: "Saved. Your FAQ has {n} characters.",
@@ -277,6 +282,7 @@ export const TEXT = {
 
   // Staff actions
   onlyStaff: "Only the staff can do that.",
+  timedOutStaff: "You're timed out in this server, so you can't do that until it ends.",
   onlyStaffJoin: "Only the staff can join tickets.",
   onlyStaffClaim: "Only the staff can claim tickets.",
   ticketClosed: "This ticket is closed.",
@@ -397,6 +403,204 @@ export const TEXT = {
   pageFaqTyped: "{n} characters typed in",
   pagePinged: "Pinged for new tickets: {people}.",
   pageOpen: "Open now: {n}.",
+} as const;
+
+/**
+ * The dashboard page's words that come from its handlers (page.tsx holds the fixed labels): lines true for one ticket,
+ * what a press did, and why not. Plain text: no mentions, channel links, timestamps or slash-command pills, as a page
+ * shows none. `wait` and `left` are span()'s words ("2 hours"), `name` a member's cleaned name.
+ */
+export const PAGE = {
+  everyType: "Every type",
+  roleWord: "role",
+  channelWord: "channel",
+  // The top and the tabs on a new server
+  // The fourth tile: the ticket waiting on staff the longest
+  nobodyWaiting: "Nobody",
+  longestHint: (n: number) => `Ticket #${n}`,
+  startLine: "No panel is posted yet. Post one under Settings so members can open tickets.",
+  statsStart: "Stats start with the first ticket.",
+
+  // A row's "Where it stands" and its tone, and the window's longer line
+  stands: {
+    staff: (wait: string) => `Waiting ${wait}`,
+    ai: "The AI is answering",
+    member: (wait: string) => `Answered ${wait} ago`,
+    closing: (left: string) => `Closes in ${left}`,
+    closingNow: "Closing now",
+    closed: (ago: string) => `Closed ${ago} ago`,
+  },
+  standsLine: {
+    staff: (wait: string) => `Waiting on staff for ${wait}.`,
+    ai: "The AI is answering from the FAQ. Staff are pinged if the member needs a person.",
+    member: (name: string, wait: string) => `Answered. Waiting on ${name} for ${wait}.`,
+    closing: (left: string) => `They were asked if it can close. It closes by itself in ${left} unless someone writes.`,
+    closingNow: "They were asked if it can close. It closes by itself any moment now unless someone writes.",
+    closed: (ago: string) => `Closed ${ago} ago.`,
+  },
+  priority: ["Low", "Normal", "High", "Urgent"] as const,
+  typeRemoved: (name: string) => `${name} (type removed)`,
+  stars: (n: number) => `${"★".repeat(n)}${"☆".repeat(5 - n)}`,
+
+  // The ticket's window
+  firstAfter: (wait: string) => `After ${wait}`,
+  noFirstYet: "None yet",
+  noFirst: "Nobody answered",
+  nobodyYet: "Nobody yet",
+  gone: "Its thread or channel was deleted by hand, so it was closed. It can't be opened in Discord.",
+  channelDeleted: "Its channel was deleted after it closed, as Delete closed channels after says.",
+  files: (n: number) => n === 1 ? "1 file came with the form. It's on the ticket's first message." : `${n} files came with the form. They're on the ticket's first message.`,
+  tooBig: (n: number) => n === 1 ? "1 file was too big to keep." : `${n} files were too big to keep.`,
+  rating: (n: number) => `${"★".repeat(n)}${"☆".repeat(5 - n)}, ${n} of 5`,
+  notesOrder: "Oldest first.",
+  notesMore: (shown: number, all: number) => `The newest ${shown} of its ${all} notes, oldest first.`,
+  /** One's own ticket keeps its staff notes (and the AI's summary, made from them) from them, as the cards do. */
+  notesHidden: { opener: "You opened this ticket, so its staff notes don't show to you.", added: "You were added to this ticket, so its staff notes don't show to you." },
+  notAsked: "Not asked, because they left the server.",
+  noTranscriptOff: "Transcripts are off, so none was kept.",
+  noTranscriptPlace: "No transcript was kept, because there's no Transcripts or staff channel.",
+  noTranscriptYet: "No transcript yet.",
+  /** `n` read of the newest 50: under 50 that's all of them. */
+  messages: (n: number) => !n ? "No messages yet." : n === 1 ? "1 message." : n < 50 ? `${n} messages, oldest first.` : `The newest ${n} messages, oldest first.`,
+  messagesGone: "Its thread or channel is gone, so its messages can't be read here. The transcript has them, if one was kept.",
+  messagesCant: "The bot can't read this ticket's messages. Check it can still see the thread or channel.",
+  card: "(a card)",
+  someone: "someone",
+  staffWord: "Staff",
+  botWord: "Bot",
+  attached: (n: number) => n === 1 ? "Sent 1 file." : `Sent ${n} files.`,
+  role: { opener: "Opened it", added: "Added" },
+  /** A staff member's line in People: "Staff. Has it, joined and wrote in it." (`had it` once it's closed). */
+  staffRole: { has: "has it", had: "had it", joined: "joined", helper: "wrote in it" },
+  staffLine: (did: string) => `Staff. ${did}.`,
+  // Their other tickets: how many, and each one's line
+  othersLine: (open: number, closed: number) =>
+    `${[open ? `${open} open` : "", closed ? `${closed} closed` : ""].filter(Boolean).join(" and ")}${open + closed > 1 ? ", newest first" : ""}.`,
+  opened: (ago: string) => `Opened ${ago} ago`,
+  closeNow: "Close it now",
+  closeAsk: (wait: string) => `Ask them first. It closes by itself in ${wait} if nobody writes.`,
+  closeLine: (window: string, rate: boolean) => `${rate ? "They can rate it, reopen it or get a copy" : "They can reopen it or get a copy"} for ${window} after.`,
+  /** `left`: the reopens still allowed after this one. */
+  reopenLine: (left: number) => left ? `After this, it can be reopened ${left === 1 ? "once more" : `${left} more times`}.` : "This is the last time it can be reopened.",
+  takeLine: "Whoever has it now is told in the staff channel.",
+  takeLineQuiet: "Whoever has it now isn't told, as there's no staff channel.",
+
+  // Why a button is missing (one line)
+  notStaff: (type: string) => `You can read this ticket. Only ${type} staff can handle it. Add yourself under Settings.`,
+  timedOut: "You're timed out in this server, so you can't handle tickets until it ends.",
+  own: (type: string, open: boolean) => `You opened this ticket, so you can ${open ? "close" : "reopen"} it, as in Discord. Only ${type} staff can handle the rest.`,
+  closedForGood: "It's closed for good. They can open a new one from the panel.",
+
+  // What a press did
+  done: {
+    joined: "You're in. Open the ticket in Discord to answer.",
+    alreadyIn: "You're in this ticket already.",
+    canSee: "You can see this ticket already.",
+    claimed: "Claimed. It's yours now. You're in the ticket, and the member is told.",
+    yours: "Done. It's yours now.",
+    unclaimed: "Unclaimed. It's back with the whole team.",
+    noteSaved: "Note saved. Only staff see it.",
+    priority: (name: string) => `Priority set to ${name}.`,
+    moved: (type: string) => `Moved to ${type}.`,
+    movedAlready: (type: string) => `It's a ${type} ticket already.`,
+    movedKeepsName: "Moved. Discord only lets the bot rename it twice in 10 minutes, so its name stays for now.",
+    closed: "Closed.",
+    asked: (wait: string) => `Asked. It closes by itself in ${wait} if nobody writes.`,
+    reopened: "Reopened. It waits on staff again.",
+    added: "Added. They can see the ticket now.",
+    removed: "Taken out. They can't see the ticket any more.",
+    pingOn: (types: string) => `You'll be pinged for new ${types} tickets.`,
+    pingOff: "You won't be pinged any more.",
+    pingOffOwner: (types: string) => `You won't be pinged any more. Nobody else is pinged for ${types} tickets, so the server's owner will be.`,
+    team: (type: string) => `Saved. Those roles handle ${type} tickets now.`,
+    teamStaff: (type: string) => `Saved. Ticket staff handle ${type} tickets now.`,
+    posted: "Posted the panel.",
+    updated: "Updated the panel.",
+    postedThreads: "Posted. Members can't write in threads in that channel yet, so allow Send Messages in Threads there for @everyone.",
+    faqSaved: (n: string) => `Saved. Your FAQ has ${n} characters.`,
+    faqCleared: "Saved. Your FAQ is empty, so the AI only sorts tickets now.",
+    saved: (labels: string) => `${labels} saved.`,
+    nothing: "Nothing changed.",
+  },
+
+  // Why not: plain words, each ending with what to do next
+  refusal: {
+    gone: "That ticket isn't here any more. Reload the page.",
+    staff: (type: string) => `Only ${type} staff can handle this ticket. Add yourself under Settings.`,
+    timedOut: "You're timed out in this server, so you can't do that until it ends.",
+    closed: "This ticket is closed now. Reload the page.",
+    open: "This ticket is open again. Reload the page.",
+    alreadyClosed: "This ticket is already closed.",
+    hasIt: "Someone else has this ticket now. Press Take it over if you need it.",
+    yoursAlready: "It's yours already.",
+    nobodyHasIt: "Nobody has this ticket now. Reload the page.",
+    samePriority: "It has that priority already.",
+    pickType: "Pick another type to move it to.",
+    askedAlready: "They were asked already. It closes by itself unless someone writes.",
+    closedForGood: "This ticket is closed for good. They can open a new one from the panel.",
+    noReopenGone: "Its thread or channel was deleted, so it can't be reopened.",
+    noMoreReopens: "It was reopened 3 times already, so it can't be reopened again. They can open a new one.",
+    writeNote: "Write the note first.",
+    bot: "Bots can't be added to tickets.",
+    isOpener: "That's who opened this ticket. Close it instead.",
+    notInServer: "They aren't in this server. Pick someone who is.",
+    inAlready: "They're in this ticket already.",
+    notIn: "They aren't in this ticket. Reload the page.",
+    cantAddThread: "The bot couldn't add them, because they can't see the channel this ticket's thread is in. Let them see it first.",
+    cantChange: "The bot couldn't do that. Check it can manage threads and channels there, then try again.",
+    noTypes: "You aren't on the staff for any ticket type. Add one of your roles under Who handles tickets first.",
+    typeGone: "That ticket type isn't in this bot any more. Reload the page.",
+    panelGone: "That panel isn't posted there any more. Post it again.",
+    notText: "Private threads can only be made in a text channel. Pick a text channel, or switch tickets to private channels.",
+    cantPost: "The bot couldn't post there. Add it to that channel, then try again.",
+    helpdesk: "The help desk's notes are this bot's FAQ. Add notes with the help desk instead.",
+    faqHidden: "You can't read that channel's messages, so the bot won't read them for you. Pick a channel you can read.",
+    faqUnchecked: "The bot couldn't check that you can read that channel, so it won't read it for you. Pick it in /settings in Discord instead.",
+    hidden: "That setting isn't used in this server. Reload the page.",
+    busy: "Discord is busy right now. Try again in a minute.",
+    reload: "This page changed. Reload it and try again.",
+  },
+
+  // Needs fixing: tickets' own words by the problem's kind and purpose, never Discord's or the host's (only core's own
+  // words for a post the bot isn't added to, may not post in, can't see, or whose channel is gone)
+  problem: {
+    staff: "The bot couldn't post in the staff channel. Check it can see the channel and send messages there, or pick another one under Who handles tickets.",
+    remind: "The bot couldn't post a reminder in the staff channel. Check it can see the channel and send messages there.",
+    panel: "The bot couldn't post a panel in the channel. Check it can see the channel and send messages there, then post it again.",
+    transcript: "The bot couldn't post a transcript in the channel. Check it can send messages and files there.",
+    faq: "The bot can't read the FAQ channel. Add it to that channel, or type your FAQ under Your FAQ instead.",
+    threads: "Members can't write in threads in the panel's channel. Allow Send Messages in Threads there for @everyone.",
+    overflow: "The tickets category is full, so new ticket channels go in a new category. Delete old ticket channels to make room.",
+    burst: "Lots of tickets opened at once, so new ones are paused for a little while. If it's a raid, lock the panel's channel.",
+    open: "A ticket couldn't open, because Discord wouldn't let the bot make its thread or channel. Check the bot's permissions where tickets open.",
+    delete: "The bot couldn't archive or delete a closed ticket. Give its role Manage Threads and Manage Channels.",
+    access: "The bot couldn't change who can see the staff channel. Give its role Manage Roles and Manage Channels there, or change it by hand.",
+    move: "The bot couldn't change who can see a moved ticket's channel. Give its role Manage Roles and Manage Channels there, or change it by hand.",
+  } as Record<string, string>,
+  problemInvalid: "Discord refused a message as the bot wrote it. Ask camel-builder to fix it.",
+  problemOther: "Something the bot tried didn't work. Check its permissions in the channel.",
+
+  // The Settings tab
+  formLine: (n: number) => n ? `${n === 1 ? "1 question" : `${n} questions`}` : "No form",
+  noRoles: "No roles yet",
+  sameAsStaff: "Same as Ticket staff",
+  panelGone: "A panel this bot doesn't have any more",
+  ownerPinged: "The server's owner",
+  nobodyPinged: "Nobody. New tickets show up in the staff channel.",
+  /** Only the first 3 on a type's ping list are checked here: `people` are those of them pinged now (mentions, or ""), `more` the rest. */
+  pingedMore: (people: string, more: number) => people ? `${people} and ${more} more on the list`
+    : `The first 3 on the list don't handle these now. ${more} more ${more === 1 ? "is" : "are"} on it.`,
+  offers: (types: string) => `Offers ${types}.`,
+  pingLine: (types: string) => `You handle ${types} tickets.`,
+  noPing: "You aren't on the staff for any ticket type, so there's nothing to ping you for. Add one of your roles under Who handles tickets.",
+  pingRoleOff: "This role can't be pinged yet. In Server Settings, open Roles, pick it, and turn on Allow anyone to @mention this role.",
+  faqEmpty: "Your FAQ is empty, so the AI only sorts tickets for now. Write it under Your FAQ.",
+  helpdesk: (n: number) => `The AI answers from the help desk's notes (${n} now). Add more with the help desk.`,
+  aiSolved: (n: string, all: string) => `The AI solved ${n} of ${all} tickets by itself in the last 30 days.`,
+  capped: "Answer times and staff lines read the newest 5,000 tickets.",
+  periods: { week: "Last 7 days", month: "Last 30 days", all: "All time" },
+  ratingCell: (avg: string, n: number) => `${avg} ★ (${n})`,
+  noRating: "No ratings",
 } as const;
 
 /** Tickets' own forms (each type's is made from its questions). */

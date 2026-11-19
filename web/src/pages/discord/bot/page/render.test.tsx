@@ -406,8 +406,10 @@ describe("states", () => {
     expect(o).toContain("This page was updated. Reload");
     expect(o).toContain(">Reload<");
   });
-  it("429 says when it tries again", () => {
-    expect(out(failed(429, "rate_limited", { retryAfterMs: 4200 }))).toContain("trying again in 5 s");
+  it("429, shown once its one more try failed too, says when to try again and promises no try of its own", () => {
+    const o = out(failed(429, "rate_limited", { retryAfterMs: 4200 }));
+    expect(o).toContain("Too many updates. Try again in 5 s.");
+    expect(o).not.toContain("trying again");
   });
   it("our words go through the catalog", () => {
     expect(one(node("Table", { of: data(0), columns: lit([]) }), { 0: ready([]) }, { catalog: { "Nothing here yet.": "Aún no hay nada aquí" } })).toContain("Aún no hay nada aquí");

@@ -12,6 +12,7 @@ import { MANAGE_LIMITS, MEMBER_ALLOW, SELF_ALLOW } from "../src/discord/manage.t
 import { DiscordRest } from "../src/discord/rest.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
 import { FakeRest, snowflake, type RecordedRequest } from "./discord/fakes.ts";
+import { resetDiscordGuard } from "../src/discord/invalid-requests.ts";
 
 const APP = "500000000000000001";
 const ME = "500000000000000009";
@@ -39,6 +40,8 @@ let messages: Array<Record<string, unknown>>;
 let override: ((req: RecordedRequest) => ReturnType<typeof fake.handler>) | null;
 
 beforeEach(() => {
+  // A test's refusals aren't the next test's (invalid-requests.ts remembers them for the same request).
+  resetDiscordGuard();
   fake.requests.length = 0;
   override = null;
   channels = new Map([
@@ -254,6 +257,8 @@ test("a create whose answer never came is found on the retry, by name and parent
   await assert.rejects(host(refusedEvent).createChannel({ name: "ticket-4" }), (e: unknown) =>
     e instanceof HostError && /lacks the Manage Channels permission here/.test(e.message) && e.message.includes(`permissions=${BOT_PERMISSIONS | CHANNEL_PERMISSIONS}`) && e.message.includes(`guild_id=${GUILD}`));
   override = null;
+  // Past the 30 s the guard remembers Discord's refusal for (invalid-requests.ts): here, the ledger's part.
+  resetDiscordGuard();
   await host(refusedEvent).createChannel({ name: "ticket-4" });
   assert.equal(fake.find("POST", `/guilds/${GUILD}/channels`).length, 2);
 });

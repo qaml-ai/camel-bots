@@ -4,7 +4,7 @@ import { BotConfig, configGuild, configGuilds, configGuildsAmong, installedBots,
 import type { Db } from "../db.ts";
 import { isServerField, type BotConfigView, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import type { Auth, Session } from "./auth.ts";
-import type { Bots, ConfigChannel, ConfigRole, ConfigMember, ConfigEmoji } from "./bots.ts";
+import type { Bots, ConfigChannel, ConfigRole, ConfigMember, ConfigEmoji, ConfigThread } from "./bots.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { managesGuild, type ListedGuild } from "./signup-context.ts";
 import { botAccess } from "./sharing.ts";
@@ -35,7 +35,7 @@ const hasServerFields = (config: ConfigSchema | null) => Object.values(config ??
  * app's row for the server names neither its owner nor an editor as owner_id (a missing row or null fails closed; Camel's
  * app is never a stranger's), and the released config. `bot` and `guild` are SQL expressions, never user input.
  */
-const strangerSql = (bot: string, guild: string) => `coalesce((select d.app is not null and ${strangerOwnerSql("b.bot", "b.owner", "a.owner_id")}
+export const strangerSql = (bot: string, guild: string) => `coalesce((select d.app is not null and ${strangerOwnerSql("b.bot", "b.owner", "a.owner_id")}
   from app_bots b join discord_bots d on d.bot = b.bot left join app_guilds a on a.app = d.app and a.guild = ${guild}
   where b.bot = ${bot}), false) as stranger`;
 const PER_SERVER_SQL = `coalesce((select v.manifest->>'storage' = 'server' from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1), false) as per_server`;
@@ -54,7 +54,7 @@ function pageRightsFor(owner: boolean, other: boolean, member: ListedGuild | und
 }
 
 /** What channel and role settings need of Bots: the listings (as the bot's app sees them) and the save-time check. */
-export type ConfigTargets = Pick<Bots, "configChannels" | "configRoles" | "pickerEmojis" | "configMembers" | "checkLiveConfigTargets">;
+export type ConfigTargets = Pick<Bots, "configChannels" | "configThreads" | "configRoles" | "pickerEmojis" | "configMembers" | "checkLiveConfigTargets">;
 
 export class GuildAccess {
   private readonly db: Db;
@@ -127,9 +127,23 @@ export class GuildAccess {
     return { channels: await (await this.pickerAccess(session, guild, bot)).configChannels(guild, bot) };
   }
 
+  /** `guild`'s active threads a page's channel field of `bot` that takes threads may offer, each with its parent channel, as `channels`. */
+  async threads(session: Session, guild: string, bot: string): Promise<{ threads: ConfigThread[] }> {
+    return { threads: await (await this.pickerAccess(session, guild, bot)).configThreads(guild, bot) };
+  }
+
   /** `guild`'s roles a role setting of `bot` may offer (no @everyone, no managed roles), as `channels`. */
   async roles(session: Session, guild: string, bot: string): Promise<{ roles: ConfigRole[] }> {
     return { roles: await (await this.pickerAccess(session, guild, bot)).configRoles(guild, bot) };
+  }
+
+  /** Pictures keep picker membership checks; non-owners also need an open, unblocked manager page. */
+  async pictureAccess(session: Session, guild: string, bot: string): Promise<void> {
+    await this.pickerAccess(session, guild, bot);
+    if (!await this.pageOwner(session, bot)) {
+      const { rights, closed } = await this.pageRights(session, bot, guild);
+      if (rights !== "manager" || closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
+    }
   }
 
   /** Server emojis, with the same rights as the role picker. */

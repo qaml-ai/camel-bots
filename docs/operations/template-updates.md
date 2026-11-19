@@ -47,7 +47,19 @@ It creates no decisions, releases or snapshots and takes no update locks. It is 
 
 An owner asks camel-builder to “update @bot”. It reads `template_updates`, explains the pending changes, then calls
 `update_templates`. The card is the owner's yes. Edited files need a manual merge first.
-“Undo the update on @bot” uses `undo_template_update`, with approval. It releases the previous code as a new version.
+
+On request only, an update also adds the dashboard page of each installed module the bot never had (`ui/<module>.tsx`),
+and the two lines bot.ts needs for it. Automatic updates never add a page. Where the bot's data is kept doesn't change;
+the page shows the module's data on the web to the people it lets in (server managers, or members, as the module's
+README says), and bot.ts's export hands the pages every composed module's page handlers. `template_updates` lists each page a request adds, and why any is not added (`templates/README.md`,
+“Updating live bots”). A page never holds a fix: if the update wouldn't fit with its pages but does as its fixes alone,
+the fixes are applied without them (`detail.pagesTooBig`). If the check refuses a page, the fixes are applied without it and `detail.pagesDropped` says
+why. The owner may say no to the pages and still get every fix: `update_templates` takes `pages`, the module ids
+they said yes to, and adds only those (left out or `[]`, the fixes alone). The dry run's `pages`, on each bot, and
+`totals.byPages` (counted in bots) say what requests would add.
+“Undo the update on @bot” uses `undo_template_update`, with approval. It releases the previous code as a new version:
+the whole update goes, its fixes too, and the sweep doesn't apply that templates version again. The fixes come back
+only when the owner asks for the update again.
 Undo refuses if the owner has published since or has a draft in progress. A later template target can still update it.
 
 `bot_template_files` keeps the original hashes and template versions of copied files. Legacy copies are also

@@ -1,3 +1,5 @@
+import { attachPictures, PictureReads } from "../discord/pictures.ts";
+import type { PagePictures } from "../api/page-pictures.ts";
 import { randomInt } from "node:crypto";
 import type {
   AddToServerOptions, AuditEntry, CommandPermission, AuditLogOptions, AuthorizeLinkOptions, Invite, MemberListOptions, MemberPresence, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
@@ -11,7 +13,7 @@ import {
 } from "../discord/index.ts";
 import {
   checkAuditLog, checkMemberList, checkBan, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration, checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit,
-  checkThreadOptions, checkTimeout, channelListing, MANAGE_LIMITS, namedPermissions, requireCapability, snowflake, checkPinList,
+  checkThreadOptions, checkTimeout, channelListing, MANAGE_LIMITS, namedPermissions, pageCaller, requireCapability, snowflake, checkPinList,
 } from "../discord/manage.ts";
 import { TWITCH_NO_REPLY } from "./twitch.ts";
 import { checkEmojiOptions, checkStickerOptions, emojiId, serverEmoji, serverSticker } from "../discord/expressions.ts";
@@ -21,6 +23,9 @@ import type { PreviewServerState, PreviewServerWrites } from "./preview-server.t
 import { copyPermissions, type ServerCopy } from "./server-copy.ts";
 import { DOES, hierarchyRefusal } from "../discord/host.ts";
 import { COMMAND_PERMISSIONS } from "../types.ts";
+import type { BotModal, ServerCommand } from "../types.ts";
+import { serverCommandCaller, serverCommandPaths, type ServerCommandSet } from "../discord/server-commands.ts";
+import { previewCommandChange, previewCommandLimiter, type PreviewCommandWriter } from "./preview-server-commands.ts";
 
 /**
  * A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not
@@ -48,7 +53,8 @@ export type PreviewAction =
    * `name` is what a thread, channel or role it made is called (`thread “Ticket 1”`, `#tickets`, `@Verified`), for
    * what is sent there and what mentions it.
    */
-  | { type: "discord"; id?: Snowflake; channel?: Snowflake; name?: string; note: string };
+  | { type: "discord"; id?: Snowflake; channel?: Snowflake; name?: string; note: string }
+  | { type: "discord"; id: Snowflake; channel?: Snowflake; name?: string; note: string; message: PreviewMessage };
 
 /** Plain #channel names in what people read, without code, URLs, mentions or colours. */
 export function plainChannelMentions(text: string): string[] {
@@ -144,12 +150,14 @@ const fakeId = () => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + Big
 type DiscordHost = BotHost["discord"];
 /** What of the manifest a preview's host checks calls against. */
 type PreviewManifest = Pick<BotManifest, "channels" | "history" | "moderation" | "roles" | "messages" | "manageChannels" | "manageRoles" | "modals" | "members" | "presence" | "audit" | "invites" | "joinServers" | "moveMembers"
-  | "manageExpressions" | "pins" | "scheduledEvents" | "manageEvents">;
+  | "manageExpressions" | "pins" | "scheduledEvents" | "manageEvents" | "commands">;
 
 export class RecordingDiscordHost implements DiscordHost {
   readonly actions: PreviewAction[] = [];
   /** The files the bot attached, with their bytes, by the message they are on: kept after the event (keep). */
   private readonly attached: Array<{ message: PreviewMessage; files: Array<{ name: string; contentType: string; data: Uint8Array }> }> = [];
+  private readonly pictures?: Pick<PagePictures, "read">;
+  private readonly pictureReads = new PictureReads();
   private readonly event: BotEvent;
   private readonly copy: ServerCopy | null;
   private readonly grant: string | undefined;
@@ -190,7 +198,14 @@ export class RecordingDiscordHost implements DiscordHost {
   /** The name line its DMs start with live (a shared-app bot's), or null. */
   private readonly dmLine: string | null;
   private readonly ownApp: boolean;
+  private readonly commandPrefix: string;
+  private readonly writeServerCommands: PreviewCommandWriter;
+  private serverModals: ReadonlySet<string>;
+  private serverCommandActions = 0;
+  private readonly serverCommandNotes = new WeakSet<PreviewAction>();
+  private readonly maxActions: number;
   constructor(event: BotEvent, options: {
+    pictures?: Pick<PagePictures, "read">;
     manifest?: PreviewManifest; history?: PreviewHistory; labels?: Record<Snowflake, string>; people?: Array<{ id: Snowflake; name: string }>;
     /** The person whose preview it is: the test server's owner, in Alex's and Sam's events too. */
     owner?: Snowflake;
@@ -204,10 +219,16 @@ export class RecordingDiscordHost implements DiscordHost {
     dmLine?: string;
     /** An own app's bot: its Chat in DMs buttons are plain ones, as live (validate.ts). */
     ownApp?: boolean;
+    commandPrefix?: string;
+    serverCommands?: PreviewCommandWriter;
+    maxActionsPerEvent?: number;
+    serverModalNames?: string[];
     /** What earlier runs of its test data made of the test server, and where this one's changes go. */
     server?: { state: PreviewServerState; writes: PreviewServerWrites };
   } = {}) {
     this.event = event;
+    this.maxActions = options.maxActionsPerEvent ?? 200;
+    this.pictures = options.pictures;
     this.copy = options.copy ?? null;
     this.grant = options.grant;
     this.writes = options.server?.writes ?? null;
@@ -215,6 +236,15 @@ export class RecordingDiscordHost implements DiscordHost {
     this.caught = options.caught;
     this.dmLine = options.dmLine ?? null;
     this.ownApp = options.ownApp === true;
+    this.commandPrefix = this.ownApp ? "" : options.commandPrefix ?? "";
+    this.serverModals = new Set(options.serverModalNames);
+    const sets = new Map<string, ServerCommandSet>();
+    this.writeServerCommands = options.serverCommands ?? (async (guild, kind, value) => {
+      const result = previewCommandChange(sets.get(guild) ?? { commands: [], forms: {} }, kind, value, this.manifest, this.event.bot);
+      if (result.changed) previewCommandLimiter.take(this.event.bot, guild);
+      sets.set(guild, { commands: result.commands, forms: result.forms });
+      return result;
+    });
     this.live = options.live ?? null;
     this.sentLayout = options.sentLayout ?? null;
     this.sent = options.sent ?? null;
@@ -262,9 +292,13 @@ export class RecordingDiscordHost implements DiscordHost {
   private saidSplit = false;
 
   /** `line`: a DM's name line, as live: content past what it leaves is shortened (with a warning), a layout refused. */
-  private message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null, edit = false): PreviewMessage {
+  private async message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null, edit = false,
+    channel: Snowflake | null = null): Promise<PreviewMessage> {
     let payload;
-    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), ...(line ? { line } : {}), ...(this.ownApp ? { ownApp: true } : {}) }); }
+    try {
+      message = await attachPictures(message, this.pictures, { bot: this.event.bot, guild: this.event.guild ?? "", preview: true }, this.warn,
+        { targetGuild: this.pictureGuild(channel), reads: this.pictureReads });
+      payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), serverModals: this.serverModals, ...(line ? { line } : {}), ...(this.ownApp ? { ownApp: true } : {}) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
     if (this.copy) {
@@ -280,6 +314,12 @@ export class RecordingDiscordHost implements DiscordHost {
     }
     if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
     return written;
+  }
+
+  private pictureGuild(channel: Snowflake | null): Snowflake | null {
+    if (channel === null || channel === this.event.channel || this.types.has(channel)) return this.event.guild;
+    if (this.copyIds.has(channel)) return this.copy!.guild;
+    return null;
   }
 
   /** Keep the files the bot attached (their bytes, where the panel can show them): each file's meta gets its URL. */
@@ -339,11 +379,11 @@ export class RecordingDiscordHost implements DiscordHost {
     // As live: a message's ephemeral reply goes to its author as a DM (src/discord/host.ts), never to the channel.
     if ((this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost" || this.event.kind === "speech") && this.event.guild) {
       const asked = ephemeralOf(message);
-      if (asked.ephemeral) return { id: this.dmInstead("ctx.reply", asked.message) };
+      if (asked.ephemeral) return { id: await this.dmInstead("ctx.reply", asked.message) };
     }
     const id = fakeId();
     this.responded = true;
-    const written = this.message(message, this.event.kind !== "message");
+    const written = await this.message(message, this.event.kind !== "message", null, false, this.event.channel);
     // An ephemeral command's response is private, whatever the reply says (the edge deferred it privately).
     if ((this.event.kind === "command" || this.event.kind === "interaction") && this.event.interaction.ephemeral) written.ephemeral = true;
     // A reply goes to the event's channel: said when that's not one of the test channels (a thread the bot made).
@@ -368,10 +408,10 @@ export class RecordingDiscordHost implements DiscordHost {
         this.warn("ctx.discord.send: the ephemeral message in the command's own channel went as its private reply (ctx.reply sends one)");
         return { id: (await this.reply(this.event, message)).id };
       }
-      if (this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost" || this.event.kind === "speech") return { id: this.dmInstead("ctx.discord.send", asked.message) };
+      if (this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost" || this.event.kind === "speech") return { id: await this.dmInstead("ctx.discord.send", asked.message) };
     }
     const id = fakeId();
-    this.actions.push({ type: "send", id, channel: target, message: this.message(message, false), ...await this.warning(target) });
+    this.actions.push({ type: "send", id, channel: target, message: await this.message(message, false, null, false, target), ...await this.warning(target) });
     return { id };
   }
 
@@ -380,7 +420,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const target = this.channel(channel);
     if (!this.componentMessage(target, messageId) && inUserContext(this.event)) throw new HostError(`edit: ${USER_CONTEXT_ONLY}`);
     if (!await this.own(target, messageId)) throw new HostError("a bot can only edit its own messages");
-    const written = this.message(message, false, null, true);
+    const written = await this.message(message, false, null, true, target);
     if (!written.layout && await this.isLayout(messageId)) {
       throw new HostError("Discord refuses this edit: that message is a layout (sent with `layout`, or edited into one), and a layout message can't go back to content and embeds. Edit it with `layout` too");
     }
@@ -438,11 +478,11 @@ export class RecordingDiscordHost implements DiscordHost {
   }
 
   /** A message's ephemeral reply, as live: a DM to the person the event is from, with a warning in the run's logs. */
-  private dmInstead(call: string, message: OutgoingMessage | string): Snowflake {
-    const written = this.message(message, false, this.dmLine);
+  private async dmInstead(call: string, message: OutgoingMessage | string): Promise<Snowflake> {
+    const written = await this.message(message, false, this.dmLine);
     const id = fakeId();
     const who = this.event.user ? this.person(this.event.user.id) : "the user";
-    this.note(`Sent ${who} a DM instead: ephemeral is only for replies to commands and components${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id });
+    this.note(`Sent ${who} a DM instead: ephemeral is only for replies to commands and components${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id, ...(written.files?.some(file => file.name.startsWith("pic_")) ? { message: written } : {}) });
     this.warn(`${call}: ephemeral is only for replies to commands and interactions, so this message went to ${who} as a DM instead of the channel`);
     return id;
   }
@@ -457,14 +497,14 @@ export class RecordingDiscordHost implements DiscordHost {
       if (!ownerDm) requireCapability(this.manifest, "messages", "dm");
     }
     const who = this.person(snowflake(user, "user"));
-    const written = this.message(message, false, this.dmLine);
     if (ownerDm) {
       const last = this.ownerDms.get(user);
       if (last !== undefined && last > Date.now() - 600_000) throw new HostError("the owner was already DMed in the last 10 minutes; try again later");
       this.ownerDms.set(user, Date.now());
     }
+    const written = await this.message(message, false, this.dmLine);
     const id = fakeId();
-    this.note(`Sent ${who} a DM${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id });
+    this.note(`Sent ${who} a DM${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id, ...(written.files?.some(file => file.name.startsWith("pic_")) ? { message: written } : {}) });
     return { id };
   }
 
@@ -488,7 +528,7 @@ export class RecordingDiscordHost implements DiscordHost {
     this.note(note);
   }
 
-  private note(note: string, fields: { id?: Snowflake; channel?: Snowflake; name?: string } = {}) {
+  private note(note: string, fields: { id?: Snowflake; channel?: Snowflake; name?: string; message?: PreviewMessage } = {}) {
     this.actions.push({ type: "discord", ...fields, note: `${note} (a preview changes nothing in Discord)` });
   }
 
@@ -879,13 +919,13 @@ export class RecordingDiscordHost implements DiscordHost {
     return this.copy ? this.copy.botRole : { id: "100000000000000010", name: "camel", position: 10 };
   }
 
-  async getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null> {
+  async getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean; managed: boolean } | null> {
     const where = guild === undefined ? this.copy?.guild ?? this.event.guild : snowflake(guild, "guild");
     if (!where) throw new HostError("ctx.discord.getRole: pass the server (this event has none)");
     const id = snowflake(role, "role");
-    if (id === where) return { id, name: "@everyone", mentionable: false };
+    if (id === where) return { id, name: "@everyone", mentionable: false, managed: false };
     const found = [...this.roles, ...(this.copy ? this.copy.roles : PREVIEW_ROLES)].find(item => item.id === id);
-    return found ? { id: found.id, name: found.name, mentionable: found.mentionable } : null;
+    return found ? { id: found.id, name: found.name, mentionable: found.mentionable, managed: found.managed } : null;
   }
 
   /** A test person (or anyone): in the server a month, with the roles the bot gave them. */
@@ -898,9 +938,11 @@ export class RecordingDiscordHost implements DiscordHost {
   /**
    * A test person's permissions: the server's owner (the person) has all of them; Alex and Sam @everyone's
    * (PREVIEW_EVERYONE) and their roles' (those the bot gave them). The test server's channels set nothing of their own.
+   * As live, a page call reads its own caller's in its own server with no flag. Live, a channel other than the call's
+   * also passes a public link's consent (pageCallChannel); the test server is no public-link server, so here it passes.
    */
   async memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[]> {
-    requireCapability(this.manifest, ["roles", "moderation"], "memberPermissions");
+    if (!pageCaller(this.event, guild, user)) requireCapability(this.manifest, ["roles", "moderation"], "memberPermissions");
     snowflake(guild, "guild");
     const id = snowflake(user, "user");
     if (channel !== null && channel !== undefined && !this.channelType(snowflake(channel, "channel"))) {
@@ -977,6 +1019,36 @@ export class RecordingDiscordHost implements DiscordHost {
     const type = this.channelType(to);
     if (type !== "voice" && type !== "stage") throw new HostError("ctx.discord.moveMember takes a voice or stage channel of that server (null disconnects them): the test server's are Lounge and Games");
     this.note(`Moved ${who} to ${this.place(to)}${this.why(checked)}`, { channel: to });
+  }
+
+  /** Recorded and kept in the preview generation, using the same rights and validation as live. */
+  async setServerCommands(commands: ServerCommand[]): Promise<string[]> {
+    this.takeServerCommandAction();
+    const { guild } = serverCommandCaller(this.event, "setServerCommands");
+    const result = await this.writeServerCommands(guild, "commands", commands);
+    const paths = serverCommandPaths(result.commands, this.commandPrefix);
+    if (result.changed) {
+      this.note(paths.length ? `Set this server's commands: ${paths.join(", ")}` : "Removed this server's page commands");
+      this.serverCommandNotes.add(this.actions.at(-1)!);
+    }
+    return paths;
+  }
+
+  async setServerForms(forms: Record<string, BotModal>): Promise<void> {
+    this.takeServerCommandAction();
+    const { guild } = serverCommandCaller(this.event, "setServerForms");
+    const result = await this.writeServerCommands(guild, "forms", forms);
+    const names = Object.keys(result.forms);
+    this.serverModals = new Set(names);
+    if (result.changed) {
+      this.note(names.length ? `Set this server's forms: ${names.join(", ")}` : "Removed this server's page forms");
+      this.serverCommandNotes.add(this.actions.at(-1)!);
+    }
+  }
+
+  private takeServerCommandAction(): void {
+    const recorded = this.actions.filter(action => !this.serverCommandNotes.has(action)).length;
+    if (++this.serverCommandActions + recorded > this.maxActions) throw new HostError(`a handler can make at most ${this.maxActions} Discord actions per event`);
   }
 
   /** Described, never done: live, its own app leaves the server, or on the camel app this bot alone is removed from it. */

@@ -1,4 +1,4 @@
-// vendored from qaml-ai/run@4e0f1fa5585d1ae9368dc4898f00cc5a3f6e709f, keep in sync
+// vendored from qaml-ai/run@4e0f1fa5585d1ae9368dc4898f00cc5a3f6e709f, keep in sync (changes marked "camel-bots:")
 import { spawn } from "node:child_process";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
@@ -11,8 +11,8 @@ import { frames } from "./sandbox-wire.ts";
  */
 export const sandboxDir = () => process.env.AGENT_SANDBOX_DIR || undefined;
 
-/** The programs that run what tenants supply: v8-exec for bot code. */
-export type SandboxKind = "v8";
+/** camel-bots: v8-exec for bot code, parse for picture decoding. */
+export type SandboxKind = "v8" | "parse";
 
 /** How a process ended: its exit code or signal when known, or why it could not be started. */
 export type Ended = { code: number | null; signal: string | null; error?: string };
@@ -34,7 +34,8 @@ export class Confined {
   private readonly write: (message: unknown) => void;
   private readonly stop: () => void;
 
-  constructor(kind: SandboxKind, local: { command: string; args: string[]; stderr?: "inherit" }) {
+  // camel-bots: parse's base64 upload can exceed the default frame limit; v8 keeps its existing limit.
+  constructor(kind: SandboxKind, local: { command: string; args: string[]; stderr?: "inherit" }, maxFrameBytes?: number) {
     const dir = sandboxDir();
     if (dir) {
       const socket = connect(join(dir, `${kind}.sock`));
@@ -47,9 +48,17 @@ export class Confined {
         // The launcher's, after the process's last: how it ended (the process could forge one too, which would only misreport it).
         if (message?.type === "exit") exit = { code: Number.isInteger(message.code) ? message.code : null, signal: typeof message.signal === "string" ? message.signal.slice(0, 16) : null };
         else this.onMessage(message);
-      });
-      socket.once("close", () => this.finish(exit ?? { code: null, signal: null, ...(failure && !connected ? { error: failure.code ?? failure.message } : {}) }));
-      this.stop = () => socket.destroy();
+      }, maxFrameBytes);
+      socket.once("close", () => this.finish(failure && kind === "parse"
+        ? { code: null, signal: null, error: failure.code ?? failure.message }
+        : exit ?? { code: null, signal: null, ...(failure && !connected ? { error: failure.code ?? failure.message } : {}) }));
+      // camel-bots: parse waits for the launcher to reap the child and close its end before another job starts.
+      this.stop = () => {
+        if (kind !== "parse") return void socket.destroy();
+        // A child stuck before reading its input must still be killed. Its exit cannot then be confirmed.
+        if (socket.writableLength) { failure ??= new Error("Parse input was not drained"); socket.destroy(); }
+        else socket.end();
+      };
       return;
     }
     const child = spawn(local.command, local.args, { stdio: ["pipe", "pipe", local.stderr ?? "ignore"], env: {} });
@@ -57,7 +66,9 @@ export class Confined {
     child.stdin!.on("error", () => {});
     child.once("error", error => this.finish({ code: null, signal: null, error: (error as NodeJS.ErrnoException).code ?? error.message }));
     child.once("close", (code, signal) => this.finish({ code, signal }));
-    this.write = frames(child.stdout as Socket, message => this.onMessage(message), undefined, child.stdin as Socket);
+    // camel-bots: a malformed local frame must fail the job, not become an unhandled stream error.
+    if (kind === "parse") child.stdout!.on("error", () => { child.kill("SIGKILL"); });
+    this.write = frames(child.stdout as Socket, message => this.onMessage(message), maxFrameBytes, child.stdin as Socket);
     this.stop = () => { child.kill("SIGKILL"); };
   }
 

@@ -6,7 +6,8 @@
 import type { Manifest } from "camel-bots";
 import { defineModule } from "../core/index.ts";
 import { SETTINGS } from "./settings.ts";
-import { flush, logAudit, logDeleted, logEdited, logMember, logged } from "./entries.ts";
+import { flush, logAudit, logDeleted, logEdited, logMember, logged, recheckLog, settingsChanged } from "./entries.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const MIGRATIONS = [
   // Its own message cache, used only without moderation: what deleted and edited messages said.
@@ -16,7 +17,8 @@ const MIGRATIONS = [
 ];
 
 // `edits`: edited and deleted messages; `members`: joins and leaves (where Discord allows it); `audit`: role, staff and
-// server changes; `history` and `channels` are moderation's, not needed here.
+// server changes; `history` and `channels` are moderation's, not needed here. The dashboard asks for no flag: a page
+// call reads its own caller's permissions without one (core 6).
 const MANIFEST: Manifest = { edits: true, members: true, audit: true };
 
 type Kept = { message_id: string; user_id: string; user_name: string; text: string; at: number };
@@ -28,6 +30,8 @@ export default defineModule({
   migrations: MIGRATIONS,
   settings: SETTINGS,
   manifest: MANIFEST,
+  settingsChanged,
+  recheck: (guild, purpose, ctx, core) => recheckLog(ctx, core, guild, purpose),
 
   // A log reads every person's message on purpose (those for other camel bots too), only to keep its text for a day:
   // it answers none. With moderation in the bot, moderation keeps them.
@@ -61,6 +65,9 @@ export default defineModule({
   async timer(timer, ctx, core) {
     if (timer.kind === "flush") await flush(ctx, core, timer.guild);
   },
+
+  // The dashboard (page.tsx, dashboard.ts): what's logged and where, entries waiting to post, a test entry.
+  ui: dashboardUi,
 
   async sweep(run, ctx) {
     await ctx.sql.exec("delete from logs_messages where rowid in (select rowid from logs_messages where until < ? limit 5000)", run.at);

@@ -49,6 +49,18 @@ export function describeRule(rule: Repeat): string {
   return `every ${rule.every === 2 ? "other " : ""}${joinList(rule.days.map(day => DAY_NAMES[day]!))} ${at}`;
 }
 
+/** A repeat in few words for a table: "Mon 9:00 AM", "Weekdays 6:00 PM", "1st of month 6:00 PM", "Every 6 hours". */
+export function shortRule(rule: Repeat): string {
+  if (rule.kind === "hours") return rule.every === 1 ? "Every hour" : `Every ${rule.every} hours`;
+  const at = clockText(rule.time);
+  if (rule.kind === "daily") return (rule.every ?? 1) > 1 ? `Every ${rule.every} days ${at}` : `Daily ${at}`;
+  if (rule.kind === "weekdays") return `Weekdays ${at}`;
+  if (rule.kind === "monthly") return `${ordinal(rule.day)} of month ${at}`;
+  if (rule.days.length === 7) return `Daily ${at}`;
+  const names = rule.days.map(day => DAY_NAMES[day]!.slice(0, 3)).join(", ");
+  return `${rule.every === 2 ? "Every other " : ""}${names} ${at}`;
+}
+
 /** The time zone select (core's list, as /settings > General has it): each zone with its time now, so people pick the clock they see. */
 export function zoneSelect(customId: string, placeholder: string = TEXT.pickZone): Row {
   const options = ZONES.map(([value, label]) => ({ value, label: `${label} · ${new Intl.DateTimeFormat("en-US", { timeZone: value, hour: "numeric", minute: "2-digit" }).format(Date.now())}` }));
@@ -63,6 +75,7 @@ export function variantsOf(body: string): string[] {
 
 export interface PostLook {
   title: string; body: string; picture: string; variant: number; zone: string; style: string;
+  color?: number;
   /** The 🔔 button, when this post pings the ping list; a role to ping at its top. */
   bell: boolean; role?: string | null; preview?: boolean;
 }
@@ -94,7 +107,7 @@ export function postMessage(look: PostLook, at: number, count: number): Message 
     ...(link ? [{ type: "text" as const, content: link }] : []),
     ...bell,
   ];
-  return { layout: [{ type: "container", accentColor: COLORS.brand, components: inner as LayoutContainer["components"] }] };
+  return { layout: [{ type: "container", accentColor: look.color ?? COLORS.brand, components: inner as LayoutContainer["components"] }] };
 }
 
 /** A message laid out as one container, whatever its look (a plain post in a preview). */

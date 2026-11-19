@@ -204,19 +204,33 @@ export function templatesCoreVersion(dir = TEMPLATES): number {
   return coreVersion(readFileSync(posix.join(dir, "lib", "core", "version.ts"), "utf8")) ?? 1;
 }
 
-/** The first lib/core that can hold a module's dashboard page (Module.ui, and compose's `ui` for bot.ts to export). */
-export const PAGES_CORE = 4;
+/**
+ * The first lib/core that can hold a module's dashboard page: Module.ui and compose's `ui` for bot.ts to export (4), and
+ * what pages call on core (6: checkSetting, checkSettingIn, problems, and `needs` with no manifest flag). A module with
+ * a page calls no core API newer than this (CORE_API_SINCE): the first that calls checkIdsIn raises it to 7.
+ */
+export const PAGES_CORE = 6;
+
+/**
+ * The core version that first had each call a module can make on core (`core.<name>(…)`), for those core gained after
+ * release 19's core (3). An add never writes over the lib/core a bot has, so a catalog module calls one only when every
+ * core use_template adds it to has it: PAGES_CORE's for a module with a page, release 19's for one without
+ * (tests/templates-pages-copy.test.ts scans their code). `core.storage` (5) and `core.eventGuild` (release 27) are
+ * values, not calls: a core before them leaves them undefined, and a module reading them says what that means
+ * (storage: "bot", as every bot on those cores is; eventGuild: roblox's reads.ts, character's store.ts).
+ */
+export const CORE_API_SINCE: Readonly<Record<string, number>> = { checkSetting: 6, checkSettingIn: 6, problems: 6, checkIdsIn: 7 };
 
 /**
  * Why a bot can't be given these modules, each with a dashboard page, or null when it can. `bot` is its lib/core's
- * version (null: it has no lib/core yet, and gets the templates'). A lib/core from before pages is never written over
+ * version (null: it has no lib/core yet, and gets the templates'). A lib/core older than PAGES_CORE is never written over
  * by an add, so the module and its page would not pass the bot's check beside it. The way through is the update owners
  * already approve, so these words are for camel-builder to act on.
  */
 export function pagesProblem(bot: number | null, paged: readonly string[]): string | null {
   if (bot === null || bot >= PAGES_CORE || !paged.length) return null;
   const has = paged.length > 1 ? `${paged.join(", ")} each come with a dashboard page` : `${paged[0]} comes with a dashboard page`;
-  return `This bot's ready-made parts are behind, so nothing is written. ${has}, and the bot's lib/core is version ${bot}, from before pages (they need version ${PAGES_CORE}). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
+  return `This bot's ready-made parts are behind, so nothing is written. ${has}, and the bot's lib/core is version ${bot}, older than pages need (version ${PAGES_CORE}). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
 }
 
 /** A module id as a name in bot.ts: "ai-helpdesk" → aiHelpdesk. */
@@ -228,6 +242,103 @@ export const importLine = (id: string) => `import ${importName(id)} from "./lib/
 
 /** bot.ts's line that gives a bot its modules' page handlers (the data and methods their dashboard pages call). */
 export const UI_EXPORT = "export const ui = bot.ui satisfies Ui;";
+/** bot.ts's tools line, which every generated bot.ts has: UI_EXPORT goes after it. */
+const TOOLS_EXPORT = "export const tools = bot.tools satisfies Tools;";
+/** What camel-builder adds to a bot.ts by hand for a module's page (use_template's answer, draft.ts, says the same). */
+export const UI_EXPORT_WHAT = "Ui in the camel-bots type import and this export (a bot.ts with a `ui` of its own spreads bot.ui.data and bot.ui.methods into it)";
+export const UI_EXPORT_HOW = `${UI_EXPORT_WHAT}: ${UI_EXPORT}`;
+const CAMEL_BOTS_TYPES = /^import type \{\s*([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*)\s*\} from "camel-bots";$/;
+/**
+ * The longest bot.ts uiExportEdit reads. A generated one with every catalog module is under 2 KiB, so 16 KiB is more
+ * than 4 times that (tests/templates-update-pages.test.ts holds it there): a longer one is the owner's own, and nothing
+ * is matched in it, so no bot.ts can make the plan (the sweep's, the dry run's, template_updates') slow.
+ */
+export const BOT_TS_MAX = 16 * 1024;
+
+/**
+ * A line that hands over every page handler: UI_EXPORT as camel-builder may type it by hand too, without `satisfies
+ * Ui`, with a comment after it, or ending in CRLF's \r. So doing what a skip's `add` says is never met with that skip.
+ */
+const EXPORTS_BOT_UI = /^export const ui = bot\.ui(?: satisfies Ui)?;(?:[ \t]*\/\/.*)?$/;
+/** The export typed another way (`: Ui =`, `as Ui`, no `;`): one `export const ui ... = bot.ui` line, read in one pass. */
+const EXPORTS_BOT_UI_OTHERWISE = /^export const ui\b[^=\n]*=\s*bot\.ui\b/;
+/** Its words: the one line to make of it, never a second export beside it (a skip's `add` would ask for that). */
+export const UI_EXPORT_OTHERWISE = `bot.ts's ui export isn't the usual line: make that line exactly ${UI_EXPORT} (with Ui in the camel-bots type import), and the next update adds the page.`;
+
+/**
+ * bot.ts with its comments blanked out, strings kept and every line where it was: what uiExportEdit looks for its
+ * anchors in, so a commented-out export, tools line or compose counts for nothing. One pass, linear: an unclosed
+ * comment or string runs to the end once. (A regular expression literal is read as code; bot.ts has none to speak of.)
+ */
+function withoutComments(text: string): string {
+  const out: string[] = [];
+  const blank = (from: number, to: number) => { out.push(text.slice(from, to).replace(/[^\n]/g, " ")); };
+  let at = 0, kept = 0;
+  while (at < text.length) {
+    const c = text[at], next = text[at + 1];
+    if (c === "/" && (next === "/" || next === "*")) {
+      out.push(text.slice(kept, at));
+      const close = next === "/" ? text.indexOf("\n", at) : text.indexOf("*/", at + 2);
+      const end = close < 0 ? text.length : next === "/" ? close : close + 2;
+      blank(at, end);
+      at = kept = end;
+    } else if (c === "\"" || c === "'" || c === "`") {
+      at++;
+      while (at < text.length && text[at] !== c && (c === "`" || text[at] !== "\n")) at += text[at] === "\\" ? 2 : 1;
+      at++;
+    } else at++;
+  }
+  out.push(text.slice(kept));
+  return out.join("");
+}
+
+/** Whether a line exports something named `ui`, or everything (`export {`, `export *`): line by line, in linear time. */
+function exportsUi(line: string): boolean {
+  if (/^[ \t]*export[ \t]*([{*]|$)/.test(line)) return true;
+  // Each statement on the line: an `export` with `ui` after it, as `/\bexport\b[^\n;]*\bui\b/` matched (that pattern
+  // scans the rest of the line again from every `export`, so a line of them took quadratic time).
+  return line.split(";").some(statement => {
+    const at = statement.search(/\bexport\b/);
+    return at >= 0 && /\bui\b/.test(statement.slice(at + "export".length));
+  });
+}
+
+/**
+ * What gives the page handlers of a bot.ts's composed modules to their pages, for a template update that adds a
+ * module's page (update.ts): nothing (`has`: bot.ts exports them already), bot.ts with the export added, or why not.
+ * It is one anchored edit, all or nothing: the one `import type { ... } from "camel-bots"` line gains `Ui`, and
+ * UI_EXPORT goes after the one tools line. Nothing else changes, compose's line (and the storage it sets) least of all:
+ * bot.ts is never made again, since the owner's bot.ts is theirs. A generated bot.ts becomes exactly what a new bot with
+ * those modules and that storage has (botTs(ids, true, storage)). CRLF line ends match no anchor. Every test is a line's,
+ * or one linear scan, of bot.ts without its comments (an anchor in a comment is none), and a bot.ts over BOT_TS_MAX is
+ * read as one the owner changed before any of them runs.
+ */
+export function uiExportEdit(text: string | undefined): { has: true } | { botTs: string } | { why: string; byHand: boolean } {
+  // `byHand`: whether adding UI_EXPORT_HOW to bot.ts makes the next plan add the page. Not for a bot with no bot.ts, nor
+  // one past BOT_TS_MAX, which no line added brings back under it.
+  if (text === undefined) return { why: "The bot has no bot.ts.", byHand: false };
+  if (text.length > BOT_TS_MAX) return { why: "bot.ts doesn't compose its modules the usual way.", byHand: false };
+  const lines = text.split("\n");
+  const code = withoutComments(text);
+  const codeLines = code.split("\n");
+  if (codeLines.some(line => EXPORTS_BOT_UI.test(line.trimEnd())) || (/^export const ui\b/m.test(code) && /\.\.\.bot\.ui\.data\b/.test(code) && /\.\.\.bot\.ui\.methods\b/.test(code))) return { has: true };
+  if (codeLines.some(line => EXPORTS_BOT_UI_OTHERWISE.test(line))) return { why: UI_EXPORT_OTHERWISE, byHand: false };
+  if (codeLines.some(exportsUi)) return { why: "bot.ts has a ui export of its own.", byHand: true };
+  // A `ui` of the bot's own would be declared twice by the export.
+  if (/\bUi\b|\bbot\.ui\b|\b(?:const|let|var|function|class)\s+ui\b/.test(code)) return { why: "bot.ts already names ui, Ui or bot.ui.", byHand: true };
+  // Lines, not text.replace: the same words in a comment, or `$` in a name, must not move the edit. An anchor is a whole
+  // line of code with no comment on it, and compose is called once, by the `const bot` line.
+  const plain = (at: number) => codeLines[at] === lines[at];
+  const imports = lines.flatMap((line, at) => { const found = plain(at) && CAMEL_BOTS_TYPES.exec(line); return found ? [{ at, names: found[1]! }] : []; });
+  const composes = codeLines.filter(line => line.startsWith("const bot = compose("));
+  const calls = code.match(/\bcompose\s*\(/g)?.length ?? 0;
+  const tools = lines.flatMap((line, at) => (line === TOOLS_EXPORT && plain(at) ? [at] : []));
+  if (imports.length !== 1 || composes.length !== 1 || calls !== 1 || tools.length !== 1) return { why: "bot.ts doesn't compose its modules the usual way.", byHand: true };
+  const edited = [...lines];
+  edited[imports[0]!.at] = `import type { ${imports[0]!.names}, Ui } from "camel-bots";`;
+  edited.splice(tools[0]! + 1, 0, UI_EXPORT);
+  return { botTs: edited.join("\n") };
+}
 
 /**
  * bot.ts for these modules, in this order. `ui`: one of them has a dashboard page, so bot.ts exports the page handlers
@@ -246,7 +357,7 @@ export function botTs(ids: readonly string[], ui = false, storage: "server" | "b
     "",
     "export const manifest = bot.manifest satisfies Manifest;",
     "export default bot.handlers satisfies Bot;",
-    "export const tools = bot.tools satisfies Tools;",
+    TOOLS_EXPORT,
     ...(ui ? [UI_EXPORT] : []),
     "",
   ].join("\n");
@@ -255,10 +366,13 @@ export function botTs(ids: readonly string[], ui = false, storage: "server" | "b
 /** Whether these bot files hold the page of one of these modules. */
 const hasPage = (files: Readonly<Record<string, string>>, ids: readonly string[]) => ids.some(id => Object.hasOwn(files, pagePath(id)));
 
+/** A template's lib/<id>/index.ts in `dir`, as node loads it: template code runs nothing at load but defineModule. */
+export const templateIndex = (id: string, dir = TEMPLATES): Promise<Record<string, unknown> & { default?: unknown }> => import(pathToFileURL(posix.join(dir, "lib", id, "index.ts")).href);
+
 /** A module's own facts, from its default export (template code runs nothing at load but defineModule). */
 export async function moduleFacts(id: string, dir = TEMPLATES): Promise<ModuleFacts | null> {
   try {
-    const module = (await import(pathToFileURL(posix.join(dir, "lib", id, "index.ts")).href)).default as {
+    const module = (await templateIndex(id, dir)).default as {
       title: string; description?: string; settings?: Record<string, { label: string }>; manifest?: { commands?: Array<{ name: string; group?: string }> };
     };
     return {
@@ -372,7 +486,7 @@ export async function addModules(existing: Readonly<Record<string, string>>, ids
   const pages = paged.length > 0;
   if (rewritten && added.length) files["bot.ts"] = botTs(after, exported || pages, storage);
   const core = { bot: Object.hasOwn(existing, "lib/core/index.ts") ? coreVersion(existing["lib/core/version.ts"]) ?? 1 : null, templates: templatesCoreVersion(dir) };
-  // A lib/core from before pages can't hold a module's page, and an add never writes over it: the bot updates first.
+  // A lib/core older than PAGES_CORE can't hold a module's page, and an add never writes over it: the bot updates first.
   const behind = pagesProblem(core.bot, paged);
   if (behind) problems.push(behind);
   problems.push(...sizeProblems({ ...existing, ...files }));

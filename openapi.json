@@ -6,6 +6,177 @@
     "description": "Signed in with a session cookie (GET /auth/discord). Mutations need an X-Requested-With header. Errors are { error: { code, message } }."
   },
   "paths": {
+    "/api/servers/{guildId}/bots/{botId}/pictures": {
+      "post": {
+        "summary": "Upload a raw PNG, JPEG, WebP or GIF, at most 10 MB; redrawn and checked before storage. Live rights as for roles: owner or editor in that server, or server manager. 503 pictures_off without a bucket; uploads fail closed when image moderation is unavailable",
+        "operationId": "postApiServersBy_guildIdBotsBy_botIdPictures",
+        "parameters": [
+          {
+            "name": "guildId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true for the owner's or editor's selected test server"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureUpload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "This server's pictures and quota use, newest first, with fresh 10-minute private links; previews count and list only their own test server. The same rights as uploading",
+        "operationId": "getApiServersBy_guildIdBotsBy_botIdPictures",
+        "parameters": [
+          {
+            "name": "guildId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true for the selected test server"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{guildId}/bots/{botId}/pictures/{id}": {
+      "delete": {
+        "summary": "Remove a picture and delete its stored object immediately; posted Discord copies remain. The same rights as uploading",
+        "operationId": "deleteApiServersBy_guildIdBotsBy_botIdPicturesBy_id",
+        "parameters": [
+          {
+            "name": "guildId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true for the selected test server"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/creators/me": {
       "get": {
         "summary": "Creator eligibility, application, limits, growth and 10 newest videos",
@@ -1166,6 +1337,52 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ConfigChannels"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{guildId}/bots/{botId}/threads": {
+      "get": {
+        "summary": "The server's active threads a page's channel field that takes threads may offer, each with its parent channel: only threads whose channel the channels list offers, no archived ones, a private one only when the bot's app is in it. Rights and failures as for channels",
+        "operationId": "getApiServersBy_guildIdBotsBy_botIdThreads",
+        "parameters": [
+          {
+            "name": "guildId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigThreads"
                 }
               }
             }
@@ -13218,6 +13435,42 @@
           "channels"
         ]
       },
+      "ConfigThread": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$",
+            "description": "Its channel's id"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "parent"
+        ]
+      },
+      "ConfigThreads": {
+        "type": "object",
+        "properties": {
+          "threads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigThread"
+            }
+          }
+        },
+        "required": [
+          "threads"
+        ]
+      },
       "ConfigRoles": {
         "type": "object",
         "properties": {
@@ -16013,12 +16266,19 @@
           },
           "imageHost": {
             "type": "string"
+          },
+          "pictureHost": {
+            "type": "string"
+          },
+          "pictures": {
+            "type": "boolean"
           }
         },
         "required": [
           "tree",
           "version",
-          "config"
+          "config",
+          "pictures"
         ]
       },
       "PageDataResult": {
@@ -16033,6 +16293,12 @@
                 ]
               },
               "value": {},
+              "pictures": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
               "mentions": {
                 "description": "Names from this server for Message, markdown text and role displays. Missing people and roles are left out. A channel this viewer cannot see is null.",
                 "type": "object",
@@ -16199,6 +16465,79 @@
           "roles",
           "members",
           "emojis"
+        ]
+      },
+      "PictureUpload": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "width",
+          "height",
+          "url"
+        ]
+      },
+      "PictureList": {
+        "type": "object",
+        "properties": {
+          "pictures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number"
+                },
+                "height": {
+                  "type": "number"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "bytes": {
+                  "type": "number"
+                },
+                "at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "width",
+                "height",
+                "url",
+                "bytes",
+                "at"
+              ]
+            }
+          },
+          "used": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "pictures",
+          "used",
+          "max"
         ]
       }
     }

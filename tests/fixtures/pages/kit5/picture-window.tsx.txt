@@ -1,0 +1,15 @@
+import { Page, List, Text, Window, Section, Form, Field, FieldList, Button, bot } from "@camel/ui";
+export default <Page title="Pictures">
+  <List of={bot.data("panels")} opens="panel">{(row) => <Text>{row.name}</Text>}</List>
+  <Window id="panel" title="Panel">{(row) => <Section>
+    <Form action={bot.method("save")}>
+      <Field name="banner" label="Banner" type="picture" default={row.banner} hint={row.help} required />
+      <FieldList name="pictures" label="Pictures" default={row.pictures}>
+        <Field name="banner" label="Banner" type="picture" default={row.banner} hint={row.help} />
+      </FieldList>
+    </Form>
+    <Button action={bot.method("post")} label="Post banner" confirm="Post this banner?">
+      <Field name="banner" label="Banner" type="picture" default={row.banner} hint={row.help} required />
+    </Button>
+  </Section>}</Window>
+</Page>;

@@ -21,6 +21,7 @@ import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import type { TemplateUpdates } from "../templates/update.ts";
+import { pageCounts } from "./template-updates-report.ts";
 import { rewardsReport } from "./rewards-report.ts";
 import { type RewardsSettings } from "../shared/rewards.ts";
 import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
@@ -28,6 +29,7 @@ import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
 import type { Triage } from "./triage.ts";
 import type { Bans } from "../app/bans.ts";
+import { PICTURE_ID, type PagePictures } from "../api/page-pictures.ts";
 
 /**
  * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Every request carries
@@ -44,8 +46,10 @@ import type { Bans } from "../app/bans.ts";
  * and `POST /ops/unban` ban and unban an account or a bot (src/app/bans.ts, docs/operations/bans.md), recorded in `bans`
  * as "operator" via "ops-api"; GET /ops/bans lists what is banned now and the latest bans and unbans.
  * POST /ops/dms/pause and /ops/dms/resume change DM stops and record the operator in ops_events.
+ * GET /ops/pictures reads rows only; POST /ops/picture/remove deletes the object and records its removal on the row.
  */
 export interface OpsApiConfig {
+  pictures?: PagePictures;
   publicLinks?: PublicLinks;
   db: Db;
   token?: string;
@@ -101,6 +105,33 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (!config.token) return null;
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
     const [, , command, ...rest] = url.pathname.split("/");
+    // Operator token only. These are not exposed through the dashboard or the read-only MCP tools.
+    if (command === "pictures") {
+      if (request.method !== "GET") return json({ error: "GET /ops/pictures?target=<bot|server|user>" }, 405);
+      const target = url.searchParams.get("target")?.trim();
+      if (!target) return json({ error: "Choose a bot, server or user" }, 400);
+      const bots = await Q.findBots(db, target);
+      const { rows } = await db.query(`select p.* from page_pictures p
+        where p.bot_id = any($1::text[]) or p.bot_id = $2 or p.guild_id = $2 or p.uploader = $2
+          or p.uploader in (select id from users where lower(name) = lower($2))
+        order by p.created_at desc, p.id desc`, [bots, target]);
+      return json({ pictures: rows });
+    }
+    if (command === "picture") {
+      if (rest.length !== 1 || rest[0] !== "remove") return json({ error: "unknown picture command" }, 404);
+      if (request.method !== "POST") return json({ error: "POST /ops/picture/remove" }, 405);
+      if (!config.pictures) return json({ error: "pictures unavailable" }, 503);
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body.id !== "string" || !PICTURE_ID.test(body.id)
+        || body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000)
+        || body.author !== undefined && (typeof body.author !== "string" || !body.author.trim() || body.author.length > 100)) {
+        return json({ error: "A picture id, optional reason and operator name are required" }, 400);
+      }
+      try {
+        await config.pictures.removeById(body.id, body.author?.trim() || "operator", body.reason || null);
+        return json({ id: body.id, removed: true });
+      } catch (error) { return json({ error: clip(error) }, error instanceof ApiError ? error.status : 500); }
+    }
     if (command === "public-links") {
       if (!config.publicLinks) return json({ error: "public_links_off" }, 404);
       try {
@@ -299,10 +330,11 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           if (!Number.isInteger(limit) || limit < 1) return json({ error: "limit must be a positive integer" }, 400);
           const { bots, next } = await config.templateUpdates.dryRun({ assumeEnabled: true, limit: Math.min(limit, 200),
             ...(query.has("bot") ? { bot: query.get("bot")! } : {}), ...(query.has("after") ? { after: query.get("after")! } : {}) });
-          const totals = { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {} as Record<string, number> };
+          const totals = { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {} as Record<string, number>, byPages: {} as Record<string, number> };
           for (const bot of bots) {
             totals.byWouldDo[bot.wouldDo]++;
             totals.byReason[bot.reasonCode] = (totals.byReason[bot.reasonCode] ?? 0) + 1;
+            for (const key of pageCounts(bot.pages)) totals.byPages[key] = (totals.byPages[key] ?? 0) + 1;
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }

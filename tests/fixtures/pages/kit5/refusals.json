@@ -1,0 +1,344 @@
+{
+  "refuse-form-button": {
+    "code": "form_button",
+    "part": "Button"
+  },
+  "refuse-submit-outside": {
+    "code": "submit_parent",
+    "part": "Submit"
+  },
+  "refuse-submit-field-list": {
+    "code": "submit_parent",
+    "part": "Submit"
+  },
+  "refuse-submit-button": {
+    "code": "submit_parent",
+    "part": "Submit"
+  },
+  "refuse-submit-list-row": {
+    "code": "submit_row",
+    "part": "Submit"
+  },
+  "refuse-submit-table-row": {
+    "code": "submit_row",
+    "part": "Submit"
+  },
+  "refuse-third-submit": {
+    "code": "submit_count",
+    "part": "Submit"
+  },
+  "refuse-form-method": {
+    "code": "submit_method",
+    "part": "Submit"
+  },
+  "refuse-repeated-method": {
+    "code": "submit_method",
+    "part": "Submit"
+  },
+  "refuse-missing-label": {
+    "code": "submit_label",
+    "part": "Submit"
+  },
+  "refuse-empty-label": {
+    "code": "submit_label",
+    "part": "Submit"
+  },
+  "refuse-blank-label": {
+    "code": "submit_label",
+    "part": "Submit"
+  },
+  "refuse-long-label": {
+    "code": "submit_label",
+    "part": "Submit"
+  },
+  "refuse-dynamic-label": {
+    "code": "prop_literal",
+    "part": "Submit"
+  },
+  "refuse-one-word-confirm": {
+    "code": "submit_confirm_words",
+    "part": "Submit"
+  },
+  "refuse-two-words-confirm": {
+    "code": "submit_confirm_words",
+    "part": "Submit"
+  },
+  "refuse-valued-keep": {
+    "code": "bare_prop",
+    "part": "Submit"
+  },
+  "refuse-missing-action": {
+    "code": "required_prop",
+    "part": "Submit"
+  },
+  "refuse-member-picker": {
+    "code": "picker_access",
+    "part": "Field",
+    "context": {
+      "methods": {
+        "save": {
+          "access": "guildAdmin"
+        },
+        "post": {
+          "access": "member"
+        }
+      }
+    }
+  },
+  "refuse-third-window": {
+    "code": "inner_window_opens",
+    "part": "List"
+  },
+  "refuse-self-window": {
+    "code": "inner_window_opens",
+    "part": "List"
+  },
+  "refuse-window-cycle": {
+    "code": "inner_window_opens",
+    "part": "List"
+  },
+  "refuse-submit-when": {
+    "code": "when_part",
+    "part": "Submit"
+  },
+  "refuse-shown-zone-format": {
+    "code": "zone_format",
+    "part": "Text"
+  },
+  "refuse-shown-zone-name": {
+    "code": "zone",
+    "part": "Stat"
+  },
+  "refuse-shown-zone-config": {
+    "code": "zone_config",
+    "part": "Text",
+    "context": {
+      "config": [
+        "zone"
+      ],
+      "configTypes": {
+        "zone": "text"
+      }
+    }
+  },
+  "refuse-shown-zone-value": {
+    "code": "zone_value",
+    "part": "Text"
+  },
+  "refuse-shown-zone-fetch": {
+    "code": "zone_fetch",
+    "part": "Text"
+  },
+  "refuse-column-zone-format": {
+    "code": "zone_format",
+    "part": "Table"
+  },
+  "refuse-column-zone-fetch": {
+    "code": "zone_fetch",
+    "part": "Table"
+  },
+  "refuse-field-zone-value": {
+    "code": "field_zone_value",
+    "part": "Field"
+  },
+  "refuse-field-zone-fetch": {
+    "code": "field_zone_fetch",
+    "part": "Field"
+  },
+  "refuse-field-zone-button": {
+    "code": "field_zone_fetch",
+    "part": "Field"
+  },
+  "refuse-form-text-data": {
+    "code": "form_text",
+    "part": "Text"
+  },
+  "refuse-display-show-if-parent": {
+    "code": "show_if_parent",
+    "part": "Text"
+  },
+  "refuse-display-show-if-order": {
+    "code": "show_if_key",
+    "part": "Text"
+  },
+  "refuse-display-show-if-choices": {
+    "code": "show_if_choices",
+    "part": "Text"
+  },
+  "refuse-highlight-field": {
+    "code": "highlight_field",
+    "part": "Table"
+  },
+  "refuse-highlight-schema": {
+    "code": "unknown_field",
+    "part": "List",
+    "context": {
+      "data": {
+        "rows": {
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "refuse-field-list-26": {
+    "code": "prop_integer",
+    "part": "FieldList"
+  },
+  "refuse-modal-fetch": {
+    "code": "modal_fetch",
+    "part": "Modal"
+  },
+  "refuse-modal-source": {
+    "code": "modal_source",
+    "part": "Modal"
+  },
+  "refuse-live-fetches": {
+    "code": "live_fetches",
+    "part": "Message"
+  },
+  "refuse-live-text-data": {
+    "code": "live_data",
+    "part": "Text"
+  },
+  "refuse-live-tag-data": {
+    "code": "live_data",
+    "part": "Tag"
+  },
+  "refuse-live-modal-data": {
+    "code": "live_data",
+    "part": "Modal"
+  },
+  "refuse-live-text-parent": {
+    "code": "live_parent",
+    "part": "Text"
+  },
+  "refuse-live-text-row": {
+    "code": "live_parent",
+    "part": "Text"
+  },
+  "refuse-live-tag-parent": {
+    "code": "live_parent",
+    "part": "Tag"
+  },
+  "refuse-live-tag-row": {
+    "code": "live_parent",
+    "part": "Tag"
+  },
+  "refuse-live-modal-parent": {
+    "code": "live_parent",
+    "part": "Modal"
+  },
+  "refuse-live-modal-row": {
+    "code": "live_parent",
+    "part": "Modal"
+  },
+  "refuse-live-modal-count": {
+    "code": "live_count",
+    "part": "Modal"
+  },
+  "refuse-modal-not-live": {
+    "code": "form_message",
+    "part": "Modal"
+  },
+  "refuse-tag-not-live": {
+    "code": "form_message",
+    "part": "Tag"
+  },
+  "refuse-modal-missing-of": {
+    "code": "required_prop",
+    "part": "Modal"
+  },
+  "refuse-modal-expression": {
+    "code": "compute",
+    "part": "Modal"
+  },
+  "refuse-picture-member-form": {
+    "code": "picker_access",
+    "part": "Field",
+    "context": {
+      "methods": {
+        "save": {
+          "access": "member"
+        }
+      }
+    }
+  },
+  "refuse-picture-member-list": {
+    "code": "picker_access",
+    "part": "Field",
+    "context": {
+      "methods": {
+        "save": {
+          "access": "member"
+        }
+      }
+    }
+  },
+  "refuse-picture-member-button": {
+    "code": "picker_access",
+    "part": "Field",
+    "context": {
+      "methods": {
+        "save": {
+          "access": "member"
+        }
+      }
+    }
+  },
+  "refuse-picture-member-submit": {
+    "code": "picker_access",
+    "part": "Field",
+    "context": {
+      "methods": {
+        "save": {
+          "access": "guildAdmin"
+        },
+        "post": {
+          "access": "member"
+        }
+      }
+    }
+  },
+  "refuse-picture-default": {
+    "code": "picture_default",
+    "part": "Field"
+  },
+  "refuse-picture-list-default": {
+    "code": "picture_default",
+    "part": "FieldList"
+  },
+  "refuse-picture-multiple": {
+    "code": "field_multiple",
+    "part": "Field"
+  },
+  "refuse-picture-channel-types": {
+    "code": "field_channel_types",
+    "part": "Field"
+  },
+  "refuse-picture-zone": {
+    "code": "field_zone_type",
+    "part": "Field"
+  },
+  "refuse-picture-hint": {
+    "code": "field_hint",
+    "part": "Field"
+  },
+  "refuse-picture-hidden-required": {
+    "code": "hidden_required",
+    "part": "Field"
+  },
+  "refuse-picture-controller": {
+    "code": "show_if_type",
+    "part": "Field"
+  }
+}

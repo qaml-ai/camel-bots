@@ -2,7 +2,7 @@ import type { z } from "zod";
 import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
 import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
-import type { botPageSummarySchema, PageCallRequest, PageDataRequest } from "./pages";
+import type { botPageSummarySchema, botPageViewSchema, PageCallRequest, PageDataRequest, pageDataResultSchema, pagePictureListSchema, pagePictureSchema } from "./pages";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type {
@@ -74,6 +74,11 @@ export type Contract = [
   Check<Fits<ConfigPatch, S["SetBotConfig"]>>,
   Check<Fits<S["ServerBots"], z.input<typeof serverBotsSchema>>>,
   Check<Fits<S["PageSummary"], z.input<typeof botPageSummarySchema>>>,
+  // Kit 5's pictures: the page view's switch and host, a fetch's picture links, an upload's and a list's answers.
+  Check<Fits<Pick<S["PageView"], "pictures" | "pictureHost">, Pick<z.input<typeof botPageViewSchema>, "pictures" | "pictureHost">>>,
+  Check<Fits<Extract<S["PageDataResult"], { ok: true }>["pictures"], Extract<z.input<typeof pageDataResultSchema>, { ok: true }>["pictures"]>>,
+  Check<Fits<S["PictureUpload"], z.input<typeof pagePictureSchema>>>,
+  Check<Fits<S["PictureList"], z.input<typeof pagePictureListSchema>>>,
   Check<Fits<S["BotSecret"], z.input<typeof botSecretSchema>>>,
   Check<Fits<S["BotSecrets"], z.input<typeof botSecretsSchema>>>,
   Check<Fits<{ value?: string; hosts?: string[]; inBody?: boolean }, S["SetBotSecret"]>>,

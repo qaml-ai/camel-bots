@@ -69,6 +69,26 @@ export interface Question {
 export interface State { notes: number; chars: number; seeded: number; server_name: string; name_at: number; staff_down: string; ai_off: string; written: number; checked: number }
 
 export const utcDay = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
+
+/**
+ * Asked privately (`faq ask`): by its mode, or by its shape (no message of its own, in a channel, not through another
+ * module's agent), whatever mode its answer left. Its words are never posted, told or put in a note.
+ */
+export const askedPrivately = (q: Pick<Question, "mode" | "message_id" | "channel_id">) =>
+  q.mode === "private" || (q.message_id === "" && q.mode !== "agent" && q.channel_id !== "");
+/**
+ * Every reader that lists or counts kept questions takes this condition, with today's help channels bound as JSON
+ * (`shownIn`): never a question kept quietly outside a help channel. Before a help channel's threads stopped counting
+ * as the channel (security ruling 24), quiet questions in them, private threads included, were kept with the thread's
+ * id, which is never a help channel; those are hidden until they're deleted at 30 days. A help channel taken off the
+ * list hides its quiet questions the same way.
+ */
+export const SHOWN = "not (quiet = 1 and channel_id not in (select value from json_each(?)))";
+export const shownIn = (helpChannels: readonly string[]) => JSON.stringify(helpChannels);
+/** SHOWN for one row read by its id (the page's actions on a question). */
+export const shownRow = (q: Pick<Question, "quiet" | "channel_id">, helpChannels: readonly string[]) => !(q.quiet === 1 && !helpChannels.includes(q.channel_id));
+/** Teach's form for a question: one asking for a title of the staff's own when it was asked privately (its words stay out). */
+export const teachForm = (q: Pick<Question, "mode" | "message_id" | "channel_id">) => (askedPrivately(q) ? "helpdesk-teach-private" : "helpdesk-teach");
 /** The ids in a JSON list (a question's notes). */
 export const idList = (json: string): number[] => (JSON.parse(json || "[]") as unknown[]).map(Number).filter(Number.isInteger);
 const first = <T>(rows: T[]): T | null => rows[0] ?? null;
@@ -231,25 +251,33 @@ export async function bumpDay(ctx: Ctx, guild: string, counts: DayCounts): Promi
     guild, utcDay(), ...DAY.map(column => counts[column] ?? 0));
 }
 
-/** The last 7 days (the weekly summary, the settings page). */
-export async function weekCounts(ctx: Ctx, guild: string): Promise<{ asked: number; answered: number; helpful: number; unhelpful: number; unanswered: number }> {
+// Statements made of fixed pieces only (SHOWN is fixed text with its own `?`): every value is a bound parameter.
+const WEEK_SQL = `select coalesce(sum(asked), 0) as asked, coalesce(sum(written + quoted), 0) as answered, coalesce(sum(helpful), 0) as helpful,
+  coalesce(sum(unhelpful), 0) as unhelpful, (select count(*) from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure')
+  and asked_at >= ? and ${SHOWN}) as unanswered from helpdesk_days where guild_id = ? and day >= ?`;
+const UNANSWERED_SQL = `select * from (select *, count(*) over (partition by norm) as times, row_number() over (partition by norm order by asked_at desc, id desc) as place
+  from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure') and asked_at >= ? and ${SHOWN}) where place = 1 order by asked_at desc, id desc`;
+
+/** The last 7 days (the weekly summary, the settings page). `helpChannels`: today's, for SHOWN. */
+export async function weekCounts(ctx: Ctx, guild: string, helpChannels: readonly string[]): Promise<{ asked: number; answered: number; helpful: number; unhelpful: number; unanswered: number }> {
   const since = Date.now() - 7 * 86_400_000;
   const [week] = await ctx.sql.query<{ asked: number; answered: number; helpful: number; unhelpful: number; unanswered: number }>(
-    `select coalesce(sum(asked), 0) as asked, coalesce(sum(written + quoted), 0) as answered, coalesce(sum(helpful), 0) as helpful,
-     coalesce(sum(unhelpful), 0) as unhelpful, (select count(*) from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure')
-     and asked_at >= ?) as unanswered from helpdesk_days where guild_id = ? and day >= ?`, guild, since, guild, utcDay(since));
+    WEEK_SQL, guild, since, shownIn(helpChannels), guild, utcDay(since));
   return week!;
 }
 
-/** The unanswered questions since `since`, one per wording (the newest), with how often each was asked. */
-export function unansweredGroups(ctx: Ctx, guild: string, since: number): Promise<Array<Question & { times: number }>> {
-  return ctx.sql.query<Question & { times: number }>(
-    `select * from (select *, count(*) over (partition by norm) as times, row_number() over (partition by norm order by asked_at desc, id desc) as place
-     from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure') and asked_at >= ?) where place = 1 order by asked_at desc, id desc`,
-    guild, since);
+/** The unanswered questions since `since`, one per wording (the newest), with how often each was asked. `helpChannels`: today's, for SHOWN. */
+export function unansweredGroups(ctx: Ctx, guild: string, since: number, helpChannels: readonly string[]): Promise<Array<Question & { times: number }>> {
+  return ctx.sql.query<Question & { times: number }>(UNANSWERED_SQL, guild, since, shownIn(helpChannels));
 }
 
-/** Close the unanswered questions worded the same way. */
-export async function closeSameWording(ctx: Ctx, guild: string, norm: string, status: "answered" | "dismissed"): Promise<void> {
-  await ctx.sql.exec("update helpdesk_questions set status = ? where guild_id = ? and norm = ? and status in ('unknown', 'unsure')", status, guild, norm);
+const CLOSE_SQL = `update helpdesk_questions set status = ? where guild_id = ? and norm = ? and status in ('unknown', 'unsure') and ${SHOWN}`;
+
+/**
+ * Close the unanswered questions worded the same way, returning how many changed: only those the lists show (SHOWN,
+ * with today's `helpChannels`), so the count is the one the window gave. Hidden ones are left to age out.
+ */
+export async function closeSameWording(ctx: Ctx, guild: string, norm: string, status: "answered" | "dismissed", helpChannels: readonly string[]): Promise<number> {
+  const { changes } = await ctx.sql.exec(CLOSE_SQL, status, guild, norm, shownIn(helpChannels));
+  return changes;
 }

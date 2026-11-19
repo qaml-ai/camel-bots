@@ -55,11 +55,14 @@ export function answerMessage(guild: string, row: Answered, used: readonly Note[
   return { content: fitText(lines.join("\n"), 2_000), components: buttons.length ? [{ type: "row", components: buttons }] : [] };
 }
 
-/** Edit a question's posted answer to show its row now (rated, passed on). Nothing when it's gone. */
-export async function refreshAnswer(ctx: Ctx, guild: string, row: Question, way: Way): Promise<void> {
-  if (!row.answer_id || row.mode === "private") return;
+/** Edit a question's posted answer to show its row now (rated, passed on): whether it was edited. Nothing when it's gone. */
+export async function refreshAnswer(ctx: Ctx, guild: string, row: Question, way: Way): Promise<boolean> {
+  if (!row.answer_id || row.mode === "private") return false;
   const message = answerMessage(guild, row, await notesById(ctx, guild, idList(row.notes)), way);
-  await ctx.discord.edit(row.answer_id, message, row.channel_id).catch(unlessBusy(`answer ${row.answer_id} not edited`));
+  return ctx.discord.edit(row.answer_id, message, row.channel_id).then(() => true, error => {
+    unlessBusy(`answer ${row.answer_id} not edited`)(error);
+    return false;
+  });
 }
 
 /** Rate an answer once: its notes get a 👍 or 👎, and a 👍 teaches them the question's words. The row as it is now. */

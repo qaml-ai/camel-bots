@@ -29,16 +29,24 @@ export async function ignoreMeCommand(event: CommandEvent, ctx: Ctx, core: Voice
   return ctx.reply(privately([IGNORE.on(commandWords(core)), IGNORE.firstWords, lines ? IGNORE.linesGone(lines) : "", applied ? "" : IGNORE.nextCall, listed ? "" : `-# ${IGNORE.full("yours")}`].filter(Boolean).join("\n")));
 }
 
+/** Set whether it hears a member, or toggle when `on` is omitted. Only a moderator's tune-out can be undone. */
+export async function setListening(ctx: Ctx, core: VoiceCore, guild: string, member: string, who: { name: string; stored: string; bot: boolean }, on?: boolean): Promise<{ words: string; refused: boolean; changed: boolean }> {
+  if (who.bot) return { words: IGNORE.bot, refused: true, changed: false };
+  const { name } = who;
+  const was = await ignoredOf(ctx, guild, member);
+  if (was === SELF) return { words: IGNORE.theyAsked(name), refused: true, changed: false };
+  if (on === false && was === MODERATOR) return { words: IGNORE.alreadyOff(name), refused: false, changed: false };
+  if (on === true && was !== MODERATOR) return { words: IGNORE.alreadyOn(name), refused: false, changed: false };
+  await setIgnored(ctx, guild, member, who.stored, was === MODERATOR ? 0 : MODERATOR);
+  if (was === MODERATOR) return { words: IGNORE.memberOff(name), refused: false, changed: true };
+  const listed = (await ignoreList(ctx, guild)).includes(member);
+  const applied = !listed || await applyIgnore(ctx, core, await callIn(ctx, guild));
+  return { words: [IGNORE.member(name), applied ? "" : IGNORE.nextCall, listed ? "" : `-# ${IGNORE.full("theirs")}`].filter(Boolean).join("\n"), refused: false, changed: true };
+}
+
 export async function ignoreMemberCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore, guild: string): Promise<unknown> {
   const target = String(event.options.member ?? "");
   const resolved = event.resolved?.users?.[target];
-  if (resolved?.bot) return ctx.reply(privately(IGNORE.bot));
-  const name = resolved?.name ?? "That member";
-  const was = await ignoredOf(ctx, guild, target);
-  if (was === SELF) return ctx.reply(privately(IGNORE.theyAsked(name)));
-  await setIgnored(ctx, guild, target, resolved?.name ?? "", was === MODERATOR ? 0 : MODERATOR);
-  if (was === MODERATOR) return ctx.reply(privately(IGNORE.memberOff(name)));
-  const listed = (await ignoreList(ctx, guild)).includes(target);
-  const applied = !listed || await applyIgnore(ctx, core, await callIn(ctx, guild));
-  return ctx.reply(privately([IGNORE.member(name), applied ? "" : IGNORE.nextCall, listed ? "" : `-# ${IGNORE.full("theirs")}`].filter(Boolean).join("\n")));
+  const r = await setListening(ctx, core, guild, target, { name: resolved?.name ?? "That member", stored: resolved?.name ?? "", bot: resolved?.bot ?? false });
+  return ctx.reply(privately(r.words));
 }

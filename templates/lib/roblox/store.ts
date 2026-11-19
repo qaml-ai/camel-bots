@@ -168,6 +168,11 @@ export async function setUpServers(ctx: Ctx): Promise<Array<{ guild_id: string }
   return ctx.sql.query("select guild_id from roblox_servers where setup_at > 0");
 }
 
+/** The servers whose Update everyone is still kept (running, or done and not yet said): the daily look finishes those. */
+export async function everyoneKept(ctx: Ctx): Promise<string[]> {
+  return (await ctx.sql.query<{ guild_id: string }>("select guild_id from roblox_servers where setup_at > 0 and everyone <> '' order by guild_id")).map(row => row.guild_id);
+}
+
 /** A server's next number of a kind (rank changes, cards, binds): from a counter, never max + 1. */
 export async function nextNumber(ctx: Ctx, guild: string, name: string): Promise<number> {
   const [row] = await ctx.sql.query<{ n: number }>(

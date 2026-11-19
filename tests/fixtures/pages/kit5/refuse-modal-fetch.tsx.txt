@@ -1,0 +1,2 @@
+import { Page, Modal, bot } from "@camel/ui";
+export default <Page title="Dialog"><Modal of={bot.data("dialog")} /></Page>;

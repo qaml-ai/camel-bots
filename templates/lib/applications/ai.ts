@@ -3,13 +3,14 @@
 // a two-sentence summary. It never accepts, denies, sorts or hides anything, and it sees the answers only: account age
 // and time in the server stay out on purpose (they are on the card for people to weigh). Two free flags need no AI.
 import type { Ctx, InteractionEvent, Questions } from "camel-bots";
-import { errorText, fitText, isDayBudget } from "../core/index.ts";
+import { errorText, fitText, isDayBudget, type Timer } from "../core/index.ts";
 import { AI_SUMMARY, FLAG_AT, VERY_SHORT } from "./config.ts";
 import { COPY } from "./copy.ts";
-import { reviewerApp } from "./reviewers.ts";
+import { isOpen, refuse, reviewerApp, reviewerCheck, type Actor, type Result } from "./reviewers.ts";
 import { refreshCard } from "./send.ts";
 import type { AppsCore } from "./settings.ts";
-import { copiesOf, listAnswers, listPositions, saveApp, type Answer, type App, type Notes } from "./store.ts";
+import { copiesOf, getApp, listAnswers, listPositions, saveApp, type Answer, type App, type Notes } from "./store.ts";
+import { tell } from "./thread.ts";
 import { safe } from "./views.ts";
 
 const PER_ANSWER = {
@@ -95,9 +96,31 @@ export async function readNotes(ctx: Ctx, core: AppsCore, app: App, answers: Map
 export async function retryNotes(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
   const app = await reviewerApp(event, ctx, core, number, true);
   if (!app) return;
-  await saveApp(ctx, app, { ai: { ...(app.ai ?? { fit: {}, flags: {} }), state: "reading" } });
+  // An old card's button, or a second press: only a failed reading is tried again.
+  if (app.ai?.state !== "failed") return tell(ctx, COPY.notesHere);
+  await saveApp(ctx, app, { ai: { ...app.ai, state: "reading" } });
   if (event.message) await refreshCard(ctx, core, app);
+  await readAgain(ctx, core, app);
+}
+
+async function readAgain(ctx: Ctx, core: AppsCore, app: App): Promise<void> {
   const criteria = (await listPositions(ctx, app.guild_id)).find(position => position.id === app.position_id)?.criteria ?? "";
   // Edits after Send change nothing: the card is the record.
-  await readNotes(ctx, core, app, await listAnswers(ctx, app.guild_id, number), criteria);
+  await readNotes(ctx, core, app, await listAnswers(ctx, app.guild_id, app.number), criteria);
+}
+
+export async function queueNotes(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number): Promise<Result> {
+  const checked = await reviewerCheck(ctx, core, guild, actor.id, number, true);
+  if (!checked.ok) return checked;
+  const { app } = checked;
+  if (app.ai?.state !== "failed") return refuse("nothing", "");
+  await saveApp(ctx, app, { ai: { ...app.ai, state: "reading" } });
+  await refreshCard(ctx, core, app);
+  await core.timers.set({ guild, kind: "notes", key: String(number), when: 1_000 });
+  return { ok: true, text: "" };
+}
+
+export async function notesTimer(timer: Timer, ctx: Ctx, core: AppsCore): Promise<void> {
+  const app = await getApp(ctx, timer.guild, Number(timer.key));
+  if (app && isOpen(app) && app.ai?.state === "reading") await readAgain(ctx, core, app);
 }

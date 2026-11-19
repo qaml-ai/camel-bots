@@ -1,17 +1,72 @@
 // The help requests channel: help requests (Ask the staff), each unanswered question (Tell staff "Each one") and the
-// weekly summary, all through core.post. Every button on these cards is `helpdesk:card:…` and checks core.isStaff
-// (General's staff roles, or the owner), since anyone who can see the channel can press them. Staff who press Ping me
-// are mentioned on new help requests, and so is Ping a role when it's set.
+// weekly summary, all through core.post. Every button on these cards is `helpdesk:card:…` and checks that the person
+// is staff (General's staff roles, the owner, or Manage Server on the press) and not timed out (staffPress's rule),
+// since anyone who can see the channel can press them.
+// Staff who press Ping me are mentioned on new help requests, and so is Ping a role when it's set.
 import type { Button, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import {
-  COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, idParts, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
+  COLORS, card, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, idParts, isBusy, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
 } from "../core/index.ts";
 import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { closeSameWording, getQuestion, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
+import {
+  askedPrivately, closeSameWording, getQuestion, readState, setStaffDown, shownRow, teachForm, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question,
+} from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
-import { saveNote, teach } from "./notes.ts";
+import { saveNote, saveTicked, teachQuestion } from "./notes.ts";
+import { forgetUnsynced } from "./importer.ts";
 import { named, unansweredCard } from "./views.ts";
+
+/** Who is acting: their Discord id, and their name as cards and notes keep it. */
+export type Actor = { id: string; name: string };
+/**
+ * Why not. staff: not staff here. timedOut: Discord has them timed out. gone: no such question or note in this server.
+ * handled: someone did it first, or a newer card took over. cap: the server is at its notes cap. nothing: nothing to do.
+ * unsaved, untitled: Teach on a question asked privately, with no note asked for, or no title of the staff's own.
+ * done: a help request that's done (or went to a ticket). claimed: Take on a request someone has already.
+ */
+export type Why = "staff" | "timedOut" | "gone" | "handled" | "done" | "claimed" | "cap" | "nothing" | "unsaved" | "untitled";
+export type Refused = { ok: false; why: Why; text: string };
+/** Done (`text`: what the card or command says to the presser, "" for nothing), or refused (`text`: the card's words). */
+export type Result<T = unknown> = ({ ok: true; text: string } & T) | Refused;
+export const refuse = (why: Why, text: string): Refused => ({ ok: false, why, text });
+
+/** Staff here, or a page's server manager, and not timed out. Discord's member read is cached for the event. */
+export async function mayStaff(core: HelpdeskCore, guild: string, actor: string, manager = false): Promise<Refused | null> {
+  if (!manager && !(await core.isStaff(guild, actor))) return refuse("staff", COPY.onlyStaffCan);
+  const member = await core.member(guild, actor).catch(error => { if (isBusy(error)) throw error; return null; });
+  return (member?.timedOutUntil ?? 0) > Date.now() ? refuse("timedOut", COPY.timedOut) : null;
+}
+
+/** Manage Server or Administrator, as the press itself carries them (free, and fresh). */
+const managesNow = (event: InteractionEvent) => event.permissions?.some(permission => permission === "manageServer" || permission === "administrator") ?? false;
+
+/**
+ * A press on a staff card or a staff command's private reply (the help requests cards, `faq unanswered`'s list,
+ * `faq notes`): mayStaff, fresh at each press, with Manage Server (or Administrator) as the press itself carries it
+ * (`event.permissions`) counting as the page's manager. On a command's reply (`commandReply`), Manage Messages on the
+ * press counts too: it's what the commands take, so whoever may run the command may press its buttons. Never timed
+ * out either way. A reply stays pressable after its command was allowed, so being let run the command is no pass. Said
+ * privately when refused; true when the press may go on.
+ */
+export async function staffPress(event: InteractionEvent, ctx: Ctx, core: HelpdeskCore, commandReply = false): Promise<boolean> {
+  const commandsTake = commandReply && (event.permissions?.includes("manageMessages") ?? false);
+  const refused = await mayStaff(core, event.guild!, event.user.id, managesNow(event) || commandsTake);
+  if (refused) await ctx.reply(privately(refused.text));
+  return !refused;
+}
+
+/** Join or leave the help-request ping list; without `on`, toggle as the card does. */
+export async function setPing(ctx: Ctx, guild: string, user: string, on?: boolean): Promise<boolean> {
+  if (on === true) {
+    await ctx.sql.exec("insert into helpdesk_pings (guild_id, user_id) values (?, ?) on conflict (guild_id, user_id) do nothing", guild, user);
+    return true;
+  }
+  const removed = await ctx.sql.exec("delete from helpdesk_pings where guild_id = ? and user_id = ?", guild, user);
+  if (on === false || removed.changes) return false;
+  await ctx.sql.exec("insert into helpdesk_pings (guild_id, user_id) values (?, ?)", guild, user);
+  return true;
+}
 
 /** "request": someone asked the staff; "unanswered": a question it couldn't answer. */
 export type CardKind = "request" | "unanswered";
@@ -24,8 +79,8 @@ const DOWN: readonly string[] = ["stopped", "not_added", "no_permission", "no_ac
 
 /** "> " before each line. */
 export const quoted = (text: string) => unmentioned(text).split("\n").map(line => `> ${line}`).join("\n");
-/** Staff can answer back in the question's channel: not a private question, nor a voice call's. */
-const canAnswer = (row: Question) => row.mode !== "private" && row.channel_id !== "" && row.user_id !== "";
+/** Staff can answer back in the question's channel: not a private question (by its mode or its shape), nor a voice call's. */
+const canAnswer = (row: Question) => !askedPrivately(row) && row.channel_id !== "" && row.user_id !== "";
 
 /** Where a question was asked, as a card's small line. */
 function whereLine(core: HelpdeskCore, guild: string, row: Question): string {
@@ -44,7 +99,7 @@ function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: Car
   const button = (action: string, label: string, style: Button["style"], modal?: string): Button =>
     ({ type: "button", customId: `helpdesk:card:${action}`, label, style, ...(modal ? { modal } : {}) });
   const buttons = kind === "unanswered"
-    ? [button(`teach:${row.id}`, COPY.answer, "primary", "helpdesk-teach"), button(`dismiss:${row.id}`, COPY.dismiss, "secondary")]
+    ? [button(`teach:${row.id}`, COPY.answer, "primary", teachForm(row)), button(`dismiss:${row.id}`, COPY.dismiss, "secondary")]
     : [
       ...(row.claimed_by ? [] : [button(`take:${row.id}`, COPY.take, "primary")]),
       ...(kind === "request" && canAnswer(row) ? [button(`answer:${row.id}`, COPY.answer, "secondary", "helpdesk-reply")] : []),
@@ -91,6 +146,22 @@ async function closeCard(ctx: Ctx, core: HelpdeskCore, guild: string, channel: s
   await ctx.discord.edit(message, cardMessage(core, guild, next, "unanswered"), channel).catch(() => undefined);
 }
 
+/**
+ * A card whose edit Discord was too busy for after a post that can't be taken back (`<question>-<message>`): drawn
+ * again from the question as it is now (or, busy again, in another 30 s).
+ */
+export async function redrawTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  const [id, message = ""] = timer.key.split("-");
+  const row = await getQuestion(ctx, timer.guild, Number(id));
+  const kind = row && cardsOf(row).find(([posted]) => posted === message)?.[1];
+  const channel = (await core.settings(timer.guild)).staffChannel;
+  if (!row || !kind || !channel) return;
+  await ctx.discord.edit(message, cardMessage(core, timer.guild, row, kind), channel).catch(async error => {
+    if (!isBusy(error)) return void console.warn(`[helpdesk] card ${message} not redrawn: ${errorText(error)}`);
+    await core.timers.set({ guild: timer.guild, kind: "redraw", key: timer.key, when: 30_000 });
+  });
+}
+
 /** A card Discord was too busy for (`<question>-<kind>`): posted now, unless it was posted since (or, busy again, in another 30 s). */
 export async function cardTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   const [id, kind] = timer.key.split("-") as [string, CardKind];
@@ -103,59 +174,141 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
   const guild = event.guild!;
   const [, action = "", id] = idParts(event.customId);
   const say = (text: string) => ctx.reply(privately(text));
-  if (!(await core.isStaff(guild, event.user.id))) return void (await say(COPY.onlyStaffCan));
-  if (action === "ping") {
-    const removed = await ctx.sql.exec("delete from helpdesk_pings where guild_id = ? and user_id = ?", guild, event.user.id);
-    if (!removed.changes) await ctx.sql.exec("insert into helpdesk_pings (guild_id, user_id) values (?, ?)", guild, event.user.id);
-    return void (await say(removed.changes ? COPY.pingOff : COPY.pingOn));
+  if (action === "ping" || action === "list") {
+    if (!(await staffPress(event, ctx, core))) return;
+    if (action === "ping") return void (await say((await setPing(ctx, guild, event.user.id)) ? COPY.pingOn : COPY.pingOff));
+    return void (await ctx.reply({ ...(await unansweredCard(ctx, core, guild, 0)), ephemeral: true }));
   }
-  if (action === "list") return void (await ctx.reply({ ...(await unansweredCard(ctx, guild, 0)), ephemeral: true }));
-  const row = await getQuestion(ctx, guild, Number(id));
+  // A card press without a message still refuses as gone; it must not become a page action. workQuestion checks the
+  // presser (staffPress's rule: Manage Server as the press carries it counts as the page's manager).
+  await workQuestion(ctx, core, guild, event.user, Number(id), action as QuestionAction, {
+    answer: event.fields?.answer, title: event.fields?.title, tell: event.checked?.tell, save: action === "teach" ? saveTicked(event) : event.checked?.save === true,
+  }, { pressed: event.message?.id ?? "", say, manager: managesNow(event) });
+}
+
+type QuestionAction = "take" | "done" | "dismiss" | "teach" | "answer";
+/** `fallback` (an answer it couldn't post): "reply" when it went into the bot's own reply there, else "none". */
+export type Worked = { posted?: boolean; saved?: boolean; told?: boolean; title?: string; same?: number; fallback?: "reply" | "none" };
+
+/** A staff action from a card or page. `say` keeps private card replies at the same point as the work they describe. */
+export async function workQuestion(
+  ctx: Ctx, core: HelpdeskCore, guild: string, actor: Actor, id: number, action: QuestionAction,
+  work: { answer?: string; save?: boolean; title?: string; tell?: boolean },
+  options: { pressed?: string; manager?: boolean; say?: (text: string) => Promise<unknown> } = {},
+): Promise<Result<Worked>> {
+  /**
+   * Set once a post Discord can't take back has gone out (an answer, or a tell). From then on Discord being busy never
+   * fails the press: that would undo what it saved and leave the post, and a retry would post again. A card edit then
+   * waits for a `redraw` timer, and a private reply is skipped.
+   */
+  let posted = false;
+  const afterPost = (what: string, message: string) => async (error: unknown) => {
+    if (!posted || !isBusy(error)) throw error;
+    console.warn(`[helpdesk] ${what} after a post, Discord busy: ${errorText(error)}`);
+    if (message) await core.timers.set({ guild, kind: "redraw", key: `${id}-${message}`, when: 30_000 });
+  };
+  const say = async (result: Result<Worked>): Promise<Result<Worked>> => {
+    if (result.text && options.say) await options.say(result.text).catch(afterPost("private reply", ""));
+    return result;
+  };
+  const refused = await mayStaff(core, guild, actor.id, options.manager);
+  if (refused) return say(refused);
+  const row = await getQuestion(ctx, guild, id), helpChannels = (await core.settings(guild)).helpChannels;
+  // A question the lists don't show (SHOWN) is gone here too, card or page: Teach would put its words in a note.
+  if (!row || !shownRow(row, helpChannels)) return say(refuse("gone", COPY.gone));
+  const cards = cardsOf(row);
+  const pressed = options.pressed;
   // The card must be one of this question's own (an old card never acts on another question).
-  const kind = row ? cardsOf(row).find(([message]) => message === event.message?.id)?.[1] : undefined;
-  if (!row || !kind) return void (await say(COPY.gone));
+  const current = pressed !== undefined ? cards.find(([message]) => message === pressed) : cards[cards.length - 1];
+  const kind = current?.[1];
+  if (pressed !== undefined && !kind) return say(refuse("gone", COPY.gone));
   // An old "I couldn't answer" card (its edit failed) of a question that went on to the staff: its buttons do nothing now.
-  if (kind === "unanswered" && cardsOf(row).some(([, other]) => other !== "unanswered")) return void (await say(COPY.cardSuperseded));
-  const staff = escapeMarkdown(event.user.name);
+  if (pressed !== undefined && kind === "unanswered" && cards.some(([, other]) => other !== "unanswered")) return say(refuse("handled", COPY.cardSuperseded));
+  // The question's state now, whoever presses (a card, `faq unanswered`'s list, the page): a stale one can't answer,
+  // dismiss or take it twice. Teach and Dismiss need it still unanswered; Take, Done and Answer a request still open.
+  if (action === "teach" || action === "dismiss") {
+    if (row.status !== "unknown" && row.status !== "unsure") return say(refuse("handled", COPY.handledAlready));
+  } else {
+    if (!(row.handed_at > 0 && row.handoff_at === 0 && row.card_done === 0)) return say(refuse("done", COPY.doneAlready));
+    if (action === "take" && row.claimed_by) return say(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
+    // Answer needs it still unanswered, as Teach and Dismiss do: no second mention or note for one question.
+    if (action === "answer" && row.status === "answered") return say(refuse("handled", COPY.handledAlready));
+  }
+  const fits = kind === (action === "teach" || action === "dismiss" ? "unanswered" : "request");
+  const staff = escapeMarkdown(actor.name);
   const lines = JSON.parse(row.card_lines || "[]") as string[];
   /** The card with more lines (and changes), saved, then shown. */
   const update = async (added: string[], change: { card_done?: number; claimed_by?: string; status?: string }) => {
     const next = { ...row, ...change, card_lines: JSON.stringify([...lines, ...added]) };
     await updateQuestion(ctx, guild, row.id, { card_lines: next.card_lines, ...change });
-    if (event.message) await ctx.discord.edit(event.message.id, cardMessage(core, guild, next, kind));
+    if (pressed !== undefined && kind) await ctx.discord.edit(pressed, cardMessage(core, guild, next, kind)).catch(afterPost("card", pressed));
+    else if (current && fits) {
+      const settings = await core.settings(guild);
+      await ctx.discord.edit(current[0], cardMessage(core, guild, next, current[1]), settings.staffChannel ?? undefined)
+        .catch(unlessBusy("staff card not updated")).catch(afterPost("card", current[0]));
+    }
   };
-  if (action === "take") return update(row.claimed_by ? [] : [fillTemplate(COPY.onIt, { staff })], row.claimed_by ? {} : { claimed_by: event.user.name });
+  if (action === "take") {
+    await update(row.claimed_by ? [] : [fillTemplate(COPY.onIt, { staff })], row.claimed_by ? {} : { claimed_by: actor.name });
+    return { ok: true, text: "" };
+  }
   if (action === "done") {
-    return update([fillTemplate(COPY.doneBy, { staff })], { card_done: 1 });
+    await update([fillTemplate(COPY.doneBy, { staff })], { card_done: 1 });
+    return { ok: true, text: "" };
   }
   if (action === "dismiss") {
-    await closeSameWording(ctx, guild, row.norm, "dismissed");
-    return update([fillTemplate(COPY.dismissedBy, { staff })], { card_done: 1, status: "dismissed" });
+    const same = await closeSameWording(ctx, guild, row.norm, "dismissed", helpChannels);
+    await update([fillTemplate(COPY.dismissedBy, { staff })], { card_done: 1, status: "dismissed" });
+    return { ok: true, text: "", same };
   }
-  if (action === "teach" && (await teach(event, ctx, core, row))) return update([fillTemplate(COPY.answeredBy, { staff }), COPY.savedAsNote], { card_done: 1 });
-  if (action !== "answer" || !canAnswer(row)) return;
+  if (action === "teach") {
+    const result = await teachQuestion(ctx, core, guild, actor, row, { ...work, answer: work.answer ?? "", save: work.save ?? true });
+    posted = result.ok && result.told;
+    await say(result);
+    if (result.ok) await update([fillTemplate(COPY.answeredBy, { staff }), ...(result.saved ? [COPY.savedAsNote] : [])], { card_done: 1 });
+    return result;
+  }
+  if (action !== "answer" || !canAnswer(row)) return refuse("nothing", "");
 
   // Answer the question (its form): posted in the question's channel with a mention, or, where the bot can't post
   // (it was only mentioned there), added to its own reply there. Ticked, it's saved as a note too.
-  const answer = (event.fields?.answer ?? "").trim();
-  if (!answer) return;
-  const saved = event.checked?.save === true
-    && (await saveNote(ctx, guild, { title: row.text, body: answer, also: row.text, source: "staff", author: event.user })) !== null;
-  if (saved) await closeSameWording(ctx, guild, row.norm, "answered");
+  const answer = (work.answer ?? "").trim();
+  if (!answer) return refuse("nothing", "");
+  const saved = work.save === true
+    && (await saveNote(ctx, guild, { title: row.text, body: answer, also: row.text, source: "staff", author: actor })) !== null;
+  if (saved) await closeSameWording(ctx, guild, row.norm, "answered", helpChannels);
   const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
   // Posted before the card says "Answered by": Discord too busy for the post stops the event with the card as it was.
-  const posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
+  posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
     unlessBusy("staff answer not posted")(error);
     return false;
   });
   await update([fillTemplate(COPY.answeredBy, { staff }), ...(saved ? [COPY.savedAsNote] : [])], { status: "answered" });
-  if (posted) return;
+  if (posted) return { ok: true, text: "", posted, saved };
   const where = channelMention(row.channel_id);
-  if (!row.answer_id) return void (await say(fillTemplate(COPY.couldntReach, { channel: where })));
+  if (!row.answer_id) return say({ ok: true, text: fillTemplate(COPY.couldntReach, { channel: where }), posted, saved, fallback: "none" });
   const block = `${fillTemplate(COPY.staffAnsweredHere, { staff })}\n${fitText(answer, 1_200)}`;
   await updateQuestion(ctx, guild, row.id, { staff_answer: block });
-  await refreshAnswer(ctx, guild, { ...row, staff_answer: block }, staffWay(core, await core.settings(guild), await readState(ctx, guild)));
-  await say(fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) }));
+  // The card says it went into the reply whatever the edit did (as before); a page says what happened.
+  const edited = await refreshAnswer(ctx, guild, { ...row, staff_answer: block }, staffWay(core, await core.settings(guild), await readState(ctx, guild)));
+  const fallback = edited ? "reply" as const : "none" as const;
+  return say({ ok: true, text: fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) }), posted, saved, fallback });
+}
+
+/**
+ * Keep synced channels, staff availability and the weekly timer in step with settings. A new help requests channel
+ * starts with no problems: the old channel's were about that channel.
+ */
+export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  if (changed.includes("syncChannels")) await forgetUnsynced(ctx, guild, (await core.settings(guild)).syncChannels);
+  if (changed.includes("staffChannel")) await recheckRequests(ctx, core, guild);
+  if (changed.includes("core.timezone")) await armWeekly(core, guild);
+}
+
+/** Clear the help requests channel's problems and offer staff help on answers again. */
+export async function recheckRequests(ctx: Ctx, core: HelpdeskCore, guild: string): Promise<void> {
+  for (const purpose of ["request", "unanswered", "weekly"]) await core.problem(guild, purpose, null);
+  await setStaffDown(ctx, guild, "");
 }
 
 /** The next Monday 10:00 in the server's time zone: the weekly summary's timer. */
@@ -169,9 +322,9 @@ export async function weeklySummary(timer: Timer, ctx: Ctx, core: HelpdeskCore):
   const guild = timer.guild;
   await armWeekly(core, guild, Math.max(Date.now(), timer.due) + 60_000);
   const settings = await core.settings(guild);
-  const week = await weekCounts(ctx, guild);
+  const week = await weekCounts(ctx, guild, settings.helpChannels);
   if (settings.unknownToStaff !== "weekly" || !settings.staffChannel || !week.asked) return;
-  const top = (await unansweredGroups(ctx, guild, Date.now() - 7 * 86_400_000)).sort((a, b) => b.times - a.times).slice(0, 5);
+  const top = (await unansweredGroups(ctx, guild, Date.now() - 7 * 86_400_000, settings.helpChannels)).sort((a, b) => b.times - a.times).slice(0, 5);
   const asked = top.map(row => fillTemplate(COPY.weeklyLine, { question: unmentioned(fitText(row.text.replace(/\s+/g, " "), 100)), times: times(row.times) }));
   await core.post({ guild, channel: settings.staffChannel, purpose: "weekly" }, card({
     title: COPY.weeklyTitle,

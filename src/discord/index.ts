@@ -33,6 +33,7 @@ export * from "./pg-directory.ts";
 export * from "./rest.ts";
 export * from "./server-events.ts";
 export * from "./server-profiles.ts";
+export * from "./server-commands.ts";
 export * from "./threads.ts";
 export * from "./validate.ts";
 export * from "./vault.ts";

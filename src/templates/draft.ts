@@ -3,12 +3,13 @@
  * tool answers. A bot still at the starter bot.ts (or with none) is made from the modules (assembleTemplate); any other
  * gets them added (addModules): new files only, never over one that differs (a conflict, left as it is), and bot.ts
  * rewritten only while it is as generated, else the lines to add. NOTES.md's `## Modules` section is made again for every
- * module the bot then has; the rest of NOTES.md stays. Two plans are refused before anything is written: one that would
- * bundle past BUNDLE_LIMITS, and a module with a dashboard page for a bot whose lib/core is from before pages
+ * module the bot then has; the rest of NOTES.md stays. Plans are refused before anything is written: files past
+ * BUNDLE_LIMITS (assemble.ts's sizeProblems), a bot that would not load (fit.ts: its code past what v8-exec takes, or
+ * too many named modals), and a module with a dashboard page for a bot whose lib/core is older than PAGES_CORE
  * (pagesProblem: the bot updates its template parts first). Otherwise pure: the caller reads and writes the draft.
  */
-import { BundleError, BUNDLE_LIMITS, builds } from "../runtime/build.ts";
-import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, pagePath, pagesProblem, readCatalog, resolveModules, takesCoreFile, TEMPLATES, UI_EXPORT, type CatalogEntry } from "./assemble.ts";
+import { FIT_LIMITS, FORMS_ALREADY, largest, loadSize, templateForms, TOO_BIG_ALREADY, tooBigWords, tooManyFormsWords } from "./fit.ts";
+import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, pagePath, pagesProblem, readCatalog, resolveModules, takesCoreFile, TEMPLATES, UI_EXPORT, UI_EXPORT_WHAT, type CatalogEntry } from "./assemble.ts";
 
 export interface TemplatePlan {
   /** `new`: the bot was the starter, and is made from the modules; `add`: they are added to the bot it is. */
@@ -30,42 +31,41 @@ export interface TemplatePlan {
   botTs: { rewritten: boolean; imports: string[]; compose: string[]; composes: boolean; ui?: true };
 }
 
-const withCommas = (bytes: number) => bytes.toLocaleString("en-US");
 /** The probe's file name in a bot that adds modules to a bot.ts it didn't generate: it imports bot.ts and the new modules. */
 const PROBE = "__template_size.ts";
 
-/** What `check` bundles of a bot's files, in bytes; null when they don't build (check says why, not this). */
-async function bundledBytes(files: Readonly<Record<string, string>>, entry: string): Promise<number | null> {
-  // As check bundles them (src/api/bots.ts, codeOf): notes and pages are not code.
-  const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
-  try { return Buffer.byteLength(await builds.bundle(code, entry)); }
-  catch (error) { if (error instanceof BundleError) return null; throw error; }
-}
-
 /**
- * Throws, before anything is written, when the bot these files make would bundle past BUNDLE_LIMITS.scriptBytes
- * (`check` would fail after the write): the total, how much to lose, and what each added module weighs (bundled alone
- * with core, so about). `probe`: the lines to add to a bot.ts the builder changed, so its code and the new modules are
- * bundled together. About 30 ms for a bot of eight modules; the per-module weights are made only when it refuses.
+ * Throws, before anything is written, when the bot these files make would not load (src/templates/fit.ts): its code
+ * past what v8-exec takes, or more named modals than a bot may have. Its words are for the person, and name the added
+ * modules that add the most: each module's size is its bundle alone with core, so about. `probe`: the lines to add to a
+ * bot.ts the builder changed, so its code and the new modules are bundled together. About 30 ms for a bot of eight
+ * modules; the per-module sizes are made only when it refuses. Forms are the template modules' composed names with
+ * `live`, the names of the bot's live version (fit.ts's liveForms), so its own module's count; each added module's
+ * share is what it adds to them.
  */
-async function checkBundle(files: Readonly<Record<string, string>>, added: readonly string[], probe: { imports: string[]; names: string[] } | undefined, options: { dir: string; catalog: CatalogEntry[]; limit?: number }) {
+async function checkFits(files: Readonly<Record<string, string>>, modules: readonly string[], added: readonly string[], probe: { imports: string[]; names: string[] } | undefined, options: { dir: string; catalog: CatalogEntry[]; limit?: number; live?: readonly string[] }) {
   if (!added.length) return;
-  // The script limit is a parameter so a test can prove the refusal with a smaller one: real modules cannot reach 4 MB
-  // (the heaviest all-in-one is about 1.1 MB), and a check nobody can exercise is a check that will rot.
-  const limit = options.limit ?? BUNDLE_LIMITS.scriptBytes;
+  const adding = modules.length > added.length || probe !== undefined;
+  // The limit is a parameter so a test can prove a refusal just past a bot's own size, with the same code path.
+  const limit = options.limit ?? FIT_LIMITS.characters;
   const entry = probe ? PROBE : "bot.ts";
-  const total = await bundledBytes(probe ? { ...files, [PROBE]: `import * as own from "./bot.ts";\n${probe.imports.join("\n")}\nexport default [own, ${probe.names.join(", ")}];\n` } : files, entry);
-  if (total === null || total <= limit) return;
-  const alone = async (ids: string[]) => await bundledBytes((await assembleTemplate(ids, options)).files, "bot.ts") ?? 0;
-  const core = await alone([]);
-  const weights = (await Promise.all(added.map(async id => [id, Math.max(0, await alone([id]) - core)] as const))).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const rest = total - weights.reduce((sum, [, bytes]) => sum + bytes, 0);
-  throw new Error([
-    `With these modules the bot would bundle to ${withCommas(total)} bytes, over the ${withCommas(limit)} a bot's script may be: check would fail after the files are written. Nothing is written.`,
-    `Drop modules that weigh at least ${withCommas(total - limit)} bytes between them.`,
-    `They weigh about: ${weights.map(([id, bytes]) => `${id} (${Math.round(bytes / 1024)} KB)`).join(", ")}.`,
-    ...rest > limit ? [`Without all of them the bot is still about ${withCommas(rest)} bytes: its own code needs to be shorter.`] : [],
-  ].join(" "));
+  const total = await loadSize(probe ? { ...files, [PROBE]: `import * as own from "./bot.ts";\n${probe.imports.join("\n")}\nexport default [own, ${probe.names.join(", ")}];\n` } : files, entry);
+  if (total !== null && total > limit) {
+    const alone = async (ids: string[]) => await loadSize((await assembleTemplate(ids, options)).files) ?? 0;
+    const core = await alone([]);
+    const sizes = Object.fromEntries(await Promise.all(added.map(async id => [id, Math.max(0, await alone([id]) - core)] as const)));
+    const rest = total - Object.values(sizes).reduce((sum, size) => sum + size, 0);
+    throw new Error(adding && rest > limit ? TOO_BIG_ALREADY : tooBigWords(largest(sizes), adding));
+  }
+  const live = options.live ?? [];
+  const count = async (ids: readonly string[]) => { const forms = await templateForms(ids, options.dir); return forms && new Set([...forms.names, ...live]).size; };
+  const forms = await count(modules);
+  if (forms === null || forms <= FIT_LIMITS.forms) return;
+  const present = modules.filter(id => !added.includes(id));
+  const without = await count(present) ?? 0;
+  const shares = Object.fromEntries(await Promise.all(added.map(async id => [id, (await count([...present, id]) ?? without) - without] as const)));
+  const named = largest(shares);
+  throw new Error(adding && !named.length ? FORMS_ALREADY : tooManyFormsWords(named, adding));
 }
 
 const same = (a: string, b: string) => a.replace(/\r\n/g, "\n").trim() === b.replace(/\r\n/g, "\n").trim();
@@ -78,7 +78,7 @@ export const isStarter = (files: Readonly<Record<string, string>>, starter: stri
 export const templateIds = (ids: readonly string[]) => [...new Set(ids.map(id => id.trim().toLowerCase()).filter(Boolean))];
 
 /** What writing `ids` into a bot with these files takes. Throws, saying why, for an unknown or unoffered id or a bot past its limits. */
-export async function planTemplate(files: Readonly<Record<string, string>>, ids: readonly string[], options: { starter: string; dir?: string; catalog?: CatalogEntry[]; limit?: number }): Promise<TemplatePlan> {
+export async function planTemplate(files: Readonly<Record<string, string>>, ids: readonly string[], options: { starter: string; dir?: string; catalog?: CatalogEntry[]; limit?: number; liveForms?: readonly string[] }): Promise<TemplatePlan> {
   const dir = options.dir ?? TEMPLATES;
   const limit = options.limit;
   const catalog = options.catalog ?? readCatalog(dir);
@@ -110,7 +110,7 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
       else if (files[path] !== content) conflicts.push(path);
     }
     put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(made.modules), dir, version)));
-    await checkBundle({ ...files, ...writes }, made.modules, undefined, { dir, catalog, ...(limit !== undefined ? { limit } : {}) });
+    await checkFits({ ...files, ...writes }, made.modules, made.modules, undefined, { dir, catalog, ...(limit !== undefined ? { limit } : {}) });
     const ui = paged.length > 0;
     return { mode: "new", writes, conflicts, added: made.modules, already: [], modules: made.modules, botTs: { rewritten: true, imports: made.modules.map(importLine), compose: made.modules.map(importName), composes: true, ...(ui ? { ui: true as const } : {}) } };
   }
@@ -121,7 +121,7 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
   Object.assign(writes, adding.files);
   const modules = resolveModules([...present, ...adding.added], catalog).modules.map(entry => entry.id);
   if (adding.added.length) put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(modules), dir, adding.core.bot ?? adding.core.templates)));
-  await checkBundle({ ...files, ...writes }, adding.added, adding.botTs.rewritten ? undefined : { imports: adding.botTs.imports, names: adding.botTs.compose }, { dir, catalog, ...(limit !== undefined ? { limit } : {}) });
+  await checkFits({ ...files, ...writes }, modules, adding.added, adding.botTs.rewritten ? undefined : { imports: adding.botTs.imports, names: adding.botTs.compose }, { dir, catalog, ...(limit !== undefined ? { limit } : {}), ...(options.liveForms ? { live: options.liveForms } : {}) });
   return {
     mode: "add", writes, conflicts: adding.conflicts, added: adding.added,
     already: resolved.modules.map(entry => entry.id).filter(id => present.includes(id)), modules,
@@ -145,7 +145,7 @@ export async function templateAnswer(plan: TemplatePlan, outcome: { written: str
   // The added modules' dashboard pages that were written (docs/design/pages.md): ui/<id>.tsx each.
   const pages = plan.added.map(pagePath).filter(path => plan.writes[path] !== undefined && !missed(path));
   // A module's dashboard page calls its handlers through bot.ts's `ui` export: a bot.ts changed by hand needs that line.
-  const ui = plan.botTs.ui ? `\n// and for the modules' dashboard pages, Ui in the camel-bots type import and this export (a bot.ts with a \`ui\` of its own spreads bot.ui.data and bot.ui.methods into it):\n${UI_EXPORT}` : "";
+  const ui = plan.botTs.ui ? `\n// and for the modules' dashboard pages, ${UI_EXPORT_WHAT}:\n${UI_EXPORT}` : "";
   const lines = `${plan.botTs.imports.join("\n")}${plan.botTs.imports.length ? "\n" : ""}// and in compose([...]), before the bot's own module: ${plan.botTs.compose.join(", ")}${ui}`;
   const botTs = plan.botTs.rewritten && !missed("bot.ts")
     ? `bot.ts composes ${plan.modules.join(", ")}`

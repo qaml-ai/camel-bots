@@ -17,9 +17,9 @@ export const button = (customId: string, label: string, more: Partial<Button> = 
 export const row = (...buttons: Button[]): Row => ({ type: "row", components: buttons });
 
 /** One container (its parts, nulls left out); `ephemeral` for a private reply. */
-export function box(parts: ReadonlyArray<Part | null | false>, ephemeral = false): LayoutMessage {
+export function box(parts: ReadonlyArray<Part | null | false>, ephemeral = false, accent = ACCENT): LayoutMessage {
   const components = parts.filter((part): part is Part => !!part);
-  return { layout: [{ type: "container", accentColor: ACCENT, components }], ...(ephemeral ? { ephemeral: true } : {}) };
+  return { layout: [{ type: "container", accentColor: accent, components }], ...(ephemeral ? { ephemeral: true } : {}) };
 }
 
 /** A short private answer, as a card. */
@@ -157,15 +157,17 @@ function messageOf(settings: WelcomeSettings): string {
 const values = (base: CardBase, count: number, user: string, name: string) =>
   ({ user, name, server: escapeMarkdown(base.server.name), count: formatNumber(count), nth: ordinal(count) });
 
+const titleEmoji = (base: CardBase) => (base.settings.emoji.trim() ? `${base.settings.emoji.trim()} ` : "");
+
 /** One person's card. `test`: setup's Send a test (no ping, no Say hi); `disabled`: setup's preview. */
 export function singleCard(base: CardBase, face: Face, count: number, options: { test?: boolean; disabled?: boolean } = {}): Drawn {
   const filled = values(base, count, userMention(face.id), shownName(face.name));
-  const title = `## ${face.hidden ? COPY.hiddenTitle : fillTemplate(COPY.welcomeTitle, filled)}`;
+  const title = `## ${titleEmoji(base)}${face.hidden ? COPY.hiddenTitle : fillTemplate(base.settings.title, filled)}`;
   const words = fillTemplate(face.hidden ? COPY.hiddenText : messageOf(base.settings), filled);
   const top: Part = !face.hidden && face.avatar ? { type: "section", text: [title, words], accessory: { type: "thumbnail", url: face.avatar } } : text(`${title}\n${words}`);
   const foot = options.test ? COPY.testFooter : fillTemplate(isMilestone(count) ? COPY.milestone : COPY.footer, filled);
   const quiet = options.test || options.disabled;
-  return { message: box([top, quiet ? null : pingLine(base), ...lowerParts(base, !options.test, options.disabled), text(footText(foot, []))]), foot };
+  return { message: box([top, quiet ? null : pingLine(base), ...lowerParts(base, !options.test, options.disabled), text(footText(foot, []))], false, base.settings.accent), foot };
 }
 
 /** A card for 2 to 9 people: each pinged once; people whose names were left out are counted ("and 1 more"), never shown. */
@@ -177,13 +179,13 @@ export function groupCard(base: CardBase, faces: readonly Face[], count: number)
   const pictures = named.filter(face => face.avatar);
   const gallery: Part | null = faces.length <= GALLERY_MAX && pictures.length >= 2 ? { type: "gallery", items: pictures.map(face => ({ url: face.avatar!, description: shownName(face.name) })) } : null;
   const foot = fillTemplate(COPY.groupFooter, { n: formatNumber(faces.length) });
-  return { message: box([text(`## ${COPY.groupTitle}\n${fillTemplate(messageOf(base.settings), filled)}`), pingLine(base), gallery, ...lowerParts(base, true), text(footText(foot, []))]), foot };
+  return { message: box([text(`## ${titleEmoji(base)}${COPY.groupTitle}\n${fillTemplate(messageOf(base.settings), filled)}`), pingLine(base), gallery, ...lowerParts(base, true), text(footText(foot, []))], false, base.settings.accent), foot };
 }
 
 /** A card for many (or anyone in a raid): no names, no pings, no pictures, no Say hi. */
 export function waveCard(base: CardBase, n: number, count: number): LayoutMessage {
   const filled = { n: formatNumber(n), server: escapeMarkdown(base.server.name), count: formatNumber(count) };
-  return box([text(`## ${COPY.groupTitle}\n${fillTemplate(COPY.waveText, filled)}`), ...lowerParts(base, false), text(`-# ${fillTemplate(COPY.waveFooter, filled)}`)]);
+  return box([text(`## ${titleEmoji(base)}${COPY.groupTitle}\n${fillTemplate(COPY.waveText, filled)}`), ...lowerParts(base, false), text(`-# ${fillTemplate(COPY.waveFooter, filled)}`)], false, base.settings.accent);
 }
 
 /** The Start here card: the server's words and icon, the guide, Rules, Pick your roles and other modules' buttons. */
@@ -194,5 +196,5 @@ export function startCard(base: CardBase): LayoutMessage {
   return box([
     base.server.icon ? { type: "section", text: [title, words], accessory: { type: "thumbnail", url: base.server.icon } } : text(`${title}\n${words}`),
     guide.length ? text(guide.join("\n")) : null, cardButtons(base, { sayHi: false, extra: true }), base.rules ? text(`-# ${COPY.startFooter}`) : null,
-  ]);
+  ], false, base.settings.accent);
 }

@@ -9,7 +9,7 @@ import { whyNot } from "./eligibility.ts";
 import { refreshPanels } from "./panel.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
 import { appsOf, deleteApp, getApp, insertApp, listPositions, nextNumber, saveApp, type Position } from "./store.ts";
-import { startThread } from "./thread.ts";
+import { orBusy, startThread } from "./thread.ts";
 import { linkButton, messageLink, row } from "./views.ts";
 
 export async function applyClick(event: InteractionEvent, ctx: Ctx, core: AppsCore, positionId: string): Promise<void> {
@@ -43,5 +43,5 @@ async function openApplication(event: InteractionEvent, ctx: Ctx, core: AppsCore
   await core.problem(guild, "thread", null);
   await startThread(ctx, core, app);
   await armDraft(core, app, settings);
-  await ctx.reply({ ...privately(COPY.ready(channelMention(thread))), components: [row(linkButton(messageLink(guild, thread), COPY.goToIt))] });
+  await orBusy(ctx.reply({ ...privately(COPY.ready(channelMention(thread))), components: [row(linkButton(messageLink(guild, thread), COPY.goToIt))] }));
 }

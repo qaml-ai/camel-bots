@@ -62,7 +62,12 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   await node.db.query("insert into app_bots(bot,owner) values ('pages',$1)", [U]);
   await node.db.query("insert into sessions(id,user_id,discord_tokens,expires_at) values ('test-session',$1,'fake',now() + interval '1 hour')", [M]);
   let files = { "bot.ts": source, "ui/index.tsx": page,
-    "ui/cases.tsx": 'import { Page, Text } from "@camel/ui"; export default <Page title="Cases" access="member"><Text>Cases</Text></Page>;' };
+    // A method runs only as a page offers it, and a read as a page fetches it: these are the buttons that refuse and
+    // crash, and the reads that write, answer too much and refuse. A fetch takes only the names its page sends: the
+    // people list's search, filter and pages.
+    "ui/cases.tsx": 'import { Page, Text, Button, Table, bot } from "@camel/ui"; export default <Page title="Cases" access="member"><Text>Cases</Text><Button action={bot.method("gate")} label="Gate"/><Button action={bot.method("boom")} label="Boom"/>'
+      + '<Text>{bot.data("sneaky")}</Text><Text>{bot.data("big")}</Text><Text>{bot.data("closed")}</Text>'
+      + '<Table of={bot.data("people").rows} paged limit={25} search="Search" filters={[{ name: "role", label: "Role", choices: [{ label: "Anyone", value: "any" }, { label: "Mods", value: "mods" }] }]} columns={[{ key: "member", label: "Member" }]} /></Page>;' };
   const bots = new Bots({ db: node.db, pool: v8, versions: node.versions, dispatcher: node.dispatcher, rest: {}, drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
   const build = await bots.bundle("pages", files);
   assert.ok(build.ok);
@@ -119,14 +124,16 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
     assert.deepEqual(await list({ page: 1, limit: 10 }), { ok: true, value: { rows: [{ member: M, asked: { page: 1, limit: 10 } }], total: 41 } });
     // What the handler's `input` does not take is refused before the handler runs. The owner is told which arg.
     for (const [args, problem] of [[{ q: 7 }, "$.q: expected text"], [{ page: "2" }, "$.page: expected a finite integer"], [{ page: 1.5 }, "$.page: expected a finite integer"],
-      [{ page: 0 }, "$.page: use at least 1"], [{ limit: 500 }, "$.limit: use at most 100"], [{ q: Q, sort: ROLE }, "$.sort: no such field"]] as const) {
+      [{ page: 0 }, "$.page: use at least 1"], [{ limit: 500 }, "$.limit: use at most 100"]] as const) {
       assert.deepEqual(await list(args), { ok: false, error: { status: 400, code: "request", message: `The data's args: ${problem}` } }, JSON.stringify(args));
     }
+    // A name no part of a page sends is the page API's to refuse, as a missing handler, before the bot is asked.
+    assert.deepEqual(await list({ q: Q, sort: ROLE }), { ok: false, error: { status: 403, code: "page_forbidden", message: "You no longer have access" } });
   });
   // The whole way through a node, no log line holds the search text or the filter's value: the page call's line says
   // which handler, as whom and how it ended. Nothing kept in Postgres holds them either.
   assert.deepEqual(said.filter(line => line.includes(Q) || line.includes(ROLE)), []);
-  assert.deepEqual(pageCalls(said), [...Array.from({ length: 2 }, () => ["people", "owner", "ok"]), ...Array.from({ length: 6 }, () => ["people", "owner", "request"])]);
+  assert.deepEqual(pageCalls(said), [...Array.from({ length: 2 }, () => ["people", "owner", "ok"]), ...Array.from({ length: 5 }, () => ["people", "owner", "request"])]);
   const { rows: [kept] } = await node.db.query(`select
     (select count(*)::int from bot_events e where e::text ~ $1) as events,
     (select count(*)::int from bot_event_payloads p where p::text ~ $1) as payloads,
@@ -468,7 +475,7 @@ export const ui = {
 }; export default { async message() {} };`;
 const saidPages = {
   "ui/index.tsx": `import { Page, Text, Button, bot } from "@camel/ui";
-export default (<Page title="Everyone" access="member"><Text>{bot.data("everyone")}</Text><Button action={bot.method("own")} label="Own"/></Page>);`,
+export default (<Page title="Everyone" access="member"><Text>{bot.data("everyone")}</Text><Button action={bot.method("own")} label="Own"/><Button action={bot.method("manage")} label="Manage"/><Button action={bot.method("join")} label="Join"/><Button action={bot.method("explode")} label="Explode"/><Text>{bot.data("boom")}</Text></Page>);`,
   // For members, with a title read from data only an admin may read.
   "ui/season.tsx": `import { Page, Text, bot } from "@camel/ui";
 export default (<Page title={bot.data("season").name} access="member"><Text>{bot.data("everyone")}</Text></Page>);`,
