@@ -585,7 +585,7 @@ export const PAGE = {
   /** Only the first 3 on a type's ping list are checked here: `people` are those of them pinged now (mentions, or ""), `more` the rest. */
   pingedMore: (people: string, more: number) => people ? `${people} and ${more} more on the list`
     : `The first 3 on the list don't handle these now. ${more} more ${more === 1 ? "is" : "are"} on it.`,
-  offers:(types: string) => `Offers ${types}.`,
+  offers: (types: string) => `Offers ${types}.`,
   pingLine: (types: string) => `You handle ${types} tickets.`,
   noPing: "You aren't on the staff for any ticket type, so there's nothing to ping you for. Add one of your roles under Who handles tickets.",
   pingRoleOff: "This role can't be pinged yet. In Server Settings, open Roles, pick it, and turn on Allow anyone to @mention this role.",
