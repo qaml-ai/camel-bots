@@ -88,16 +88,20 @@ export class MigrationRepair {
   constructor(deps: MigrationRepairDeps) { this.deps = deps; }
 
   /**
-   * restorePlan, without the longer lists of versions whose recorded events all failed on their steps (a step SQLite
-   * refused, say): their steps never ran, so they are never put back. A version with no recorded events still counts.
+   * restorePlan, without a version's longer list for a database when none of its recorded events got past that
+   * database's steps (a step SQLite refused, say): they never ran there, so they are never put back. Each event runs a
+   * server's steps, then the bot-wide database's, each committed on its own (src/app/event-stores.ts), so a failure on the
+   * bot-wide one ("(shared)") comes after the server's steps ran. A version with no recorded events still counts.
    */
   private async planOf(bot: string, live: { version: number; manifest: Steps }, versions: Array<{ version: number; manifest: Steps }>): Promise<RestorePlan> {
     const longer = versions.filter(entry => restorePlan(live, [entry]).status === "restore").map(entry => entry.version);
     if (!longer.length) return restorePlan(live, versions);
-    const { rows } = await this.deps.db.query(`select version from bot_events where bot = $1 and version = any($2::int[])
-      group by version having not bool_or(ok or coalesce(error, '') not like 'Database migration failed (%')`, [bot, longer]);
-    const never = new Set(rows.map(row => row.version as number));
-    return restorePlan(live, versions.filter(entry => !never.has(entry.version)));
+    const { rows } = await this.deps.db.query(`select version,
+        bool_or(ok or coalesce(error, '') not like 'Database migration failed (%') as base,
+        bool_or(ok or coalesce(error, '') not like 'Database migration failed (%' or error like 'Database migration failed (shared)%') as server
+      from bot_events where bot = $1 and version = any($2::int[]) group by version`, [bot, longer]);
+    const ran = new Map(rows.map(row => [row.version as number, { server: row.server as boolean, base: row.base as boolean }]));
+    return restorePlan(live, versions, (version, role) => ran.get(version)?.[role] === false);
   }
 
   /** One bot: what the rule puts back, and with `dryRun` false, the repaired version released. */

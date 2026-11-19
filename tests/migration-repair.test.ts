@@ -152,6 +152,25 @@ test("a longer list whose version's events all failed on its steps never ran, an
   assert.deepEqual((await repair.repair(bot, { dryRun: true, ...by })).restores, [{ field: "migrations", live: 1, restored: 2, from: 2 }]);
 });
 
+test("a version that failed only on the bot-wide database still ran its servers' steps, which run first", async () => {
+  // trade-core as it was: v5 added the 12 server steps and dropped the bot-wide one, so its every event failed on the
+  // bot-wide database after each server's steps had run; v6 and v7 put the bot-wide step back and dropped the 12.
+  const SHARED = { ...SERVER, sharedMigrations: ["create table if not exists notes (id integer primary key)"] };
+  const bot = await newBot([SHARED, SHARED, SHARED, SHARED, { ...SERVER, migrations: STEPS }, SHARED, SHARED]);
+  const failedOn = (on: string, version: number, error: string) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, guild)
+    values ($1, $2, 'message', false, $3, 5, 'node', 'g1')`, [on, version, error]);
+  await failedOn(bot, 5, `Database migration failed (shared): Storage migration failed: ${REMOVED}`);
+  await failedOn(bot, 7, `Database migration failed (g1): Storage migration failed: ${REMOVED}`);
+  const { repair } = repairWith(() => ({ ok: true, manifest: { ...SHARED, migrations: STEPS } as BotManifest, problems: [] }));
+  const view = await repair.repair(bot, { dryRun: true, ...by });
+  assert.deepEqual([view.status, view.restores], ["restorable", [{ field: "migrations", live: 0, restored: 12, from: 5 }]]);
+
+  // The other way round: a version whose bot-wide steps only ever failed never ran them.
+  const base = await newBot([SERVER, { ...SERVER, sharedMigrations: [STEPS[0]!] }, SERVER]);
+  await failedOn(base, 2, "Database migration failed (shared): Storage migration failed: SQLITE_ERROR: no such table: x");
+  assert.equal((await repair.repair(base, { dryRun: true, ...by })).status, "nothing");
+});
+
 test("applied, it releases the edited code as the team's, on the live version, with its manifest checked again", async () => {
   const bot = await newBot(TRADE_CORE);
   const { repair, checks, releases } = repairWith(passes);

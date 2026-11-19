@@ -114,16 +114,18 @@ export type RestorePlan =
  * The repair's rule (scripts/ops.ts repair migrations): per database, among the bot's other versions, the longest list
  * the live list starts. Those longer lists must agree with one another (each starts the longest): when two differ after
  * the live list, a person decides which one the databases ran. Lists the live one doesn't start are left out: they
- * conflict with what runs now, and no repair takes them.
+ * conflict with what runs now, and no repair takes them. `skip` leaves out one version's list for one database (steps
+ * that never ran there).
  */
-export function restorePlan(live: { version: number; manifest: Steps }, versions: ReadonlyArray<{ version: number; manifest: Steps }>): RestorePlan {
+export function restorePlan(live: { version: number; manifest: Steps }, versions: ReadonlyArray<{ version: number; manifest: Steps }>,
+  skip?: (version: number, role: StepsRole) => boolean): RestorePlan {
   const ran = stepsOf(live.manifest);
   const restores: StepsRestore[] = [];
   for (const role of ["server", "base"] as const) {
     const now = ran[role];
     if (now === null) continue;
     const longer = versions
-      .filter(entry => entry.version !== live.version)
+      .filter(entry => entry.version !== live.version && !skip?.(entry.version, role))
       .map(entry => ({ version: entry.version, steps: stepsOf(entry.manifest)[role] }))
       .filter((entry): entry is { version: number; steps: string[] } => !!entry.steps && entry.steps.length > now.length && startsWith(entry.steps, now))
       .sort((a, b) => b.steps.length - a.steps.length || b.version - a.version);
