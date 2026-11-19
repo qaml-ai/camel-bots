@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795111680124,
+  "recordedAt": 1795114386453,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "bcaf773fd2ad49c9",
+    "sourceHash": "a47aa09d547b2231",
     "root": {
       "t": "Page",
       "p": {
@@ -1416,6 +1416,9 @@
                                   "equals": true
                                 }
                               },
+                              "required": {
+                                "lit": true
+                              },
                               "hint": {
                                 "lit": "What the note answers, in a few words."
                               }
@@ -2258,6 +2261,27 @@
                             "row": [
                               "tone"
                             ]
+                          },
+                          "unless": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
                           }
                         }
                       },
@@ -2277,22 +2301,6 @@
                           "when": {
                             "row": [
                               "rating_tag"
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "Tag",
-                        "p": {
-                          "text": {
-                            "lit": "Check on them"
-                          },
-                          "tone": {
-                            "lit": "warning"
-                          },
-                          "when": {
-                            "row": [
-                              "checked"
                             ]
                           }
                         }
@@ -3145,6 +3153,21 @@
                   "time": {
                     "row": [
                       "at"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Tag",
+                "p": {
+                  "text": {
+                    "row": [
+                      "tag"
+                    ]
+                  },
+                  "tone": {
+                    "row": [
+                      "tone"
                     ]
                   }
                 }
@@ -4027,6 +4050,9 @@
                           "key": "save",
                           "equals": true
                         }
+                      },
+                      "required": {
+                        "lit": true
                       },
                       "hint": {
                         "lit": "What the note answers, in a few words."
@@ -5254,7 +5280,7 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795100880122,
+            "at": 1795103586450,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
@@ -5278,7 +5304,7 @@
           },
           {
             "id": 2,
-            "at": 1795028880122,
+            "at": 1795031586450,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
@@ -5302,7 +5328,7 @@
           },
           {
             "id": 3,
-            "at": 1794956880122,
+            "at": 1794959586450,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
@@ -5326,7 +5352,7 @@
           },
           {
             "id": 4,
-            "at": 1794884880122,
+            "at": 1794887586450,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
@@ -5708,7 +5734,7 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795100880122,
+            "at": 1795103586450,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
@@ -5732,7 +5758,7 @@
           },
           {
             "id": 2,
-            "at": 1795028880122,
+            "at": 1795031586450,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
@@ -5756,7 +5782,7 @@
           },
           {
             "id": 3,
-            "at": 1794956880122,
+            "at": 1794959586450,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
@@ -5780,7 +5806,7 @@
           },
           {
             "id": 4,
-            "at": 1794884880122,
+            "at": 1794887586450,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
@@ -5894,7 +5920,7 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795100880122,
+            "at": 1795103586450,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
@@ -5918,7 +5944,7 @@
           },
           {
             "id": 2,
-            "at": 1795028880122,
+            "at": 1795031586450,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
@@ -5942,7 +5968,7 @@
           },
           {
             "id": 3,
-            "at": 1794956880122,
+            "at": 1794959586450,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
@@ -5966,7 +5992,7 @@
           },
           {
             "id": 4,
-            "at": 1794884880122,
+            "at": 1794887586450,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
