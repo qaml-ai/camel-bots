@@ -12,6 +12,7 @@ import { eventJob, eventTimer, resumeEvent } from "./timeline.ts";
 import { hostClick, manageCard, moveClick, pickClick, promote, rsvpClick, upcomingCard, whoPage } from "./rsvp.ts";
 import { checkChannel } from "./views.ts";
 import { sweep } from "./sweep.ts";
+import { eventsUi } from "./dashboard.ts";
 
 const staffOnly = HOSTS.length ? { requires: [...HOSTS] } : {};
 const COMMANDS: Command[] = [
@@ -43,6 +44,7 @@ export default defineModule({
   description: "Events with sign-ups, a waiting list and a reminder ping.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
+  ui: eventsUi,
   // A host's buttons check core.isStaff; every time follows the server's zone.
   staff: true,
   timezone: true,

@@ -7,10 +7,15 @@ import { DEFAULT_TIME, EVENT_LENGTH, MAX_EVENTS, TEXT } from "./config.ts";
 import { pingRoleOf, type EventsCore } from "./settings.ts";
 import { deleteEvent, getDraft, getEvent, insertEvent, patchEvent, saveDraft, updateDraft, type EventRow } from "./store.ts";
 import { arm } from "./timeline.ts";
-import { button, channelSelect, checkChannel, checkLine, clockText, describeRule, eventCard, jump, named, panel, passes, postTo, quietTitle, row, say, show, zoneName, zoneSelect } from "./views.ts";
+import { button, channelSelect, checkChannel, checkLine, clockText, describeRule, eventCard, jump, named, panel, passes, postTo, quietTitle, row, say, show, zoneName, zoneSelect, type Check } from "./views.ts";
 
 /** What plan's form said (every field optional, since Change opens the same form), and the preview's choices since. */
 interface EventDraft { title: string; when: string; where: string; details: string; spots: string; channel: string; home: string; remind: string; ampm?: "am" | "pm"; role?: boolean }
+
+/** Resolved fields for a new event or its preview. */
+export interface EventValues { title: string; place: string; details: string; spots: number | null; channel: string; home: string; remind: string; when: When; role: string | null }
+export type CreateResult = { ok: true; id: number; channel: string; messageId: string }
+  | { ok: false; why: "check"; check: Check } | { ok: false; why: "tooMany" } | { ok: false; why: "post"; busy: boolean; text: string };
 
 /** A form's answer, kept when left empty, removed with "none". */
 export const keepOr = (typed: string | undefined, old: string) => (!typed?.trim() ? old : /^none$/i.test(typed.trim()) ? "" : typed.trim());
@@ -40,12 +45,18 @@ export async function planForm(event: InteractionEvent, ctx: Ctx, core: EventsCo
   await ctx.reply(await preview(ctx, core, guild, await saveDraft(ctx, guild, event.user.id, "event", draft), draft, event.user.id, event.user.name));
 }
 
-/** A draft as the event it would be (shown in the preview, and saved). */
-function asEvent(draft: EventDraft, when: When, host: string, name: string, role: boolean): Omit<EventRow, "guild_id" | "id"> {
+/** A draft's fields, with its time, spots and role resolved. */
+function draftValues(draft: EventDraft, when: When, role: string | null): EventValues {
+  return { title: draft.title, place: draft.where, details: draft.details, spots: spotsOf(draft.spots, null), channel: draft.channel, home: draft.home, remind: draft.remind, when, role };
+}
+
+/** The event it would be (shown in the preview, and saved). */
+export function asEvent(host: { id: string; name: string }, values: EventValues): Omit<EventRow, "guild_id" | "id"> {
+  const { when, role } = values;
   const now = Date.now();
   return {
-    channel_id: draft.channel, message_id: null, home_channel_id: draft.home, host_id: host, host_name: name, title: quietTitle(draft.title.slice(0, 100)), details: draft.details.slice(0, 1_000),
-    place: draft.where.slice(0, 100), starts_at: when.at, ends_at: when.at + (when.length ?? EVENT_LENGTH), zone: when.zone, spots: spotsOf(draft.spots, null), remind: draft.remind,
+    channel_id: values.channel, message_id: null, home_channel_id: values.home, host_id: host.id, host_name: host.name, title: quietTitle(values.title.slice(0, 100)), details: values.details.slice(0, 1_000),
+    place: values.place.slice(0, 100), starts_at: when.at, ends_at: when.at + (when.length ?? EVENT_LENGTH), zone: when.zone, spots: values.spots, remind: values.remind,
     rule: when.repeat ? JSON.stringify(when.repeat) : null, series_id: 0, series_at: null, series_zone: null, series_len: null, next_step: null, next_at: null, state: "scheduled", card_gone: 0, ping_role: role ? 1 : 0,
     next_id: null, created_at: now, updated_at: now,
   };
@@ -64,7 +75,7 @@ async function preview(ctx: Ctx, core: EventsCore, guild: string, n: number, dra
   if (!when) return panel(error!, [row({ ...change, style: "primary" }, button(`${id}:cancel`, TEXT.cancel))]);
   const check = await checkChannel(ctx, core, guild, draft.channel);
   const role = pingRoleOf(settings) && (draft.role ?? true) ? pingRoleOf(settings) : null;
-  const card = eventCard({ guild_id: guild, id: 0, ...asEvent(draft, when, host, name, !!role) }, [], { preview: true }) as { layout: never[] };
+  const card = eventCard({ guild_id: guild, id: 0, ...asEvent({ id: host, name }, draftValues(draft, when, role)) }, [], { preview: true }) as { layout: never[] };
   const lines = [
     say(TEXT.postsIn, { channel: channelMention(draft.channel), remind: (TEXT.remindChoices[draft.remind] ?? "").toLowerCase() }) + (when.repeat ? say(TEXT.repeats, { rule: describeRule(when.repeat) }) : ""),
     noZone ? (askZone ? TEXT.noZone : TEXT.noZoneMember) : say(TEXT.zoneLine, { zone: zoneName(when.zone), clock: timestamp(when.at, "t") }),
@@ -121,21 +132,34 @@ async function postEvent(event: InteractionEvent, ctx: Ctx, core: EventsCore, n:
   const settings = await core.settings(guild);
   const { when } = readEventTime(draft.when, await core.timezone(guild), draft.ampm);
   const again = async (notice?: string) => void (await show(event, ctx, notice ? panel(notice, [row(button(`events:e:${n}:check`, TEXT.checkAgain, "primary"))]) : await preview(ctx, core, guild, n, draft, event.user.id, event.user.name)));
-  if (!when || !passes(await checkChannel(ctx, core, guild, draft.channel))) return again();
-  const [{ n: planned } = { n: 0 }] = await ctx.sql.query<{ n: number }>("select count(*) as n from events_events where guild_id = ? and state in ('scheduled', 'live')", guild);
-  if (planned >= MAX_EVENTS) return void (await show(event, ctx, panel(named(core, TEXT.tooMany))));
+  if (!when) return again();
   const role = pingRoleOf(settings) && (draft.role ?? true) ? pingRoleOf(settings) : null;
-  const id = await insertEvent(ctx, guild, asEvent(draft, when, event.user.id, event.user.name, !!role));
+  const result = await createEvent(ctx, core, guild, event.user, draftValues(draft, when, role));
+  if (!result.ok) {
+    if (result.why === "check") return again();
+    if (result.why === "tooMany") return void (await show(event, ctx, panel(named(core, TEXT.tooMany))));
+    return again(result.busy ? TEXT.checkPost : `⚠️ ${result.text}`);
+  }
+  await updateDraft(ctx, guild, event.user.id, "event", null);
+  await show(event, ctx, panel(say(TEXT.eventUp, { id: result.id, channel: channelMention(result.channel), link: jump(guild, result.channel, result.messageId) }), [], COLORS.good));
+}
+
+/** Check, save and post a new event, then arm its timers. A refused card saves nothing. */
+export async function createEvent(ctx: Ctx, core: EventsCore, guild: string, host: { id: string; name: string }, values: EventValues, options?: { fresh?: boolean }): Promise<CreateResult> {
+  const check = await checkChannel(ctx, core, guild, values.channel, options?.fresh);
+  if (!passes(check)) return { ok: false, why: "check", check };
+  const [{ n: planned } = { n: 0 }] = await ctx.sql.query<{ n: number }>("select count(*) as n from events_events where guild_id = ? and state in ('scheduled', 'live')", guild);
+  if (planned >= MAX_EVENTS) return { ok: false, why: "tooMany" };
+  const id = await insertEvent(ctx, guild, asEvent(host, values));
   await patchEvent(ctx, guild, id, { series_id: id });
   const saved = (await getEvent(ctx, guild, id))!;
-  const sent = await postTo(core, { guild, channel: saved.channel_id, purpose: `event-${id}` }, eventCard(saved, [], { role }));
+  const sent = await postTo(core, { guild, channel: saved.channel_id, purpose: `event-${id}` }, eventCard(saved, [], { role: values.role }));
   if (!sent.ok) {
     await deleteEvent(ctx, guild, id);
     await core.problem(guild, `event-${id}`, null);
-    return again(sent.problem === "busy" ? TEXT.checkPost : `⚠️ ${sent.text}`);
+    return { ok: false, why: "post", busy: sent.problem === "busy", text: sent.text };
   }
   await patchEvent(ctx, guild, id, { message_id: sent.id });
   await arm(ctx, core, { ...saved, message_id: sent.id });
-  await updateDraft(ctx, guild, event.user.id, "event", null);
-  await show(event, ctx, panel(say(TEXT.eventUp, { id, channel: channelMention(saved.channel_id), link: jump(guild, saved.channel_id, sent.id) }), [], COLORS.good));
+  return { ok: true, id, channel: saved.channel_id, messageId: sent.id };
 }

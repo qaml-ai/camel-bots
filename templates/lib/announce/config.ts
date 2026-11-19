@@ -46,6 +46,7 @@ export const TEXT = {
   rolesPing: "-# Role mentions in the text ping those roles.", rolesQuiet: "-# Role mentions show as @role and don't notify anyone.",
   listStill: "-# People on the 🔔 ping list are pinged.",
   badPicture: "⚠️ The picture link must be a web address that starts with https.",
+  badText: "Write a message with 1 to 3,000 characters.",
   variantsTip: "-# Tip. To post something different each time, put a line with only --- between the messages.",
   variantsShown: "-# Message 1 of {count} shown. Each post uses the next one, then starts again.",
   discordPicture: "⚠️ That picture is a Discord file link, which stops working after a day. Use a link from somewhere else, or post it now.",

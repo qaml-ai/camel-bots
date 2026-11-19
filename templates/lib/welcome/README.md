@@ -80,16 +80,104 @@ uncaught in a join, a leave or I agree.
 
 ## Settings (/settings, Welcome page)
 
-Welcome channel (empty: the system channel), message, channels to point to, Start here text, picture, Welcome them,
-roles for everyone who joins, the wait before them, role for agreeing, roles for bots, Say hi, check names, goodbyes
+Welcome channel (empty: the system channel), message, welcome title, emoji before the title, channels to point to,
+Start here text, picture, Welcome them, roles for everyone who joins, the wait before them, role for agreeing, roles
+for bots, Say hi, check names, goodbyes
 (on/off, channel, message), join log channel, Also point to (Discord's own pages), and with `WELCOME_DM` the DM and its
 message, and with `ROLE_PINGS` Ping a role. /settings' role pickers are checked after a change as setup's are.
+Card colour (`accent`, an integer from 0 to 16,777,215) is kept out of /settings. It defaults to `ACCENT`; setup panels
+always use `ACCENT`.
+
+## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
+
+The bot's `ui/welcome.tsx` is for server managers (`access="guildAdmin"`, order 12). It shows this week's joins,
+welcomes, leaves and waiting cards, then the setup checklist. Its tabs are Welcome card, Roles, Start here, Goodbye
+and log, and People. The welcome, Start here and goodbye forms preview the same messages the bot posts. Role menus
+are still built with the menu command in Discord. Role pings have no dashboard controls. The Welcome card tab has a
+Welcome DM part (a Switch and the DM words) only when `WELCOME_DM` is on in `config.ts`; on Camel's app it says the DMs
+won't send (`PAGE.dmLine`, chosen by `onCamelApp(ctx)` in `dashboard.ts`; /settings shows the same line). No page
+method sends a DM.
+
+Every handler needs Manage Server. Reads change nothing and use the selected server's database with `guild_id = ?`
+filters. Methods check the caller's permission fresh. Picking a welcome, goodbye, log or posting channel also needs
+View Channel and Send Messages there; guide channels need View Channel. A failed permission read refuses the save.
+Roles go through setup's `checkPicks` with this caller, and the done words name any roles it left out. A channel or role
+picked from a picker Field is checked by `core.checkSettingIn` (this server's listing), on every call: a hand-made call with
+another server's id is refused. A bot role newly picked (not already saved) must be below the caller's highest role, not have
+Administrator or Manage Server, and not hold any permission the caller lacks (`memberPermissions(guild, caller, null)` against
+the role's permissions; the server's owner is exempt from all of it), and never a managed role or @everyone: the refusal uses
+`PAGE.roleCut`'s words (`powers` for Administrator or Manage Server, `yours` for a permission the caller lacks). The roles save
+reads `listRoles` once and passes it on. Roles already saved stay. A role newly picked for new members, the bot or agreeing to the rules
+also needs the caller to hold Manage Roles (or Administrator, or own the server), as Discord asks of anyone giving a role:
+the host names only some permissions, so a role's own list can't show all it holds.
+
+Data:
+
+- `welcome_overview()` returns `joined`, `welcomed`, `left`, `waiting`, `hidden`, `waiting_hint`, `checks` and `days`.
+  Counts cover joins in the last 7 days; `days` has seven local calendar days ending today, with `id`, short weekday
+  `day`, `joined` and `left`. `checks` has `id`, `tag`, `tone`, `text`, from setup's checks and the saved joins probe.
+  It never runs that probe. It adds a row for each of the module's own problems from `core.problems` (setup's post and
+  role rows already say the kept ones).
+  Form defaults are `channel`, `title`, `emoji`, `message`, `color`, `picture`, `when`, `when_choices`, `say_hi`,
+  `check_names`, `roles`, `delay`, `bot_roles`, `agree_role`, `verifies`, `start_text`, `guide` (`id`, `channel`,
+  `note`), `rules` (`id`, `text`), `discord_page`, `goodbye`, `goodbye_channel`, `goodbye_message`, `log_channel`, and `has_dm`, `dm`, `dm_message` (`has_dm` is `WELCOME_DM`).
+  `test_line` and `start_line` always have words; `roles_line`, `menus_line` and `dm_line` are present when they apply.
+- `welcome_preview({ kind, ...fields })` returns `{ card }`, a Message. `kind` is `welcome` or `goodbye`. Every field of
+  those two forms is optional. It also accepts their fixed `part` argument.
+- `welcome_start_preview({ start_text?, welcome_guide?, welcome_rules?, discord_page? })` returns the Start here card
+  the same way. It has its own handler because the page host asks every method a live preview sits under for that
+  Form's required lists, so a shared preview would refuse the other two. The welcome face is the
+  caller, with their member avatar and the server's member count plus one. Invalid picture links and colours are
+  left out of the preview; saving refuses them.
+- `welcome_people({ show?, q?, page?, limit? })` returns `{ rows, total }`, newest joins first, 25 at most per page.
+  `show` is `all`, `welcomed`, `hidden`, `waiting` or `left`. Each row has `id`, `user_id`, cleaned `name`, default
+  `avatar`, `joined_at`, `status`, `tone`, `roles_line`, `can_name`. Hidden names remain visible to managers, as in
+  the join log. A row's `can_name` is only a display hint; the method checks the join and current membership again.
+
+Methods return `{ done }` and use only the server and caller supplied by the page host:
+
+- `welcome_save({ part, ...fields })`: `card` takes `welcome_channel`, `title`, `welcome_emoji`, `message`,
+  `welcome_color`, `picture`; `when` takes `when`; `sayHi`, `checkNames` and `goodbyeOn` take `on`; `roles` takes
+  `welcome_roles`, `welcome_delay`, `welcome_bot_roles`; `agree` takes `welcome_agree_role`; `goodbye` takes
+  `welcome_goodbye_channel`, `goodbye_message`; `log` takes `welcome_log_channel`; `dmOn` takes `on` and `dm` takes
+  `dm_message` (both refused while `WELCOME_DM` is off). The agreeing role is refused
+  when verification is installed. Each value goes through `core.checkSetting`, or `core.checkSettingIn` for channels and roles (a no refuses with its words), then `core.setSetting`, or setup's plain helpers, then `welcomeSettingsChanged`
+  with the changed keys, as /settings does. An empty channel or agreeing role clears it. Roles for bots are checked as /settings checks them
+  (see above), and only when the list changed. `@everyone` or `@here` newly typed in the title or message needs Mention Everyone in the
+  welcome channel, in the goodbye message the goodbye channel, in the Start here text, a rule or a channel note the Start here
+  card's channel (checked when the card is redrawn, and when it is posted, for the saved words). A channel note is also checked
+  against the welcome channel, since every welcome card shows the notes. Moving the welcome or goodbye channel makes the saved
+  words (and the notes) new there, so they are checked again. Goodbyes that are on with no goodbye channel go to the welcome
+  channel, so moving it checks the goodbye message too; "Send a test" and "Welcome them by name" need the presser to have
+  Mention Everyone in the welcome channel when the saved title, message or notes ping. A member named
+  `@everyone` or `@here` can't ping: `shownName` puts a zero-width joiner after every `@`. A Start here card deleted in Discord
+  (or in a deleted channel, or one the bot isn't added to) is the "not posted" state (`start.gone`): saves succeed and the overview
+  says to post it again. A save that would redraw the posted card where the caller can't see and post saves the settings, skips
+  the redraw and says `PAGE.done.startLater`: the card shows them the next time it is redrawn or posted (a role menu change, /settings,
+  the `start` timer, or someone who can post saving or posting it). When the caller's permission read fails because the
+  channel is gone or the bot isn't added (`classifyRefusal`), the save marks the card gone (`start.gone`) and answers as usual.
+- `welcome_guide({ start_text, welcome_guide, welcome_rules, discord_page })` saves the Start here form together.
+  `welcome_guide` holds up to 5 `{ channel, note? }` rows; `welcome_rules` up to 15 `{ text }` rows. It uses
+  `saveGuideChannels`, `saveChannelNotes` and `saveRules` with their individual refreshes off, then the same change
+  hook redraws once. The hook also accepts `notes` and `rules` for those state changes. Discord's forms keep their
+  own refreshes. Row ids from defaults are accepted by the handlers but are not saved.
+- `welcome_send({ what, welcome_post_channel?, member? })`: `test` calls setup's `sendTest` (you as the new member, deleted after
+  a minute), with a 20-second cooldown per caller and server. `start` uses `putStartCard`, the same function
+  `postStart` calls, replacing the old card. `name` calls the join log's `nameThem` only for a hidden join of the
+  last 7 days, still in the server and not already named. It also checks the caller can post in the welcome channel.
+  If the welcome is queued by the existing batch, its done words say that.
+
+Safe to change: labels, help, card defaults, and layout using the existing fields. Keep the `welcome_` prefix on
+pickers, colour, emoji, duration and FieldLists (their child fields keep their short names). Do not rename released
+handlers or fields, weaken permissions, skip the shared change hook, write in a read, or widen a query to other
+servers. Tests for compilation, field names and the seven-handler budget (4 data, 3 methods) are in `tests/templates-welcome-page.test.ts`.
 
 ## Where to change what
 
 1. **The welcome's words** ("Welcome to the Cafe, grab a coffee!"): `WELCOME_TEXT` in `config.ts` (servers already
-   using the bot change theirs with ✏️ Message in setup). The title is `COPY.welcomeTitle`. Several lines picked at
-   random: `WELCOME_LINES`.
+   using the bot change theirs with ✏️ Message in setup). The `title` setting defaults to `COPY.welcomeTitle`; `emoji`
+   defaults to empty. Servers change both in /settings. The `accent` setting colours welcome and Start here cards.
+   Several lines picked at random: `WELCOME_LINES`.
 2. **A role menu** (colors, pronouns, games): add or change a preset in `PRESETS` (`config.ts`), then tell the owner to
    open the menu command and pick it. Its roles are found by name or made. Never build menus in code past the table.
 3. **"Give everyone @Member"**: they pick it in setup's "Roles everyone gets on joining" (role ids are per server, so
