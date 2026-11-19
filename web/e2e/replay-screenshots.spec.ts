@@ -201,7 +201,8 @@ test.describe("pictures of a recorded page", () => {
           }
           await press(button, `the ${name} button`);
           const asks = page.getByRole("alertdialog");
-          await expect(asks).toBeVisible();
+          // A busy sprite can take longer than expect's 5 s to draw it (seen once at 1100 fr; the rerun passed).
+          await expect(asks).toBeVisible({ timeout: 15_000 });
           await still(asks);
           await whole(asks, () => shot(name, what));
           await page.keyboard.press("Escape");
