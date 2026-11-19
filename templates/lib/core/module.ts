@@ -45,7 +45,8 @@ export type SettingCheck<T = Json> = { ok: true; value: T } | { ok: false; words
 export type IdsCheck = { ok: true } | { ok: false; words: string };
 /**
  * What core.checkIdsIn takes: channels of `channelTypes` (any kind without it); roles never @everyone unless
- * `everyone: true`, nor a bot's or an integration's own (managed) unless `managed: "allow"`.
+ * `everyone` is true (true itself, not any value), nor a bot's or an integration's own (managed) unless
+ * `managed: "allow"`.
  */
 export interface IdRules { channelTypes?: readonly ChannelKind[]; everyone?: boolean; managed?: "refuse" | "allow" }
 
@@ -123,7 +124,8 @@ export interface Core<S extends Settings = Settings> {
    * a setting's: each is this server's, a channel the bot can see (of `channelTypes`, when given), a role never
    * @everyone (unless `everyone: true`) nor a bot's or an integration's own (unless `managed: "allow"`). None is held,
    * so every id is read: one listChannels or listRoles, then each it lacks alone (getChannel, getRole), stopping at the
-   * first miss. `{ ok: true }`, or `{ ok: false, words }`: one sentence for the person, saying why. A wait is thrown.
+   * first miss, 25 different ids at most. `{ ok: true }`, or `{ ok: false, words }`: one sentence for the person, saying
+   * why. A wait is thrown.
    * For a page's method, once per save, never in a data read. Since core 7.
    */
   checkIdsIn(guild: string, kind: "channel", ids: readonly string[], options?: Pick<IdRules, "channelTypes">): Promise<IdsCheck>;

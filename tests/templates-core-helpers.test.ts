@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { checkSetting, parseTyped } from "../templates/lib/core/settings.ts";
+import { checkIdsIn, checkSetting, parseTyped } from "../templates/lib/core/settings.ts";
+import type { Scope } from "../templates/lib/core/scope.ts";
 import { plainText } from "../templates/lib/core/post.ts";
 import type { AnyModule, Setting } from "../templates/lib/core/module.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
@@ -97,6 +98,19 @@ test("checkSetting: each kind of setting, clean and refused, as /settings checks
     const said = check(key, value);
     assert.ok(!said.ok && /^[A-Z][^\n]*\.$/.test(said.words), `${key}: ${JSON.stringify(said)}`);
   }
+});
+
+test("checkIdsIn: only `everyone: true` lets @everyone in, and more than 25 different ids are refused, both before any read", async () => {
+  // A server that answers nothing: any read here would throw.
+  const unread = new Proxy({}, { get: (_, name) => () => { throw new Error(`read ${String(name)}`); } });
+  const scope = { ctx: { discord: unread } } as unknown as Scope;
+  const guild = IDS.guildA, everyone = { ok: false, words: "@everyone can't be picked here." };
+  for (const value of [1, "yes", "false", {}, null]) assert.deepEqual(await checkIdsIn(scope, guild, "role", [guild], { everyone: value as never }), everyone, JSON.stringify(value));
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `4000000000000001${String(i).padStart(2, "0")}`);
+  assert.deepEqual(await checkIdsIn(scope, guild, "role", ids(26)), { ok: false, words: "Pick at most 25 roles." });
+  assert.deepEqual(await checkIdsIn(scope, guild, "channel", ids(30)), { ok: false, words: "Pick at most 25 channels." });
+  // Different ids count: 25 and their repeats are taken (here @everyone among them, refused with no read).
+  assert.deepEqual(await checkIdsIn(scope, guild, "role", [...ids(24), guild, ...ids(24), guild]), everyone);
 });
 
 test("plainText: a problem's words with no Discord markup, and a channel always \"the channel\", never its name", () => {

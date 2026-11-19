@@ -153,7 +153,7 @@ async function firstMiss(scope: Scope, guild: string, kind: "channel" | "role", 
     }
     return null;
   }
-  if (!rules.everyone && ids.includes(guild)) return "everyone";
+  if (rules.everyone !== true && ids.includes(guild)) return "everyone";
   let listed: ReadonlyMap<string, boolean> | null;
   try {
     listed = new Map((await discord.listRoles(guild)).map(role => [role.id, role.managed]));
@@ -173,12 +173,15 @@ async function firstMiss(scope: Scope, guild: string, kind: "channel" | "role", 
  * Ids that aren't a setting's (a module's own table's: a position's roles), checked as checkSettingIn checks a
  * setting's new ids (core.checkIdsIn). None is held here, so every id is read, with the same reads and rules
  * (firstMiss); the rules are the options: `channelTypes`, and for roles `everyone` (refused unless true) and `managed`
- * ("refuse" by default, or "allow"). The words are one sentence saying why the first miss is one.
+ * ("refuse" by default, or "allow"). At most MOST_IDS different ids, as a picker takes. The words are one sentence
+ * saying why the first miss is one.
  */
 export async function checkIdsIn(scope: Scope, guild: string, kind: "channel" | "role", ids: readonly string[], options: IdRules = {}): Promise<IdsCheck> {
   if (kind !== "channel" && kind !== "role") throw new Error(`checkIdsIn: kind is "channel" or "role", not ${JSON.stringify(kind)}`);
   if (!Array.isArray(ids)) throw new Error("checkIdsIn: ids is a list of ids");
   const unique = [...new Set(ids)];
+  // As many as a picker takes: more would be one read each, past what an event may make.
+  if (unique.length > MOST_IDS) return { ok: false, words: `Pick at most ${MOST_IDS} ${kind}s.` };
   const it = unique.length > 1 ? `One of those ${kind}s` : `That ${kind}`;
   // Something that isn't a Discord id is no channel or role of the server's, with no read.
   const miss = unique.some(id => typeof id !== "string" || !ID.test(id)) ? "missing" : unique.length ? await firstMiss(scope, guild, kind, unique, options) : null;
@@ -193,6 +196,9 @@ export async function checkIdsIn(scope: Scope, guild: string, kind: "channel" | 
     case "managed": return { ok: false, words: `${it} belongs to a bot or an integration, so it can't be picked here.` };
   }
 }
+
+/** The most ids checkIdsIn takes at once: a picker's most. */
+const MOST_IDS = 25;
 
 /** "text", "text or voice", "text, voice or thread". */
 const either = (items: readonly string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} or ${items.at(-1)}` : items[0] ?? "");
