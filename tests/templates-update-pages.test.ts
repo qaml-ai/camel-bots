@@ -18,7 +18,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { builds } from "../src/runtime/build.ts";
 import type { Ownership } from "../src/storage/index.ts";
 import {
-  assembleTemplate, botTs, isTemplatePath, pagePath, PAGES_CORE, readCatalog, resolveModules, templateFiles, TEMPLATES, templateSource,
+  assembleTemplate, BOT_TS_MAX, botTs, isTemplatePath, pagePath, PAGES_CORE, readCatalog, resolveModules, templateFiles, TEMPLATES, templateSource,
   UI_EXPORT, UI_EXPORT_HOW, uiExportEdit, type CatalogEntry,
 } from "../src/templates/assemble.ts";
 import { readChangelog, type Changelog } from "../src/templates/changelog.ts";
@@ -83,6 +83,46 @@ test("uiExportEdit makes every catalog entry's generated bot.ts, in both storage
   }
   assert.deepEqual(uiExportEdit(`${generated}const pages = bot.ui;\n`), { why: "bot.ts already names Ui or bot.ui." });
   assert.deepEqual(uiExportEdit(`${generated}type Ui = string;\n`), { why: "bot.ts already names Ui or bot.ui." });
+});
+
+test("uiExportEdit can't stall a node: a bot.ts past BOT_TS_MAX is the owner's, untested, and the line tests are linear", async () => {
+  // A generated bot.ts with every catalog module, the longest there is, fits BOT_TS_MAX four times over.
+  const every = order(CATALOG.filter(entry => entry.kind === "module").map(entry => entry.id));
+  for (const storage of ["server", "bot"] as const) assert.ok(4 * botTs(every, true, storage).length <= BOT_TS_MAX, `${botTs(every, true, storage).length}`);
+  const generated = botTs(["moderation"], false);
+  const timed = (text: string) => { const started = performance.now(); const answer = uiExportEdit(text); return { answer, ms: performance.now() - started }; };
+  const usual = { why: "bot.ts doesn't compose its modules the usual way." };
+  // 256 KiB, the most a file may be (BUNDLE_LIMITS.fileBytes), padded as a slow pattern would want it.
+  const big = 256 * 1024;
+  const padded: Record<string, string> = {
+    "blank lines": `${"\n".repeat(big)}${generated}`,
+    "spaces": `${" ".repeat(big)}\n${generated}`,
+    "one comment of exports": `// ${"export ".repeat(big / 7)}\n${generated}`,
+  };
+  for (const [shape, text] of Object.entries(padded)) {
+    assert.ok(text.length > BOT_TS_MAX, shape);
+    const { answer, ms } = timed(text);
+    assert.deepEqual(answer, usual, shape);
+    assert.ok(ms < 5, `${shape}: ${ms} ms`);
+  }
+  // Just under the bound the tests run, and each is linear: the same shapes take a few milliseconds at most.
+  const room = BOT_TS_MAX - generated.length - 8;
+  const under: Record<string, [string, unknown]> = {
+    "blank lines": [`${"\n".repeat(room)}${generated}`, { botTs: `${"\n".repeat(room)}${botTs(["moderation"], true)}` }],
+    "spaces": [`${" ".repeat(room)}\n${generated}`, { botTs: `${" ".repeat(room)}\n${botTs(["moderation"], true)}` }],
+    "one line of exports": [`// ${"export ".repeat(Math.floor(room / 7))}\n${generated}`, null],
+  };
+  for (const [shape, [text, expected]] of Object.entries(under)) {
+    assert.ok(text.length <= BOT_TS_MAX, shape);
+    const { answer, ms } = timed(text);
+    if (expected) assert.deepEqual(answer, expected, shape);
+    assert.ok(ms < 25, `${shape}: ${ms} ms`);
+  }
+  // Through the plan: the page is skipped with the words a changed bot.ts gets.
+  const { files } = await without(["moderation"]);
+  const planned = asked({ ...files, "bot.ts": padded["blank lines"]! });
+  assert.deepEqual(untouched(planned), ["current", []]);
+  assert.deepEqual(planned.pages?.skipped.map(skip => [skip.reason, skip.why]), [["bot_ts", usual.why]]);
 });
 
 // ── Which pages ──

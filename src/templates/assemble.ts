@@ -248,6 +248,23 @@ const TOOLS_EXPORT = "export const tools = bot.tools satisfies Tools;";
 export const UI_EXPORT_WHAT = "Ui in the camel-bots type import and this export (a bot.ts with a `ui` of its own spreads bot.ui.data and bot.ui.methods into it)";
 export const UI_EXPORT_HOW = `${UI_EXPORT_WHAT}: ${UI_EXPORT}`;
 const CAMEL_BOTS_TYPES = /^import type \{\s*([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*)\s*\} from "camel-bots";$/;
+/**
+ * The longest bot.ts uiExportEdit reads. A generated one with every catalog module is under 2 KiB, so 16 KiB is more
+ * than 4 times that (tests/templates-update-pages.test.ts holds it there): a longer one is the owner's own, and nothing
+ * is matched in it, so no bot.ts can make the plan (the sweep's, the dry run's, template_updates') slow.
+ */
+export const BOT_TS_MAX = 16 * 1024;
+
+/** Whether a line exports something named `ui`, or everything (`export {`, `export *`): line by line, in linear time. */
+function exportsUi(line: string): boolean {
+  if (/^[ \t]*export[ \t]*([{*]|$)/.test(line)) return true;
+  // Each statement on the line: an `export` with `ui` after it, as `/\bexport\b[^\n;]*\bui\b/` matched (that pattern
+  // scans the rest of the line again from every `export`, so a line of them took quadratic time).
+  return line.split(";").some(statement => {
+    const at = statement.search(/\bexport\b/);
+    return at >= 0 && /\bui\b/.test(statement.slice(at + "export".length));
+  });
+}
 
 /**
  * What gives the page handlers of a bot.ts's composed modules to their pages, for a template update that adds a
@@ -255,13 +272,15 @@ const CAMEL_BOTS_TYPES = /^import type \{\s*([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$
  * It is one anchored edit, all or nothing: the one `import type { ... } from "camel-bots"` line gains `Ui`, and
  * UI_EXPORT goes after the one tools line. Nothing else changes, compose's line (and the storage it sets) least of all:
  * bot.ts is never made again, since the owner's bot.ts is theirs. A generated bot.ts becomes exactly what a new bot with
- * those modules and that storage has (botTs(ids, true, storage)). CRLF line ends match no anchor.
+ * those modules and that storage has (botTs(ids, true, storage)). CRLF line ends match no anchor. Every test is a line's,
+ * or one linear scan, and a bot.ts over BOT_TS_MAX is read as one the owner changed before any of them runs.
  */
 export function uiExportEdit(text: string | undefined): { has: true } | { botTs: string } | { why: string } {
   if (text === undefined) return { why: "The bot has no bot.ts." };
+  if (text.length > BOT_TS_MAX) return { why: "bot.ts doesn't compose its modules the usual way." };
   const lines = text.split("\n");
   if (lines.includes(UI_EXPORT) || (/^export const ui\b/m.test(text) && /\.\.\.bot\.ui\.data\b/.test(text) && /\.\.\.bot\.ui\.methods\b/.test(text))) return { has: true };
-  if (/\bexport\b[^\n;]*\bui\b/.test(text) || /^\s*export\s*[{*]/m.test(text)) return { why: "bot.ts has a ui export of its own." };
+  if (lines.some(exportsUi)) return { why: "bot.ts has a ui export of its own." };
   if (/\bUi\b|\bbot\.ui\b/.test(text)) return { why: "bot.ts already names Ui or bot.ui." };
   // Lines, not text.replace: the same words in a comment, or `$` in a name, must not move the edit.
   const imports = lines.flatMap((line, at) => { const found = CAMEL_BOTS_TYPES.exec(line); return found ? [{ at, names: found[1]! }] : []; });
