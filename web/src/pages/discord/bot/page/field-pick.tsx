@@ -47,8 +47,10 @@ export function PickerField({ spec, id, value, busy, invalid, describedBy, onCha
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   // The host's hook is there for the whole life of the page, or never: the hooks it calls are the same each time.
-  const list = host.usePickList ? host.usePickList(kind, kind === "member" ? q : "", kind === "member" ? value : undefined) : NO_LIST;
-  const known: PickerTarget[] | undefined = kind === "channel" ? channelChoices(list.channels, spec.channelTypes)
+  // Threads only where the field's kinds name them: asked for then alone.
+  const threads = kind === "channel" && !!spec.channelTypes?.includes("thread");
+  const list = host.usePickList ? host.usePickList(kind, kind === "member" ? q : "", kind === "member" ? value : undefined, threads) : NO_LIST;
+  const known: PickerTarget[] | undefined = kind === "channel" ? channelChoices(list.channels, spec.channelTypes, threads ? list.threads : undefined)
     : kind === "role" ? roleTargets(list.roles)
     : list.members?.map(member => ({ id: member.id, name: member.name, detail: member.username, avatar: member.avatar }));
   const named = list.named?.map(member => ({ id: member.id, name: member.name, detail: member.username, avatar: member.avatar }));

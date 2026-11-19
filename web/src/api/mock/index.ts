@@ -1104,6 +1104,12 @@ export const mockApi: Api = {
     if (recorded(botId)) return recorded(botId)!.channels;
     return [...configChannelsOf(guildId), ...kit3Channels(guildId.slice(0, 16))];
   },
+  async serverBotThreads(guildId, botId) {
+    await latency();
+    pickerAccess(guildId, botId);
+    // The mock's servers have no active threads.
+    return [];
+  },
   async serverBotRoles(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);

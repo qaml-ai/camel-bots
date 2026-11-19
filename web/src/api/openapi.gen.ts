@@ -534,6 +534,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{guildId}/bots/{botId}/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The server's active threads a page's channel field that takes threads may offer, each with its parent channel: only threads whose channel the channels list offers, no archived ones, a private one only when the bot's app is in it. Rights and failures as for channels */
+        get: operations["getApiServersBy_guildIdBotsBy_botIdThreads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{guildId}/bots/{botId}/roles": {
         parameters: {
             query?: never;
@@ -4071,6 +4088,15 @@ export interface components {
         ConfigChannels: {
             channels: components["schemas"]["ConfigChannel"][];
         };
+        ConfigThread: {
+            id: string;
+            name: string;
+            /** @description Its channel's id */
+            parent: string;
+        };
+        ConfigThreads: {
+            threads: components["schemas"]["ConfigThread"][];
+        };
         ConfigRoles: {
             roles: components["schemas"]["ConfigRole"][];
         };
@@ -5923,6 +5949,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigChannels"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiServersBy_guildIdBotsBy_botIdThreads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigThreads"];
                 };
             };
             /** @description An error */

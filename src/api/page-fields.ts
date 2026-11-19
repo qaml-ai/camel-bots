@@ -353,7 +353,8 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
       continue;
     }
     if (typeof entry !== "string" || serverPicker(field) && !/^\d{15,21}$/.test(entry)) return wrong;
-    if (field.type === "channel" && targets.channels && !targets.channels.some(channel => channel.id === entry && (!field.channelTypes || field.channelTypes.includes(channel.kind)))) return wrong;
+    // A thread only where `channelTypes` names "thread": a Field without channelTypes takes every kind but threads.
+    if (field.type === "channel" && targets.channels && !targets.channels.some(channel => channel.id === entry && (field.channelTypes ? field.channelTypes.includes(channel.kind) : channel.kind !== "thread"))) return wrong;
     if (field.type === "role" && targets.roles && !targets.roles.some(role => role.id === entry)) return wrong;
     if (field.type === "member" && targets.members && !targets.members.has(entry)) return wrong;
   }

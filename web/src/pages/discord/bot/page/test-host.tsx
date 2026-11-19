@@ -32,7 +32,7 @@ export interface TestHostOptions {
   answer?: CallResult;
   lists?: ListStore;
   /** Kit 3: what picker fields list, by kind (leave out for a host with no lists, as an older one). */
-  pick?: (kind: PickKind, q: string, ids?: readonly string[]) => PickList;
+  pick?: (kind: PickKind, q: string, ids?: readonly string[], threads?: boolean) => PickList;
   /** Kit 5: the server's pictures (leave out for a host with none: picture fields say upload isn't on). */
   pictures?: PictureSource;
   pictureHost?: string;

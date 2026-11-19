@@ -884,7 +884,7 @@ per page because the compiler named one problem at a time.
 | On | Prop | What it does, and what an old tab does |
 | --- | --- | --- |
 | `Field` | `type`: `channel`, `role`, `member`, `date`, `datetime`, `duration` | Pickers (see "Pickers"). Old tab: a text box; the server checks what comes back. |
-| `Field` | `multiple` (bare), `max`, `channelTypes` | Pick several (select, channel, role, member), at most `max` (25); which kinds of channel. Old tab: one value, any kind; the server refuses what doesn't fit. |
+| `Field` | `multiple` (bare), `max`, `channelTypes` | Pick several (select, channel, role, member), at most `max` (25); which kinds of channel, `"thread"` among them to take threads (see "Pickers"). Old tab: one value, any kind; the server refuses what doesn't fit. |
 | `Chart` | `kind="donut"`, `stacked` (bare, on bars) | A donut of one `y` over the `x` names; bars stacked from 2 to 4 `y`. Old tab: bars side by side. |
 | `Button` | `disabled: V` | The button stays in its place, faded, and can't be pressed while the value is true (a full giveaway's Enter). For looks: the method still checks. Old tab: a button that can be pressed. |
 | `Text` | `spoiler` (bare) | Words hidden until pressed, as Discord's spoilers (a flagged message's words). Old tab: the words. |
@@ -922,7 +922,7 @@ uses the test server's. Then the server checks what comes back, before the metho
 fields in the version's trees (a picker, date or duration Field, or one with `multiple`, has one type under its name across a bot's pages, and no
 `args` of that method may use its name: `compilePages` refuses both, so the server never checks an arg as a Field;
 plain text, number, boolean and select Fields may differ, as before), and a
-channel must be in the server as the bot's app sees it (and of a kind `channelTypes` allows), a role one the role
+channel must be in the server as the bot's app sees it (and of a kind `channelTypes` allows; threads: below), a role one the role
 picker offers, a member someone in the server, a list without repeats and no longer than `max`, a `select multiple`'s
 values among its choices (of their own type: a choice `1` is the number 1, not "1"), dates well formed, a duration
 within the widest range its Forms give. Which arguments are checked comes from all the version's trees; what each may
@@ -942,6 +942,45 @@ once every 5 seconds per server however many ask, so made-up ids can't make each
 most 1.5 seconds on a rate limit and is done within 3; past that, or when Discord fails to answer, the call is 503
 `page_unavailable` ("Couldn't check that. Try again shortly."), never a pass. Each Discord request it sends costs the
 viewer who made it one of their page budget. A save in Settings still reads the server fresh each time.
+
+Threads (2026-11-18). A server's channel list has no threads, and Discord's own /settings offers them, so a setting can
+hold one. A channel Field takes threads only when its `channelTypes` names `"thread"`; without `channelTypes` it takes
+every kind but threads, as before, and a bot config setting's kinds never include threads. Where a Field takes them:
+
+- **The check.** A channel id the list doesn't have is read by itself (`GET /channels/{id}`, through the bot's app or
+  the shared one, as the list is) and passes when Discord says it is a thread, archived or not, whose `guild_id` is the
+  page's server. Anything else (gone, another server's, a channel of another kind, one the app can't see) is refused
+  with the usual words. The read keeps the list's rule: at most once per id, app and server every 5 seconds however many
+  ask, a read under way or one that ended in that time answering the others, its failure too; the same waits. A call's
+  thread fields may name at most 25 ids the list lacks between them (all one Field's `multiple` holds; past it, the
+  field that passed 25 has the usual refusal and nothing is read, `limit_hit` `page_thread_checks`). Each one the
+  check can't answer from memory (a read of the last 5 seconds, or a refusal kept a minute) costs the viewer one of
+  their page budget, taken before any is read (security review of threads, M1); one it can is free, as a person already
+  found is, so a live preview read again every half second doesn't run the budget out (code review, M1). The ids are
+  read one at a time, and the first that isn't a thread stops the check. A preview checks against the test server's
+  channels only.
+- **Its refusals** (security review of threads, H1). Another server's channel, or a thread under a channel the app
+  can't view, is Discord's 403 Missing Access (code 50001): the usual refusal, and it counts against the node's
+  address (`src/discord/invalid-requests.ts`). The read is the bot's page traffic (`<bot>:page`, as the host's page
+  lookups are), so the guard holds that bot's checks (1,000 refused in 10 minutes, or 50 near the node's ceiling) long
+  before every bot on the node stops; a check that bot's own count holds is the usual refusal. One held at the node's
+  or the address's ceiling is the page's busy answer, as a member check past the bot's share for pages is: 429
+  `page_calls_queued`, "The bot is busy. Try again in a moment.", Retry-After 5 s. A hold is no answer of Discord's, so
+  neither is kept for the next asker (code review, L1). And the
+  read goes through `lookupChannel`, which remembers a 403 or 404 for a minute whoever asks, so cycling refused ids
+  asks Discord about each once a minute.
+- **The picker.** Its list adds the server's active threads, each under its channel, from
+  `GET /api/servers/:guild/bots/:bot/threads` (the channel list's rights): only threads whose channel the channel list
+  has, so none under a channel the bot can't see; no archived ones (one saved before still passes the check); a private
+  thread only when Discord says the bot's app is in it, else whether it can see it isn't known and it is left out, as a
+  channel whose view check couldn't be made is. As with private channels, whoever may open the list (the server's
+  managers, the owner while in it) sees those names, names only. One read of Discord's active threads per bot app and
+  server, kept 30 seconds and shared while under way, as the channel list is, and at most once every 5 seconds however
+  many ask, a refusal too (security review of threads, L1), as the picker check's lists are; the page asks for it only
+  for a Field that takes threads. The page sets each thread in under its own channel, and offers it only when the
+  Field offers that channel too (its kind is in `channelTypes`), so a thread never sits under another channel: a
+  forum's posts need `"forum"`, an announcement channel's threads `"announcement"`, and `channelTypes={["thread"]}`
+  alone offers none (code review, M2). A thread saved before still passes the check.
 
 People cost a Discord lookup each, so a call names at most 25 people across all its member fields (more is
 `field_invalid` on the field that passed 25, "Pick at most 25 people.", and `limit_hit` `page_picked_people`), and
