@@ -1,6 +1,6 @@
 {
   "module": "trivia",
-  "recordedAt": 1795050444646,
+  "recordedAt": 1795065306087,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -3619,7 +3619,7 @@
         "notify": true,
         "daily_on": true,
         "today_line": "Today's question is open. You haven't answered it yet.",
-        "today_closes_at": 1795126044195,
+        "today_closes_at": 1795140905661,
         "today_channel_id": "200000000000000046",
         "today_message_id": "800000000000000030",
         "days": [
@@ -3898,7 +3898,7 @@
             "progress_line": "Question 4 of 10.",
             "result_line": "Ada leads with 450 points. 5 players so far.",
             "started_line": "Started by Mika",
-            "at": 1795050439195
+            "at": 1795065300661
           },
           {
             "id": "200000000000000041",
@@ -3909,7 +3909,7 @@
             "progress_line": "All 10 questions played.",
             "result_line": "kai won with 1,250 points. 6 players.",
             "started_line": "Started by Rowan",
-            "at": 1795043244195
+            "at": 1795058105661
           },
           {
             "id": "200000000000000043",
@@ -3920,7 +3920,7 @@
             "progress_line": "All 5 questions played.",
             "result_line": "Bo won with 600 points. 2 players.",
             "started_line": "Started by Bo",
-            "at": 1795032444195
+            "at": 1795047305661
           },
           {
             "id": "200000000000000042",
@@ -3931,7 +3931,7 @@
             "progress_line": "Ended after question 4 of 10.",
             "result_line": "Jun Park won with 300 points. 3 players.",
             "started_line": "Started by Jun Park",
-            "at": 1794956844195
+            "at": 1794971705661
           },
           {
             "id": "200000000000000044",
@@ -3942,7 +3942,7 @@
             "progress_line": "All 5 questions played.",
             "result_line": "Theo played alone and scored 475 points.",
             "started_line": "Started by Theo",
-            "at": 1794791244195
+            "at": 1794806105661
           }
         ],
         "total": 5,
@@ -3981,38 +3981,38 @@
         "checks_max": 2000,
         "ai_days": [
           {
-            "id": "2026-11-12",
-            "day": "Thu",
-            "rounds": 3
-          },
-          {
             "id": "2026-11-13",
             "day": "Fri",
-            "rounds": 5
+            "rounds": 3
           },
           {
             "id": "2026-11-14",
             "day": "Sat",
-            "rounds": 0
+            "rounds": 5
           },
           {
             "id": "2026-11-15",
             "day": "Sun",
-            "rounds": 2
+            "rounds": 0
           },
           {
             "id": "2026-11-16",
             "day": "Mon",
-            "rounds": 7
+            "rounds": 2
           },
           {
             "id": "2026-11-17",
             "day": "Tue",
-            "rounds": 4
+            "rounds": 7
           },
           {
             "id": "2026-11-18",
             "day": "Wed",
+            "rounds": 4
+          },
+          {
+            "id": "2026-11-19",
+            "day": "Thu",
             "rounds": 6
           }
         ],
