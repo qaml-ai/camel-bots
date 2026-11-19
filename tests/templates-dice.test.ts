@@ -58,7 +58,7 @@ test("dice: roll, coinflip and pick reply publicly with do-again buttons; bad in
   const rig = await TemplateRig.start(["dice"], pool);
   try {
     // A bot of dice alone has flat commands (/roll); the rig finds them by group too.
-    assert.deepEqual((rig.version.manifest.commands ?? []).map(command => command.name).sort(), ["coinflip", "help", "pick", "roll"]);
+    assert.deepEqual((rig.version.manifest.commands ?? []).map(command => command.name).sort(), ["coinflip", "help", "pick", "roll", "rolls"]);
     assert.equal(rig.version.manifest.messageEvents, undefined);
     const rolled = await rig.command("fun roll", { dice: "2d6+3" });
     ok(rolled);

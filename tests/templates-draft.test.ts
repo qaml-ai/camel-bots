@@ -97,7 +97,10 @@ test("a bot made from the starter whose bot.ts changed meanwhile is told every m
   assert.deepEqual([made.modules, made.botTs.imports, made.botTs.compose], [["tickets", "dice"], imports, ["tickets", "dice"]]);
   // bot.ts refused as changed (412): the answer gives the lines for both, and bot.ts is a conflict.
   const answer = await templateAnswer(made, { written: Object.keys(made.writes).filter(path => path !== "bot.ts"), changed: ["bot.ts"] });
-  assert.deepEqual(answer.botTs, { add: `${imports.join("\n")}\n// and in compose([...]), before the bot's own module: tickets, dice` });
+  // Dice has a dashboard page, so the lines say how to export the modules' `ui` too.
+  assert.deepEqual(answer.botTs, { add: `${imports.join("\n")}\n// and in compose([...]), before the bot's own module: tickets, dice\n`
+    + "// and for the modules' dashboard pages, Ui in the camel-bots type import and this export (a bot.ts with a `ui` of its own spreads bot.ui.data and bot.ui.methods into it):\n"
+    + "export const ui = bot.ui satisfies Ui;" });
   assert.deepEqual(answer.conflicts?.files, ["bot.ts"]);
   // Written whole, it just says so.
   assert.equal((await templateAnswer(made, { written: Object.keys(made.writes), changed: [] })).botTs, "bot.ts composes tickets, dice");

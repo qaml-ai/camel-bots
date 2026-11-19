@@ -6,6 +6,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, lastMessage, textOf, type Run } from "./template-harness.ts";
+import { OVER_SHARE } from "../templates/lib/streams/store.ts";
+import { logs, PAGE, pageBot, read, RETRO, seedTwitchShare, seedYouTubeRows, streamsHosts } from "./templates-streams-page-rig.ts";
 import {
   addChannels, addRow, ALERTS, answer, bareBot, bo, cy, DAY, edits, events, feedUrl, fireAll, held, HOUR, kv, MEMBERS, mentions, ok, PING,
   pool, problems, QUIET, rowFor, rows, sent, sends, setStreams, setup, skip, streamsBot, streamsFiles, streamsSettings, sweep, timers,
@@ -132,6 +134,89 @@ test("5. A YouTube channel is added by one read of its uploads feed and one watc
   } finally { rig.close(); }
 });
 
+test("Add channels stops at ten YouTube channels in someone else's server, including during one form", { skip, timeout: 120_000 }, async () => {
+  const { rig, feeds } = await pageBot();
+  try {
+    rig.othersServer = true;
+    await setup(rig);
+    seedYouTubeRows(rig, 9);
+    feeds.serve(YT).serve(feedUrl(RETRO));
+    const batch = answer(await addChannels(rig, [UC, RETRO]));
+    assert.ok(batch.includes(OVER_SHARE), batch);
+    assert.equal(rows(rig).length, 10);
+    assert.equal(rowFor(rig, "youtube", UC)?.source, "staff");
+    assert.equal(rowFor(rig, "youtube", RETRO), undefined);
+    assert.equal(answer(await addChannels(rig, [RETRO])), OVER_SHARE);
+    assert.deepEqual(feeds.reads, [YT]);
+    assert.deepEqual(feeds.watches, [YT]);
+    assert.equal(kv(rig, `streams:own:${IDS.guildA}`), undefined);
+
+    rig.othersServer = false;
+    seedYouTubeRows(rig, 10, IDS.guildB);
+    ok(await addChannels(rig, [RETRO], { guild: IDS.guildB, channel: OTHER }));
+    assert.equal(rowFor(rig, "youtube", RETRO, IDS.guildB)?.source, "staff");
+    assert.equal(rows(rig, IDS.guildB).length, 11);
+    assert.ok(kv(rig, `streams:own:${IDS.guildB}`));
+  } finally { rig.close(); }
+});
+
+test("card Add takes back the owner note and refuses the eleventh feed after a server changes hands", { skip, timeout: 120_000 }, async () => {
+  const { rig, feeds } = await pageBot();
+  try {
+    rig.othersServer = false;
+    const card = await setup(rig);
+    const note = `streams:own:${IDS.guildA}`;
+    assert.ok(kv(rig, note));
+    addRow(rig, { platform: "youtube", key: UC });
+    seedYouTubeRows(rig, 9, IDS.guildB);
+    assert.equal(kv(rig, `streams:own:${IDS.guildB}`), undefined);
+    feeds.serve(feedUrl(RETRO));
+
+    rig.othersServer = true;
+    assert.equal(answer(await addChannels(rig, [RETRO], { messageId: card.id })), OVER_SHARE);
+    assert.equal(kv(rig, note), undefined);
+    assert.equal(rowFor(rig, "youtube", RETRO), undefined);
+    assert.deepEqual(feeds.calls, []);
+  } finally { rig.close(); }
+});
+
+test("at fifty Twitch channels Add channels and Link my channel refuse, and a blocked row frees a slot", { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch } = await pageBot();
+  try {
+    rig.othersServer = true;
+    await setup(rig);
+    seedTwitchShare(rig);
+    setStreams(rig, { memberAdds: true });
+    twitch.know("bo_live");
+    assert.equal(answer(await addChannels(rig, ["bo_live"])), OVER_SHARE);
+    ok(await rig.click("streams:link", { user: bo }));
+    const link = () => rig.click("streams:linkform", { user: bo, modal: "streams-link", fields: { link: "bo_live" } });
+    assert.equal(answer(await link()), OVER_SHARE);
+    assert.equal(kv(rig, `streams:proof:${IDS.guildA}:${IDS.bo}`), undefined);
+    assert.equal(rowFor(rig, "twitch", "bo_live"), undefined);
+    assert.deepEqual(twitch.calls, []);
+
+    ok(await rig.click("streams:remove", { values: ["twitch:member_0"] }));
+    assert.equal(rowFor(rig, "twitch", "member_0")?.state, "blocked");
+    const proof = said(ok(await link()));
+    const code = /Add \*\*(cb-[A-Z0-9]{5})\*\*/.exec(proof)?.[1];
+    assert.ok(code, proof);
+    twitch.know("bo_live", { description: code }).know("last_slot");
+    ok(await addChannels(rig, ["last_slot"], { guild: IDS.guildB, channel: OTHER }));
+    assert.equal(answer(await addChannels(rig, ["member_0"])), OVER_SHARE);
+    assert.equal(rowFor(rig, "twitch", "member_0")?.state, "blocked");
+    assert.equal(answer(await rig.click("streams:proof", { user: bo })), OVER_SHARE);
+    assert.deepEqual(twitch.follows, ["last_slot"]);
+    assert.equal(rowFor(rig, "twitch", "bo_live"), undefined);
+
+    ok(await rig.click("streams:remove", { guild: IDS.guildB, values: ["twitch:last_slot"] }));
+    rig.exec("delete from core_cooldowns where name = 'check'");
+    ok(await rig.click("streams:proof", { user: bo }));
+    assert.equal(rowFor(rig, "twitch", "bo_live")?.member_id, IDS.bo);
+    assert.equal(rows(rig).filter(row => row.state !== "blocked").length, 50);
+  } finally { rig.close(); }
+});
+
 test("6. A YouTube @name without YOUTUBE_KEY asks for the channel ID, with no fetch", { skip, timeout: 120_000 }, async () => {
   const { rig } = await streamsBot();
   try {
@@ -170,6 +255,49 @@ test("5b. A YouTube channel whose watch camel refuses for the feed cap says whic
   } finally { rig.close(); }
 });
 
+test("Camel's Twitch and feed limits in another server give only the owner's next step", { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch, feeds } = await streamsBot();
+  try {
+    const limited = "The bot can't follow more channels right now. Ask its owner.";
+    await setup(rig);
+    twitch.know("nova");
+    for (const [error, owner] of [
+      ["a bot hears 100 Twitch channels at most", "This bot follows 100 Twitch channels, the most camel allows. Remove one first."],
+      ["a person's bots hear 300 Twitch channels at most", "Your bots follow 300 Twitch channels together, the most camel allows."],
+    ]) {
+      twitch.fail("follow", error);
+      rig.othersServer = true;
+      assert.equal(answer(await addChannels(rig, ["nova"], { guild: IDS.guildB })), limited);
+      rig.othersServer = false;
+      assert.equal(answer(await addChannels(rig, ["nova"])), owner);
+    }
+    rig.othersServer = true;
+    feeds.serve(YT).fail("watch", "Feed limit: 20 per bot and 100 per owner");
+    assert.equal(answer(await addChannels(rig, [UC], { guild: IDS.guildB })), limited);
+    assert.deepEqual(rows(rig, IDS.guildB), []);
+  } finally { rig.close(); }
+});
+
+// A member's words name no counts of the owner's anywhere, and the staff are who they can ask.
+test("a member's Check keeps its Camel limit words, without the owner's counts, in another server", { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch } = await streamsBot();
+  try {
+    rig.othersServer = true;
+    await setup(rig);
+    setStreams(rig, { memberAdds: true });
+    const form = await rig.click("streams:linkform", { user: bo, modal: "streams-link", fields: { link: "bo_live" } });
+    const code = /Add \*\*(cb-[A-Z0-9]{5})\*\*/.exec(answer(form))?.[1];
+    assert.ok(code);
+    twitch.know("bo_live", { description: code });
+    for (const error of ["a bot hears 100 Twitch channels at most", "one person's bots hear 300 Twitch channels at most together"]) {
+      twitch.fail("follow", error);
+      assert.equal(answer(await rig.click("streams:proof", { user: bo })), "This bot follows as many Twitch channels as camel allows. Ask the staff.");
+      assert.equal(rowFor(rig, "twitch", "bo_live"), undefined);
+      rig.exec("delete from core_cooldowns where name = 'check'");
+    }
+  } finally { rig.close(); }
+});
+
 test("8-9. Make a ping role makes a mentionable Stream pings and sets it, and a role that isn't mentionable is named with what to change", { skip, timeout: 120_000 }, async () => {
   const { rig } = await streamsBot();
   try {
@@ -195,6 +323,58 @@ test("8-9. Make a ping role makes a mentionable Stream pings and sets it, and a 
     setStreams(rig, { channel: MEMBERS });
     const refused = await rig.click("streams:test", { messageId: card.id });
     assert.match(answer(refused), /^❌ I couldn't post in <#200000000000000042>\. /);
+  } finally { rig.close(); }
+});
+
+test("Make a ping role names the role it already made, even if another role is selected, and replaces a deleted one", { skip, timeout: 120_000 }, async () => {
+  const { rig } = await pageBot();
+  try {
+    const { id } = await setup(rig);
+    const press = () => rig.click("streams:role", { messageId: id });
+    assert.match(answer(await press()), /Made @Stream pings\./);
+    const made = String(streamsSettings(rig).pingRole), roles = streamsHosts(rig).servers.get(IDS.guildA)!.roles;
+    roles.push({ ...roles[0]!, id: made, name: "Go live" });
+    ok(await rig.click("streams:who", { messageId: id, values: [PING] }));
+    const again = await press();
+    assert.equal(answer(again), "I made @Go live already. Pick it in Who gets pinged.");
+    assert.ok(!again.calls.some(call => call.method === "createRole"));
+    assert.equal(streamsSettings(rig).pingRole, PING);
+    assert.equal(kv(rig, `streams:join:${IDS.guildA}`), made);
+    roles.pop();
+    const replacement = await press();
+    assert.match(answer(replacement), /Made @Stream pings\./);
+    assert.equal(replacement.calls.filter(call => call.method === "createRole").length, 1);
+    assert.notEqual(streamsSettings(rig).pingRole, made);
+    assert.equal(kv(rig, `streams:join:${IDS.guildA}`), streamsSettings(rig).pingRole);
+  } finally { rig.close(); }
+});
+
+test("Make a ping role explains role list and creation failures in the card's words and keeps the saved role", { skip, timeout: 120_000 }, async () => {
+  const { rig } = await pageBot();
+  try {
+    const { id } = await setup(rig);
+    const press = () => rig.click("streams:role", { messageId: id });
+    assert.match(answer(await press()), /Made @Stream pings\./);
+    const made = streamsSettings(rig).pingRole;
+    // The role it made is absent from the rig's list. Only a successful list may lead to a replacement.
+    for (const method of ["listRoles", "createRole"]) {
+      for (const [error, reply] of [
+        ["Discord rate limit", "Discord didn't answer just now. Try again in a minute."],
+        ["This server hasn't allowed the bot to manage roles.", "This server hasn't allowed me to manage roles. Someone who manages it can allow that where I was added."],
+        ["A bot may only keep so many roles it made in a server.", "I've made as many roles here as I may. Delete one I made, then try again."],
+        ["Discord refused (50013)", "I need Manage Roles in this server to make the role."],
+        ["Unexpected Discord response", "I couldn't make the role. Try again in a minute."],
+      ] as const) {
+        rig.refusals.set(method, error);
+        const run = await press();
+        assert.equal(answer(run), reply);
+        assert.ok(run.calls.some(call => call.method === "listRoles"));
+        assert.equal(run.calls.filter(call => call.method === "createRole").length, method === "listRoles" ? 0 : 1);
+        assert.equal(kv(rig, `streams:join:${IDS.guildA}`), made);
+        assert.equal(streamsSettings(rig).pingRole, made);
+      }
+      rig.refusals.delete(method);
+    }
   } finally { rig.close(); }
 });
 
@@ -699,7 +879,7 @@ test("34. A feed that fails two days running is reported on /settings, stays wat
     feeds.fail("read", "The feed answered HTTP 404");
     ok(await sweep(rig));
     assert.deepEqual(problems(rig), [], "one day failing is not yet the server's problem");
-    assert.deepEqual(kv(rig, `streams:yt:${UC}`), { feed: "uploads", shorts: false, fails: 1 });
+    assert.deepEqual({ ...kv<Record<string, unknown>>(rig, `streams:yt:${UC}`), since: typeof kv<{ since: number }>(rig, `streams:yt:${UC}`)?.since }, { feed: "uploads", shorts: false, fails: 1, since: "number" });
     ok(await sweep(rig));
     assert.equal(feeds.reads.filter(url => url === YT).length, reads + 2, "one read a day, not one a retry");
     // The second day it also tries the channel's own feed, the fallback an uploads feed has.
@@ -789,7 +969,7 @@ test("A followed channel whose uploads feed fails two days running falls back to
     assert.deepEqual(feeds.watches, [YT], "one failing day changes nothing");
     feeds.serve(YT_ALL, [{ title: "A video", link: "https://www.youtube.com/watch?v=abc", author: "Sam Plays" }]);
     ok(await sweep(rig));
-    assert.deepEqual(kv(rig, `streams:yt:${UC}`), { feed: "all", shorts: false, fails: 2 });
+    assert.deepEqual({ ...kv<Record<string, unknown>>(rig, `streams:yt:${UC}`), since: typeof kv<{ since: number }>(rig, `streams:yt:${UC}`)?.since }, { feed: "all", shorts: false, fails: 2, since: "number" });
     assert.deepEqual(feeds.watches, [YT, YT_ALL]);
     assert.deepEqual(feeds.unwatches, [YT]);
     assert.match(problems(rig)[0]!.detail, /YouTube hasn't answered about \*\*Sam Plays\*\* for a day/);
@@ -1030,6 +1210,33 @@ test("The daily check respects the event's call budget when many feeds are due: 
 
 // --- Members' own channels (13, 23-29), with the module's switches on ----------------------------------------------
 
+for (const missing of ["throws", "returns offline"]) test(`a member's 18+ status is unknown when the Twitch read ${missing}`, { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch } = await pageBot();
+  try {
+    setStreams(rig, { memberAdds: true, memberChannel: MEMBERS, memberMature: false });
+    addRow(rig, { platform: "twitch", key: "bo_live", source: "member", member_id: IDS.bo });
+    twitch.know("bo_live");
+    if (missing === "throws") twitch.fail("stream", "Twitch timed out");
+    const stream = { title: "Tonight's game", game: "Celeste" };
+    const held = ok(await rig.twitch("online", "bo_live", { ...stream, id: "first" }));
+    assert.deepEqual(sends(held), []);
+    assert.equal(rowFor(rig, "twitch", "bo_live")?.skipped, "unchecked");
+    const [entry] = logs(rig);
+    assert.equal(entry.why, "unchecked");
+    assert.equal(entry.title, undefined);
+    const [member] = (await read(rig, "channels", { scope: "members" })).rows;
+    assert.equal(member.status, PAGE.heldTag.unchecked);
+    assert.equal(member.held_line, PAGE.heldLine("unchecked"));
+    assert.match(answer(await rig.click("streams:link", { user: bo })), /I couldn't check whether it's for adults/);
+
+    setStreams(rig, { memberMature: true });
+    const allowed = ok(await rig.twitch("online", "bo_live", { ...stream, id: "second" }));
+    assert.deepEqual(sends(allowed).map(post => post.channel), [MEMBERS]);
+    assert.equal(rowFor(rig, "twitch", "bo_live")?.skipped, null);
+    assert.deepEqual(twitch.asked("stream"), ["stream:bo_live", "stream:bo_live"]);
+  } finally { rig.close(); }
+});
+
 test("23-29. With members link their own on, Bo proves his channel with a code in its bio; his go-live posts in the members' channel with no ping, and a mature, unsafe or role-gated one is held back", { skip, timeout: 120_000 }, async () => {
   const { rig, twitch } = await streamsBot();
   try {
@@ -1038,6 +1245,7 @@ test("23-29. With members link their own on, Bo proves his channel with a code i
     const card = said(form);
     const code = /Add \*\*(cb-[A-Z0-9]{5})\*\*/.exec(card)?.[1];
     assert.ok(code, card);
+    assert.ok(kv(rig, `streams:own:${IDS.guildA}`), "a member's link notes the owner's server");
     // Nothing is read from Twitch until Check, and a bio without the code isn't theirs.
     assert.deepEqual(twitch.asked("channel"), []);
     twitch.know("bo_live", { name: "Bo Live" });
@@ -1049,6 +1257,8 @@ test("23-29. With members link their own on, Bo proves his channel with a code i
     const done = await rig.click("streams:proof", { user: bo });
     assert.match(answer(done), /Done\. I'll post in <#200000000000000042> when \*\*bo_live\*\* goes live\./);
     assert.deepEqual(twitch.follows, ["bo_live"]);
+    assert.equal(kv(rig, `streams:lookups:${IDS.guildA}`), undefined);
+    assert.equal(kv(rig, "streams:lookups:others"), undefined);
     const row = rowFor(rig, "twitch", "bo_live")!;
     assert.equal(row.source, "member");
     assert.equal(row.member_id, IDS.bo);
@@ -1107,6 +1317,8 @@ test("23-29. With members link their own on, Bo proves his channel with a code i
     const gated = await rig.twitch("online", "bo_live", { id: "st-bo-4", name: "Bo Live", title: "Minecraft", game: "Minecraft" });
     assert.deepEqual(sends(gated), []);
     assert.equal(rowFor(rig, "twitch", "bo_live")!.skipped, "role");
+    const heldTitles = logs(rig).filter(entry => entry.kind === "held").map(entry => [entry.why, entry.title]);
+    assert.deepEqual(Object.fromEntries(heldTitles), { mature: undefined, unsafe: undefined, topic: "A different game", role: undefined });
     // Their card won't even open: the gate says the role they need (a member who lost it after linking sees it on their card).
     assert.match(said(await rig.click("streams:link", { user: bo })), /Only members with @Moderator can link a channel here\./);
   } finally { rig.close(); }

@@ -20,7 +20,7 @@ export const SETTINGS = {
   rankRoles: { kind: "roles", label: "Can change ranks", help: "Beyond the staff roles: trainers, HR. They still rank only below their own Roblox rank." },
   rankLog: { kind: "channel", label: "Rank log channel", empty: "None", channelTypes: ["text"], help: "Every rank change." },
   rankFromApplications: { kind: "toggle", label: "Rank from accepted applications", default: false, help: "With the bot's applications part: accepting an application sets the group rank its role stands for. It changes Roblox, so it starts off." },
-  keyName: { kind: "text", label: "Key name", default: "ROBLOX_API_KEY", max: 64, help: "The bot secret with this server's ranking key. Change it for a bot in two servers with two groups." },
+  keyName: { kind: "text", label: "Key name", default: "ROBLOX_API_KEY", max: 64, help: "The bot secret with this server's ranking key. It starts with ROBLOX_. Change it for a bot in two servers with two groups." },
   game: { kind: "text", label: "Game", default: "", max: 120, help: "A game link or id. Set on setup's Game page." },
   gameChannel: { kind: "channel", label: "Game status channel", empty: "None", channelTypes: ["text", "announcement"], help: "Where the status post lives." },
   // Setup turns it on: the message handler's free "is this server set up" check. Never shown.

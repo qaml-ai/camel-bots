@@ -6,7 +6,7 @@ import { TEXT } from "./config.ts";
 import type { RobloxCore } from "./settings.ts";
 import { addBind, getServer, listBinds, removeBind } from "./store.ts";
 import { bindText, givableRanks, refuseBind, unboundRanks } from "./binds.ts";
-import { groupIdFrom, mayConfigure, rankingKey, readGroup } from "./reads.ts";
+import { groupIdFrom, mayConfigure, rankingAllowed, rankingKey, readGroup } from "./reads.ts";
 
 export const SETUP = "roblox:setup";
 /** A setup step's customId: `roblox:setup:<step>:<caller>`, and more parts after it when the step needs them. */
@@ -140,9 +140,11 @@ export async function rankingPage(ctx: Ctx, core: RobloxCore, guild: string, cal
   const settings = await core.settings(guild);
   const name = escapeMarkdown((await getServer(ctx, guild)).group_name || "your group");
   const key = rankingKey(ctx, settings);
+  // A server ranking isn't allowed in is told so, and nothing about the owner's key.
+  const keyLines = rankingAllowed(ctx, guild) ? [key ? TEXT.keySaved(key) : TEXT.keyMissing, TEXT.keySteps(settings.keyName)] : [TEXT.othersServerRank];
   return card({
     title: TEXT.rankingTitle, ephemeral: true,
-    text: [TEXT.rankingAbout(name, core.command("rank")), key ? TEXT.keySaved(key) : TEXT.keyMissing, TEXT.keySteps(settings.keyName), TEXT.rankWho, `-# ${TEXT.rankAppsHelp}`],
+    text: [TEXT.rankingAbout(name, core.command("rank")), ...keyLines, TEXT.rankWho, `-# ${TEXT.rankAppsHelp}`],
     rows: [
       { type: "row", components: [{ type: "channelSelect", customId: step("ranklog", caller), placeholder: TEXT.rankLogPick, channelTypes: ["text"], ...(settings.rankLog ? { defaults: [settings.rankLog] } : {}) }] },
       { type: "row", components: [button(TEXT.rankApps(settings.rankFromApplications), step("apps", caller)), back(caller)] },

@@ -7,7 +7,7 @@
 // reset.
 import type { AgentEvent, AgentSendOptions, Ctx, DecisionState, NoulQuestion } from "camel-bots";
 import { isDayBudget, errorText, fillTemplate, fitText, isBusy, timestamp } from "../core/index.ts";
-import { DECIDE, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
+import { DECIDE, DM_CHAT, FRESH_DAYS, FRESH_START_TURNS, JOIN_IN, PICTURE_CAPS, PICTURES } from "./config.ts";
 import { BOT, SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
@@ -347,6 +347,10 @@ export async function turnEnded(event: AgentEvent, ctx: Ctx, core: CharacterCore
 
 /** A conversation's waiting messages as one turn (from an agent event, or the drain timer). */
 async function sendWaiting(ctx: Ctx, core: CharacterCore, convo: Convo, stream: Stream): Promise<void> {
+  if (convo.guild_id === "" && !DM_CHAT) {
+    await dropPending(ctx, convo.guild_id, convo.key);
+    return;
+  }
   const waiting = await listPending(ctx, convo.guild_id, convo.key);
   if (!waiting.length) return;
   const place: Place = { guild: convo.guild_id, convo, settings: await core.settings(convo.guild_id), tell: postIn(core, convo) };

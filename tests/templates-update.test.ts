@@ -34,7 +34,13 @@ const V1_FIXTURES = new URL("./fixtures/templates-v1/", import.meta.url);
 const v1Paths = readdirSync(V1_FIXTURES, { recursive: true, encoding: "utf8" }).filter(path => path.endsWith(".txt")).map(path => path.slice(0, -4)).sort();
 
 async function v1(modules: string[] = []) {
-  const { files } = await assembleTemplate(modules);
+  const { files, modules: order } = await assembleTemplate(modules);
+  // A file a module gained since v1 (character's page and dashboard code) wasn't in a v1 bot: an update adds it.
+  const released1 = readReleased().versions[1]!;
+  for (const path of Object.keys(files)) {
+    const module = path.startsWith("ui/") ? path.slice(3, -4) : path.startsWith("lib/") ? path.split("/")[1] : undefined;
+    if (module && module !== "core" && !Object.hasOwn(released1, path)) delete files[path];
+  }
   for (const path of v1Paths) {
     // A v1 snapshot can hold a file the templates have removed since (character's crisis.ts): it belongs to a module
     // this bot has, so it goes in even when the current set has no such file.
@@ -42,8 +48,8 @@ async function v1(modules: string[] = []) {
     if (!Object.hasOwn(files, path) && module !== "core" && !modules.includes(module)) continue;
     files[path] = readFileSync(new URL(`${path}.txt`, V1_FIXTURES), "utf8");
   }
-  // A historical bot must use the historical composer signature and module types.
-  files["bot.ts"] = files["bot.ts"]!.replace(', { storage: "server" }', '');
+  // A historical bot must use the historical composer signature and module types, and had no page to export.
+  files["bot.ts"] = botTs(order, false, "bot");
   return files;
 }
 
@@ -194,9 +200,12 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   const current = (await assembleTemplate(["helpdesk", "character"])).files;
   const w = await rig(t, { files: old, real: true });
   const plan = await w.service.plan(BOT);
-  assert.deepEqual(plan.files.map(file => file.path), Object.keys(old).filter(path => path !== "bot.ts" && old[path] !== current[path]).sort());
+  // Code a module gained since v1 is added; its page isn't, as bot.ts (not an update's to change) would have to export it.
+  const added = Object.keys(current).filter(path => !Object.hasOwn(old, path) && !path.startsWith("ui/"));
+  assert.deepEqual(plan.files.map(file => file.path), [...Object.keys(old).filter(path => path !== "bot.ts" && old[path] !== current[path]), ...added].sort());
   // Every file the templates still have is an update; the ones they removed since (crisis.ts) go from the bot.
-  assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]), [["lib/character/crisis.ts", "removed"], ["lib/helpdesk/crisis.ts", "removed"]]);
+  assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]),
+    [...added.map(path => [path, "add"]), ["lib/character/crisis.ts", "removed"], ["lib/helpdesk/crisis.ts", "removed"]].sort(([a], [b]) => (a! < b! ? -1 : 1)));
   // Which entries are pending is the product's arithmetic over what the bot has; the fixtures' own derivation broke as soon
   // as a later release touched core for a module this bot does not have. The state below is what this test is for.
   assert.ok(plan.pending.length > 0, "the v1 character is behind");

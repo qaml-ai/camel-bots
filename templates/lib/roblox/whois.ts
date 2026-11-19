@@ -7,9 +7,9 @@ import { COOLDOWN_MS, TEXT } from "./config.ts";
 import type { RobloxCore } from "./settings.ts";
 import { getPerson, lastRankChange, linkedTo, savePerson } from "./store.ts";
 import { FLAG_WORDS } from "./requirements.ts";
-import { groupName, isRobloxBusy, linkOf, logLine, rankingKey } from "./reads.ts";
+import { groupName, isRobloxBusy, linkOf, logLine, rankingAllowed, rankingKey } from "./reads.ts";
 import { headshot, profileUrl } from "./views.ts";
-import { checkMember } from "./sync.ts";
+import { checkMember, type Checked } from "./sync.ts";
 import { button } from "./pages.ts";
 
 /** whois's staff buttons: `roblox:who:<u|l|r>:<user>` (update, let in, rank). */
@@ -74,7 +74,7 @@ async function whoisCard(ctx: Ctx, core: RobloxCore, guild: string, account: Rob
   const staff = await core.isStaff(guild, viewer, roles);
   if (subject && staff) buttons.push(button(TEXT.updateRoles, `${WHO}:u:${subject.user_id}`));
   if (subject && staff && subject.flag && subject.flag !== "unlinked" && !subject.allowed_by) buttons.push(button(TEXT.letIn, `${WHO}:l:${subject.user_id}`));
-  if (subject && (staff || hasAnyRole(roles, settings.rankRoles)) && rankingKey(ctx, settings) && settings.group > 0) buttons.push(button(TEXT.changeRank, `${WHO}:r:${subject.user_id}`));
+  if (subject && (staff || hasAnyRole(roles, settings.rankRoles)) && rankingKey(ctx, settings) && settings.group > 0 && rankingAllowed(ctx, guild)) buttons.push(button(TEXT.changeRank, `${WHO}:r:${subject.user_id}`));
   const thumbnail = await headshot(ctx, account.id);
   return card({
     title: `${escapeMarkdown(account.displayName)} (@${escapeMarkdown(account.name)})`, text: lines, ephemeral: true, ...(thumbnail ? { thumbnail } : {}),
@@ -83,12 +83,15 @@ async function whoisCard(ctx: Ctx, core: RobloxCore, guild: string, account: Rob
 }
 
 /** Let in anyway (staff): past the requirement that holds them, for this link, then their roles. */
-export async function letIn(event: InteractionEvent, ctx: Ctx, core: RobloxCore, user: string): Promise<void> {
-  const guild = event.guild!;
+export async function letIn(ctx: Ctx, core: RobloxCore, guild: string, actor: string, user: string): Promise<Checked | null> {
   const person = await getPerson(ctx, guild, user);
-  if (!person?.flag || person.status !== "linked") return void await ctx.reply(privately(TEXT.hasntLinked(userMention(user))));
-  await savePerson(ctx, guild, { ...person, allowed_by: event.user.id });
-  await logLine(core, guild, (await core.settings(guild)).logChannel, TEXT.logLetIn(userMention(event.user.id), userMention(user)));
-  await checkMember(ctx, core, guild, user, "staff");
-  await ctx.reply(privately(TEXT.letInDone(userMention(user))));
+  if (!person?.flag || person.status !== "linked") return null;
+  await savePerson(ctx, guild, { ...person, allowed_by: actor });
+  await logLine(core, guild, (await core.settings(guild)).logChannel, TEXT.logLetIn(userMention(actor), userMention(user)));
+  return await checkMember(ctx, core, guild, user, "staff");
+}
+
+export async function letInPress(event: InteractionEvent, ctx: Ctx, core: RobloxCore, user: string): Promise<void> {
+  const checked = await letIn(ctx, core, event.guild!, event.user.id, user);
+  await ctx.reply(privately(checked ? TEXT.letInDone(userMention(user)) : TEXT.hasntLinked(userMention(user))));
 }
