@@ -184,7 +184,7 @@ test("2. the first poster reviews until roles are set; picking reviewer roles le
     const member = "100000000000000012";
     const picked = await rig.click("applications:setup-reviewers", { messageId: setupCard, values: [member], user: dee, permissions: ["manageServer"] });
     ok(picked);
-    assert.ok(notes(picked).some(note => note.includes(member) && note.includes(`permissions in channel ${review}: allowed view, send, history`)), notes(picked).join(" | "));
+    assert.ok(notes(picked).some(note => note.includes("role Member") && note.includes(`permissions in channel ${review}: allowed view, send, history`)), notes(picked).join(" | "));
     const refused = await onCard(rig, review, card, "applications:accept:1", dee, { modal: "applications-message", fields: {} });
     assert.match(said(refused), /Only reviewers can do that\. Nothing was changed\./);
     assert.equal(appRow(rig).status, "waiting");
