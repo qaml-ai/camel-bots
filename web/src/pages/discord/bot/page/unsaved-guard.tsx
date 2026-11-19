@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 /**
  * What keeps a press from throwing unsaved settings away, the way Discord's own settings do: while a Settings block
@@ -15,6 +15,10 @@ export interface UnsavedGuard {
   /** Runs `go`, unless something under this guard is unsaved: then nothing runs and the bar is asked to show itself. */
   leave: (go: () => void) => void;
   unsaved: () => boolean;
+  /** A Settings block with unsaved changes says whether its own Save button is on screen (`undefined`: not known). */
+  sight: (who: object, on: boolean | undefined) => void;
+  /** True while every block with unsaved changes has its own Save button on screen: the bar then leaves out its Save. */
+  covered: () => boolean;
   /** Counts one more press held back. */
   ask: () => void;
   /** How many presses were held back so far. The bar plays its look each time this moves. */
@@ -29,6 +33,7 @@ export interface UnsavedGuard {
  */
 export function unsavedGuard(above?: UnsavedGuard): UnsavedGuard {
   const unsaved = new Set<object>();
+  const seen = new Map<object, boolean>();
   const listeners = new Set<() => void>();
   let asked = 0;
   const ask = above ? above.ask : () => {
@@ -38,7 +43,10 @@ export function unsavedGuard(above?: UnsavedGuard): UnsavedGuard {
   return {
     report: (who, dirty) => {
       if (dirty) unsaved.add(who);
-      else unsaved.delete(who);
+      else {
+        unsaved.delete(who);
+        seen.delete(who);
+      }
       above?.report(who, dirty);
     },
     leave: go => {
@@ -46,6 +54,13 @@ export function unsavedGuard(above?: UnsavedGuard): UnsavedGuard {
       else go();
     },
     unsaved: () => unsaved.size > 0,
+    sight: (who, on) => {
+      if (on === undefined) seen.delete(who);
+      else seen.set(who, on);
+      if (above) above.sight(who, on);
+      else for (const listener of [...listeners]) listener();
+    },
+    covered: () => unsaved.size > 0 && [...unsaved].every(who => seen.get(who) === true),
     ask,
     asked: above ? above.asked : () => asked,
     subscribe: above ? above.subscribe : listener => {
@@ -71,10 +86,10 @@ export function UnsavedGuarded({ guard, children }: { guard: UnsavedGuard; child
  * For a Settings block: tells the guard around it whether the block has unsaved changes. It is the same function on
  * every render, so an effect can depend on it. Where nothing guards, it does nothing.
  */
-export function useUnsavedReport(): (dirty: boolean) => void {
+export function useUnsavedReport(): ((dirty: boolean) => void) & { sight: (on: boolean | undefined) => void } {
   const guard = useContext(Guard);
   const [who] = useState(() => ({}));
-  return useCallback((dirty: boolean) => guard?.report(who, dirty), [guard, who]);
+  return useMemo(() => Object.assign((dirty: boolean) => guard?.report(who, dirty), { sight: (on: boolean | undefined) => guard?.sight(who, on) }), [guard, who]);
 }
 
 /** For a press drawn under a guard: that guard's `leave`. Where nothing guards, the press just runs. */
@@ -99,6 +114,40 @@ export function useHeldPress(): (go: () => void) => void {
   const guard = useContext(Guard);
   const held = useContext(Held);
   return useCallback((go: () => void) => (guard && held ? guard.leave(go) : go()), [guard, held]);
+}
+
+/**
+ * For a Form with unsaved changes: watches its own Save button and tells the guard whether it is on screen, in the
+ * viewport and not under the unsaved changes bar (`bar`, measured when the watch starts). Returns what stops the
+ * watch. Where there is no IntersectionObserver nothing is told, so the bar keeps its own Save.
+ */
+export function watchSave(button: Element, tell: (on: boolean | undefined) => void, bar?: Element | null): () => void {
+  if (typeof IntersectionObserver === "undefined") return () => {};
+  const under = Math.max(0, Math.round(bar?.getBoundingClientRect().height ?? 0));
+  const observer = new IntersectionObserver(entries => {
+    const last = entries[entries.length - 1];
+    if (last) tell(last.isIntersecting);
+  }, { rootMargin: `0px 0px -${under}px 0px` });
+  observer.observe(button);
+  return () => {
+    observer.disconnect();
+    tell(undefined);
+  };
+}
+
+/** For the bar: whether every Form with unsaved changes under the guard has its own Save on screen. */
+export function useSaveCovered(): boolean {
+  const guard = useContext(Guard);
+  return useSyncExternalStore(guard?.subscribe ?? NEVER, guard?.covered ?? (() => false), () => false);
+}
+
+/** For a Form: starts `watchSave` on its own Save button while it has unsaved changes (`report`: its `useUnsavedReport`). */
+export function useWatchSave(button: { current: Element | null }, dirty: boolean, report: { sight: (on: boolean | undefined) => void }) {
+  useEffect(() => {
+    const el = button.current;
+    if (!dirty || !el) return;
+    return watchSave(el, report.sight, document.querySelector(".dash-save-box"));
+  }, [dirty, button, report]);
 }
 
 const NEVER = () => () => {};

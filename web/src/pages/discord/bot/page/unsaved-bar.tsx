@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { GREY, Words } from "./actions";
-import { useUnsavedAsked } from "./unsaved-guard";
+import { useSaveCovered, useUnsavedAsked } from "./unsaved-guard";
 
 /**
  * The unsaved changes bar (the Game night board): it floats at the bottom of the page area only while something has
@@ -83,6 +83,8 @@ export function UnsavedBar({ form, saving = false, waiting = false, save = true,
   useKeepFocusInView(room);
   // Presses held back before this bar was there are not its to show.
   const asked = useUnsavedAsked();
+  // Kit 5: every changed Form's own Save is on screen, so the bar keeps its place and size but leaves out its Save.
+  const covered = useSaveCovered();
   const [first] = useState(asked);
   const [calm, setCalm] = useState(asked);
   const box = useRef<HTMLDivElement>(null);
@@ -106,7 +108,7 @@ export function UnsavedBar({ form, saving = false, waiting = false, save = true,
             : <>
               <button type="button" className="dash-save-reset dash-focus" disabled={saving || waiting} onClick={onReset}>{t("Reset")}</button>
               {/* While it saves the button stays green at its own width and shows the dots; a second press does nothing. */}
-              {save ? <Button type={form && !saving && !waiting ? "submit" : "button"} form={form} size="sm" variant="green" className={DO} aria-disabled={saving || waiting || undefined} aria-busy={saving || undefined}>
+              {save ? <Button type={form && !saving && !waiting ? "submit" : "button"} form={form} size="sm" variant="green" className={cn(DO, covered && "invisible")} aria-hidden={covered || undefined} tabIndex={covered ? -1 : undefined} aria-disabled={saving || waiting || undefined} aria-busy={saving || undefined}>
                 <Words busy={saving}>{t("Save changes")}</Words>
               </Button> : null}
             </>}
