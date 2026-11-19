@@ -61,10 +61,17 @@ export async function decide(args: Args, who: PageCaller, ctx: Ctx, core: AppsCo
       const takeFailed = result.failed.filter(id => app.outcome?.takeFailed?.includes(id));
       return done(result.failed.length ? await roleProblems(roles, clean(app.position_name), result.failed, { takeFailed }) : PAGE.done.roles);
     }
-    case "interview": case "reopen": {
-      const result = action === "interview" ? await interviewApp(ctx, core, guild, actor, n, textArg(args.message, who)) : await reopenApp(ctx, core, guild, actor, n);
+    case "interview": {
+      const result = await interviewApp(ctx, core, guild, actor, n, textArg(args.message, who));
       if (!result.ok) return refused(result, action, app, who, ctx);
-      return done(action === "interview" ? PAGE.done.interview(name) : PAGE.done.reopened(name));
+      return done(PAGE.done.interview(name));
+    }
+    case "reopen": {
+      const result = await reopenApp(ctx, core, guild, actor, n);
+      if (!result.ok) return refused(result, action, app, who, ctx);
+      // As the card's reply: the roles it couldn't change back, by name.
+      const all = [...result.kept, ...result.notBack];
+      return done(all.length ? `${PAGE.done.reopened(name)} ${PAGE.problem.reopenRoles(name, await roles.list(result.kept), await roles.list(result.notBack), await roles.list(all))}` : PAGE.done.reopened(name));
     }
   }
 }

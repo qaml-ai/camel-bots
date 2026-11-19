@@ -189,6 +189,12 @@ export const COPY = {
   answersGone: (at: number, kept: string) => `The answers were deleted ${day(at)}, ${kept} after the decision.`,
   roleProblem: (roles: string) => `I couldn't give ${roles} to an accepted member. Drag my role above it in Server Settings › Roles.`,
   roleTakeProblem: (roles: string) => `I couldn't take ${roles} away from an accepted member. Drag my role above it in Server Settings › Roles.`,
+  /** A Reopen that couldn't change roles back (/settings and the reopen's reply): role mentions, "" for none. */
+  reopenRolesProblem: (user: string, kept: string, notBack: string, all: string) => [
+    kept && `I couldn't take ${kept} back from ${user} when their application was reopened.`,
+    notBack && `I couldn't give ${notBack} back to ${user} when their application was reopened.`,
+    `Give my role Manage Roles and drag it above ${all} in Server Settings › Roles, then change their roles by hand.`,
+  ].filter(Boolean).join(" "),
   pingRoleOff: (role: string) => `${role} can't be pinged: it isn't mentionable. Turn on Allow anyone to @mention this role in its settings (Server Settings › Roles), or pick another role.`,
 
   // The builder (`apply positions`, builder.ts).
@@ -331,6 +337,13 @@ export const PAGE = {
     },
     roles: (name: string, take: boolean) => `The bot couldn't ${take ? "take a role away from" : "give a role to"} ${name} when it accepted them. Move the bot's role above it in Server Settings, then open their application in History and press ${take ? "Take the role away again" : "Give the role again"}.`,
     thread: "The bot couldn't open a private thread for someone who pressed Apply in the channel. Give the bot's role Create Private Threads there, and they can apply again.",
+    /** A Reopen that couldn't change their roles back: role names, "" for none (`all`: every one of them). */
+    reopenRoles: (name: string, kept: string, notBack: string, all: string) => [
+      kept && `The bot couldn't take ${kept} back from ${name} when their application was reopened.`,
+      notBack && `The bot couldn't give ${notBack} back to ${name} when their application was reopened.`,
+      !kept && !notBack && `The bot couldn't change ${name}'s roles back when their application was reopened.`,
+      `Give the bot's role Manage Roles and move it above ${all || "them"} in Server Settings, then change their roles by hand.`,
+    ].filter(Boolean).join(" "),
     /** Role names, "" for none: the roles who review that can't see the channel, and those that left that still can. */
     reviewAccess: (notIn: string, stillIn: string) => `The bot couldn't change who can see the review channel it made.${notIn ? ` ${notIn} can't see new applications there.` : ""}${stillIn
       ? ` ${stillIn} can still read new applications there, though they don't review any more.` : ""} Give the bot's role Manage Roles and Manage Channels there, or change it by hand.`,

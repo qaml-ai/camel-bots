@@ -55,12 +55,16 @@ async function changeRoles(ctx: Ctx, core: AppsCore, app: App, position: Positio
       if (granted !== true) result.outcome.grantFailed = true;
     } else if (!member.roles.includes(role)) {
       await ctx.discord.addRole(guild, app.user_id, role, { reason }).then(() => result.given.push(role), () => result.failed.push(role));
+    } else if (app.given_roles.includes(role)) {
+      // Still held from before a Reopen that couldn't take it back: the bot's, so on record still.
+      result.given.push(role);
     }
   }
   const takeFailed: string[] = [];
   if (!result.failed.length && !result.outcome.grantFailed) {
     for (const role of position?.takeRoles ?? []) {
       if (member.roles.includes(role)) await ctx.discord.removeRole(guild, app.user_id, role, { reason }).then(() => result.taken.push(role), () => takeFailed.push(role));
+      else if (app.taken_roles.includes(role)) result.taken.push(role);
     }
   }
   if (takeFailed.length) {
@@ -90,16 +94,19 @@ export async function decideApp(ctx: Ctx, core: AppsCore, guild: string, actor: 
   const told = roles
     ? await tellApplicant(ctx, core, app, COPY.accepted(user, app.position_name), [...(roles.given.length ? [COPY.youHave(roleList(roles.given))] : []), ...words], LOCK_ACCEPTED)
     : await tellApplicant(ctx, core, app, COPY.denied(user, app.position_name), [...words, againLine(app, settings)], LOCK_DENIED);
+  // A Deny keeps what an earlier Reopen couldn't change back on record, so a Reopen of it tries again.
   await saveApp(ctx, app, {
-    given_roles: roles?.given ?? [], taken_roles: roles?.taken ?? [], failed_roles: roles?.failed ?? [],
+    given_roles: roles?.given ?? app.given_roles, taken_roles: roles?.taken ?? app.taken_roles, failed_roles: roles?.failed ?? [],
     outcome: { ...roles?.outcome, ...(told ? {} : { threadGone: true }) },
   });
+  // Accepted again, the roles a Reopen couldn't take back are theirs by right: that problem is over.
+  if (roles) await core.problem(guild, reopenProblem(number), null);
   await refreshCard(ctx, core, app);
   await core.timers.cancel({ guild, kind: "remind", key: String(number) });
   if (outcome === "accepted") await welcome(ctx, core, app, settings);
   await core.emit("applications:decided", {
     guild, number, user: app.user_id, name: app.user_name, position: { id: app.position_id, name: app.position_name },
-    outcome, by: actor.id, gaveRoles: app.given_roles, tookRoles: app.taken_roles,
+    outcome, by: actor.id, gaveRoles: roles?.given ?? [], tookRoles: roles?.taken ?? [],
   });
   return { ok: true, text: outcome === "accepted" ? COPY.acceptedDone(user) : COPY.deniedDone(user), told,
     given: app.given_roles, taken: app.taken_roles, failed: app.failed_roles, outcome: app.outcome ?? {} };
@@ -136,7 +143,7 @@ export async function interviewApp(ctx: Ctx, core: AppsCore, guild: string, acto
 }
 
 /** Reopen (`applications:reopen:{n}`): a decision undone while its answers are kept, roles included. */
-export async function reopenApp(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number): Promise<Result> {
+export async function reopenApp(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number): Promise<Result<{ kept: string[]; notBack: string[] }>> {
   const checked = await reviewerCheck(ctx, core, guild, actor.id, number, false);
   if (!checked.ok) return checked;
   const { app } = checked;
@@ -149,14 +156,21 @@ export async function reopenApp(ctx: Ctx, core: AppsCore, guild: string, actor: 
   }
   const now = Date.now();
   const undo = { given: app.given_roles, taken: app.taken_roles, announce: [app.announce_message_id, app.announce_channel] as const };
+  // The roles stay on record until Discord changed each one back (below).
   const changes = {
     status: "waiting" as const, reopened_by: actor.id, reopened_at: now, decided_at: null, decided_by: "", reason: "", reapply_at: null,
-    given_roles: [], taken_roles: [], failed_roles: [], outcome: null, announce_channel: "", announce_message_id: "",
+    failed_roles: [], outcome: null, announce_channel: "", announce_message_id: "",
   };
   if (!(await saveApp(ctx, app, changes, [was]))) return refuse("gone", COPY.gone);
   const reason = `Reopened by ${actor.name}`;
-  for (const role of undo.given) await ctx.discord.removeRole(guild, app.user_id, role, { reason }).catch(() => undefined);
-  for (const role of undo.taken) await ctx.discord.addRole(guild, app.user_id, role, { reason }).catch(() => undefined);
+  // Any failure, a busy Discord's too, keeps the role on record and says so: a thrown busy would undo the reopen while
+  // Discord kept the roles it did change.
+  const kept: string[] = [], notBack: string[] = [];
+  for (const role of undo.given) await ctx.discord.removeRole(guild, app.user_id, role, { reason }).catch(() => { kept.push(role); });
+  for (const role of undo.taken) await ctx.discord.addRole(guild, app.user_id, role, { reason }).catch(() => { notBack.push(role); });
+  await saveApp(ctx, app, { given_roles: kept, taken_roles: notBack });
+  const problem = kept.length || notBack.length ? COPY.reopenRolesProblem(userMention(app.user_id), roleList(kept), roleList(notBack), roleList([...kept, ...notBack])) : null;
+  await core.problem(guild, reopenProblem(number), problem);
   if (undo.announce[0]) await ctx.discord.delete(undo.announce[0], undo.announce[1]).catch(() => undefined);
   await ctx.discord.editThread(app.thread_id, { locked: false, archived: false }).catch(() => undefined);
   await ctx.discord.addMember(app.thread_id, app.user_id).catch(() => undefined);
@@ -165,8 +179,11 @@ export async function reopenApp(ctx: Ctx, core: AppsCore, guild: string, actor: 
   const settings = await core.settings(guild);
   if (!app.reminded && settings.remindAfter > 0) await core.timers.set({ guild, kind: "remind", key: String(number), when: settings.remindAfter });
   await core.emit("applications:reopened", { guild, number, user: app.user_id, name: app.user_name, position: { id: app.position_id, name: app.position_name }, by: actor.id, was });
-  return { ok: true, text: COPY.reopenedDone };
+  return { ok: true, text: problem ? `${COPY.reopenedDone} ${problem}` : COPY.reopenedDone, kept, notBack };
 }
+
+/** The problem a Reopen raises when it couldn't change an application's roles back: one per application. */
+export const reopenProblem = (number: number) => `roles-back:${number}`;
 
 /** Give role (`applications:role:{n}`): the roles Discord refused, tried again (a take-away it refused is taken again). */
 export async function retryRoles(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number): Promise<Result<{ failed: string[] }>> {

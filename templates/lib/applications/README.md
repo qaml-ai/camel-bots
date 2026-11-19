@@ -32,6 +32,10 @@ answer one question at a time in a private thread, and hear the result there. Re
   role setting; AI notes (`ai.ts`) are read onto it. One reminder comes after Remind reviewers after (`pings.ts`).
 - **Accept, Deny, Interview, Reopen, Give role** (`decide.ts`). Votes, notes, Full answers, Join thread (`votes.ts`).
   Accepted threads are archived; denied ones locked too (`LOCK_DENIED`, `LOCK_ACCEPTED`).
+  - Reopen keeps each role it gave (`given_roles`) and took (`taken_roles`) on record until Discord changed it back.
+    One it couldn't is the application's `roles-back:<n>` problem (/settings and the page's Needs fixing: whose, which
+    roles, what to give the bot), and the reopen's answer says so, on the card and the page. A Deny keeps the record, so
+    a Reopen tries again; an Accept counts a role still held as given and clears the problem.
 - **Ending early** (`end.ts`): Cancel, Withdraw, running out of Time to finish (one nudge a day before). Answers go at
   once, the thread a minute later through the queue.
 - **Keeping** (`sweep.ts`): answers, AI notes, votes, notes and threads go Keep answers for (90 days) after a decision,
