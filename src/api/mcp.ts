@@ -488,6 +488,11 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   const send = async (owner: Owner, raw: string) => {
     // A bot token never goes to the model (it keeps what it's sent).
     if (containsToken(raw)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message");
+    try { await builder.waitForAdmission(owner.id); }
+    catch (error) {
+      if (error instanceof ApiError && error.code === "builder_moving") throw new ToolError(error.message, error.code);
+      throw error;
+    }
     let agent = await builder.ensureAgent(owner.id);
     const refused = await builder.admit(owner.id, agent, "mcp");
     // Builder.admit's two refusals: its rate ("That's N messages in M minutes"), else the day's credits.
@@ -503,6 +508,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     const requestId = `mcp_${randomBytes(12).toString("hex")}`;
     const lead = await builder.lead(owner.id, text);
     const prompt = async (to: string) => {
+      await builder.waitForAdmission(owner.id);
       await builder.assertCurrentRuntime(owner.id, to);
       return camelRun.prompt(to, { text: led(lead, ownWords(text)), requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
     };

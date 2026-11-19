@@ -119,12 +119,27 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
   await client.prompt(legacyAgent, { text: "First", requestId: "first" });
   route.runtime = "hold";
   await assert.rejects(() => first.ensureAgent(config.owner), { code: "builder_moving" });
-  await assert.rejects(() => second.assertCurrentRuntime(config.owner, legacyAgent), { code: "builder_moving" });
+  await assert.rejects(() => second.assertCurrentRuntime(config.owner, legacyAgent), { code: "builder_moving", retryAfter: 2 });
+  const controller = new AbortController();
+  const cancelled = first.waitForAdmission(config.owner, controller.signal);
+  controller.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  first.admit = async () => null;
+  first.lead = async () => ({ text: null, team: [] });
+  const held = first.handleChat(new Request(publicUrl + "/api/builder/chat", {
+    method: "POST", headers: { origin: publicUrl, "content-type": "application/json" },
+    body: JSON.stringify({ action: "send", clientId: "waiting-web-id", text: "Wait for v2" }),
+  }), config.owner);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`]);
   route.runtime = "v2";
+  const sent = await held;
+  assert.equal(sent.status, 200, await sent.clone().text());
+  assert.equal((await sent.json()).requestId, "waiting-web-id");
   assert.equal(await first.ensureAgent(config.owner), legacyAgent);
   assert.equal((await second.session(config.owner)).agentId, legacyAgent);
   assert.equal((await client.prompt(legacyAgent, { text: "Second", requestId: "second" })).id, "second");
-  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`, `/v2/agents/${config.agentId}/runs`]);
+  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`, `/v2/agents/${config.agentId}/runs`, `/v2/agents/${config.agentId}/runs`]);
   const list = (agent: string) => runtime.request(toolsUrl, { jsonrpc: "2.0", id: 1, method: "tools/list" }, {
     subject: config.owner, agent, tenant: config.tenantId, context: { builder: "user" },
   }).then(request => second.toolServerV2(request));
