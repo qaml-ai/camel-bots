@@ -936,7 +936,7 @@ test("template update tools say which module pages an update adds, why any isn't
   assert.equal(seen.error, false, seen.value);
   assert.equal(seen.value.canApply, true);
   assert.deepEqual(seen.value.files.map((file: any) => [file.path, file.whatHappens]),
-    [["bot.ts", "gets the one line its dashboard page needs"], ["ui/moderation.tsx", "adds its module's dashboard page"]]);
+    [["bot.ts", "gets the two lines its dashboard page needs (Ui in the type import, and the ui export)"], ["ui/moderation.tsx", "adds its module's dashboard page"]]);
   assert.deepEqual(seen.value.manifestChanges.added.ui, manifestChanges.added.ui, "the handlers by name, as preview gives them");
   // By module id, as update_templates' `pages` takes them.
   assert.deepEqual(seen.value.pages, {
@@ -947,6 +947,10 @@ test("template update tools say which module pages an update adds, why any isn't
     ],
     what: TEMPLATE_PAGES_WHAT,
   });
+  // The words say who sees what on the page, and that a module of the bot's own is handed over too, not only where it's kept.
+  assert.match(TEMPLATE_PAGES_WHAT, /where it shows the module's data to the people the page lets in \(server managers, or members too/);
+  assert.match(TEMPLATE_PAGES_WHAT, /every composed module's page handlers, a module of the bot's own included\. Where the data is kept doesn't change\./);
+  assert.doesNotMatch(TEMPLATE_PAGES_WHAT, /data and where it is kept don't change/);
   // The words say the owner can take the fixes without the pages, and what an undo takes out.
   assert.match(TEMPLATE_PAGES_WHAT, /say no to the pages and still get the fixes: update_templates with pages: \[\]/);
   assert.match(TEMPLATE_PAGES_WHAT, /takes the whole update out, its fixes too, and those come back only when the owner asks/);

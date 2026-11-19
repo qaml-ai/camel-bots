@@ -364,13 +364,13 @@ const UNPUBLISHED_BOTS = 3;
 /** template_updates' words for what happens to each file. */
 const WHAT_HAPPENS: Record<UpdateFile["action"], string> = {
   update: "will change", add: "will change", edited: "you edited it", deleted: "you deleted it", removed: "the templates removed it",
-  page: "adds its module's dashboard page", export: "gets the one line its dashboard page needs",
+  page: "adds its module's dashboard page", export: "gets the two lines its dashboard page needs (Ui in the type import, and the ui export)",
 };
 /**
  * The template tools' `pages`: module pages the bot never had, by module id, added with the owner's yes, and why any
  * other isn't. The owner may say no to them and still get every fix (update_templates' `pages: []`).
  */
-export const TEMPLATE_PAGES_WHAT = "Each is its module's dashboard on the bot's page on the web. The bot's data and where it is kept don't change. The owner may say no to the pages and still get the fixes: update_templates with pages: [] (or only the ones they want). undo_template_update takes the whole update out, its fixes too, and those come back only when the owner asks for the update again.";
+export const TEMPLATE_PAGES_WHAT = "Each is its module's dashboard on the bot's page on the web, where it shows the module's data to the people the page lets in (server managers, or members too, as the module's README says), and lets them act on it as its buttons do. bot.ts's ui export hands the pages every composed module's page handlers, a module of the bot's own included. Where the data is kept doesn't change. The owner may say no to the pages and still get the fixes: update_templates with pages: [] (or only the ones they want). undo_template_update takes the whole update out, its fixes too, and those come back only when the owner asks for the update again.";
 export const TEMPLATE_PAGES_THEN = "With the owner's yes, put that in bot.ts and publish; then update_templates adds the page.";
 const notAddedPages = (pages: PagePlan) => pages.skipped.map(skip => ({ module: templateModule(skip.path) ?? skip.path, why: skip.why, ...(skip.add ? { add: skip.add, then: TEMPLATE_PAGES_THEN } : {}) }));
 const pageModules = (paths: readonly string[]) => paths.map(path => templateModule(path) ?? path);
@@ -3251,7 +3251,7 @@ export class Builder {
     const templateList = schema.Array(schema.String(), { description: `Template ids: ${catalog.map(entry => entry.id).join(", ")}` });
     const useTemplate: Record<string, Tool> = templates ? {
       template_updates: tool({
-        description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. `pages`: its modules' dashboard pages it never had (module ids), which the update adds with the one line bot.ts needs, and why any isn't added (tell the owner). The owner may take the fixes without the pages. Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
+        description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. `pages`: its modules' dashboard pages it never had (module ids), which the update adds with the two lines bot.ts needs, and why any isn't added (tell the owner). The owner may take the fixes without the pages. Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const found = await this.ownedBot(context.identity, args.bot);

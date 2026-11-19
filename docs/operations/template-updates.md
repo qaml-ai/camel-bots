@@ -49,8 +49,9 @@ An owner asks camel-builder to “update @bot”. It reads `template_updates`, e
 `update_templates`. The card is the owner's yes. Edited files need a manual merge first.
 
 On request only, an update also adds the dashboard page of each installed module the bot never had (`ui/<module>.tsx`),
-and the one line bot.ts needs for it. Automatic updates never add a page. Nothing about the bot's data or where it is
-kept changes. `template_updates` lists each page a request adds, and why any is not added (`templates/README.md`,
+and the two lines bot.ts needs for it. Automatic updates never add a page. Where the bot's data is kept doesn't change;
+the page shows the module's data on the web to the people it lets in (server managers, or members, as the module's
+README says), and bot.ts's export hands the pages every composed module's page handlers. `template_updates` lists each page a request adds, and why any is not added (`templates/README.md`,
 “Updating live bots”). If the check refuses a page, the fixes are applied without it and `detail.pagesDropped` says
 why. The owner may say no to the pages and still get every fix: `update_templates` takes `pages`, the module ids
 they said yes to (`[]` for the fixes alone; left out, every page offered). The dry run's `pages`, on each bot, and

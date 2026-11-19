@@ -99,7 +99,7 @@ Source lives in camelRun, so a table keeps the record outside the files the buil
 `src/templates/update.ts` plans from the live version's pinned sources. It changes only current template paths in
 core and installed catalog modules, including unoffered modules. A recorded original hash must match; without a
 record, the exact content must match a released hash. One edited or deleted file in the move blocks the whole move.
-The target is the current tree. `bot.ts` (but for a page's one line, below), `NOTES.md`, and files outside that tree
+The target is the current tree. `bot.ts` (but for a page's two lines, below), `NOTES.md`, and files outside that tree
 stay as released.
 
 A module's page (`ui/<id>.tsx`) has rules of its own, because it is the owner's to change and only calls its module by

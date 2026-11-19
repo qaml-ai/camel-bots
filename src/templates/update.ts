@@ -22,7 +22,8 @@ export interface UpdateFile {
   /**
    * `removed`: a file the templates dropped, which the bot has untouched. `deleted`: the owner deleted it, and an update
    * restores it. `page`: a module's dashboard page the bot never had, added as the latest release has it, and `export`:
-   * bot.ts gaining the one line that page needs (uiExportEdit). Those two come only on the owner's request.
+   * bot.ts gaining the two lines that page needs, Ui in its type import and the ui export (uiExportEdit). Those two
+   * come only on the owner's request.
    */
   action: "update" | "add" | "edited" | "deleted" | "removed" | "page" | "export";
   baseVersion: number;
