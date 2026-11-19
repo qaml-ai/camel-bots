@@ -68,15 +68,17 @@ test("shots: one and two changed Forms, their Saves on screen and scrolled away"
   await scrollTo(save(page, "Save"), "away");
   await shot("4", "one-form-save-away");
 
-  // 2: two Forms changed, both Saves visible (the roles and the replies, side by side or stacked).
+  // 2: two Forms changed (a role taken off, a reply typed), both Saves on screen where they sit side by side or stacked.
   await open(page, "k4-tickets");
-  await page.getByRole("button", { name: "Add a role" }).click();
-  await page.locator(".dash-flist-row").last().locator("textarea").fill("Hello there!");
+  const rows = page.locator(".dash-flist-row");
+  await rows.nth(2).getByRole("button").last().click();
+  await rows.last().locator("textarea").fill("Hello there!");
+  await expect(page.locator(".dash-save-box")).toBeVisible();
   await scrollTo(roles, "centre");
   await shot("2", "two-forms-saves-visible");
 
-  // 3: the questions Form grown tall and changed too: its Save is on screen, one of the others is not.
-  for (let at = 0; at < 3; at++) await page.getByRole("button", { name: "Add a question" }).click();
+  // 3: the questions Form changed too, above them: its Save is on screen, one of the others is not.
+  await rows.first().locator("input").first().fill("Which server are you in?");
   await scrollTo(questions, "centre");
   await shot("3", "two-forms-one-save-away");
   expect(await replies.count()).toBe(1);
