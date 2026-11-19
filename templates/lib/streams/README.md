@@ -241,7 +241,8 @@ and the page.
 Data (read-only; a field that doesn't apply is left out, never null):
 
 - `streams_overview`: no args. `own own_max own_hint members members_max members_hint live held`, `trouble` (how
-  many things need a look), `own_trouble` (the server's own channels with one: the Channels tab's count),
+  many things need a look: each channel with a problem, though channels that share a line count apart, as their rows
+  and the tab's count do, and each of the server's own problems), `own_trouble` (the server's own channels with one: the Channels tab's count),
   `notices` (`id line channel_id? can_test?`: core's problems by purpose first, then the channels', six of those at
   most and then "And n more in Channels."; `can_test` where a test posts in that line's channel and clears it),
   `twitch_on member_adds can_make_role full`, `ping_mode` (role, none), `role_line`, `own_ping_line`, `panel_line` (while

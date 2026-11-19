@@ -163,7 +163,7 @@ for (const storage of ["bot", "server"] as const) describe(`streams page permiss
         id: `failed:${channel}:no_permission`, channel_id: channel, can_test: true,
         line: PAGE.failed([`${prefix} Ari After Hours`, `${prefix} Nova Speedruns`], 0, "no_permission", { test: true, pick: "alerts" }),
       }]);
-      assert.equal(overview.trouble, 4);
+      assert.equal(overview.trouble, 5);
     }
   });
 

@@ -203,8 +203,9 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: StreamsCor
   const live = rows.filter(row => row.live && row.state === "on"), left = LIMITS.server - own.length, ownPings = own.filter(row => row.ping_role).length;
   return {
     own: own.length, own_max: LIMITS.server, members: members.filter(row => row.state === "on").length, members_max: LIMITS.members,
-    // Needs a look counts its lines (a shared line once); the Channels tab its own channels with a problem.
-    live: live.length, trouble: server.length + channels.length, own_trouble: own.filter(row => state.trouble(row)).length,
+    // Needs a look counts each channel with a problem (two that share a line count two, as their rows and the Channels
+    // tab's count do) and each of the server's own problems; the Channels tab its own channels with a problem.
+    live: live.length, trouble: server.length + rows.filter(row => state.trouble(row)).length, own_trouble: own.filter(row => state.trouble(row)).length,
     held: members.filter(row => row.state === "on" && row.skipped).length,
     own_hint: PAGE.of(LIMITS.server), members_hint: PAGE.of(LIMITS.members), twitch_on: TWITCH, member_adds: settings.memberAdds,
     // Who may link their own, shown, not changed, while members link their own.

@@ -223,7 +223,7 @@ test("the shared replay seed needs no Twitch or feeds and supplies 25 own channe
 test("the overview shows grouped notices, room, ping settings and time live", options, async () => {
   const { rig, now, ids, settings, alert } = await board();
   assert.deepEqual(await read(rig, "overview"), {
-    own: 25, own_max: 25, members: 11, members_max: 25, live: 1, trouble: 4, own_trouble: 5, held: 1,
+    own: 25, own_max: 25, members: 11, members_max: 25, live: 1, trouble: 5, own_trouble: 5, held: 1,
     own_hint: "of 25", members_hint: "of 25", twitch_on: true, member_adds: true, member_role_anyone: true, can_make_role: false,
     full: true, room_line: PAGE.full, members_line: PAGE.membersOn, ping_mode: "role", own_ping_line: PAGE.ownPing(1),
     notices: [{ id: `row:${ids.pixel}`, line: PAGE.feedQuiet("Pixel Workshop", 3) },
@@ -354,7 +354,8 @@ test("real core problems come first in Needs a look, each with its channel, a li
   // The server's own problems come first, each with the channel it is about.
   assert.deepEqual(withTest.notices[0], { id: "problem:test", line: PAGE.postProblem("test", "no_permission", { test: true, pick: "alerts" }), channel_id: ALERTS, can_test: true });
   assert.deepEqual(rig.runs.at(-1)!.calls, []);
-  assert.equal(withTest.trouble, 5); assert.equal(withTest.own_trouble, 5);
+  // The tile counts channels (Ari and Nova share a line but count two) and the server's own problem.
+  assert.equal(withTest.trouble, 6); assert.equal(withTest.own_trouble, 5);
   rig.execIn(IDS.guildA, "delete from core_problems where purpose = 'test'");
   ok(await rig.click("streams:who", { values: [QUIET] }));
   const withRole = await read(rig, "overview");
