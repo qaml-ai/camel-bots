@@ -501,8 +501,8 @@ to verify today", "no profile picture" (Discord's default avatar), "turned away 
 - **Deny** (danger): opens `verification-deny`: "Reason (they'll see it)", optional, 200 characters; with `KICKS`, a
   checkbox "Also remove them from the server". The card: "🛑 {staff} said no {time}. They were told “{reason}”."
 - **More**: their record (below), privately.
-- Two staff at once: the second gets "{staff} already let them in." Someone who left: "They left the server. If they
-  come back, they'll get in with one tap." (status `approved`).
+- Two staff at once: the second gets "{staff} already let them in." Someone who left: "They aren't in the server."
+  (Approve refuses; they stay waiting, and Deny still records a decision).
 
 ### Staff: commands (group `verify`, all private)
 
@@ -941,8 +941,7 @@ Settings are their defaults unless said. "Fresh" means an account 3 years old, n
 27. Given a review card, when staff press Deny with "Please read the rules first", then the card says so; when the
     person presses Verify, then "Staff couldn't let you in. They said “Please read the rules first.”"
 28. Given two staff press Approve on the same card, then the second gets "… already let them in."
-29. Given the person left before Approve, then "They left the server. If they come back, they'll get in with one tap.",
-    and their next press is one step.
+29. Given the person left before Approve, then "They aren't in the server.", and they're still waiting for staff.
 30. Given 14 waiting, when staff run `/verify pending` and press **Deny all 14** then **Deny all**, then all 14 are
     denied, their cards updated, and no pings posted.
 31. Given `/verify lookup` on a verified member, when a staff member presses **Remove verification**, then their roles

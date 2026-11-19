@@ -170,7 +170,7 @@ export async function recordClick(event: InteractionEvent, ctx: Ctx, core: Verif
   const guild = event.guild!;
   const act = action === "v" ? verifyNow : action === "x" ? resetRecord : action === "u" ? unlinkMinecraft : removeVerification;
   const result = await act(ctx, core, guild, event.user, user);
-  if (!result.ok && (result.why === "staff" || result.why === "timedOut")) {
+  if (!result.ok && (result.why === "staff" || result.why === "timedOut" || result.why === "unchecked")) {
     await ctx.reply(privately(result.text));
     return;
   }

@@ -6,10 +6,13 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 
 ## How it works
 
-- **Where it answers.** In Help channels (a setting) and their threads, the questions its notes answer, as a reply; elsewhere only when
+- **Where it answers.** In Help channels (a setting), the questions its notes answer, as a reply; elsewhere only when
   addressed (a mention, its name first, a reply to it). `faq ask` answers privately anywhere. In a help channel it
   stays quiet about the rest, skips chat (`skipped` in ask.ts), steps back 10 minutes once someone else replies to the
   asker, and pauses during core's raid mode.
+- **Threads.** In a help channel's threads, the bot answers only when it's mentioned. The message event doesn't say
+  whether a thread is private, and a private thread's questions would otherwise be kept and shown to staff and managers
+  who can't see it. An addressed one takes the help channel's path (it's kept for staff when unanswered).
 - **One check before, one after.** `ctx.decide` (check.ts) reads the notes (every note while they fit 24,000
   characters; else the 12 best by the word index, words.ts, and every title) and judges the message: thanks,
   didn't help, not a question, answered by a note, only the staff can do it, off-topic, or unknown. A written answer
@@ -168,7 +171,8 @@ Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
   part's fields (`helpdesk_helpChannels answerAddressed whenUnknown`, `topic confidence dailyAnswers perPerson`,
   `helpdesk_staffChannel helpdesk_pingRole unknownToStaff`, `helpdesk_staffRoles timezone`), `helpdesk_channel`
   (import), `synced` (reread, unsync). /settings' own checks, each channel and role as this server's
-  (`core.checkSettingIn`, General's staff roles too: never @everyone or a managed role), and each help channel the
+  (`core.checkSettingIn`, General's staff roles too: never @everyone or a managed role, nor verification's Verified
+  role when the bot has verification, as verification's page refuses it), and each help channel the
   save adds one the person may read in Discord, all before anything is saved, then `core.setSetting` per changed key,
   then `settingsChanged` (a new help requests channel clears the old one's problems, in /settings too); staff roles and
   time zone through `core.setGeneral`. Import is `faq import-notes`' channel

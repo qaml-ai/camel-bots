@@ -319,6 +319,49 @@ test("staff roles save to General once, and every value is checked before the ro
   assert.deepEqual([saved.staffRoles, saved.timezone], [[IDS.roleA], "Asia/Tokyo"]);
 });
 
+test("with verification in the bot, staff roles never include its Verified role; without it, the same role saves", options, async t => {
+  const host = RecordingDiscordHost.prototype;
+  const roles = [IDS.roleA, IDS.roleB].map((id, i) => ({
+    id, name: ["Verified", "Hosts"][i]!, managed: false, color: 0, position: i + 1, permissions: [], hoist: false, mentionable: false,
+  }));
+  t.mock.method(host, "listRoles", async () => roles);
+  const save = (ids: string[]) => ({ action: "save", part: "staff", helpdesk_staffRoles: ids, timezone: "UTC" });
+  const both = await start({ more: ["verification"] }); t.after(() => both.close());
+  both.execIn(guild, "insert into core_settings (guild, module, value) values (?, ?, ?) on conflict (guild, module) do update set value = excluded.value",
+    guild, "verification", JSON.stringify({ ...savedSettings(both, "verification"), verifiedRole: IDS.roleA }));
+  // Everyone who verifies would count as staff in every module: refused, in verification's own words, alone or with others.
+  for (const ids of [[IDS.roleA], [IDS.roleB, IDS.roleA]]) await no(both, "settings", save(ids), PAGE.refusal.verifiedStaff);
+  assert.deepEqual(savedSettings(both, "core").staffRoles ?? [], []);
+  await done(both, "settings", save([IDS.roleB]), PAGE.done.saved);
+  assert.deepEqual(savedSettings(both, "core").staffRoles, [IDS.roleB]);
+  const alone = await start(); t.after(() => alone.close());
+  await done(alone, "settings", save([IDS.roleA]), PAGE.done.saved);
+  assert.deepEqual(savedSettings(alone, "core").staffRoles, [IDS.roleA]);
+});
+
+test("in a help channel's threads the bot answers only when it's mentioned: a quiet question there isn't kept, an addressed one is answered", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  setSettings(rig, { helpChannels: [HELP], staffChannel: STAFF, answerAddressed: true, whenUnknown: "quiet", unknownToStaff: "each" });
+  rig.decide = async request => {
+    const answer = (item: { questions: Record<string, { type: string }> }) => ({ answers: Object.fromEntries(Object.entries(item.questions).map(([id, spec]) => [
+      id, spec.type === "choice" ? { type: "choice" as const, choice: "none", confidence: 0.9, probabilities: {} }
+        : { type: "noul" as const, noul: ["asks", "topic"].includes(id) ? 0.95 : 0.01 },
+    ])) });
+    return ("items" in request ? { results: request.items.map(answer) } : answer(request)) as never;
+  };
+  // A thread under #help may be private (the message event doesn't say), with staff who can't see it reading the page.
+  const THREAD = "200000000000000077", secret = "should we ban the account that spammed the art channel last night?";
+  const quiet = await rig.message(secret, { user: CY, channel: THREAD, parent: HELP });
+  ok(quiet);
+  assert.deepEqual([quiet.actions, questions(rig)], [[], []]);
+  for (const view of ["all", "unanswered"]) assert.deepEqual((await read(rig, "questions", { view }, "manager")).rows, [], view);
+  // Addressed there, it takes the help channel's path: the bot answers in the thread, and keeps the question for staff.
+  const addressed = await rig.message(`mochi, ${liveWords}`, { user: CY, channel: THREAD, parent: HELP, mentionsBot: true });
+  ok(addressed);
+  assert.ok(addressed.actions.some(a => a.type === "reply"), JSON.stringify(addressed.actions));
+  assert.deepEqual(questions(rig).map(q => [q.channel_id, q.status]), [[THREAD, "unknown"]]);
+});
+
 test("import follows a listed channel, rereads its edited message and keeps its notes when following stops", options, async t => {
   const rig = await start(); t.after(() => rig.close());
   setSettings(rig, { staffChannel: STAFF });

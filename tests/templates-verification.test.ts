@@ -560,13 +560,18 @@ test("26-31: staff cards approve and deny, a non-staff press is refused, Deny al
     assert.match(textOf(red!.message), /🛑 <@300000000000000001> said no <t:\d+:R>\. They were told “Please read the rules first”\./);
     assert.match(answer(await press(rig, denied.user)), /Staff couldn't let you in\. They said “Please read the rules first”\./);
 
-    // 29. They leave before Approve: staff are told; when they come back their next press is one step.
+    // 29. They leave before Approve: Approve refuses (security ruling 27), and they're still waiting for staff.
     const left = await waiting("Lee");
     JOINED.set(left.user.id, null);
     ok(await rig.member("leave", { user: left.user }));
-    assert.match(answer(await rig.click(`verification:ok:${left.user.id}`, { messageId: left.review.id, channel: STAFF, user: ada })), /They left the server\. If they come back, they'll get in with one tap\./);
+    const away = await rig.click(`verification:ok:${left.user.id}`, { messageId: left.review.id, channel: STAFF, user: ada });
+    assert.equal(answer(away), "They aren't in the server.");
+    assert.deepEqual(away.calls.filter(call => call.method === "addRole" || call.method === "send"), []);
+    assert.equal(rig.query<{ status: string }>("select status from verification_members where guild_id = ? and user_id = ?", IDS.guildA, left.user.id)[0]?.status, "pending");
+    // Deny still records a decision for someone who left.
+    ok(await rig.click(`verification:no:${left.user.id}`, { messageId: left.review.id, channel: STAFF, user: ada, modal: "verification-deny", fields: { reason: "Press Verify again when you're back." } }));
+    assert.equal(rig.query<{ status: string }>("select status from verification_members where guild_id = ? and user_id = ?", IDS.guildA, left.user.id)[0]?.status, "denied");
     joinedNow(left.user);
-    assert.match(answer(await press(rig, left.user)), /Welcome back! You're in\./);
 
     // 30. Fourteen waiting: Deny all 14 asks first, turns them all away, updates their cards, and pings nobody.
     const first = await waiting("Pat");

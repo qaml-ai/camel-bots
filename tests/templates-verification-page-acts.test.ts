@@ -5,6 +5,7 @@ import { CAMEL_APP_RULES, camelRuleMessage } from "../src/discord/camel-app-rule
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import type { CommandPermission } from "../src/types.ts";
 import { DENY_ALL_REASON, PAGE, TEXT } from "../templates/lib/verification/config.ts";
+import { raidKeep } from "../templates/lib/verification/staff.ts";
 import { IDS, components, lastMessage, textOf, type PagePerson, type Person, type Run, type TemplateRig } from "./template-harness.ts";
 import { checkRunsAndClose, A, B, DAY, HOUR, MINUTE, JOINED, TIMED_OUT, LOGS, STAFF, VERIFY, account, ada, answer, askDenyAll, bo, calls, configure, cy,
   denyAllYes, denyCard, drain, fire, general, member, method, ok, options, press, putMember, read, server, setUp, shown, start, tap, type Args } from "./templates-verification-rig.ts";
@@ -271,6 +272,17 @@ test("starting, extending and ending raid mode post one named alert, extend its 
   }
 });
 
+test("Keep it on for 2 hours after raid mode ended between the look and the press says it's off on both surfaces and starts nothing", async () => {
+  // The alert and the page look at raid mode before raidKeep reads it again, so it can end in between: raidKeep's own
+  // read finds none here (the one function both surfaces call).
+  let started = 0;
+  const core = { staffRoles: async () => [], isStaff: async () => true, member: async () => null,
+    raid: { get: async () => null, start: async () => { started++; } } } as unknown as Parameters<typeof raidKeep>[1];
+  const result = await raidKeep({} as Parameters<typeof raidKeep>[0], core, A, { id: ada.id, name: ada.name });
+  assert.deepEqual(result, { ok: false, why: "nothing", text: TEXT.raidIsOff, page: PAGE.refusal.raidOff });
+  assert.equal(started, 0);
+});
+
 test("staff cannot approve, deny, verify, remove, reset or unlink their own record from either surface", options, async () => {
   const rig = await ready({ game: true, kicks: true });
   putMember(rig, ada, { status: "pending", at: Date.now() }); link(rig, ada.id);
@@ -348,17 +360,28 @@ test("act explains stale decisions by name or You, absent members, missing links
   }
 });
 
-test("approval explains a member who left, a role queued and a role refused; verify now also reports the role failure", options, async () => {
+test("approval refuses a member who left on both surfaces, and explains a role queued and a role refused; verify now also reports the role failure", options, async () => {
   const rig = await ready();
+  // Someone who left isn't let in for when they come back (security ruling 27): both surfaces refuse, nothing changes,
+  // and they stay waiting, so Deny can still record a decision.
+  const away = account(90, "Em"); await waitForStaff(rig, away);
+  JOINED.set(away.id, null);
+  try {
+    const before = state(rig), byCard = await card(rig, "approve", away);
+    ok(byCard); assert.equal(answer(byCard), TEXT.notInServer);
+    refused(await act(rig, "approve", { member: away.id }), PAGE.refusal.notIn);
+    assert.deepEqual(state(rig), before);
+    assert.deepEqual([calls(byCard, "addRole"), calls(byCard, "send"), member(rig, away.id)!.status], [[], [], "pending"]);
+    done(await act(rig, "deny", { member: away.id }), denied);
+  } finally { JOINED.delete(away.id); }
   for (const [failure, words] of [
-    ["away", "They left the server. If they come back, they get in with one tap."],
     ["Missing Permissions", "Approved, but the bot couldn't give the Verified role. In Server Settings > Roles, drag the bot's role above it."],
     ["slow down", "Approved. Their roles are on the way, which can take a minute or two."],
   ]) {
     const p = account(90, "Em"); await waitForStaff(rig, p);
-    if (failure === "away") JOINED.set(p.id, null); else rig.refuseRoles.set(role, failure);
+    rig.refuseRoles.set(role, failure);
     done(await act(rig, "approve", { member: p.id }), words);
-    JOINED.delete(p.id); rig.refuseRoles.clear();
+    rig.refuseRoles.clear();
   }
   await drain(rig);
   rig.refuseRoles.set(role, "Missing Permissions");
@@ -526,10 +549,12 @@ test("a Deny job delayed again at the kick limit skips people staff have since r
     done(await act(rig, "reset", { member: target.id }), PAGE.done.reset);
     if (decision === "approve") {
       await waitForStaff(rig, target);
-      // Staff approve while Robin is away. They return before the job, without the Verified role.
+      // Robin is away: staff can't approve them now, but an accepted application lets them in for when they're back
+      // (status approved). They return before the job, without the Verified role.
       rig.inServer.set(`${A}:${target.id}`, null);
-      done(await act(rig, "approve", { member: target.id }), PAGE.done.left);
+      refused(await act(rig, "approve", { member: target.id }), PAGE.refusal.notIn);
       rig.inServer.delete(`${A}:${target.id}`);
+      rig.exec("update verification_members set status = 'approved', via = 'application', at = ? where guild_id = ? and user_id = ?", Date.now(), A, target.id);
     }
     assert.equal(member(rig, target.id)!.status, decision === "approve" ? "approved" : "started");
     assert.ok(!rig.roles.get(target.id)?.has(role));

@@ -3,6 +3,7 @@ import type { Ctx, GuildRole, Json } from "camel-bots";
 import { fillTemplate, fitText, joinList, userMention, type PageCaller } from "../core/index.ts";
 import { DAY, LOCK_ACCEPTED, LOCK_DENIED, MAX_POSITIONS, MAX_QUESTIONS, PING_MAX } from "./config.ts";
 import { COPY, PAGE, inWords } from "./copy.ts";
+import { roleProblem } from "./builder.ts";
 import { panelMessage } from "./panel.ts";
 import { PRESET_NAMES } from "./positions.ts";
 import { canReviewAny, isOpen, isSent, reviewState } from "./reviewers.ts";
@@ -319,8 +320,9 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
   if (mine && !own) row.my_vote_line = PAGE.youVoted(mine > 0, flags.can_vote);
   const line = decisionLine(app, now);
   if (line) row.decided_line = line;
+  // Who decided or reopened it stays off one's own application too, as its votes do: the applicant's own message never names them.
   if (decided(app.status)) {
-    if (isId(app.decided_by)) row.decided_by = app.decided_by;
+    if (isId(app.decided_by) && !own) row.decided_by = app.decided_by;
     if (app.reason) row.reason = cleanText(app.reason);
     if (app.status === "denied") {
       const left = (app.decided_at ?? now) + wait - now;
@@ -331,7 +333,7 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
     const problems = await roleProblems(roles, positionName, app.failed_roles, app.outcome ?? {});
     if (problems) row.problem_line = problems;
     if (flags.can_reopen) row.reopen_line = PAGE.reopenLine(name, given, app.given_roles.length > 1, taken, app.taken_roles.length > 1, !!app.announce_message_id);
-  } else if (app.status === "waiting" && app.reopened_at !== null && isId(app.reopened_by)) row.decided_by = app.reopened_by;
+  } else if (app.status === "waiting" && app.reopened_at !== null && isId(app.reopened_by) && !own) row.decided_by = app.reopened_by;
   if (others.length) row.others_line = PAGE.others(others.map(o => PAGE.other(titleOf(o), PAGE.outcomes[o.status]!, o.status === "waiting" || o.status === "interview" || o.decided_at === null ? undefined : now - o.decided_at)));
   if (kept && app.thread_id) row.thread_id = app.thread_id;
   if (app.review_message_id) {
@@ -342,6 +344,10 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
   if (flags.can_accept) {
     const gives = await roles.list(position?.giveRoles ?? []), takes = gives && position ? await roles.list(position.takeRoles) : "";
     row.accept_line = PAGE.acceptLine(positionName, gives, takes, LOCK_ACCEPTED, !!settings.announceChannel);
+    // A role at or above the bot's own can't be given: said before the press, by the check setup makes when a role is
+    // picked (roleProblem, with the list already read). Accept stays pressable: the decision is still recorded.
+    const cant = position?.giveRoles.length ? await roleProblem(ctx, core, guild, position.giveRoles, false, false, async () => (await roles.all()) ?? []) : null;
+    if (cant?.why === "above") row.accept_role_line = PAGE.cantGiveYet(await roles.name(cant.role));
   }
   if (flags.can_deny) row.deny_line = PAGE.denyLine(LOCK_DENIED);
   if (flags.can_interview) row.interview_line = PAGE.interviewLine;

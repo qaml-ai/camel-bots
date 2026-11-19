@@ -102,8 +102,8 @@ editors, in servers the bot reached without a public link. Acting is the cards' 
 the position's own reviewer roles, else Reviewer roles, else the General page's staff roles, else whoever posted the
 panel while they still hold Manage Server, else the server's owner), not their own application, and the application's
 state now. A manager who isn't a reviewer of that position reads and gets one `missing_line` saying why. A manager's
-own application hides its votes, notes and AI notes from them (the list row, the window, the answers' marks), as the
-cards keep them from the applicant. The review card can't: a reviewer who applies sees their own card in the review
+own application hides its votes, notes and AI notes from them (the list row, the window, the answers' marks), and who
+decided or reopened it, as the cards keep them from the applicant. The review card can't: a reviewer who applies sees their own card in the review
 channel, votes and notes included, as a channel message shows the same to everyone who can read it. Reopen takes back
 the roles an acceptance gave and gives back the ones it took, so it checks role order first (`core.mayActOn`, on the
 card and the page), when it changes any. Delete their records (`forgetRecords`, the card's and the page's) takes the staff
@@ -150,8 +150,10 @@ emoji goes out only as one the emoji Field takes.
   deleted_line?`, `has_review has_notes votes_line? my_vote_line? voters vote_for_label vote_against_label`,
   `decided_line? decided_by? reason? again_line? roles_line? problem_line?`, `records_line others_line?`, `thread_id? review_channel?
   review_message_id?`, the `can_*` flags (`accept deny interview vote note join reopen roles retry_ai forget`),
-  `missing_line?`, and the windows' lines (`accept_line deny_line interview_line reopen_line forget_line roles_label
-  again_choices again_default`). `part: "answers"`: one row a question (`question fit_line? flags_line? answer? skipped?
+  `missing_line?`, and the windows' lines (`accept_line accept_role_line? deny_line interview_line reopen_line
+  forget_line roles_label again_choices again_default`). `accept_role_line`: a role the position gives that's at or
+  above the bot's own, by the check setup makes when a role is picked (`roleProblem`: the bot's role, and the server's
+  roles the window lists anyway); Accept still records the decision. `part: "answers"`: one row a question (`question fit_line? flags_line? answer? skipped?
   files_line? thread_id? message_id?`). `part: "notes"`: newest first (`user_id text at`). Discord: the viewer's
   member (and the server and their permissions on the panel poster's path), and one listRoles when it names roles.
 - `applications_setup`: no args, the Positions and Settings tabs (`positions` with `id name title open facts_line

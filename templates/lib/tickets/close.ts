@@ -106,11 +106,15 @@ export async function askToCloseTicket(ctx: Ctx, core: TicketsCore, guild: strin
   return { ok: true, said: "asked", text: fill(TEXT.asked, { when: timestamp(at) }), at };
 }
 
-/** The staff card's Close form: now, or "Ask them first" (the close request). */
+/**
+ * The staff card's Close form: now, or "Ask them first" (the close request). A ticket closed already is said as one,
+ * whether it was closed before the press read it ("closed") or by another press in between ("alreadyClosed", no text).
+ */
 export const staffClose: Action = async (event, ctx, core, t) => {
   const reason = (event.fields?.reason ?? "").trim();
   const result = await (event.fields?.when === "ask" ? askToCloseTicket : closeNow)(ctx, core, event.guild!, event.user, t.number, reason);
-  if (result.text) await tell(ctx, !result.ok && result.said === "closed" ? TEXT.alreadyClosed : result.text);
+  const closed = !result.ok && result.why === "state" && (result.said === "closed" || result.said === "alreadyClosed");
+  if (closed || result.text) await tell(ctx, closed ? TEXT.alreadyClosed : result.text);
 };
 
 /** The AI card's "Yes, close my ticket" (the opener): counted as solved by the AI. */

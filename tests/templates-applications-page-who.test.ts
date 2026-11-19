@@ -8,7 +8,7 @@ import { IDS, PAGE_PEOPLE, type PagePerson, type Run, type TemplateRig } from ".
 import { COPY, PAGE } from "../templates/lib/applications/copy.ts";
 import { PRESETS, contentOf } from "../templates/lib/applications/positions.ts";
 import {
-  DAY, G, OTHER_ROLE, answerAll, appRow, apply, bo, checkpoint, cy, dee, discordDirectory, doneOf, guildState, ok,
+  DAY, G, MODERATOR, OTHER_ROLE, answerAll, appRow, apply, bo, checkpoint, cy, dee, discordDirectory, doneOf, guildState, ok,
   onCard, pageAs, read, refused, said, sendIt, sentApplication, setModule, skip, type Args, type Row
 } from "./templates-applications-rig.ts";
 
@@ -264,6 +264,28 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
     assert.deepEqual(await as(dee, "app", notes), { total: 1, rows: [{ id: "1", user_id: dee.id, text: note, at: 2 }] });
   });
 
+  test("A manager's own application hides who decided it and who reopened it, as its votes", options, async () => {
+    rig.inServer.set(G + ":" + dee.id, ["manageServer"]);
+    const as = (user: typeof bo) => read(rig, "app", { app: 1 }, "manager", { user });
+    rig.exec("update applications_apps set status='denied', decided_by=?, decided_at=? where guild_id=? and number=1", dee.id, Date.now() - DAY, G);
+    assert.ok(!Object.hasOwn(await as(bo), "decided_by"));
+    assert.equal((await as(dee)).decided_by, dee.id);
+    rig.exec("update applications_apps set status='waiting', decided_by='', decided_at=null, reopened_by=?, reopened_at=? where guild_id=? and number=1", dee.id, Date.now() - DAY, G);
+    assert.ok(!Object.hasOwn(await as(bo), "decided_by"));
+    assert.equal((await as(dee)).decided_by, dee.id);
+  });
+
+  test("The Accept window says before the press when a role the position gives is at or above the bot's", options, async () => {
+    rig.exec("update applications_positions set give_roles=? where guild_id=? and id='staff'", JSON.stringify([MODERATOR]), G);
+    assert.ok(!Object.hasOwn(await read(rig, "app", { app: 2 }), "accept_role_line"), "the preview bot's role sits above the sample roles");
+    rig.botRole = { id: "100000000000000010", name: "camel", position: 2 };
+    const head = await read(rig, "app", { app: 2 });
+    assert.deepEqual([head.can_accept, head.accept_role_line], [true, PAGE.cantGiveYet("Moderator")]);
+    // Accept stays pressable: the decision is recorded.
+    assert.equal(doneOf(await pageAs(rig, "owner", "method", "decide", { action: "accept", app: 2 })), PAGE.done.accepted("Cy"));
+    assert.equal(appRow(rig, 2).status, "accepted");
+  });
+
   test("Staff cannot delete their own records or delete another member's records while timed out", options, async t => {
     rig.roles.set(bo.id, new Set([IDS.roleA, IDS.roleC]));
     // Manage Server at the page door lets the method check the member's current timeout.
@@ -382,7 +404,8 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
       const calls = run.calls.map(c => c.method);
       if (n === "overview" || n === "list" || a.part === "answers" || a.part === "notes") assert.deepEqual(calls, []);
       else {
-        const allowed = n === "setup" ? ["listRoles"] : ["getServer", "fetchMember", "listRoles"];
+        // The window's Accept line reads the bot's own role too (the roles' list is read once for the window).
+        const allowed = n === "setup" ? ["listRoles"] : ["getServer", "fetchMember", "listRoles", "botRole"];
         assert.ok(calls.every(m => allowed.includes(m)), JSON.stringify(calls));
         assert.equal(calls.length, new Set(calls).size);
         for (const c of run.calls.filter(c => c.method === "fetchMember")) assert.deepEqual(c.args.slice(0, 2), [G, PAGE_PEOPLE[who].user.id]);

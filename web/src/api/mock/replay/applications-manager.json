@@ -1,6 +1,6 @@
 {
   "module": "applications",
-  "recordedAt": 1795044193688,
+  "recordedAt": 1795048674330,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -143,7 +143,7 @@
       "applications_reorder"
     ],
     "configKeys": [],
-    "sourceHash": "397dc2a89b3a8043",
+    "sourceHash": "9f2d8c50070b2238",
     "root": {
       "t": "Page",
       "p": {
@@ -3318,6 +3318,28 @@
                     ]
                   },
                   {
+                    "t": "Text",
+                    "p": {
+                      "tone": {
+                        "lit": "warning"
+                      },
+                      "when": {
+                        "data": 6,
+                        "path": [
+                          "accept_role_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 6,
+                        "path": [
+                          "accept_role_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
                     "t": "Field",
                     "p": {
                       "name": {
@@ -4977,7 +4999,7 @@
   "server": {
     "channels": [
       {
-        "id": "1572754073318290376",
+        "id": "1572772866379673596",
         "name": "staff-applications",
         "kind": "text",
         "category": null
@@ -5342,7 +5364,7 @@
           {
             "id": "roles",
             "text": "The bot couldn't give a role to kato when it accepted them. Move the bot's role above it in Server Settings, then open their application in History and press Give the role again.",
-            "at": 1795044192174
+            "at": 1795048672774
           }
         ]
       }
@@ -5364,7 +5386,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -5414,7 +5436,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "sent_at": 1795041793196,
+            "sent_at": 1795046273838,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -5427,7 +5449,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035191576,
+            "sent_at": 1795039672184,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -5440,7 +5462,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -5452,7 +5474,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709591576,
+            "sent_at": 1792714072184,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -5555,7 +5577,7 @@
         ],
         "full": false,
         "settings": {
-          "reviewChannel": "1572754073318290376",
+          "reviewChannel": "1572772866379673596",
           "reviewerRoles": [
             "100000000000000011"
           ],
@@ -5573,7 +5595,7 @@
         },
         "general_line": "Staff roles and the time zone are on the General page of /settings in Discord.",
         "panel_channel": "200000000000000001",
-        "panel_message": "1572754073219943170"
+        "panel_message": "1572772866364925187"
       }
     },
     {
@@ -5682,7 +5704,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -5733,7 +5755,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -5894,7 +5916,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -5980,7 +6002,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -6030,7 +6052,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -6079,7 +6101,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035191576,
+            "sent_at": 1795039672184,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6129,7 +6151,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "sent_at": 1795041793196,
+            "sent_at": 1795046273838,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6142,7 +6164,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709591576,
+            "sent_at": 1792714072184,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6229,7 +6251,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "sent_at": 1795041793196,
+            "sent_at": 1795046273838,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6242,7 +6264,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035191576,
+            "sent_at": 1795039672184,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6255,7 +6277,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -6267,7 +6289,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709591576,
+            "sent_at": 1792714072184,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6318,7 +6340,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "sent_at": 1795041793196,
+            "sent_at": 1795046273838,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6331,7 +6353,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035191576,
+            "sent_at": 1795039672184,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6344,7 +6366,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -6356,7 +6378,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709591576,
+            "sent_at": 1792714072184,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6517,7 +6539,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "sent_at": 1795041793196,
+            "sent_at": 1795046273838,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6530,7 +6552,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035191576,
+            "sent_at": 1795039672184,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6543,7 +6565,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -6555,7 +6577,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709591576,
+            "sent_at": 1792714072184,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6605,7 +6627,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "sent_at": 1795041793196,
+            "sent_at": 1795046273838,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6618,7 +6640,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035191576,
+            "sent_at": 1795039672184,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6631,7 +6653,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -6643,7 +6665,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709591576,
+            "sent_at": 1792714072184,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6693,7 +6715,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "sent_at": 1795041793196,
+            "sent_at": 1795046273838,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6706,7 +6728,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035191576,
+            "sent_at": 1795039672184,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6719,7 +6741,7 @@
             "user_id": "310000000000000003",
             "name": "juno",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792795991576,
+            "sent_at": 1792800472184,
             "position": "🛡️ Staff",
             "tag": "26 days",
             "tone": "warning",
@@ -6731,7 +6753,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709591576,
+            "sent_at": 1792714072184,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6817,15 +6839,15 @@
         "records_line": "The bot keeps 1 application from juno here.",
         "votes_line": "1 for, 0 against.",
         "account_at": 1493980159521,
-        "joined_at": 1791499991576,
+        "joined_at": 1791504472184,
         "about_line": "First application here. Finished in 17 minutes.",
-        "sent_at": 1792795991576,
+        "sent_at": 1792800472184,
         "ai_line": "AI rates it 4 of 5. 3 answers to check.",
         "ai_summary": "They have helped at game nights for a season. They can cover the quiet hours on Thursdays.",
         "my_vote_line": "You voted for.",
-        "thread_id": "1572754078619154427",
-        "review_channel": "1572754073318290376",
-        "review_message_id": "1572754080328725614",
+        "thread_id": "1572772871756471576",
+        "review_channel": "1572772866379673596",
+        "review_message_id": "1572772873476667892",
         "missing_line": "You can read this, but only Staff reviewers can act on it. Reviewer roles are on the Settings tab, and a position's own on the Positions tab."
       }
     },
@@ -6906,7 +6928,7 @@
             "id": "1",
             "user_id": "@Cy",
             "text": "We met at the spring session.",
-            "at": 1792799591576
+            "at": 1792804072184
           }
         ]
       }
@@ -6956,16 +6978,15 @@
         "again_default": "wait",
         "records_line": "The bot keeps 1 application from Bo here.",
         "account_at": 1491595973730,
-        "joined_at": 1792452193631,
+        "joined_at": 1792456674273,
         "about_line": "First application here. Finished in 20 minutes.",
-        "sent_at": 1795041793196,
+        "sent_at": 1795046273838,
         "decided_line": "Denied 20 minutes ago.",
-        "decided_by": "@Cy",
         "reason": "Thanks, Bo. You already help as a manager, so let's keep the staff spots for new people.",
         "again_line": "They can apply for it again in 6 days.",
-        "thread_id": "1572754080879035221",
-        "review_channel": "1572754073318290376",
-        "review_message_id": "1572754082550530568",
+        "thread_id": "1572772874042936979",
+        "review_channel": "1572772866379673596",
+        "review_message_id": "1572772875717531655",
         "missing_line": "This is your own application, so you can't act on it, and its votes, notes and AI notes are hidden from you."
       }
     },
@@ -7089,9 +7110,9 @@
         "records_line": "The bot keeps 1 application from kato here.",
         "votes_line": "1 for, 0 against.",
         "account_at": 1493980159521,
-        "joined_at": 1793739191576,
+        "joined_at": 1793743672184,
         "about_line": "First application here. Finished in 17 minutes.",
-        "sent_at": 1795035191576,
+        "sent_at": 1795039672184,
         "ai_line": "AI rates it 4 of 5.",
         "ai_summary": "They have helped at game nights for a season. They can cover the quiet hours on Thursdays.",
         "my_vote_line": "You voted for.",
@@ -7099,9 +7120,9 @@
         "decided_by": "@Cy",
         "reason": "Thanks for helping at game night!",
         "problem_line": "Discord refused Moderator. Move the bot's role above it in Server Settings, then press Give the role again.",
-        "thread_id": "1572754074062745820",
-        "review_channel": "1572754073318290376",
-        "review_message_id": "1572754075868247243",
+        "thread_id": "1572772867102984495",
+        "review_channel": "1572772866379673596",
+        "review_message_id": "1572772868810734063",
         "missing_line": "You can read this, but only Staff reviewers can act on it. Reviewer roles are on the Settings tab, and a position's own on the Positions tab."
       }
     },
@@ -7179,7 +7200,7 @@
             "id": "1",
             "user_id": "@Cy",
             "text": "Ran the spring puzzle night with me. Calm with new players.",
-            "at": 1795038791576
+            "at": 1795043272184
           }
         ]
       }
@@ -7229,18 +7250,18 @@
         "again_default": "wait",
         "records_line": "The bot keeps 1 application from mika here.",
         "account_at": 1493980159521,
-        "joined_at": 1791413591576,
+        "joined_at": 1791418072184,
         "about_line": "First application here. Finished in 17 minutes.",
-        "sent_at": 1792709591576,
+        "sent_at": 1792714072184,
         "ai_line": "AI rates it 4 of 5. 3 answers to check.",
         "ai_summary": "They have helped at game nights for a season. They can cover the quiet hours on Thursdays.",
         "decided_line": "Denied 26 days ago.",
         "decided_by": "@Bo",
         "reason": "Our shifts overlap this month. Thanks for offering to help.",
         "again_line": "They can apply again whenever they like.",
-        "thread_id": "1572754076618097062",
-        "review_channel": "1572754073318290376",
-        "review_message_id": "1572754078239316558",
+        "thread_id": "1572772869629510073",
+        "review_channel": "1572772866379673596",
+        "review_message_id": "1572772871363497980",
         "missing_line": "You can read this, but only Staff reviewers can act on it. Reviewer roles are on the Settings tab, and a position's own on the Positions tab."
       }
     },

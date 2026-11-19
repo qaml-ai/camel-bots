@@ -614,6 +614,10 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
         const check = await core.checkSettingIn(guild, "staffRoles", [...new Set(idsArg(args.helpdesk_staffRoles, who))]);
         if (!check.ok) who.refuse(check.words);
         roles = check.value as string[];
+        // With verification in the bot, its Verified role as a staff role would make everyone who verifies staff in
+        // every module: refused as verification's own page refuses it, saved or not.
+        const verified = await core.module("verification")?.verifiedRole(guild);
+        if (verified && roles.includes(verified)) who.refuse(PAGE.refusal.verifiedStaff);
         if (JSON.stringify(roles) === JSON.stringify(await core.staffRoles(guild))) roles = null;
       }
       // Read as /settings reads a typed zone ("london" is Europe/London); empty is UTC.

@@ -73,7 +73,8 @@ async function ticketClick(event: InteractionEvent, ctx: Ctx, core: TicketsCore,
   if (!t) return tell(ctx, TEXT.ticketGone);
   const refused = rule.plain ? null : await ticketAccess(ctx, core, t, event.user.id, rule.state ?? null, rule.refusal, rule.who);
   if (refused) {
-    const text = refused.said === "closed" && (action === "close" || action === "sclose") ? TEXT.alreadyClosed : refused.text;
+    // Only non-plain actions get here: the staff card's Close (`sclose`) says it in staffClose (close.ts).
+    const text = refused.said === "closed" && action === "close" ? TEXT.alreadyClosed : refused.text;
     return text ? tell(ctx, text) : undefined;
   }
   await rule.run(event, ctx, core, t, arg);

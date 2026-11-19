@@ -107,9 +107,11 @@ const pingListed = async (ctx: Ctx, guild: string, type: string) => [...new Set(
 /**
  * pingedFor for every type, read only, for the page's Pinged column: who a new ticket of each type pings now (staff for
  * it right now, never someone on a list who isn't), and `owner` when it's the server's owner instead. The lists aren't
- * trimmed here. One typesHandled per person on a list (its member read is once per event).
+ * trimmed here. One typesHandled per person checked (its member read is once per event), and only the first `most` on
+ * each type's list are checked: `more` counts the rest, and `owner` is said only when the whole list was checked. A
+ * live page reads this again on every refresh once its fold has been opened, so the cost stays a few reads a type.
  */
-export async function pingedNow(ctx: Ctx, core: TicketsCore, guild: string, staffChannel: boolean): Promise<Record<string, { ids: string[]; owner: boolean }>> {
+export async function pingedNow(ctx: Ctx, core: TicketsCore, guild: string, staffChannel: boolean, most = 3): Promise<Record<string, { ids: string[]; owner: boolean; more: number }>> {
   const handled = new Map<string, string[]>();
   const handles = async (id: string, type: string) => {
     let types = handled.get(id);
@@ -123,11 +125,11 @@ export async function pingedNow(ctx: Ctx, core: TicketsCore, guild: string, staf
     }
     return types.includes(type);
   };
-  const pinged: Record<string, { ids: string[]; owner: boolean }> = {};
+  const pinged: Record<string, { ids: string[]; owner: boolean; more: number }> = {};
   for (const type of ALL_TYPES) {
-    const ids: string[] = [];
-    for (const id of await pingListed(ctx, guild, type)) if (await handles(id, type)) ids.push(id);
-    pinged[type] = { ids, owner: !ids.length && !(OWNER_FALLBACK === "no-staff-channel" && staffChannel) };
+    const listed = await pingListed(ctx, guild, type), ids: string[] = [], more = Math.max(0, listed.length - most);
+    for (const id of listed.slice(0, most)) if (await handles(id, type)) ids.push(id);
+    pinged[type] = { ids, more, owner: !ids.length && !more && !(OWNER_FALLBACK === "no-staff-channel" && staffChannel) };
   }
   return pinged;
 }

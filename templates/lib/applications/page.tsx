@@ -291,6 +291,7 @@ export default (
             when={bot.data("applications_app", { app: row.number }).can_accept} confirm="They're told in their thread." submit="Accept">
             <Text title>Accept {row.name}?</Text>
             <Text>{bot.data("applications_app", { app: row.number }).accept_line}</Text>
+            <Text tone="warning" when={bot.data("applications_app", { app: row.number }).accept_role_line}>{bot.data("applications_app", { app: row.number }).accept_role_line}</Text>
             <Field name="message" label="A message for them" type="text" multiline max={1000} hint="Optional. They see it with the news. Leave it empty for the usual words." />
           </Button>
           <Button action={bot.method("applications_decide")} args={{ app: row.number, action: "deny" }} label="Deny" tone="danger"

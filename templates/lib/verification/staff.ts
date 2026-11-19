@@ -8,7 +8,7 @@
 //   resetRecord, unlinkMinecraft (/verify lookup's record) · raidOn, raidEnd, raidKeep (the alert, /verify raid) ·
 //   postPanelAgain (the page; setup's Post it again posts where setup runs)
 import type { Ctx } from "camel-bots";
-import { fitText, isBusy, timestamp, userMention } from "../core/index.ts";
+import { errorText, fitText, isBusy, timestamp, userMention } from "../core/index.ts";
 import { DAY, DENY_ALL_CHUNK, DENY_ALL_MOST, GAME, KICKS, PAGE, TEXT, denyAllReason } from "./config.ts";
 import { changeRoles, grant, log } from "./gate.ts";
 import { alertCard, startRaid } from "./raid.ts";
@@ -23,12 +23,13 @@ import { removeNow } from "./join.ts";
 export type Actor = { id: string; name: string };
 
 /**
- * Why not. staff: not staff here. timedOut: staff, but timed out now. permission: without the action's own Discord
- * permission (Kick Members to remove someone on Deny). own: their own record. target: the roles keep the actor off this
- * member. gone: no such person, or not in the server. handled: someone did it first, or it is done already. nothing:
- * there is nothing to do. discord: Discord didn't answer.
+ * Why not. staff: not staff here. timedOut: staff, but timed out now. unchecked: the host won't say what the actor's
+ * Discord permissions are (a server reached by a public link that allowed neither roles nor moderation). permission:
+ * without the action's own Discord permission (Kick Members to remove someone on Deny). own: their own record. target:
+ * the roles keep the actor off this member. gone: no such person, or not in the server. handled: someone did it first,
+ * or it is done already. nothing: there is nothing to do. discord: Discord didn't answer.
  */
-export type Why = "staff" | "timedOut" | "permission" | "own" | "target" | "gone" | "handled" | "nothing" | "discord";
+export type Why = "staff" | "timedOut" | "unchecked" | "permission" | "own" | "target" | "gone" | "handled" | "nothing" | "discord";
 /** `text`: what a card answers its presser ("" when it answers by changing the card). `page`: the page's words. */
 export type Refused = { ok: false; why: Why; text: string; page: string };
 export type Result<T = unknown> = ({ ok: true; text: string; page: string } & T) | Refused;
@@ -39,20 +40,42 @@ export const STAFF_PERMISSIONS: readonly string[] = ["administrator", "manageSer
 const refuse = (why: Why, text: string, page: string): Refused => ({ ok: false, why, text, page });
 const done = (text: string, page: string): Result => ({ ok: true, text, page });
 
-async function permissionsOf(ctx: Ctx, guild: string, user: string): Promise<readonly string[]> {
-  try { return (await ctx.discord.memberPermissions(guild, user)) ?? []; }
-  catch (error) { if (isBusy(error)) throw error; return []; }
+/**
+ * Someone's Discord permissions here: null when Discord won't say (not in the server, or a failed read), "unchecked"
+ * when the host refuses the read itself (a server reached by a public link that allowed neither roles nor moderation:
+ * "This server hasn't allowed …", as core's page door tells it). A busy Discord throws.
+ */
+async function permissionsOf(ctx: Ctx, guild: string, user: string): Promise<readonly string[] | null | "unchecked"> {
+  try { return await ctx.discord.memberPermissions(guild, user); }
+  catch (error) {
+    if (isBusy(error)) throw error;
+    return errorText(error).startsWith("This server hasn't allowed ") ? "unchecked" : null;
+  }
 }
 
-/** Staff roles need the member read too, so a timeout cannot leave those powers on. */
-export async function staffMay(ctx: Ctx, core: VerificationCore, guild: string, user: string): Promise<boolean | "timedOut"> {
-  const member = (await core.staffRoles(guild)).length ? await core.member(guild, user) : null;
-  const staff = (await core.isStaff(guild, user, member?.roles)) || (await permissionsOf(ctx, guild, user)).some(permission => STAFF_PERMISSIONS.includes(permission));
+/**
+ * Staff roles need the member read too, so a timeout cannot leave those powers on. Discord leaves a timed-out member
+ * View Channel and Read Message History at most, so a moderator by permission reads as no staff while timed out: when
+ * that is all they hold, their member is read too, and a timeout is said as one (as core's page door says it).
+ */
+export async function staffMay(ctx: Ctx, core: VerificationCore, guild: string, user: string): Promise<boolean | "timedOut" | "unchecked"> {
+  let member = (await core.staffRoles(guild)).length ? await core.member(guild, user) : null;
+  let staff = await core.isStaff(guild, user, member?.roles);
+  if (!staff) {
+    const held = await permissionsOf(ctx, guild, user);
+    if (held === "unchecked") return held;
+    staff = !!held?.some(permission => STAFF_PERMISSIONS.includes(permission));
+    if (held && !staff && held.every(permission => permission === "view" || permission === "history")) {
+      member ??= await core.member(guild, user).catch(error => { if (isBusy(error)) throw error; return null; });
+      return (member?.timedOutUntil ?? 0) > Date.now() ? "timedOut" : false;
+    }
+  }
   return staff && (member?.timedOutUntil ?? 0) > Date.now() ? "timedOut" : staff;
 }
 
 export async function notStaff(ctx: Ctx, core: VerificationCore, guild: string, user: string): Promise<Refused | null> {
   const may = await staffMay(ctx, core, guild, user);
+  if (may === "unchecked") return refuse("unchecked", TEXT.cantCheck, PAGE.refusal.cantCheck);
   return may === true ? null : may === "timedOut" ? refuse("timedOut", TEXT.timedOut, PAGE.refusal.timedOut) : refuse("staff", TEXT.onlyStaff, PAGE.refusal.staff);
 }
 
@@ -90,11 +113,13 @@ export async function approve(ctx: Ctx, core: VerificationCore, guild: string, a
   if (refused) return refused;
   const row = await getMember(ctx, guild, member);
   if (row?.status !== "pending") return handled(core, guild, actor, row);
+  // Someone who left isn't let in for when they come back (Deny still records a decision). grant reads the same member,
+  // once an event, so it never finds them gone.
+  if (!(await core.member(guild, member))) return refuse("gone", TEXT.notInServer, PAGE.refusal.notIn);
   const result = await grant({ ctx, core, guild, settings: await core.settings(guild), person: { id: member, name: row.name }, now: Date.now() }, "staff", { by: actor.id, newHere: true });
   await refreshCard(ctx, core, guild, (await getMember(ctx, guild, member)) ?? row, also);
   if (result === "ok" || result === "queued") await tellInVerify(ctx, core, guild, TEXT.pingLetIn(userMention(member)));
-  return done(result === "left" ? TEXT.leftServer : result === "refused" ? TEXT.roleRefused : "",
-    result === "ok" ? PAGE.done.approved : result === "queued" ? PAGE.done.queued : result === "left" ? PAGE.done.left : PAGE.done.roleRefused);
+  return done(result === "refused" ? TEXT.roleRefused : "", result === "ok" ? PAGE.done.approved : result === "queued" ? PAGE.done.queued : PAGE.done.roleRefused);
 }
 
 export async function deny(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, member: string, reason: string | null, remove: boolean, also?: string): Promise<Result> {
@@ -105,7 +130,9 @@ export async function deny(ctx: Ctx, core: VerificationCore, guild: string, acto
   // "Also remove them": the presser's Kick Members and the roles' order, before anything is written.
   const kick = KICKS && remove;
   if (kick) {
-    if (!(await permissionsOf(ctx, guild, actor.id)).some(permission => permission === "kick" || permission === "administrator")) return refuse("permission", TEXT.needKick, PAGE.refusal.kick);
+    const held = await permissionsOf(ctx, guild, actor.id);
+    if (held === "unchecked") return refuse("unchecked", TEXT.cantCheck, PAGE.refusal.cantCheck);
+    if (!held?.some(permission => permission === "kick" || permission === "administrator")) return refuse("permission", TEXT.needKick, PAGE.refusal.kick);
     const target = await mayRemove(core, guild, actor, member);
     if (target) return target;
   }
@@ -201,7 +228,9 @@ export async function raidKeep(ctx: Ctx, core: VerificationCore, guild: string, 
   const refused = await notStaff(ctx, core, guild, actor.id);
   if (refused) return refused;
   const raid = await core.raid.get(guild);
-  if (raid) await core.raid.start(guild, { by: "verification", reason: raid.reason, ms: 120 * 60_000, force: true });
+  // Raid mode can end between the alert's or the page's look and the press: there's nothing to keep, and they're told so.
+  if (!raid) return refuse("nothing", TEXT.raidIsOff, PAGE.refusal.raidOff);
+  await core.raid.start(guild, { by: "verification", reason: raid.reason, ms: 120 * 60_000, force: true });
   const now = await core.raid.get(guild), server = await getServer(ctx, guild);
   if (now && server?.alert_message && server.alert_channel) {
     await ctx.discord.edit(server.alert_message, await alertCard(ctx, guild, await core.settings(guild), now), server.alert_channel).catch(error => core.log("raid alert not changed:", String(error)));

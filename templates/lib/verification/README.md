@@ -47,7 +47,10 @@ by default the module asks servers for Manage Roles only.
 - `raid state [for]` (Moderate Members, private): raid mode on (for a length, or Raid mode lasts) or off.
 
 Staff buttons check the server's staff roles (General), its owner, or the presser's Discord permissions (Admin, Manage
-Server, Manage Messages, Kick, Ban, Timeout), which every click carries (`event.permissions`).
+Server, Manage Messages, Kick, Ban, Timeout), which every click carries (`event.permissions`). Timed-out staff are
+told they're timed out, staff by Discord permission too. In a server reached by a public link that allowed neither
+roles nor moderation the bot can't read a presser's permissions, and says so. Approve refuses someone who left the
+server (Deny still records a decision), on the cards and the page.
 
 ## Settings (/settings)
 
@@ -106,7 +109,7 @@ can't act (the bot's owner or an editor without Manage Server) gets one line in 
 - **Waiting**: Deny all N waiting first (2 or more, raid mode off; its window says it's everyone waiting, whatever the
   search or filter shows, and that nobody is removed), then who waits for staff, oldest first, with their account's
   age, how often they were turned away before, why staff look, their answer, the signals and their Roblox name;
-  Approve (not for someone who left) and Deny (a reason they'll see, and Also remove them with `KICKS`; without it, or
+  Approve (not for someone who left: refused there too) and Deny (a reason they'll see, and Also remove them with `KICKS`; without it, or
   without Kick Members, the window says how to remove them); Account age filter. What Deny all tells people follows raid mode at
   the press, on the cards too (`DENY_ALL_REASON`). **Didn't finish**: who pressed Verify and stopped, and the step they
   stopped at (a step is kept a day, so an older row says so); Pressed Verify (24 hours first) and Stopped at filters; a

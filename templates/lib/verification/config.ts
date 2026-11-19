@@ -206,6 +206,8 @@ export const TEXT = {
   approve: "Approve", deny: "Deny", more: "More",
   onlyStaff: "Only staff can do that.",
   timedOut: "You're timed out in this server, so you can't do that until it ends.",
+  /** The host won't say what the presser holds (a server reached by a public link that allowed neither roles nor moderation): core's page door's words. */
+  cantCheck: "The bot can't check your permissions in this server.",
   needKick: "You need Kick Members to remove them from the server. Deny without removing them, or ask someone who has it.",
   ownRecord: "That's your own record. Ask another staff member to do it.",
   /** Deny's "Also remove them" that Camel's app's kick limit stopped: `used` is TEXT.kickLimit's words (kicks.ts, kickLimitWords). */
@@ -214,7 +216,6 @@ export const TEXT = {
   saidNo: (staff: string, when: string, reason: string | null) => `🛑 ${staff} said no ${when}.${reason ? ` They were told ${quoted(reason)}` : ""}`,
   alreadyLetIn: (staff: string) => `${staff} already let them in.`,
   alreadySaidNo: (staff: string) => `${staff} already said no.`,
-  leftServer: "They left the server. If they come back, they'll get in with one tap.",
   pingLetIn: (user: string) => `${user}, staff let you in. Welcome!`,
   pingLooked: (user: string) => `${user}, staff looked at your request. Press Verify to see what they said.`,
   denyTitle: "Turn them away", denyReason: "Reason (they'll see it)", denyRemove: "Also remove them from the server",
@@ -521,6 +522,7 @@ export const PAGE = {
   refusal: {
     staff: "Only verification staff can do that. Staff are people with a staff role or a moderator permission here.",
     timedOut: TEXT.timedOut,
+    cantCheck: TEXT.cantCheck,
     kick: TEXT.needKick,
     own: TEXT.ownRecord,
     nothingToReset: "There's nothing to reset for them. Reload the page to see where they are.",
@@ -554,7 +556,6 @@ export const PAGE = {
     approved: "Approved. They get a ping in the verify channel.",
     queued: "Approved. Their roles are on the way, which can take a minute or two.",
     roleRefused: "Approved, but the bot couldn't give the Verified role. In Server Settings > Roles, drag the bot's role above it.",
-    left: "They left the server. If they come back, they get in with one tap.",
     denied: "Turned away. They see your reason the next time they press Verify.",
     deniedRemoved: "Turned away and removed from the server.",
     deniedQueued: "Turned away. They're being removed from the server too.",
