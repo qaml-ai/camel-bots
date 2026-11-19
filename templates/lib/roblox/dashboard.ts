@@ -638,8 +638,10 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore)
   const changed = values.filter(({ key, value }) => JSON.stringify(value) !== JSON.stringify(before[key]));
   const game = changed.find(({ key }) => key === "game");
   if (game && typeof game.value === "string" && game.value) {
+    // Done words, not a refusal: the Game save's wait stays (a refusal would undo it, and made-up games could be tried
+    // again at once, two uncached Roblox reads each). Nothing else was written, so nothing is saved.
     const problem = await gameProblem(ctx, game.value);
-    if (problem) who.refuse(problem === "erlc" ? PAGE.gameErlc : problem === "notFound" ? PAGE.gameNotFound : PAGE.busy);
+    if (problem) return { done: PAGE.gameNotSaved(problem === "erlc" ? PAGE.gameErlc : problem === "notFound" ? PAGE.gameNotFound : PAGE.busy) };
   }
   // Every value was checked first, so nothing is saved when one doesn't fit.
   for (const { key, value } of changed) await core.setSetting(guild, key, value);

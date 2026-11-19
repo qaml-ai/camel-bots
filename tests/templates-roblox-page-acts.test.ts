@@ -261,9 +261,6 @@ const refusals: Refusal[] = [
     words: "Game status channel takes a channel of this server that the bot can see (text or announcement), or none." },
   { name: "settings: Discord busy reading the server's channels", method: "settings", args: () => ({ action: "logs", roblox_logChannel: OTHER_CHANNEL }), words: PAGE.discordBusy,
     prepare: w => { w.rig.refusals.set("listChannels", "Discord rate limited this request (try it again later)"); } },
-  { name: "settings: ERLC", method: "settings", args: () => ({ action: "game", roblox_game: String(ERLC_PLACE) }), words: PAGE.gameErlc },
-  { name: "settings: game missing", method: "settings", args: () => ({ action: "game", roblox_game: "9999" }), words: PAGE.gameNotFound },
-  { name: "settings: game busy", method: "settings", args: () => ({ action: "game", roblox_game: "9999" }), words: PAGE.busy, prepare: w => { w.roblox.game = async () => { throw new Error("Roblox didn't answer"); }; } },
   { name: "post game: no game", method: "settings", args: () => ({ action: "post_game" }), words: PAGE.noGame, prepare: w => { w.rig.exec("update roblox_servers set game_universe = 0"); } },
   { name: "post game: no channel", method: "settings", args: () => ({ action: "post_game" }), words: PAGE.noGameChannel, prepare: w => { setRoblox(w.rig, { gameChannel: null }); } },
   { name: "post game: already up", method: "settings", args: () => ({ action: "post_game" }), words: PAGE.postUp },
@@ -460,5 +457,27 @@ test("the page's Game saves wait GAME_SAVE_MS per presser, as each changed Game 
     assert.deepEqual(rows(w.rig), before);
     // Another manager's save waits on their own presses only.
     done(await method(w, "settings", { action: "game", roblox_game: "6789", roblox_gameChannel: GAME_CHANNEL }, "manager"), PAGE.saved);
+  } finally { w.rig.close(); }
+});
+
+// Security round 4: a Game Roblox can't take keeps the save's wait (done words), so made-up games can't loop.
+for (const [why, game, words, prepare] of [
+  ["a game that doesn't exist", "9999", PAGE.gameNotFound, (_w: World) => {}],
+  ["ER:LC's own place", String(ERLC_PLACE), PAGE.gameErlc, (_w: World) => {}],
+  ["Roblox busy", "9999", PAGE.busy, (w: World) => { w.roblox.game = async () => { throw new Error("Roblox didn't answer"); }; }],
+] as const) test(`a Game save with ${why} saves nothing, says so in done words, and keeps the wait: a second save within GAME_SAVE_MS waits`, options, async () => {
+  const w = await start();
+  try {
+    prepare(w);
+    const before = rows(w.rig);
+    done(await method(w, "settings", { action: "game", roblox_game: game, roblox_gameChannel: IDS.general }), PAGE.gameNotSaved(words));
+    assert.deepEqual(rows(w.rig), before, "nothing saved");
+    assert.equal(w.rig.query("select * from core_cooldowns where name like '%page-game%'").length, 1, "the wait is kept");
+    const asked = w.roblox.calls.length;
+    const again = await method(w, "settings", { action: "game", roblox_game: "9998" });
+    assert.deepEqual([again.outcome.ok, again.outcome.reason], [false, "refused"]);
+    assert.match(again.outcome.error ?? "", /^You saved the game a moment ago\. Try again in \d+ seconds?\.$/);
+    assert.equal(w.roblox.calls.length, asked, "Roblox is asked nothing");
+    assert.deepEqual(rows(w.rig), before);
   } finally { w.rig.close(); }
 });

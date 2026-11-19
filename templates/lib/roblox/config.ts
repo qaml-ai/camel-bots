@@ -636,6 +636,8 @@ export const PAGE = {
   /** The window showed another hold or Roblox account than the member has now. */
   changedSince: "Their account changed since you opened this. Open it again.",
   rankChangedSince: "Their rank changed since you opened this. Open it again.",
+  /** A Game save Roblox can't take: done words, as the save's wait is kept. */
+  gameNotSaved: (why: string) => `Nothing was saved. ${why}`,
   gameCooldown: (seconds: number) => `You saved the game a moment ago. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
   /** Post the game status didn't post because Roblox didn't answer about the game (busy, or the game is gone). */
   gameUnread: "The bot couldn't read the game from Roblox just now. Try again in a minute.",

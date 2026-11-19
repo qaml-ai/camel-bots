@@ -203,8 +203,9 @@ page's door). Each calls the card's own function, with the card's checks inside.
   key, then the module's `settingsChanged` (changed.ts). Every channel and role is checked to be this server's
   (`core.checkSettingIn`; ids the setting holds already cost no read), as a bot can have this method without the page,
   where camel's picker check (each picker Field with its setting's own `channelTypes`) never sees the call. A `game` save
-  waits `GAME_SAVE_MS` (30 seconds) per presser, as a changed Game asks Roblox for it. A Game that Roblox doesn't find, or ER:LC's own place, is
-  refused before anything is saved. An empty Game clears it, here and in /settings (`clearGame`: the server forgets
+  waits `GAME_SAVE_MS` (30 seconds) per presser, as a changed Game asks Roblox for it. A Game that Roblox doesn't find, ER:LC's own place, or Roblox
+  busy saves nothing and answers in done words ("Nothing was saved. …"), so the wait is kept and a made-up game can't
+  be tried again at once. An empty Game clears it, here and in /settings (`clearGame`: the server forgets
   the game and its post stops updating, so a later channel change posts nothing). `post_game`: setup's Post it again
   (`postGame`), only while the post is gone.
 
