@@ -1,6 +1,6 @@
 {
   "module": "economy",
-  "recordedAt": 1795037895921,
+  "recordedAt": 1795050425510,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -180,7 +180,7 @@
       "economy_change"
     ],
     "configKeys": [],
-    "sourceHash": "f01dc412ed9a430f",
+    "sourceHash": "646182ad7e998ca9",
     "root": {
       "t": "Page",
       "p": {
@@ -5193,65 +5193,52 @@
                 ]
               },
               {
-                "t": "Section",
+                "t": "Button",
                 "p": {
-                  "title": {
-                    "lit": "Delete this item"
+                  "action": {
+                    "lit": "economy_shop"
                   },
-                  "fold": {
-                    "lit": true
+                  "args": {
+                    "args": {
+                      "item": {
+                        "row": [
+                          "item_id"
+                        ]
+                      },
+                      "what": {
+                        "lit": "delete"
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Delete item"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "confirm": {
+                    "lit": "It leaves the shop for good. Members keep what they bought."
                   }
                 },
                 "c": [
                   {
-                    "t": "Button",
+                    "t": "Text",
                     "p": {
-                      "action": {
-                        "lit": "economy_shop"
-                      },
-                      "args": {
-                        "args": {
-                          "item": {
-                            "row": [
-                              "item_id"
-                            ]
-                          },
-                          "what": {
-                            "lit": "delete"
-                          }
-                        }
-                      },
-                      "label": {
-                        "lit": "Delete item"
-                      },
-                      "tone": {
-                        "lit": "danger"
-                      },
-                      "confirm": {
-                        "lit": "It leaves the shop for good. Members keep what they bought."
+                      "title": {
+                        "lit": true
                       }
                     },
                     "c": [
                       {
-                        "t": "Text",
-                        "p": {
-                          "title": {
-                            "lit": true
-                          }
-                        },
-                        "c": [
-                          {
-                            "lit": "Delete "
-                          },
-                          {
-                            "row": [
-                              "name"
-                            ]
-                          },
-                          {
-                            "lit": "?"
-                          }
+                        "lit": "Delete "
+                      },
+                      {
+                        "row": [
+                          "name"
                         ]
+                      },
+                      {
+                        "lit": "?"
                       }
                     ]
                   }
@@ -5473,65 +5460,52 @@
                 ]
               },
               {
-                "t": "Section",
+                "t": "Button",
                 "p": {
-                  "title": {
-                    "lit": "Delete this job"
+                  "action": {
+                    "lit": "economy_staff"
                   },
-                  "fold": {
-                    "lit": true
+                  "args": {
+                    "args": {
+                      "what": {
+                        "lit": "delete_job"
+                      },
+                      "job": {
+                        "row": [
+                          "job_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Delete job"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "confirm": {
+                    "lit": "Members who worked it get their next best job, or Odd jobs."
                   }
                 },
                 "c": [
                   {
-                    "t": "Button",
+                    "t": "Text",
                     "p": {
-                      "action": {
-                        "lit": "economy_staff"
-                      },
-                      "args": {
-                        "args": {
-                          "what": {
-                            "lit": "delete_job"
-                          },
-                          "job": {
-                            "row": [
-                              "job_id"
-                            ]
-                          }
-                        }
-                      },
-                      "label": {
-                        "lit": "Delete job"
-                      },
-                      "tone": {
-                        "lit": "danger"
-                      },
-                      "confirm": {
-                        "lit": "Members who worked it get their next best job, or Odd jobs."
+                      "title": {
+                        "lit": true
                       }
                     },
                     "c": [
                       {
-                        "t": "Text",
-                        "p": {
-                          "title": {
-                            "lit": true
-                          }
-                        },
-                        "c": [
-                          {
-                            "lit": "Delete "
-                          },
-                          {
-                            "row": [
-                              "name"
-                            ]
-                          },
-                          {
-                            "lit": "?"
-                          }
+                        "lit": "Delete "
+                      },
+                      {
+                        "row": [
+                          "name"
                         ]
+                      },
+                      {
+                        "lit": "?"
                       }
                     ]
                   }
@@ -5676,11 +5650,18 @@
         "boost_line": "🔥 A 2× coin boost is on for 24 hours more. Daily, work, chat and role pay count double.",
         "days": [
           {
-            "id": 20775,
+            "id": 20776,
             "label": "Today",
             "total_line": "+🪙 386",
             "tone": "success",
             "line": "Daily 🪙 340, 1 shift 🪙 40, chat 🪙 12, casino 1 game −🪙 6."
+          },
+          {
+            "id": 20775,
+            "label": "Nov 18",
+            "total_line": "+🪙 146",
+            "tone": "success",
+            "line": "Daily 🪙 100, 1 shift 🪙 40, chat 🪙 12, casino 1 game −🪙 6."
           },
           {
             "id": 20774,
@@ -5713,13 +5694,6 @@
           {
             "id": 20770,
             "label": "Nov 13",
-            "total_line": "+🪙 146",
-            "tone": "success",
-            "line": "Daily 🪙 100, 1 shift 🪙 40, chat 🪙 12, casino 1 game −🪙 6."
-          },
-          {
-            "id": 20769,
-            "label": "Nov 12",
             "total_line": "+🪙 146",
             "tone": "success",
             "line": "Daily 🪙 100, 1 shift 🪙 40, chat 🪙 12, casino 1 game −🪙 6."
@@ -5780,67 +5754,67 @@
         "rows": [
           {
             "id": "26",
-            "at": 1795037384036,
+            "at": 1795049913440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "25",
-            "at": 1795037379036,
+            "at": 1795049908440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "24",
-            "at": 1795037374036,
+            "at": 1795049903440,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "23",
-            "at": 1795037369036,
+            "at": 1795049898440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "18",
-            "at": 1795037344036,
+            "at": 1795049873440,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "17",
-            "at": 1795037339036,
+            "at": 1795049868440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "12",
-            "at": 1795037314036,
+            "at": 1795049843440,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "11",
-            "at": 1795037309036,
+            "at": 1795049838440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "10",
-            "at": 1795037304036,
+            "at": 1795049833440,
             "line": "Bought VIP for a week.",
             "tone": "danger",
             "delta_line": "−🪙 300"
           },
           {
             "id": "9",
-            "at": 1795037299036,
+            "at": 1795049828440,
             "line": "Bought 🎖️ Medal.",
             "tone": "danger",
             "delta_line": "−🪙 5,000"
@@ -6040,13 +6014,6 @@
         "spent_line": "🪙 6,200",
         "days": [
           {
-            "id": 20762,
-            "day": "Nov 5",
-            "earned": 1520,
-            "spent": 0,
-            "lost": 60
-          },
-          {
             "id": 20763,
             "day": "Nov 6",
             "earned": 1520,
@@ -6132,6 +6099,13 @@
           },
           {
             "id": 20775,
+            "day": "Nov 18",
+            "earned": 1520,
+            "spent": 0,
+            "lost": 60
+          },
+          {
+            "id": 20776,
             "day": "Today",
             "earned": 1835,
             "spent": 6200,
@@ -6417,7 +6391,7 @@
             "balance_line": "🪙 12,579",
             "earned_line": "🪙 2,443",
             "streak": 3,
-            "last_at": 1795037894370
+            "last_at": 1795050423802
           },
           {
             "id": "300000000000000002",
@@ -6426,7 +6400,7 @@
             "balance_line": "🪙 6,830",
             "earned_line": "🪙 0",
             "streak": 0,
-            "last_at": 1795037354036
+            "last_at": 1795049883440
           },
           {
             "id": "300000000000000003",
@@ -6435,7 +6409,7 @@
             "balance_line": "🪙 6,250",
             "earned_line": "🪙 0",
             "streak": 0,
-            "last_at": 1795037364036
+            "last_at": 1795049893440
           },
           {
             "id": "310000000000000009",
@@ -6512,7 +6486,7 @@
             "request_id": 3,
             "user_id": "300000000000000003",
             "name": "Cy",
-            "at": 1795037895306,
+            "at": 1795050424840,
             "item_line": "Used Shout-out (request 3).",
             "can_done": true,
             "channel_id": "200000000000000003",
@@ -6523,7 +6497,7 @@
             "request_id": 4,
             "user_id": "300000000000000001",
             "name": "Ada",
-            "at": 1795037895392,
+            "at": 1795050424931,
             "item_line": "Used Shout-out (request 4).",
             "can_done": true,
             "channel_id": "200000000000000003",
@@ -6534,7 +6508,7 @@
             "request_id": 5,
             "user_id": "300000000000000002",
             "name": "Bo",
-            "at": 1795037895476,
+            "at": 1795050425030,
             "item_line": "Used Shout-out (request 5).",
             "can_done": true,
             "channel_id": "200000000000000003",
@@ -6545,7 +6519,7 @@
             "request_id": 6,
             "user_id": "300000000000000003",
             "name": "Cy",
-            "at": 1795037895565,
+            "at": 1795050425120,
             "item_line": "Used Shout-out (request 6).",
             "can_done": true,
             "channel_id": "200000000000000003",
@@ -6556,7 +6530,7 @@
             "request_id": 7,
             "user_id": "300000000000000001",
             "name": "Ada",
-            "at": 1795037895647,
+            "at": 1795050425213,
             "item_line": "Used Shout-out (request 7).",
             "can_done": true,
             "channel_id": "200000000000000003",
@@ -6577,28 +6551,28 @@
         "rows": [
           {
             "id": "8",
-            "at": 1795037894036,
+            "at": 1795050423440,
             "line": "Prize from trivia. \"Quiz night\"",
             "tone": "success",
             "delta_line": "+🪙 75"
           },
           {
             "id": "7",
-            "at": 1795037894307,
+            "at": 1795050423734,
             "line": "Gift from Cy. \"Thanks for hosting\"",
             "tone": "success",
             "delta_line": "+🪙 50"
           },
           {
             "id": "4",
-            "at": 1795037894267,
+            "at": 1795050423690,
             "line": "Gift to Bo. \"For the poster\"",
             "tone": "danger",
             "delta_line": "−🪙 30"
           },
           {
             "id": "1",
-            "at": 1795037894146,
+            "at": 1795050423559,
             "line": "Staff (Ada) gave coins. \"Welcome, Ada\"",
             "tone": "success",
             "delta_line": "+🪙 16,000"
@@ -6973,7 +6947,7 @@
             "request_id": 2,
             "user_id": "300000000000000002",
             "name": "Bo",
-            "at": 1795037895222,
+            "at": 1795050424747,
             "item_line": "Used Shout-out (request 2).",
             "can_done": false,
             "channel_id": "200000000000000003",
@@ -6985,7 +6959,7 @@
             "request_id": 1,
             "user_id": "300000000000000001",
             "name": "Ada",
-            "at": 1795037895139,
+            "at": 1795050424652,
             "item_line": "Used Shout-out (request 1).",
             "can_done": false,
             "channel_id": "200000000000000003",
@@ -7367,67 +7341,67 @@
         "rows": [
           {
             "id": "26",
-            "at": 1795037384036,
+            "at": 1795049913440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "25",
-            "at": 1795037379036,
+            "at": 1795049908440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "24",
-            "at": 1795037374036,
+            "at": 1795049903440,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "23",
-            "at": 1795037369036,
+            "at": 1795049898440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "18",
-            "at": 1795037344036,
+            "at": 1795049873440,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "17",
-            "at": 1795037339036,
+            "at": 1795049868440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "12",
-            "at": 1795037314036,
+            "at": 1795049843440,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "11",
-            "at": 1795037309036,
+            "at": 1795049838440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "10",
-            "at": 1795037304036,
+            "at": 1795049833440,
             "line": "Bought VIP for a week.",
             "tone": "danger",
             "delta_line": "−🪙 300"
           },
           {
             "id": "9",
-            "at": 1795037299036,
+            "at": 1795049828440,
             "line": "Bought 🎖️ Medal.",
             "tone": "danger",
             "delta_line": "−🪙 5,000"
@@ -7472,40 +7446,40 @@
         "rows": [
           {
             "id": "20",
-            "at": 1795037354036,
+            "at": 1795049883440,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "19",
-            "at": 1795037349036,
+            "at": 1795049878440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "14",
-            "at": 1795037324036,
+            "at": 1795049853440,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "13",
-            "at": 1795037319036,
+            "at": 1795049848440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "5",
-            "at": 1795037894267,
+            "at": 1795050423690,
             "line": "Gift from Ada. \"For the poster\"",
             "tone": "success",
             "delta_line": "+🪙 30"
           },
           {
             "id": "2",
-            "at": 1795037894185,
+            "at": 1795050423602,
             "line": "Staff (Ada) gave coins. \"Welcome, Bo\"",
             "tone": "success",
             "delta_line": "+🪙 7,000"
@@ -7550,40 +7524,40 @@
         "rows": [
           {
             "id": "22",
-            "at": 1795037364036,
+            "at": 1795049893440,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "21",
-            "at": 1795037359036,
+            "at": 1795049888440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "16",
-            "at": 1795037334036,
+            "at": 1795049863440,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "15",
-            "at": 1795037329036,
+            "at": 1795049858440,
             "line": "Bought Shout-out.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "6",
-            "at": 1795037894307,
+            "at": 1795050423734,
             "line": "Gift to Ada. \"Thanks for hosting\"",
             "tone": "danger",
             "delta_line": "−🪙 50"
           },
           {
             "id": "3",
-            "at": 1795037894228,
+            "at": 1795050423648,
             "line": "Staff (Ada) gave coins. \"Welcome, Cy\"",
             "tone": "success",
             "delta_line": "+🪙 6,500"

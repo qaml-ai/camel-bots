@@ -1,6 +1,6 @@
 {
   "module": "leveling",
-  "recordedAt": 1795037886168,
+  "recordedAt": 1795050415123,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -89,7 +89,7 @@
       "leveling_xp"
     ],
     "configKeys": [],
-    "sourceHash": "e47c186dcbcf5029",
+    "sourceHash": "8f11ec7d20fda585",
     "root": {
       "t": "Page",
       "p": {
@@ -250,6 +250,9 @@
         {
           "t": "Text",
           "p": {
+            "format": {
+              "lit": "markdown"
+            },
             "when": {
               "data": 0,
               "path": [
@@ -351,7 +354,7 @@
                           "format": "number"
                         },
                         {
-                          "key": "name",
+                          "key": "row_name",
                           "label": "Member",
                           "avatar": "avatar"
                         },
@@ -472,7 +475,7 @@
                         ]
                       },
                       "confirm": {
-                        "lit": "Members past this level are updated too, about 20 role changes a minute."
+                        "lit": "Members get or lose the role as the update runs, at about 20 a minute."
                       },
                       "submit": {
                         "lit": "Save"
@@ -488,11 +491,29 @@
                         },
                         "c": [
                           {
-                            "lit": "Change the reward for level "
+                            "lit": "Level "
                           },
                           {
                             "row": [
                               "level"
+                            ]
+                          },
+                          {
+                            "lit": "'s reward"
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "format": {
+                            "lit": "markdown"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "change_line"
                             ]
                           }
                         ]
@@ -515,7 +536,7 @@
                           "choices": {
                             "lit": [
                               {
-                                "label": "Give a different role",
+                                "label": "Change its role or level",
                                 "value": "change"
                               },
                               {
@@ -533,10 +554,15 @@
                             "lit": "leveling_role"
                           },
                           "label": {
-                            "lit": "New role"
+                            "lit": "Role"
                           },
                           "type": {
                             "lit": "role"
+                          },
+                          "default": {
+                            "row": [
+                              "role_id"
+                            ]
                           },
                           "required": {
                             "lit": true
@@ -546,6 +572,43 @@
                               "key": "what",
                               "equals": "change"
                             }
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "new_level"
+                          },
+                          "label": {
+                            "lit": "Level"
+                          },
+                          "type": {
+                            "lit": "number"
+                          },
+                          "min": {
+                            "lit": 1
+                          },
+                          "max": {
+                            "lit": 1000
+                          },
+                          "default": {
+                            "row": [
+                              "level"
+                            ]
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "showIf": {
+                            "lit": {
+                              "key": "what",
+                              "equals": "change"
+                            }
+                          },
+                          "hint": {
+                            "lit": "A level that already has a reward gets this role instead."
                           }
                         }
                       }
@@ -744,7 +807,7 @@
                       "lit": "replace"
                     },
                     "hint": {
-                      "lit": "When it's off, members keep every reward role they reach."
+                      "lit": "On: members lose a reward role when they reach the next one."
                     }
                   }
                 },
@@ -838,7 +901,7 @@
                       "t": "Stat",
                       "p": {
                         "label": {
-                          "lit": "Members with XP"
+                          "lit": "Members"
                         },
                         "value": {
                           "data": 3,
@@ -848,6 +911,9 @@
                         },
                         "format": {
                           "lit": "number"
+                        },
+                        "hint": {
+                          "lit": "With XP."
                         },
                         "icon": {
                           "lit": "users"
@@ -870,7 +936,7 @@
                           "lit": "number"
                         },
                         "hint": {
-                          "lit": "Members who earned XP."
+                          "lit": "Earned XP."
                         },
                         "icon": {
                           "lit": "activity"
@@ -903,112 +969,121 @@
                   ]
                 },
                 {
-                  "t": "Section",
+                  "t": "Button",
                   "p": {
-                    "title": {
+                    "action": {
+                      "lit": "leveling_xp"
+                    },
+                    "label": {
                       "lit": "Change someone's XP"
+                    },
+                    "confirm": {
+                      "lit": "Reward roles follow their new level."
+                    },
+                    "submit": {
+                      "lit": "Change XP"
                     }
                   },
                   "c": [
                     {
-                      "t": "Form",
+                      "t": "Text",
                       "p": {
-                        "action": {
-                          "lit": "leveling_xp"
-                        },
-                        "submit": {
-                          "lit": "Change XP"
+                        "title": {
+                          "lit": true
                         }
                       },
                       "c": [
                         {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "leveling_member"
-                            },
-                            "label": {
-                              "lit": "Member"
-                            },
-                            "type": {
-                              "lit": "member"
-                            },
-                            "required": {
-                              "lit": true
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "change"
-                            },
-                            "label": {
-                              "lit": "What to do"
-                            },
-                            "type": {
-                              "lit": "select"
-                            },
-                            "default": {
-                              "lit": "give"
-                            },
-                            "choices": {
-                              "lit": [
-                                {
-                                  "label": "Give XP",
-                                  "value": "give"
-                                },
-                                {
-                                  "label": "Take XP",
-                                  "value": "take"
-                                },
-                                {
-                                  "label": "Set their XP",
-                                  "value": "set"
-                                },
-                                {
-                                  "label": "Reset to 0",
-                                  "value": "reset"
-                                }
-                              ]
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "amount"
-                            },
-                            "label": {
-                              "lit": "How much XP"
-                            },
-                            "type": {
-                              "lit": "number"
-                            },
-                            "min": {
-                              "lit": 0
-                            },
-                            "max": {
-                              "lit": 10000000
-                            },
-                            "required": {
-                              "lit": true
-                            },
-                            "showIf": {
-                              "lit": {
-                                "key": "change",
-                                "equals": [
-                                  "give",
-                                  "take",
-                                  "set"
-                                ]
-                              }
-                            }
-                          }
+                          "lit": "Change someone's XP"
                         }
                       ]
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "leveling_member"
+                        },
+                        "label": {
+                          "lit": "Member"
+                        },
+                        "type": {
+                          "lit": "member"
+                        },
+                        "required": {
+                          "lit": true
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "change"
+                        },
+                        "label": {
+                          "lit": "What to do"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "lit": "give"
+                        },
+                        "choices": {
+                          "lit": [
+                            {
+                              "label": "Give XP",
+                              "value": "give"
+                            },
+                            {
+                              "label": "Take XP",
+                              "value": "take"
+                            },
+                            {
+                              "label": "Set their XP",
+                              "value": "set"
+                            },
+                            {
+                              "label": "Reset to 0",
+                              "value": "reset"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "amount"
+                        },
+                        "label": {
+                          "lit": "How much XP"
+                        },
+                        "type": {
+                          "lit": "number"
+                        },
+                        "min": {
+                          "lit": 0
+                        },
+                        "max": {
+                          "lit": 10000000
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "showIf": {
+                          "lit": {
+                            "key": "change",
+                            "equals": [
+                              "give",
+                              "take",
+                              "set"
+                            ]
+                          }
+                        }
+                      }
                     }
                   ]
                 },
@@ -1320,7 +1395,7 @@
                           "lit": "Reset everyone"
                         },
                         "confirm": {
-                          "lit": "Every member goes back to level 0, and reward roles are taken back about 20 a minute. This can't be undone."
+                          "lit": "Everyone goes back to level 0, and reward roles are taken back at about 20 a minute. This can't be undone."
                         }
                       },
                       "c": [
@@ -1344,7 +1419,7 @@
                             {
                               "data": 3,
                               "path": [
-                                "reset_line"
+                                "reset_who"
                               ]
                             }
                           ]
@@ -1654,6 +1729,9 @@
                       },
                       "format": {
                         "lit": "number"
+                      },
+                      "icon": {
+                        "lit": "star"
                       }
                     }
                   },
@@ -1667,6 +1745,9 @@
                         "row": [
                           "place_label"
                         ]
+                      },
+                      "icon": {
+                        "lit": "trophy"
                       }
                     }
                   },
@@ -1686,6 +1767,9 @@
                       },
                       "unit": {
                         "lit": "XP"
+                      },
+                      "icon": {
+                        "lit": "zap"
                       }
                     }
                   }
@@ -1720,6 +1804,9 @@
               {
                 "t": "Text",
                 "p": {
+                  "format": {
+                    "lit": "markdown"
+                  },
                   "when": {
                     "row": [
                       "next_line"
@@ -2258,18 +2345,20 @@
         "xp": 32505,
         "into": 2200,
         "needed": 3620,
-        "progress_label": "Level 22 to 23",
+        "progress_label": "1,420 XP to level 23",
         "how_line": "Each message earns 15 to 25 XP, at most once a minute. Members with a bonus role earn 2 times as much. Messages in some channels earn none.",
         "rank_label": "#21",
         "rank_line": "of 340 members",
-        "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35.",
+        "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35.",
         "rewards_line": "Members keep every reward role they reach.",
         "rewards": [
           {
             "id": 1,
             "level": 1,
             "role": "<@&400000000000000011>",
+            "role_id": "400000000000000011",
             "reached": 120,
+            "change_line": "It gives <@&400000000000000011> now. 120 members have reached level 1.",
             "tag": "Reached",
             "tone": "success"
           },
@@ -2277,7 +2366,9 @@
             "id": 5,
             "level": 5,
             "role": "<@&400000000000000012>",
+            "role_id": "400000000000000012",
             "reached": 73,
+            "change_line": "It gives <@&400000000000000012> now. 73 members have reached level 5.",
             "tag": "Reached",
             "tone": "success"
           },
@@ -2285,7 +2376,9 @@
             "id": 10,
             "level": 10,
             "role": "<@&400000000000000013>",
+            "role_id": "400000000000000013",
             "reached": 51,
+            "change_line": "It gives <@&400000000000000013> now. 51 members have reached level 10.",
             "tag": "Reached",
             "tone": "success"
           },
@@ -2293,7 +2386,9 @@
             "id": 20,
             "level": 20,
             "role": "<@&400000000000000014>",
+            "role_id": "400000000000000014",
             "reached": 26,
+            "change_line": "It gives <@&400000000000000014> now. 26 members have reached level 20.",
             "tag": "Reached",
             "tone": "success"
           },
@@ -2301,7 +2396,9 @@
             "id": 35,
             "level": 35,
             "role": "<@&400000000000000015>",
+            "role_id": "400000000000000015",
             "reached": 3,
+            "change_line": "It gives <@&400000000000000015> now. 3 members have reached level 35.",
             "tag": "13 levels to go",
             "tone": "muted"
           },
@@ -2309,7 +2406,9 @@
             "id": 50,
             "level": 50,
             "role": "<@&400000000000000016>",
+            "role_id": "400000000000000016",
             "reached": 0,
+            "change_line": "It gives <@&400000000000000016> now. No member has reached level 50.",
             "tag": "28 levels to go",
             "tone": "muted"
           }
@@ -2359,13 +2458,14 @@
             "place": 1,
             "place_label": "#1",
             "name": "Lena Costa",
+            "row_name": "Lena Costa",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 37,
             "xp": 121887,
             "into": 3857,
             "needed": 8795,
-            "progress_label": "Level 37 to 38",
-            "next_line": "The next reward is Hall of Fame, at level 50."
+            "progress_label": "4,938 XP to level 38",
+            "next_line": "The next reward is **Hall of Fame**, at level 50."
           },
           {
             "id": "600000000000000008",
@@ -2373,13 +2473,14 @@
             "place": 2,
             "place_label": "#2",
             "name": "Sam Haddad",
+            "row_name": "Sam Haddad",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 36,
             "xp": 113429,
             "into": 3779,
             "needed": 8380,
-            "progress_label": "Level 36 to 37",
-            "next_line": "The next reward is Hall of Fame, at level 50."
+            "progress_label": "4,601 XP to level 37",
+            "next_line": "The next reward is **Hall of Fame**, at level 50."
           },
           {
             "id": "600000000000000009",
@@ -2387,13 +2488,14 @@
             "place": 3,
             "place_label": "#3",
             "name": "Ines Duarte",
+            "row_name": "Ines Duarte",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 35,
             "xp": 105647,
             "into": 3972,
             "needed": 7975,
-            "progress_label": "Level 35 to 36",
-            "next_line": "The next reward is Hall of Fame, at level 50."
+            "progress_label": "4,003 XP to level 36",
+            "next_line": "The next reward is **Hall of Fame**, at level 50."
           },
           {
             "id": "600000000000000010",
@@ -2401,13 +2503,14 @@
             "place": 4,
             "place_label": "#4",
             "name": "Omar Okafor",
+            "row_name": "Omar Okafor",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 34,
             "xp": 98403,
             "into": 4308,
             "needed": 7580,
-            "progress_label": "Level 34 to 35",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "3,272 XP to level 35",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000011",
@@ -2415,13 +2518,14 @@
             "place": 5,
             "place_label": "#5",
             "name": "Yuki Tanaka",
+            "row_name": "Yuki Tanaka",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 33,
             "xp": 91565,
             "into": 4665,
             "needed": 7195,
-            "progress_label": "Level 33 to 34",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "2,530 XP to level 34",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000012",
@@ -2429,13 +2533,14 @@
             "place": 6,
             "place_label": "#6",
             "name": "Zara Ivanova",
+            "row_name": "Zara Ivanova",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 32,
             "xp": 85291,
             "into": 5211,
             "needed": 6820,
-            "progress_label": "Level 32 to 33",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "1,609 XP to level 33",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000013",
@@ -2443,13 +2548,14 @@
             "place": 7,
             "place_label": "#7",
             "name": "Leo Berg",
+            "row_name": "Leo Berg",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 31,
             "xp": 79452,
             "into": 5827,
             "needed": 6455,
-            "progress_label": "Level 31 to 32",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "628 XP to level 32",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000014",
@@ -2457,13 +2563,14 @@
             "place": 8,
             "place_label": "#8",
             "name": "Maya Weiss",
+            "row_name": "Maya Weiss",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 31,
             "xp": 73922,
             "into": 297,
             "needed": 6455,
-            "progress_label": "Level 31 to 32",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "6,158 XP to level 32",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000015",
@@ -2471,13 +2578,14 @@
             "place": 9,
             "place_label": "#9",
             "name": "Finn Silva",
+            "row_name": "Finn Silva",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 30,
             "xp": 68865,
             "into": 1340,
             "needed": 6100,
-            "progress_label": "Level 30 to 31",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "4,760 XP to level 31",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000016",
@@ -2485,13 +2593,14 @@
             "place": 10,
             "place_label": "#10",
             "name": "Aria Quinn",
+            "row_name": "Aria Quinn",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 29,
             "xp": 64062,
             "into": 2292,
             "needed": 5755,
-            "progress_label": "Level 29 to 30",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "3,463 XP to level 30",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000017",
@@ -2499,13 +2608,14 @@
             "place": 11,
             "place_label": "#11",
             "name": "Ravi Park",
+            "row_name": "Ravi Park",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 28,
             "xp": 59684,
             "into": 3334,
             "needed": 5420,
-            "progress_label": "Level 28 to 29",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "2,086 XP to level 29",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "500000000000000001",
@@ -2513,13 +2623,14 @@
             "place": 12,
             "place_label": "#12",
             "name": "Bartholomew the Exceedingly Long-Named Night Shift Raid Leader of the Eastern Servers and Keeper…",
+            "row_name": "Bartholomew the Exceedingly Long-Named Night Shift Raid Leader of the Eastern Servers and Keeper…",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 27,
             "xp": 55610,
             "into": 4355,
             "needed": 5095,
-            "progress_label": "Level 27 to 28",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "740 XP to level 28",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000018",
@@ -2527,13 +2638,14 @@
             "place": 13,
             "place_label": "#13",
             "name": "Sofia Moreau",
+            "row_name": "Sofia Moreau",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 27,
             "xp": 55610,
             "into": 4355,
             "needed": 5095,
-            "progress_label": "Level 27 to 28",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "740 XP to level 28",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000019",
@@ -2541,13 +2653,14 @@
             "place": 14,
             "place_label": "#14",
             "name": "Eli Abebe",
+            "row_name": "Eli Abebe",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 27,
             "xp": 51722,
             "into": 467,
             "needed": 5095,
-            "progress_label": "Level 27 to 28",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "4,628 XP to level 28",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000020",
@@ -2555,13 +2668,14 @@
             "place": 15,
             "place_label": "#15",
             "name": "Mika Novak",
+            "row_name": "Mika Novak",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 26,
             "xp": 48195,
             "into": 1720,
             "needed": 4780,
-            "progress_label": "Level 26 to 27",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "3,060 XP to level 27",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000021",
@@ -2569,13 +2683,14 @@
             "place": 16,
             "place_label": "#16",
             "name": "Rowan Kaur",
+            "row_name": "Rowan Kaur",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 25,
             "xp": 44817,
             "into": 2817,
             "needed": 4475,
-            "progress_label": "Level 25 to 26",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "1,658 XP to level 26",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000022",
@@ -2583,13 +2698,14 @@
             "place": 17,
             "place_label": "#17",
             "name": "Noor Lin",
+            "row_name": "Noor Lin",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 24,
             "xp": 41764,
             "into": 3944,
             "needed": 4180,
-            "progress_label": "Level 24 to 25",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "236 XP to level 25",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000023",
@@ -2597,13 +2713,14 @@
             "place": 18,
             "place_label": "#18",
             "name": "Kai Rossi",
+            "row_name": "Kai Rossi",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 24,
             "xp": 38925,
             "into": 1105,
             "needed": 4180,
-            "progress_label": "Level 24 to 25",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "3,075 XP to level 25",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000024",
@@ -2611,13 +2728,14 @@
             "place": 19,
             "place_label": "#19",
             "name": "Jun Costa",
+            "row_name": "Jun Costa",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 23,
             "xp": 36187,
             "into": 2262,
             "needed": 3895,
-            "progress_label": "Level 23 to 24",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "1,633 XP to level 24",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000025",
@@ -2625,13 +2743,14 @@
             "place": 20,
             "place_label": "#20",
             "name": "Priya Haddad",
+            "row_name": "Priya Haddad",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 22,
             "xp": 33730,
             "into": 3425,
             "needed": 3620,
-            "progress_label": "Level 22 to 23",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "195 XP to level 23",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "300000000000000001",
@@ -2639,13 +2758,14 @@
             "place": 21,
             "place_label": "#21",
             "name": "Ada",
+            "row_name": "Ada (you)",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 22,
             "xp": 32505,
             "into": 2200,
             "needed": 3620,
-            "progress_label": "Level 22 to 23",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "1,420 XP to level 23",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000026",
@@ -2653,13 +2773,14 @@
             "place": 22,
             "place_label": "#22",
             "name": "Theo Duarte",
+            "row_name": "Theo Duarte",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 22,
             "xp": 31445,
             "into": 1140,
             "needed": 3620,
-            "progress_label": "Level 22 to 23",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "2,480 XP to level 23",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "500000000000000002",
@@ -2667,13 +2788,14 @@
             "place": 23,
             "place_label": "#23",
             "name": "日本の友達",
+            "row_name": "日本の友達",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 21,
             "xp": 29224,
             "into": 2274,
             "needed": 3355,
-            "progress_label": "Level 21 to 22",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "1,081 XP to level 22",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000027",
@@ -2681,13 +2803,14 @@
             "place": 24,
             "place_label": "#24",
             "name": "Lena Okafor",
+            "row_name": "Lena Okafor",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 21,
             "xp": 29224,
             "into": 2274,
             "needed": 3355,
-            "progress_label": "Level 21 to 22",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "1,081 XP to level 22",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000028",
@@ -2695,13 +2818,14 @@
             "place": 25,
             "place_label": "#25",
             "name": "Sam Tanaka",
+            "row_name": "Sam Tanaka",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 21,
             "xp": 27248,
             "into": 298,
             "needed": 3355,
-            "progress_label": "Level 21 to 22",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "3,057 XP to level 22",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           }
         ],
         "total": 340
@@ -2730,6 +2854,7 @@
         "active_week": 290,
         "left_kept": 12,
         "reset_line": "340 members have XP, and 12 people who left keep theirs.",
+        "reset_who": "This resets 340 members and 12 people who left.",
         "can_reset": true
       }
     },
@@ -2810,13 +2935,14 @@
             "place": 26,
             "place_label": "#26",
             "name": "Ines Ivanova",
+            "row_name": "Ines Ivanova",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 20,
             "xp": 25314,
             "into": 1464,
             "needed": 3100,
-            "progress_label": "Level 20 to 21",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "1,636 XP to level 21",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000030",
@@ -2824,13 +2950,14 @@
             "place": 27,
             "place_label": "#27",
             "name": "Omar Berg",
+            "row_name": "Omar Berg",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 19,
             "xp": 23607,
             "into": 2612,
             "needed": 2855,
-            "progress_label": "Level 19 to 20",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "243 XP to level 20",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000031",
@@ -2838,13 +2965,14 @@
             "place": 28,
             "place_label": "#28",
             "name": "Yuki Weiss",
+            "row_name": "Yuki Weiss",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 19,
             "xp": 22019,
             "into": 1024,
             "needed": 2855,
-            "progress_label": "Level 19 to 20",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "1,831 XP to level 20",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000032",
@@ -2852,13 +2980,14 @@
             "place": 29,
             "place_label": "#29",
             "name": "Zara Silva",
+            "row_name": "Zara Silva",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 18,
             "xp": 20447,
             "into": 2072,
             "needed": 2620,
-            "progress_label": "Level 18 to 19",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "548 XP to level 19",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000033",
@@ -2866,13 +2995,14 @@
             "place": 30,
             "place_label": "#30",
             "name": "Leo Quinn",
+            "row_name": "Leo Quinn",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 18,
             "xp": 19076,
             "into": 701,
             "needed": 2620,
-            "progress_label": "Level 18 to 19",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "1,919 XP to level 19",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000034",
@@ -2880,13 +3010,14 @@
             "place": 31,
             "place_label": "#31",
             "name": "Maya Park",
+            "row_name": "Maya Park",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 17,
             "xp": 17801,
             "into": 1821,
             "needed": 2395,
-            "progress_label": "Level 17 to 18",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "574 XP to level 18",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000035",
@@ -2894,13 +3025,14 @@
             "place": 32,
             "place_label": "#32",
             "name": "Finn Moreau",
+            "row_name": "Finn Moreau",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 17,
             "xp": 16521,
             "into": 541,
             "needed": 2395,
-            "progress_label": "Level 17 to 18",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "1,854 XP to level 18",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "500000000000000003",
@@ -2908,13 +3040,14 @@
             "place": 33,
             "place_label": "#33",
             "name": "✨ starlight ✨",
+            "row_name": "✨ starlight ✨",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 16,
             "xp": 15421,
             "into": 1621,
             "needed": 2180,
-            "progress_label": "Level 16 to 17",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "559 XP to level 17",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000036",
@@ -2922,13 +3055,14 @@
             "place": 34,
             "place_label": "#34",
             "name": "Aria Abebe",
+            "row_name": "Aria Abebe",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 16,
             "xp": 15421,
             "into": 1621,
             "needed": 2180,
-            "progress_label": "Level 16 to 17",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "559 XP to level 17",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000037",
@@ -2936,13 +3070,14 @@
             "place": 35,
             "place_label": "#35",
             "name": "Ravi Novak",
+            "row_name": "Ravi Novak",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 16,
             "xp": 14303,
             "into": 503,
             "needed": 2180,
-            "progress_label": "Level 16 to 17",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "1,677 XP to level 17",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000038",
@@ -2950,13 +3085,14 @@
             "place": 36,
             "place_label": "#36",
             "name": "Sofia Kaur",
+            "row_name": "Sofia Kaur",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 15,
             "xp": 13355,
             "into": 1530,
             "needed": 1975,
-            "progress_label": "Level 15 to 16",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "445 XP to level 16",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000039",
@@ -2964,13 +3100,14 @@
             "place": 37,
             "place_label": "#37",
             "name": "Eli Lin",
+            "row_name": "Eli Lin",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 15,
             "xp": 12474,
             "into": 649,
             "needed": 1975,
-            "progress_label": "Level 15 to 16",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "1,326 XP to level 16",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000040",
@@ -2978,13 +3115,14 @@
             "place": 38,
             "place_label": "#38",
             "name": "Mika Rossi",
+            "row_name": "Mika Rossi",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 14,
             "xp": 11560,
             "into": 1515,
             "needed": 1780,
-            "progress_label": "Level 14 to 15",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "265 XP to level 15",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000041",
@@ -2992,13 +3130,14 @@
             "place": 39,
             "place_label": "#39",
             "name": "Rowan Costa",
+            "row_name": "Rowan Costa",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 14,
             "xp": 10802,
             "into": 757,
             "needed": 1780,
-            "progress_label": "Level 14 to 15",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "1,023 XP to level 15",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000042",
@@ -3006,13 +3145,14 @@
             "place": 40,
             "place_label": "#40",
             "name": "Noor Haddad",
+            "row_name": "Noor Haddad",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 13,
             "xp": 10002,
             "into": 1552,
             "needed": 1595,
-            "progress_label": "Level 13 to 14",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "43 XP to level 14",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000043",
@@ -3020,13 +3160,14 @@
             "place": 41,
             "place_label": "#41",
             "name": "Kai Duarte",
+            "row_name": "Kai Duarte",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 13,
             "xp": 9349,
             "into": 899,
             "needed": 1595,
-            "progress_label": "Level 13 to 14",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "696 XP to level 14",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000044",
@@ -3034,13 +3175,14 @@
             "place": 42,
             "place_label": "#42",
             "name": "Jun Okafor",
+            "row_name": "Jun Okafor",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 13,
             "xp": 8745,
             "into": 295,
             "needed": 1595,
-            "progress_label": "Level 13 to 14",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "1,300 XP to level 14",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "500000000000000004",
@@ -3048,13 +3190,14 @@
             "place": 43,
             "place_label": "#43",
             "name": "evileman",
+            "row_name": "evileman",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 12,
             "xp": 8087,
             "into": 1057,
             "needed": 1420,
-            "progress_label": "Level 12 to 13",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "363 XP to level 13",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000045",
@@ -3062,13 +3205,14 @@
             "place": 44,
             "place_label": "#44",
             "name": "Priya Tanaka",
+            "row_name": "Priya Tanaka",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 12,
             "xp": 8087,
             "into": 1057,
             "needed": 1420,
-            "progress_label": "Level 12 to 13",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "363 XP to level 13",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000046",
@@ -3076,13 +3220,14 @@
             "place": 45,
             "place_label": "#45",
             "name": "Theo Ivanova",
+            "row_name": "Theo Ivanova",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 12,
             "xp": 7568,
             "into": 538,
             "needed": 1420,
-            "progress_label": "Level 12 to 13",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "882 XP to level 13",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000047",
@@ -3090,13 +3235,14 @@
             "place": 46,
             "place_label": "#46",
             "name": "Lena Berg",
+            "row_name": "Lena Berg",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 12,
             "xp": 7087,
             "into": 57,
             "needed": 1420,
-            "progress_label": "Level 12 to 13",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "1,363 XP to level 13",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000048",
@@ -3104,13 +3250,14 @@
             "place": 47,
             "place_label": "#47",
             "name": "Sam Weiss",
+            "row_name": "Sam Weiss",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 11,
             "xp": 6544,
             "into": 769,
             "needed": 1255,
-            "progress_label": "Level 11 to 12",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "486 XP to level 12",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000049",
@@ -3118,13 +3265,14 @@
             "place": 48,
             "place_label": "#48",
             "name": "Ines Silva",
+            "row_name": "Ines Silva",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 11,
             "xp": 6132,
             "into": 357,
             "needed": 1255,
-            "progress_label": "Level 11 to 12",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "898 XP to level 12",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000050",
@@ -3132,13 +3280,14 @@
             "place": 49,
             "place_label": "#49",
             "name": "Omar Quinn",
+            "row_name": "Omar Quinn",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 10,
             "xp": 5654,
             "into": 979,
             "needed": 1100,
-            "progress_label": "Level 10 to 11",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "121 XP to level 11",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000051",
@@ -3146,13 +3295,14 @@
             "place": 50,
             "place_label": "#50",
             "name": "Yuki Park",
+            "row_name": "Yuki Park",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 10,
             "xp": 5302,
             "into": 627,
             "needed": 1100,
-            "progress_label": "Level 10 to 11",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "473 XP to level 11",
+            "next_line": "The next reward is **Veteran**, at level 20."
           }
         ],
         "total": 340
@@ -3174,13 +3324,14 @@
             "place": 15,
             "place_label": "#15",
             "name": "Mika Novak",
+            "row_name": "Mika Novak",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 26,
             "xp": 48195,
             "into": 1720,
             "needed": 4780,
-            "progress_label": "Level 26 to 27",
-            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
+            "progress_label": "3,060 XP to level 27",
+            "next_line": "The next reward is **Keeper of the Ancient Scrolls and Very Long Role Names**, at level 35."
           },
           {
             "id": "600000000000000040",
@@ -3188,13 +3339,14 @@
             "place": 38,
             "place_label": "#38",
             "name": "Mika Rossi",
+            "row_name": "Mika Rossi",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 14,
             "xp": 11560,
             "into": 1515,
             "needed": 1780,
-            "progress_label": "Level 14 to 15",
-            "next_line": "The next reward is Veteran, at level 20."
+            "progress_label": "265 XP to level 15",
+            "next_line": "The next reward is **Veteran**, at level 20."
           },
           {
             "id": "600000000000000060",
@@ -3202,13 +3354,14 @@
             "place": 60,
             "place_label": "#60",
             "name": "Mika Duarte",
+            "row_name": "Mika Duarte",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 7,
             "xp": 2850,
             "into": 645,
             "needed": 695,
-            "progress_label": "Level 7 to 8",
-            "next_line": "The next reward is Active, at level 10."
+            "progress_label": "50 XP to level 8",
+            "next_line": "The next reward is **Active**, at level 10."
           },
           {
             "id": "600000000000000080",
@@ -3216,13 +3369,14 @@
             "place": 81,
             "place_label": "#81",
             "name": "Mika Ivanova",
+            "row_name": "Mika Ivanova",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 3,
             "xp": 713,
             "into": 238,
             "needed": 295,
-            "progress_label": "Level 3 to 4",
-            "next_line": "The next reward is Regular, at level 5."
+            "progress_label": "57 XP to level 4",
+            "next_line": "The next reward is **Regular**, at level 5."
           },
           {
             "id": "600000000000000100",
@@ -3230,13 +3384,14 @@
             "place": 105,
             "place_label": "#105",
             "name": "Mika Silva",
+            "row_name": "Mika Silva",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 1,
             "xp": 173,
             "into": 73,
             "needed": 155,
-            "progress_label": "Level 1 to 2",
-            "next_line": "The next reward is Regular, at level 5."
+            "progress_label": "82 XP to level 2",
+            "next_line": "The next reward is **Regular**, at level 5."
           },
           {
             "id": "600000000000000120",
@@ -3244,13 +3399,14 @@
             "place": 114,
             "place_label": "#114",
             "name": "Mika Moreau",
+            "row_name": "Mika Moreau",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 1,
             "xp": 113,
             "into": 13,
             "needed": 155,
-            "progress_label": "Level 1 to 2",
-            "next_line": "The next reward is Regular, at level 5."
+            "progress_label": "142 XP to level 2",
+            "next_line": "The next reward is **Regular**, at level 5."
           },
           {
             "id": "600000000000000220",
@@ -3258,13 +3414,14 @@
             "place": 139,
             "place_label": "#139",
             "name": "Mika Quinn",
+            "row_name": "Mika Quinn",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 0,
             "xp": 89,
             "into": 89,
             "needed": 100,
-            "progress_label": "Level 0 to 1",
-            "next_line": "The next reward is Newcomer, at level 1."
+            "progress_label": "11 XP to level 1",
+            "next_line": "The next reward is **Newcomer**, at level 1."
           },
           {
             "id": "600000000000000280",
@@ -3272,13 +3429,14 @@
             "place": 166,
             "place_label": "#166",
             "name": "Mika Haddad",
+            "row_name": "Mika Haddad",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 0,
             "xp": 78,
             "into": 78,
             "needed": 100,
-            "progress_label": "Level 0 to 1",
-            "next_line": "The next reward is Newcomer, at level 1."
+            "progress_label": "22 XP to level 1",
+            "next_line": "The next reward is **Newcomer**, at level 1."
           },
           {
             "id": "600000000000000180",
@@ -3286,13 +3444,14 @@
             "place": 196,
             "place_label": "#196",
             "name": "Mika Okafor",
+            "row_name": "Mika Okafor",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 0,
             "xp": 65,
             "into": 65,
             "needed": 100,
-            "progress_label": "Level 0 to 1",
-            "next_line": "The next reward is Newcomer, at level 1."
+            "progress_label": "35 XP to level 1",
+            "next_line": "The next reward is **Newcomer**, at level 1."
           },
           {
             "id": "600000000000000240",
@@ -3300,13 +3459,14 @@
             "place": 222,
             "place_label": "#222",
             "name": "Mika Abebe",
+            "row_name": "Mika Abebe",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 0,
             "xp": 53,
             "into": 53,
             "needed": 100,
-            "progress_label": "Level 0 to 1",
-            "next_line": "The next reward is Newcomer, at level 1."
+            "progress_label": "47 XP to level 1",
+            "next_line": "The next reward is **Newcomer**, at level 1."
           },
           {
             "id": "600000000000000140",
@@ -3314,13 +3474,14 @@
             "place": 235,
             "place_label": "#235",
             "name": "Mika Kaur",
+            "row_name": "Mika Kaur",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 0,
             "xp": 48,
             "into": 48,
             "needed": 100,
-            "progress_label": "Level 0 to 1",
-            "next_line": "The next reward is Newcomer, at level 1."
+            "progress_label": "52 XP to level 1",
+            "next_line": "The next reward is **Newcomer**, at level 1."
           },
           {
             "id": "600000000000000300",
@@ -3328,13 +3489,14 @@
             "place": 250,
             "place_label": "#250",
             "name": "Mika Tanaka",
+            "row_name": "Mika Tanaka",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 0,
             "xp": 42,
             "into": 42,
             "needed": 100,
-            "progress_label": "Level 0 to 1",
-            "next_line": "The next reward is Newcomer, at level 1."
+            "progress_label": "58 XP to level 1",
+            "next_line": "The next reward is **Newcomer**, at level 1."
           },
           {
             "id": "600000000000000200",
@@ -3342,13 +3504,14 @@
             "place": 282,
             "place_label": "#282",
             "name": "Mika Berg",
+            "row_name": "Mika Berg",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 0,
             "xp": 28,
             "into": 28,
             "needed": 100,
-            "progress_label": "Level 0 to 1",
-            "next_line": "The next reward is Newcomer, at level 1."
+            "progress_label": "72 XP to level 1",
+            "next_line": "The next reward is **Newcomer**, at level 1."
           },
           {
             "id": "600000000000000260",
@@ -3356,13 +3519,14 @@
             "place": 305,
             "place_label": "#305",
             "name": "Mika Lin",
+            "row_name": "Mika Lin",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 0,
             "xp": 17,
             "into": 17,
             "needed": 100,
-            "progress_label": "Level 0 to 1",
-            "next_line": "The next reward is Newcomer, at level 1."
+            "progress_label": "83 XP to level 1",
+            "next_line": "The next reward is **Newcomer**, at level 1."
           },
           {
             "id": "600000000000000160",
@@ -3370,13 +3534,14 @@
             "place": 311,
             "place_label": "#311",
             "name": "Mika Costa",
+            "row_name": "Mika Costa",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 0,
             "xp": 15,
             "into": 15,
             "needed": 100,
-            "progress_label": "Level 0 to 1",
-            "next_line": "The next reward is Newcomer, at level 1."
+            "progress_label": "85 XP to level 1",
+            "next_line": "The next reward is **Newcomer**, at level 1."
           },
           {
             "id": "600000000000000320",
@@ -3384,13 +3549,14 @@
             "place": 338,
             "place_label": "#338",
             "name": "Mika Weiss",
+            "row_name": "Mika Weiss",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "level": 0,
             "xp": 15,
             "into": 15,
             "needed": 100,
-            "progress_label": "Level 0 to 1",
-            "next_line": "The next reward is Newcomer, at level 1."
+            "progress_label": "85 XP to level 1",
+            "next_line": "The next reward is **Newcomer**, at level 1."
           }
         ],
         "total": 16
@@ -3403,7 +3569,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037830606
+        "last_at": 1795050359545
       }
     },
     {
@@ -3413,7 +3579,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037822687
+        "last_at": 1795050351626
       }
     },
     {
@@ -3431,7 +3597,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037806849
+        "last_at": 1795050335788
       }
     },
     {
@@ -3441,7 +3607,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037798930
+        "last_at": 1795050327869
       }
     },
     {
@@ -3451,7 +3617,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037791011
+        "last_at": 1795050319950
       }
     },
     {
@@ -3461,7 +3627,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037783092
+        "last_at": 1795050312031
       }
     },
     {
@@ -3471,7 +3637,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037775173
+        "last_at": 1795050304112
       }
     },
     {
@@ -3481,7 +3647,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037767254
+        "last_at": 1795050296193
       }
     },
     {
@@ -3491,7 +3657,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037759335
+        "last_at": 1795050288274
       }
     },
     {
@@ -3501,7 +3667,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037751416
+        "last_at": 1795050280355
       }
     },
     {
@@ -3511,7 +3677,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037870201
+        "last_at": 1795050399140
       }
     },
     {
@@ -3529,7 +3695,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037735578
+        "last_at": 1795050264517
       }
     },
     {
@@ -3539,7 +3705,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037727659
+        "last_at": 1795050256598
       }
     },
     {
@@ -3549,7 +3715,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037719740
+        "last_at": 1795050248679
       }
     },
     {
@@ -3559,7 +3725,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037711821
+        "last_at": 1795050240760
       }
     },
     {
@@ -3579,7 +3745,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037695983
+        "last_at": 1795050224922
       }
     },
     {
@@ -3589,7 +3755,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037688064
+        "last_at": 1795050217003
       }
     },
     {
@@ -3599,7 +3765,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037706039
+        "last_at": 1795050234978
       }
     },
     {
@@ -3609,7 +3775,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037680145
+        "last_at": 1795050209084
       }
     },
     {
@@ -3619,7 +3785,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037862282
+        "last_at": 1795050391221
       }
     },
     {
@@ -3637,7 +3803,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037664307
+        "last_at": 1795050193246
       }
     },
     {
@@ -3647,7 +3813,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037656388
+        "last_at": 1795050185327
       }
     },
     {
@@ -3657,7 +3823,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037648469
+        "last_at": 1795050177408
       }
     },
     {
@@ -3667,7 +3833,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037640550
+        "last_at": 1795050169489
       }
     },
     {
@@ -3677,7 +3843,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037632631
+        "last_at": 1795050161570
       }
     },
     {
@@ -3687,7 +3853,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037624712
+        "last_at": 1795050153651
       }
     },
     {
@@ -3697,7 +3863,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037616793
+        "last_at": 1795050145732
       }
     },
     {
@@ -3707,7 +3873,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037608874
+        "last_at": 1795050137813
       }
     },
     {
@@ -3717,7 +3883,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037854363
+        "last_at": 1795050383302
       }
     },
     {
@@ -3735,7 +3901,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037593036
+        "last_at": 1795050121975
       }
     },
     {
@@ -3745,7 +3911,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037585117
+        "last_at": 1795050114056
       }
     },
     {
@@ -3755,7 +3921,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037577198
+        "last_at": 1795050106137
       }
     },
     {
@@ -3765,7 +3931,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037569279
+        "last_at": 1795050098218
       }
     },
     {
@@ -3775,7 +3941,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037561360
+        "last_at": 1795050090299
       }
     },
     {
@@ -3785,7 +3951,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037553441
+        "last_at": 1795050082380
       }
     },
     {
@@ -3795,7 +3961,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037545522
+        "last_at": 1795050074461
       }
     },
     {
@@ -3805,7 +3971,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037537603
+        "last_at": 1795050066542
       }
     },
     {
@@ -3815,7 +3981,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037846444
+        "last_at": 1795050375383
       }
     },
     {
@@ -3843,7 +4009,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037513846
+        "last_at": 1795050042785
       }
     },
     {
@@ -3853,7 +4019,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037505927
+        "last_at": 1795050034866
       }
     },
     {
@@ -3863,7 +4029,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037498008
+        "last_at": 1795050026947
       }
     },
     {
@@ -3873,7 +4039,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037490089
+        "last_at": 1795050019028
       }
     },
     {
@@ -3883,7 +4049,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037482170
+        "last_at": 1795050011109
       }
     },
     {
@@ -3893,7 +4059,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037410899
+        "last_at": 1795049939838
       }
     },
     {
@@ -3903,7 +4069,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037252519
+        "last_at": 1795049781458
       }
     },
     {
@@ -3913,7 +4079,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795037094139
+        "last_at": 1795049623078
       }
     },
     {
@@ -3923,7 +4089,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036935759
+        "last_at": 1795049464698
       }
     },
     {
@@ -3933,7 +4099,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036143859
+        "last_at": 1795048672798
       }
     },
     {
@@ -3943,7 +4109,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795035668719
+        "last_at": 1795048197658
       }
     },
     {
@@ -3961,7 +4127,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795035985479
+        "last_at": 1795048514418
       }
     },
     {
@@ -3971,7 +4137,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036777379
+        "last_at": 1795049306318
       }
     },
     {
@@ -3981,7 +4147,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795035510339
+        "last_at": 1795048039278
       }
     },
     {
@@ -3991,7 +4157,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036302239
+        "last_at": 1795048831178
       }
     },
     {
@@ -4001,7 +4167,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795035827099
+        "last_at": 1795048356038
       }
     },
     {
@@ -4011,7 +4177,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036618999
+        "last_at": 1795049147938
       }
     },
     {
@@ -4021,7 +4187,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795035351959
+        "last_at": 1795047880898
       }
     }
   ],
@@ -4069,6 +4235,16 @@
         "leveling_role": "400000000000000018"
       },
       "done": "Level 15 gives Night Owl now. Members past it are updated at about 20 roles a minute. The bot's role must stay above it in Server Settings > Roles."
+    },
+    {
+      "method": "leveling_reward",
+      "args": {
+        "level": 15,
+        "leveling_role": "400000000000000018",
+        "new_level": 25,
+        "what": "change"
+      },
+      "done": "Night Owl is the reward for level 25 now, not level 15. Members past it are updated at about 20 roles a minute. The bot's role must stay above it in Server Settings > Roles."
     },
     {
       "method": "leveling_reward",

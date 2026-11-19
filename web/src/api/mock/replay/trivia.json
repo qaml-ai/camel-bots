@@ -1,6 +1,6 @@
 {
   "module": "trivia",
-  "recordedAt": 1795037913489,
+  "recordedAt": 1795050444646,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -84,7 +84,7 @@
       "trivia_settings"
     ],
     "configKeys": [],
-    "sourceHash": "80fe40fbeb485175",
+    "sourceHash": "d432790184440748",
     "root": {
       "t": "Page",
       "p": {
@@ -102,6 +102,29 @@
         }
       },
       "c": [
+        {
+          "t": "Person",
+          "p": {
+            "name": {
+              "data": 0,
+              "path": [
+                "name"
+              ]
+            },
+            "avatar": {
+              "data": 0,
+              "path": [
+                "avatar"
+              ]
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "name"
+              ]
+            }
+          }
+        },
         {
           "t": "Section",
           "p": {
@@ -248,7 +271,7 @@
                           "format": "number"
                         },
                         {
-                          "key": "name",
+                          "key": "row_name",
                           "label": "Player",
                           "avatar": "avatar"
                         },
@@ -602,12 +625,6 @@
                         "action": {
                           "lit": "trivia_notify"
                         },
-                        "hint": {
-                          "data": 0,
-                          "path": [
-                            "notify_hint"
-                          ]
-                        },
                         "when": {
                           "data": 0,
                           "path": [
@@ -699,7 +716,7 @@
                       "t": "Stat",
                       "p": {
                         "label": {
-                          "lit": "Best streak in a round"
+                          "lit": "Best round streak"
                         },
                         "value": {
                           "data": 0,
@@ -752,7 +769,7 @@
                   "t": "Section",
                   "p": {
                     "title": {
-                      "lit": "Your answers"
+                      "lit": "Your daily answers"
                     },
                     "fold": {
                       "lit": true
@@ -1311,6 +1328,21 @@
                               },
                               {
                                 "t": "Text",
+                                "p": {
+                                  "quote": {
+                                    "lit": true
+                                  }
+                                },
+                                "c": [
+                                  {
+                                    "row": [
+                                      "short"
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "t": "Text",
                                 "p": {},
                                 "c": [
                                   {
@@ -1319,6 +1351,186 @@
                                     ]
                                   }
                                 ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Button",
+                            "p": {
+                              "action": {
+                                "lit": "trivia_question"
+                              },
+                              "args": {
+                                "args": {
+                                  "what": {
+                                    "lit": "edit"
+                                  },
+                                  "question_id": {
+                                    "row": [
+                                      "question_id"
+                                    ]
+                                  }
+                                }
+                              },
+                              "label": {
+                                "lit": "Edit question"
+                              },
+                              "when": {
+                                "row": [
+                                  "question_id"
+                                ]
+                              },
+                              "confirm": {
+                                "lit": "Its reports start again."
+                              },
+                              "submit": {
+                                "lit": "Save"
+                              }
+                            },
+                            "c": [
+                              {
+                                "t": "Text",
+                                "p": {
+                                  "title": {
+                                    "lit": true
+                                  }
+                                },
+                                "c": [
+                                  {
+                                    "lit": "Edit this question"
+                                  }
+                                ]
+                              },
+                              {
+                                "t": "Field",
+                                "p": {
+                                  "name": {
+                                    "lit": "question"
+                                  },
+                                  "label": {
+                                    "lit": "Question"
+                                  },
+                                  "type": {
+                                    "lit": "text"
+                                  },
+                                  "multiline": {
+                                    "lit": true
+                                  },
+                                  "max": {
+                                    "lit": 300
+                                  },
+                                  "default": {
+                                    "row": [
+                                      "question"
+                                    ]
+                                  },
+                                  "required": {
+                                    "lit": true
+                                  }
+                                }
+                              },
+                              {
+                                "t": "Field",
+                                "p": {
+                                  "name": {
+                                    "lit": "answer"
+                                  },
+                                  "label": {
+                                    "lit": "Right answer"
+                                  },
+                                  "type": {
+                                    "lit": "text"
+                                  },
+                                  "max": {
+                                    "lit": 80
+                                  },
+                                  "default": {
+                                    "row": [
+                                      "answer"
+                                    ]
+                                  },
+                                  "required": {
+                                    "lit": true
+                                  }
+                                }
+                              },
+                              {
+                                "t": "Field",
+                                "p": {
+                                  "name": {
+                                    "lit": "trivia_wrong"
+                                  },
+                                  "label": {
+                                    "lit": "Wrong options"
+                                  },
+                                  "type": {
+                                    "lit": "text"
+                                  },
+                                  "multiple": {
+                                    "lit": true
+                                  },
+                                  "max": {
+                                    "lit": 3
+                                  },
+                                  "default": {
+                                    "row": [
+                                      "wrong"
+                                    ]
+                                  },
+                                  "hint": {
+                                    "lit": "Three, for buttons. None to ask it typed only."
+                                  }
+                                }
+                              },
+                              {
+                                "t": "Field",
+                                "p": {
+                                  "name": {
+                                    "lit": "trivia_also"
+                                  },
+                                  "label": {
+                                    "lit": "Other right answers"
+                                  },
+                                  "type": {
+                                    "lit": "text"
+                                  },
+                                  "multiple": {
+                                    "lit": true
+                                  },
+                                  "max": {
+                                    "lit": 10
+                                  },
+                                  "default": {
+                                    "row": [
+                                      "also"
+                                    ]
+                                  },
+                                  "hint": {
+                                    "lit": "Used when people type their answers."
+                                  }
+                                }
+                              },
+                              {
+                                "t": "Field",
+                                "p": {
+                                  "name": {
+                                    "lit": "category"
+                                  },
+                                  "label": {
+                                    "lit": "Category"
+                                  },
+                                  "type": {
+                                    "lit": "text"
+                                  },
+                                  "max": {
+                                    "lit": 40
+                                  },
+                                  "default": {
+                                    "row": [
+                                      "category"
+                                    ]
+                                  }
+                                }
                               }
                             ]
                           },
@@ -1364,6 +1576,21 @@
                                 "c": [
                                   {
                                     "lit": "Remove this question?"
+                                  }
+                                ]
+                              },
+                              {
+                                "t": "Text",
+                                "p": {
+                                  "quote": {
+                                    "lit": true
+                                  }
+                                },
+                                "c": [
+                                  {
+                                    "row": [
+                                      "short"
+                                    ]
                                   }
                                 ]
                               },
@@ -1830,12 +2057,7 @@
                                 },
                                 "c": [
                                   {
-                                    "lit": "Edit question "
-                                  },
-                                  {
-                                    "row": [
-                                      "question_id"
-                                    ]
+                                    "lit": "Edit this question"
                                   }
                                 ]
                               },
@@ -1997,7 +2219,7 @@
                                 "lit": "danger"
                               },
                               "confirm": {
-                                "lit": "This can't be undone."
+                                "lit": "It's deleted for good, with its reports."
                               },
                               "submit": {
                                 "lit": "Remove"
@@ -2013,24 +2235,22 @@
                                 },
                                 "c": [
                                   {
-                                    "lit": "Remove question "
-                                  },
-                                  {
-                                    "row": [
-                                      "question_id"
-                                    ]
-                                  },
-                                  {
-                                    "lit": "?"
+                                    "lit": "Remove this question?"
                                   }
                                 ]
                               },
                               {
                                 "t": "Text",
-                                "p": {},
+                                "p": {
+                                  "quote": {
+                                    "lit": true
+                                  }
+                                },
                                 "c": [
                                   {
-                                    "lit": "It's deleted for good, with its reports."
+                                    "row": [
+                                      "short"
+                                    ]
                                   }
                                 ]
                               }
@@ -2266,54 +2486,47 @@
                   },
                   "c": [
                     {
-                      "t": "Section",
+                      "t": "Progress",
                       "p": {
-                        "columns": {
-                          "lit": 2
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Progress",
-                          "p": {
-                            "label": {
-                              "lit": "AI rounds today"
-                            },
-                            "value": {
-                              "data": 3,
-                              "path": [
-                                "ai_today"
-                              ]
-                            },
-                            "max": {
-                              "data": 3,
-                              "path": [
-                                "ai_max"
-                              ]
-                            }
-                          }
+                        "label": {
+                          "lit": "AI rounds today"
                         },
-                        {
-                          "t": "Progress",
-                          "p": {
-                            "label": {
-                              "lit": "Answer checks today"
-                            },
-                            "value": {
-                              "data": 3,
-                              "path": [
-                                "checks_today"
-                              ]
-                            },
-                            "max": {
-                              "data": 3,
-                              "path": [
-                                "checks_max"
-                              ]
-                            }
-                          }
+                        "value": {
+                          "data": 3,
+                          "path": [
+                            "ai_today"
+                          ]
+                        },
+                        "max": {
+                          "data": 3,
+                          "path": [
+                            "ai_max"
+                          ]
                         }
-                      ]
+                      }
+                    },
+                    {
+                      "t": "Progress",
+                      "p": {
+                        "label": {
+                          "lit": "Answer checks today"
+                        },
+                        "value": {
+                          "data": 3,
+                          "path": [
+                            "checks_today"
+                          ]
+                        },
+                        "max": {
+                          "data": 3,
+                          "path": [
+                            "checks_max"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Typed answers that don't match exactly are checked by AI."
+                        }
+                      }
                     },
                     {
                       "t": "Chart",
@@ -2536,27 +2749,15 @@
                               "lit": "daily"
                             },
                             "label": {
-                              "lit": "Post it"
+                              "lit": "Post a question every day"
                             },
                             "type": {
-                              "lit": "select"
+                              "lit": "boolean"
                             },
                             "default": {
                               "data": 3,
                               "path": [
-                                "daily"
-                              ]
-                            },
-                            "choices": {
-                              "lit": [
-                                {
-                                  "label": "Every day",
-                                  "value": "on"
-                                },
-                                {
-                                  "label": "Off",
-                                  "value": "off"
-                                }
+                                "daily_on"
                               ]
                             }
                           }
@@ -2863,7 +3064,7 @@
                           "lit": "Reset everyone"
                         },
                         "confirm": {
-                          "lit": "Every member goes back to 0 points, this week's and this month's too, and streaks start again. This can't be undone."
+                          "lit": "Everyone goes back to 0 points, this week's and this month's too, and streaks start again. This can't be undone."
                         }
                       },
                       "c": [
@@ -2933,7 +3134,7 @@
                 "t": "Section",
                 "p": {
                   "columns": {
-                    "lit": 2
+                    "lit": 3
                   }
                 },
                 "c": [
@@ -2941,24 +3142,11 @@
                     "t": "Stat",
                     "p": {
                       "label": {
-                        "lit": "Place"
+                        "lit": "This week"
                       },
                       "value": {
                         "row": [
-                          "place_label"
-                        ]
-                      }
-                    }
-                  },
-                  {
-                    "t": "Stat",
-                    "p": {
-                      "label": {
-                        "lit": "Points"
-                      },
-                      "value": {
-                        "row": [
-                          "points"
+                          "week_points"
                         ]
                       },
                       "format": {
@@ -2966,6 +3154,68 @@
                       },
                       "unit": {
                         "lit": "points"
+                      },
+                      "hint": {
+                        "row": [
+                          "week_line"
+                        ]
+                      },
+                      "icon": {
+                        "lit": "trophy"
+                      }
+                    }
+                  },
+                  {
+                    "t": "Stat",
+                    "p": {
+                      "label": {
+                        "lit": "This month"
+                      },
+                      "value": {
+                        "row": [
+                          "month_points"
+                        ]
+                      },
+                      "format": {
+                        "lit": "number"
+                      },
+                      "unit": {
+                        "lit": "points"
+                      },
+                      "hint": {
+                        "row": [
+                          "month_line"
+                        ]
+                      },
+                      "icon": {
+                        "lit": "calendar"
+                      }
+                    }
+                  },
+                  {
+                    "t": "Stat",
+                    "p": {
+                      "label": {
+                        "lit": "All time"
+                      },
+                      "value": {
+                        "row": [
+                          "all_points"
+                        ]
+                      },
+                      "format": {
+                        "lit": "number"
+                      },
+                      "unit": {
+                        "lit": "points"
+                      },
+                      "hint": {
+                        "row": [
+                          "all_line"
+                        ]
+                      },
+                      "icon": {
+                        "lit": "medal"
                       }
                     }
                   }
@@ -2979,6 +3229,9 @@
                   },
                   "args": {
                     "args": {
+                      "action": {
+                        "lit": "give"
+                      },
                       "member": {
                         "row": [
                           "user_id"
@@ -2987,13 +3240,13 @@
                     }
                   },
                   "label": {
-                    "lit": "Change points"
+                    "lit": "Give points"
                   },
                   "confirm": {
-                    "lit": "Their all-time, this week's and this month's points change together."
+                    "lit": "Their all-time, this week's and this month's points go up together."
                   },
                   "submit": {
-                    "lit": "Change points"
+                    "lit": "Give points"
                   }
                 },
                 "c": [
@@ -3006,7 +3259,7 @@
                     },
                     "c": [
                       {
-                        "lit": "Change "
+                        "lit": "Give "
                       },
                       {
                         "row": [
@@ -3014,42 +3267,9 @@
                         ]
                       },
                       {
-                        "lit": "'s points"
+                        "lit": " points?"
                       }
                     ]
-                  },
-                  {
-                    "t": "Field",
-                    "p": {
-                      "name": {
-                        "lit": "what"
-                      },
-                      "label": {
-                        "lit": "What to do"
-                      },
-                      "type": {
-                        "lit": "select"
-                      },
-                      "default": {
-                        "lit": "give"
-                      },
-                      "choices": {
-                        "lit": [
-                          {
-                            "label": "Give points",
-                            "value": "give"
-                          },
-                          {
-                            "label": "Take points",
-                            "value": "take"
-                          },
-                          {
-                            "label": "Reset their points and streaks",
-                            "value": "reset"
-                          }
-                        ]
-                      }
-                    }
                   },
                   {
                     "t": "Field",
@@ -3071,17 +3291,138 @@
                       },
                       "required": {
                         "lit": true
-                      },
-                      "showIf": {
-                        "lit": {
-                          "key": "what",
-                          "equals": [
-                            "give",
-                            "take"
-                          ]
-                        }
                       }
                     }
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "trivia_points"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "take"
+                      },
+                      "member": {
+                        "row": [
+                          "user_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Take points"
+                  },
+                  "confirm": {
+                    "lit": "Their all-time, this week's and this month's points go down together."
+                  },
+                  "submit": {
+                    "lit": "Take points"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Take points from "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": "?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "amount"
+                      },
+                      "label": {
+                        "lit": "How many points"
+                      },
+                      "type": {
+                        "lit": "number"
+                      },
+                      "min": {
+                        "lit": 1
+                      },
+                      "max": {
+                        "lit": 100000
+                      },
+                      "required": {
+                        "lit": true
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "trivia_points"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "reset"
+                      },
+                      "member": {
+                        "row": [
+                          "user_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Reset points"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "confirm": {
+                    "lit": "Their points go back to 0, this week's and this month's too, and their streaks start again."
+                  },
+                  "submit": {
+                    "lit": "Reset points"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Reset "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": "'s points?"
+                      }
+                    ]
                   }
                 ]
               }
@@ -3205,7 +3546,7 @@
         "dailyTopic": "",
         "weekly": true
       },
-      "daily": "off",
+      "daily_on": false,
       "own": 0,
       "own_hint": "of 500",
       "own_benched": 0,
@@ -3218,14 +3559,14 @@
       "checks_today": 0,
       "checks_max": 2000,
       "ai_days": [],
-      "daily_line": "Off. Pick a channel, set it to post every day, and save.",
+      "daily_line": "Off. Turn on Post a question every day, pick a channel, and save.",
       "zone_line": "Times are in UTC. Change it with /settings in Discord.",
       "reset_line": "Nobody has points now."
     },
     "trivia_board": {
       "rows": [],
       "total": 0,
-      "empty_line": "No rounds from the last 7 days."
+      "empty_line": "No rounds to show yet."
     },
     "trivia_me": {
       "week_points": 0,
@@ -3242,11 +3583,10 @@
       "streak_unit": "days",
       "daily_best": 0,
       "notify": false,
-      "notify_hint": "Up to 40 people can ask.",
       "daily_on": false,
       "today_line": "The question of the day is off in this server.",
       "days": [],
-      "points_line": "In a round, a right answer scores 100 for an easy question, 150 for a medium one and 200 for a hard one. With buttons, a fast answer scores up to 50% more. A typed answer scores half once the hint shows. From your 3rd right answer in a row, each one scores 25 more. The question of the day scores 100, plus 10 for each day of your streak after the first, up to 200.",
+      "points_line": "A right answer in a round scores 100 for an easy question, 150 for a medium one and 200 for a hard one.\nWhen you pick from the choices, a fast answer scores up to 50% more.\nWhen you type the answer, it scores half once the bot shows how many letters it has.\nYour 3rd right answer in a row, and each one after it, scores 25 extra.\nThe question of the day scores 100, plus 10 for each day of your streak after the first, up to 200.",
       "rounds_line": "Each channel keeps its latest round for 7 days."
     },
     "trivia_questions": {
@@ -3259,12 +3599,14 @@
       "name": "trivia_me",
       "args": {},
       "value": {
+        "name": "Ada",
+        "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
         "week_points": 1315,
         "month_points": 3890,
         "all_points": 8420,
         "week_place": "#20",
-        "week_place_hint": "of 38 players",
-        "all_place_line": "#17 of 44",
+        "week_place_hint": "of 38 players this week",
+        "all_place_line": "#17 of 44 players",
         "right": 310,
         "answered": 402,
         "right_hint": "77% of 402",
@@ -3275,16 +3617,15 @@
         "streak_unit": "days",
         "daily_best": 12,
         "notify": true,
-        "notify_hint": "Up to 40 people can ask.",
         "daily_on": true,
         "today_line": "Today's question is open. You haven't answered it yet.",
-        "today_closes_at": 1795113513093,
+        "today_closes_at": 1795126044195,
         "today_channel_id": "200000000000000046",
         "today_message_id": "800000000000000030",
         "days": [
           {
             "id": "29",
-            "day_line": "Day 29 · Music · Nov 17",
+            "day_line": "Music · Nov 17",
             "question": "How many semitones are there in one octave?",
             "answer_line": "The answer was 12.",
             "tag": "Right",
@@ -3292,7 +3633,7 @@
           },
           {
             "id": "28",
-            "day_line": "Day 28 · Music · Nov 16",
+            "day_line": "Music · Nov 16",
             "question": "Harry Styles first became famous in which boy band?",
             "answer_line": "The answer was One Direction.",
             "tag": "Right",
@@ -3300,7 +3641,7 @@
           },
           {
             "id": "27",
-            "day_line": "Day 27 · Music · Nov 15",
+            "day_line": "Music · Nov 15",
             "question": "Which K-pop girl group's members are Jisoo, Jennie, Rosé and Lisa?",
             "answer_line": "The answer was BLACKPINK.",
             "tag": "Right",
@@ -3308,7 +3649,7 @@
           },
           {
             "id": "26",
-            "day_line": "Day 26 · Music · Nov 14",
+            "day_line": "Music · Nov 14",
             "question": "Which singer is often called the King of Pop?",
             "answer_line": "The answer was Michael Jackson.",
             "tag": "Right",
@@ -3316,7 +3657,7 @@
           },
           {
             "id": "25",
-            "day_line": "Day 25 · Film & TV · Nov 13",
+            "day_line": "Film & TV · Nov 13",
             "question": "In Citizen Kane (1941), what is the first word spoken in the film?",
             "answer_line": "The answer was Rosebud.",
             "tag": "Right",
@@ -3324,7 +3665,7 @@
           },
           {
             "id": "24",
-            "day_line": "Day 24 · Film & TV · Nov 12",
+            "day_line": "Film & TV · Nov 12",
             "question": "In which country is The Sound of Music (1965) set?",
             "answer_line": "The answer was Austria.",
             "tag": "Right",
@@ -3332,15 +3673,15 @@
           },
           {
             "id": "23",
-            "day_line": "Day 23 · Film & TV · Nov 11",
+            "day_line": "Film & TV · Nov 11",
             "question": "Which actor played the Joker in The Dark Knight (2008)?",
             "answer_line": "The answer was Heath Ledger.",
-            "tag": "Not this time",
+            "tag": "Wrong",
             "tone": "default"
           },
           {
             "id": "22",
-            "day_line": "Day 22 · Film & TV · Nov 10",
+            "day_line": "Film & TV · Nov 10",
             "question": "In SpongeBob SquarePants, which restaurant employs SpongeBob as its fry cook?",
             "answer_line": "The answer was The Krusty Krab.",
             "tag": "Right",
@@ -3348,7 +3689,7 @@
           },
           {
             "id": "21",
-            "day_line": "Day 21 · Film & TV · Nov 9",
+            "day_line": "Film & TV · Nov 9",
             "question": "In Friends, what is the name of the coffee shop where the group hangs out?",
             "answer_line": "The answer was Central Perk.",
             "tag": "Right",
@@ -3356,14 +3697,14 @@
           },
           {
             "id": "20",
-            "day_line": "Day 20 · Geography · Nov 8",
+            "day_line": "Geography · Nov 8",
             "question": "Which country is completely surrounded by South Africa?",
             "answer_line": "The answer was Lesotho.",
             "tag": "Right",
             "tone": "success"
           }
         ],
-        "points_line": "In a round, a right answer scores 100 for an easy question, 150 for a medium one and 200 for a hard one. With buttons, a fast answer scores up to 50% more. A typed answer scores half once the hint shows. From your 3rd right answer in a row, each one scores 25 more. The question of the day scores 100, plus 10 for each day of your streak after the first, up to 200.",
+        "points_line": "A right answer in a round scores 100 for an easy question, 150 for a medium one and 200 for a hard one.\nWhen you pick from the choices, a fast answer scores up to 50% more.\nWhen you type the answer, it scores half once the bot shows how many letters it has.\nYour 3rd right answer in a row, and each one after it, scores 25 extra.\nThe question of the day scores 100, plus 10 for each day of your streak after the first, up to 200.",
         "rounds_line": "Each channel keeps its latest round for 7 days. Start one in Discord with </play>."
       }
     },
@@ -3384,7 +3725,14 @@
             "place": 1,
             "place_label": "#1",
             "name": "Mika",
-            "points": 2480
+            "row_name": "Mika",
+            "points": 2480,
+            "week_points": 2480,
+            "week_line": "#1 of 38 players",
+            "month_points": 5200,
+            "month_line": "#1 of 44 players",
+            "all_points": 12600,
+            "all_line": "#1 of 44 players"
           },
           {
             "id": "500015838000000000",
@@ -3393,7 +3741,14 @@
             "place": 2,
             "place_label": "#2",
             "name": "Rowan",
-            "points": 2416
+            "row_name": "Rowan",
+            "points": 2416,
+            "week_points": 2416,
+            "week_line": "#2 of 38 players",
+            "month_points": 5080,
+            "month_line": "#2 of 44 players",
+            "all_points": 12330,
+            "all_line": "#2 of 44 players"
           },
           {
             "id": "500023757000000000",
@@ -3401,8 +3756,15 @@
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 3,
             "place_label": "#3",
-            "name": "Ada Lin",
-            "points": 2352
+            "name": "Iris Lin",
+            "row_name": "Iris Lin",
+            "points": 2352,
+            "week_points": 2352,
+            "week_line": "#3 of 38 players",
+            "month_points": 4960,
+            "month_line": "#3 of 44 players",
+            "all_points": 12060,
+            "all_line": "#3 of 44 players"
           },
           {
             "id": "500031676000000000",
@@ -3411,7 +3773,14 @@
             "place": 4,
             "place_label": "#4",
             "name": "Noor",
-            "points": 2288
+            "row_name": "Noor",
+            "points": 2288,
+            "week_points": 2288,
+            "week_line": "#4 of 38 players",
+            "month_points": 4840,
+            "month_line": "#4 of 44 players",
+            "all_points": 11790,
+            "all_line": "#4 of 44 players"
           },
           {
             "id": "500039595000000000",
@@ -3420,7 +3789,14 @@
             "place": 5,
             "place_label": "#5",
             "name": "kai",
-            "points": 2224
+            "row_name": "kai",
+            "points": 2224,
+            "week_points": 2224,
+            "week_line": "#5 of 38 players",
+            "month_points": 4720,
+            "month_line": "#5 of 44 players",
+            "all_points": 11520,
+            "all_line": "#5 of 44 players"
           },
           {
             "id": "500047514000000000",
@@ -3429,7 +3805,14 @@
             "place": 6,
             "place_label": "#6",
             "name": "Jun Park",
-            "points": 2160
+            "row_name": "Jun Park",
+            "points": 2160,
+            "week_points": 2160,
+            "week_line": "#6 of 38 players",
+            "month_points": 4600,
+            "month_line": "#6 of 44 players",
+            "all_points": 11250,
+            "all_line": "#6 of 44 players"
           },
           {
             "id": "500055433000000000",
@@ -3438,7 +3821,14 @@
             "place": 7,
             "place_label": "#7",
             "name": "Priya",
-            "points": 2096
+            "row_name": "Priya",
+            "points": 2096,
+            "week_points": 2096,
+            "week_line": "#7 of 38 players",
+            "month_points": 4480,
+            "month_line": "#7 of 44 players",
+            "all_points": 10980,
+            "all_line": "#7 of 44 players"
           },
           {
             "id": "500063352000000000",
@@ -3447,7 +3837,14 @@
             "place": 8,
             "place_label": "#8",
             "name": "Theo",
-            "points": 2032
+            "row_name": "Theo",
+            "points": 2032,
+            "week_points": 2032,
+            "week_line": "#8 of 38 players",
+            "month_points": 4360,
+            "month_line": "#8 of 44 players",
+            "all_points": 10710,
+            "all_line": "#8 of 44 players"
           },
           {
             "id": "500071271000000000",
@@ -3456,7 +3853,14 @@
             "place": 9,
             "place_label": "#9",
             "name": "Lena",
-            "points": 1968
+            "row_name": "Lena",
+            "points": 1968,
+            "week_points": 1968,
+            "week_line": "#9 of 38 players",
+            "month_points": 4240,
+            "month_line": "#9 of 44 players",
+            "all_points": 10440,
+            "all_line": "#9 of 44 players"
           },
           {
             "id": "500079190000000000",
@@ -3465,7 +3869,14 @@
             "place": 10,
             "place_label": "#10",
             "name": "Sam",
-            "points": 1904
+            "row_name": "Sam",
+            "points": 1904,
+            "week_points": 1904,
+            "week_line": "#10 of 38 players",
+            "month_points": 4120,
+            "month_line": "#10 of 44 players",
+            "all_points": 10170,
+            "all_line": "#10 of 44 players"
           }
         ],
         "total": 38
@@ -3487,7 +3898,7 @@
             "progress_line": "Question 4 of 10.",
             "result_line": "Ada leads with 450 points. 5 players so far.",
             "started_line": "Started by Mika",
-            "at": 1795037908093
+            "at": 1795050439195
           },
           {
             "id": "200000000000000041",
@@ -3496,9 +3907,9 @@
             "tag": "Ended",
             "tone": "default",
             "progress_line": "All 10 questions played.",
-            "result_line": "kai won with 1,250 points. 6 played.",
+            "result_line": "kai won with 1,250 points. 6 players.",
             "started_line": "Started by Rowan",
-            "at": 1795030713093
+            "at": 1795043244195
           },
           {
             "id": "200000000000000043",
@@ -3507,9 +3918,9 @@
             "tag": "Ended",
             "tone": "default",
             "progress_line": "All 5 questions played.",
-            "result_line": "Bo won with 600 points. 2 played.",
+            "result_line": "Bo won with 600 points. 2 players.",
             "started_line": "Started by Bo",
-            "at": 1795019913093
+            "at": 1795032444195
           },
           {
             "id": "200000000000000042",
@@ -3518,9 +3929,9 @@
             "tag": "Ended",
             "tone": "default",
             "progress_line": "Ended after question 4 of 10.",
-            "result_line": "Jun Park won with 300 points. 3 played.",
+            "result_line": "Jun Park won with 300 points. 3 players.",
             "started_line": "Started by Jun Park",
-            "at": 1794944313093
+            "at": 1794956844195
           },
           {
             "id": "200000000000000044",
@@ -3531,7 +3942,7 @@
             "progress_line": "All 5 questions played.",
             "result_line": "Theo played alone and scored 475 points.",
             "started_line": "Started by Theo",
-            "at": 1794778713093
+            "at": 1794791244195
           }
         ],
         "total": 5,
@@ -3556,7 +3967,7 @@
           "dailyTopic": "",
           "weekly": true
         },
-        "daily": "on",
+        "daily_on": true,
         "own": 42,
         "own_hint": "of 500",
         "own_benched": 2,
@@ -3606,9 +4017,9 @@
           }
         ],
         "daily_line": "On. It posts every day at 18:00.",
-        "next_at": 1795042800000,
+        "next_at": 1795129200000,
         "zone_line": "Times are in New York time. Change it with /settings in Discord.",
-        "reset_line": "44 members have points now."
+        "reset_line": "44 players have points, all time."
       }
     },
     {
@@ -3624,6 +4035,7 @@
             "id": "b:sci07",
             "key": "b:sci07",
             "question": "What is the closest star to Earth?",
+            "short": "What is the closest star to Earth?",
             "answer_line": "The answer is The Sun",
             "wrong_line": "Wrong options are Proxima Centauri, Sirius and Polaris",
             "from_line": "Built-in · Science",
@@ -3637,32 +4049,53 @@
             "id": "q:7",
             "key": "q:7",
             "question": "What color is our server icon?",
+            "short": "What color is our server icon?",
             "answer_line": "The answer is Orange",
             "wrong_line": "Wrong options are Blue, Green and Purple",
-            "from_line": "Your question 7",
+            "question_id": 7,
+            "answer": "Orange",
+            "wrong": [
+              "Blue",
+              "Green",
+              "Purple"
+            ],
+            "also": [],
+            "category": "Server history",
+            "from_line": "Your question",
             "reports_line": "Reported by 1 player",
             "tag": "On hold",
             "tone": "warning",
             "keep_line": "It goes back into rounds, and players can report it again.",
-            "remove_line": "Question 7 is deleted for good."
+            "remove_line": "It's deleted for good, with its reports."
           },
           {
             "id": "q:6",
             "key": "q:6",
             "question": "How many members did we have on our first birthday?",
+            "short": "How many members did we have on our first birthday?",
             "answer_line": "The answer is 500",
             "wrong_line": "Wrong options are 250, 1000 and 100",
-            "from_line": "Your question 6",
+            "question_id": 6,
+            "answer": "500",
+            "wrong": [
+              "250",
+              "1000",
+              "100"
+            ],
+            "also": [],
+            "category": "Server history",
+            "from_line": "Your question",
             "reports_line": "Reported by 2 players",
             "tag": "On hold",
             "tone": "warning",
             "keep_line": "It goes back into rounds, and players can report it again.",
-            "remove_line": "Question 6 is deleted for good."
+            "remove_line": "It's deleted for good, with its reports."
           },
           {
             "id": "a:1",
             "key": "a:1",
             "question": "Which 90s cartoon featured a pair of mischievous squirrels named Chip and Dale?",
+            "short": "Which 90s cartoon featured a pair of mischievous squirrels…",
             "answer_line": "The answer is Chip 'n Dale: Rescue Rangers",
             "wrong_line": "Wrong options are DuckTales, TaleSpin and Darkwing Duck",
             "from_line": "Written by AI · 90s cartoons",
@@ -3676,6 +4109,7 @@
             "id": "b:geo12",
             "key": "b:geo12",
             "question": "What is the capital of Spain?",
+            "short": "What is the capital of Spain?",
             "answer_line": "The answer is Madrid",
             "wrong_line": "Wrong options are Barcelona, Seville and Valencia",
             "from_line": "Built-in · Geography",
@@ -3702,6 +4136,7 @@
           {
             "id": "1",
             "question_id": 1,
+            "short": "What was this server first called?",
             "question": "What was this server first called?",
             "answer": "Cozy Corner",
             "wrong": [
@@ -3718,6 +4153,7 @@
           {
             "id": "2",
             "question_id": 2,
+            "short": "Which month is the server's birthday?",
             "question": "Which month is the server's birthday?",
             "answer": "March",
             "wrong": [
@@ -3734,6 +4170,7 @@
           {
             "id": "3",
             "question_id": 3,
+            "short": "Who made the very first trivia round here?",
             "question": "Who made the very first trivia round here?",
             "answer": "Mika",
             "wrong": [
@@ -3750,6 +4187,7 @@
           {
             "id": "4",
             "question_id": 4,
+            "short": "What is the name of our server's mascot?",
             "question": "What is the name of our server's mascot?",
             "answer": "Biscuit",
             "wrong": [
@@ -3769,6 +4207,7 @@
           {
             "id": "5",
             "question_id": 5,
+            "short": "Which channel hosts movie night?",
             "question": "Which channel hosts movie night?",
             "answer": "#movies",
             "wrong": [
@@ -3785,6 +4224,7 @@
           {
             "id": "6",
             "question_id": 6,
+            "short": "How many members did we have on our first birthday?",
             "question": "How many members did we have on our first birthday?",
             "answer": "500",
             "wrong": [
@@ -3803,6 +4243,7 @@
           {
             "id": "7",
             "question_id": 7,
+            "short": "What color is our server icon?",
             "question": "What color is our server icon?",
             "answer": "Orange",
             "wrong": [
@@ -3821,6 +4262,7 @@
           {
             "id": "8",
             "question_id": 8,
+            "short": "Which game did we play for the first community night?",
             "question": "Which game did we play for the first community night?",
             "answer": "Among Us",
             "wrong": [
@@ -3837,6 +4279,7 @@
           {
             "id": "9",
             "question_id": 9,
+            "short": "Who won the first trivia tournament?",
             "question": "Who won the first trivia tournament?",
             "answer": "kai",
             "wrong": [
@@ -3853,6 +4296,7 @@
           {
             "id": "10",
             "question_id": 10,
+            "short": "What do we call our weekly game night?",
             "question": "What do we call our weekly game night?",
             "answer": "Friday Frenzy",
             "wrong": [
@@ -3887,7 +4331,14 @@
             "place": 11,
             "place_label": "#11",
             "name": "✦ starlight ✦",
-            "points": 1840
+            "row_name": "✦ starlight ✦",
+            "points": 1840,
+            "week_points": 1840,
+            "week_line": "#11 of 38 players",
+            "month_points": 4000,
+            "month_line": "#11 of 44 players",
+            "all_points": 9900,
+            "all_line": "#11 of 44 players"
           },
           {
             "id": "500095028000000000",
@@ -3896,7 +4347,14 @@
             "place": 12,
             "place_label": "#12",
             "name": "Zoë",
-            "points": 1776
+            "row_name": "Zoë",
+            "points": 1776,
+            "week_points": 1776,
+            "week_line": "#12 of 38 players",
+            "month_points": 3880,
+            "month_line": "#13 of 44 players",
+            "all_points": 9630,
+            "all_line": "#12 of 44 players"
           },
           {
             "id": "500102947000000000",
@@ -3905,7 +4363,14 @@
             "place": 13,
             "place_label": "#13",
             "name": "Mateus",
-            "points": 1712
+            "row_name": "Mateus",
+            "points": 1712,
+            "week_points": 1712,
+            "week_line": "#13 of 38 players",
+            "month_points": 3760,
+            "month_line": "#14 of 44 players",
+            "all_points": 9360,
+            "all_line": "#13 of 44 players"
           },
           {
             "id": "500110866000000000",
@@ -3914,7 +4379,14 @@
             "place": 14,
             "place_label": "#14",
             "name": "Hana",
-            "points": 1648
+            "row_name": "Hana",
+            "points": 1648,
+            "week_points": 1648,
+            "week_line": "#14 of 38 players",
+            "month_points": 3640,
+            "month_line": "#15 of 44 players",
+            "all_points": 9090,
+            "all_line": "#14 of 44 players"
           },
           {
             "id": "500118785000000000",
@@ -3923,7 +4395,14 @@
             "place": 15,
             "place_label": "#15",
             "name": "QuizGoblinOfTheNorthernServerLol",
-            "points": 1584
+            "row_name": "QuizGoblinOfTheNorthernServerLol",
+            "points": 1584,
+            "week_points": 1584,
+            "week_line": "#15 of 38 players",
+            "month_points": 3520,
+            "month_line": "#16 of 44 players",
+            "all_points": 8820,
+            "all_line": "#15 of 44 players"
           },
           {
             "id": "500126704000000000",
@@ -3932,7 +4411,14 @@
             "place": 16,
             "place_label": "#16",
             "name": "Ifeoma",
-            "points": 1520
+            "row_name": "Ifeoma",
+            "points": 1520,
+            "week_points": 1520,
+            "week_line": "#16 of 38 players",
+            "month_points": 3400,
+            "month_line": "#17 of 44 players",
+            "all_points": 8550,
+            "all_line": "#16 of 44 players"
           },
           {
             "id": "500134623000000000",
@@ -3941,7 +4427,14 @@
             "place": 17,
             "place_label": "#17",
             "name": "Tomás",
-            "points": 1456
+            "row_name": "Tomás",
+            "points": 1456,
+            "week_points": 1456,
+            "week_line": "#17 of 38 players",
+            "month_points": 3280,
+            "month_line": "#18 of 44 players",
+            "all_points": 8280,
+            "all_line": "#18 of 44 players"
           },
           {
             "id": "500142542000000000",
@@ -3950,7 +4443,14 @@
             "place": 18,
             "place_label": "#18",
             "name": "Wren",
-            "points": 1392
+            "row_name": "Wren",
+            "points": 1392,
+            "week_points": 1392,
+            "week_line": "#18 of 38 players",
+            "month_points": 3160,
+            "month_line": "#19 of 44 players",
+            "all_points": 8010,
+            "all_line": "#19 of 44 players"
           },
           {
             "id": "500150461000000000",
@@ -3959,7 +4459,14 @@
             "place": 19,
             "place_label": "#19",
             "name": "Bao",
-            "points": 1328
+            "row_name": "Bao",
+            "points": 1328,
+            "week_points": 1328,
+            "week_line": "#19 of 38 players",
+            "month_points": 3040,
+            "month_line": "#20 of 44 players",
+            "all_points": 7740,
+            "all_line": "#20 of 44 players"
           },
           {
             "id": "300000000000000001",
@@ -3968,7 +4475,14 @@
             "place": 20,
             "place_label": "#20",
             "name": "Ada",
-            "points": 1315
+            "row_name": "Ada (you)",
+            "points": 1315,
+            "week_points": 1315,
+            "week_line": "#20 of 38 players",
+            "month_points": 3890,
+            "month_line": "#12 of 44 players",
+            "all_points": 8420,
+            "all_line": "#17 of 44 players"
           }
         ],
         "total": 38
@@ -3991,7 +4505,14 @@
             "place": 1,
             "place_label": "#1",
             "name": "Mika",
-            "points": 5200
+            "row_name": "Mika",
+            "points": 5200,
+            "week_points": 2480,
+            "week_line": "#1 of 38 players",
+            "month_points": 5200,
+            "month_line": "#1 of 44 players",
+            "all_points": 12600,
+            "all_line": "#1 of 44 players"
           },
           {
             "id": "500015838000000000",
@@ -4000,7 +4521,14 @@
             "place": 2,
             "place_label": "#2",
             "name": "Rowan",
-            "points": 5080
+            "row_name": "Rowan",
+            "points": 5080,
+            "week_points": 2416,
+            "week_line": "#2 of 38 players",
+            "month_points": 5080,
+            "month_line": "#2 of 44 players",
+            "all_points": 12330,
+            "all_line": "#2 of 44 players"
           },
           {
             "id": "500023757000000000",
@@ -4008,8 +4536,15 @@
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 3,
             "place_label": "#3",
-            "name": "Ada Lin",
-            "points": 4960
+            "name": "Iris Lin",
+            "row_name": "Iris Lin",
+            "points": 4960,
+            "week_points": 2352,
+            "week_line": "#3 of 38 players",
+            "month_points": 4960,
+            "month_line": "#3 of 44 players",
+            "all_points": 12060,
+            "all_line": "#3 of 44 players"
           },
           {
             "id": "500031676000000000",
@@ -4018,7 +4553,14 @@
             "place": 4,
             "place_label": "#4",
             "name": "Noor",
-            "points": 4840
+            "row_name": "Noor",
+            "points": 4840,
+            "week_points": 2288,
+            "week_line": "#4 of 38 players",
+            "month_points": 4840,
+            "month_line": "#4 of 44 players",
+            "all_points": 11790,
+            "all_line": "#4 of 44 players"
           },
           {
             "id": "500039595000000000",
@@ -4027,7 +4569,14 @@
             "place": 5,
             "place_label": "#5",
             "name": "kai",
-            "points": 4720
+            "row_name": "kai",
+            "points": 4720,
+            "week_points": 2224,
+            "week_line": "#5 of 38 players",
+            "month_points": 4720,
+            "month_line": "#5 of 44 players",
+            "all_points": 11520,
+            "all_line": "#5 of 44 players"
           },
           {
             "id": "500047514000000000",
@@ -4036,7 +4585,14 @@
             "place": 6,
             "place_label": "#6",
             "name": "Jun Park",
-            "points": 4600
+            "row_name": "Jun Park",
+            "points": 4600,
+            "week_points": 2160,
+            "week_line": "#6 of 38 players",
+            "month_points": 4600,
+            "month_line": "#6 of 44 players",
+            "all_points": 11250,
+            "all_line": "#6 of 44 players"
           },
           {
             "id": "500055433000000000",
@@ -4045,7 +4601,14 @@
             "place": 7,
             "place_label": "#7",
             "name": "Priya",
-            "points": 4480
+            "row_name": "Priya",
+            "points": 4480,
+            "week_points": 2096,
+            "week_line": "#7 of 38 players",
+            "month_points": 4480,
+            "month_line": "#7 of 44 players",
+            "all_points": 10980,
+            "all_line": "#7 of 44 players"
           },
           {
             "id": "500063352000000000",
@@ -4054,7 +4617,14 @@
             "place": 8,
             "place_label": "#8",
             "name": "Theo",
-            "points": 4360
+            "row_name": "Theo",
+            "points": 4360,
+            "week_points": 2032,
+            "week_line": "#8 of 38 players",
+            "month_points": 4360,
+            "month_line": "#8 of 44 players",
+            "all_points": 10710,
+            "all_line": "#8 of 44 players"
           },
           {
             "id": "500071271000000000",
@@ -4063,7 +4633,14 @@
             "place": 9,
             "place_label": "#9",
             "name": "Lena",
-            "points": 4240
+            "row_name": "Lena",
+            "points": 4240,
+            "week_points": 1968,
+            "week_line": "#9 of 38 players",
+            "month_points": 4240,
+            "month_line": "#9 of 44 players",
+            "all_points": 10440,
+            "all_line": "#9 of 44 players"
           },
           {
             "id": "500079190000000000",
@@ -4072,7 +4649,14 @@
             "place": 10,
             "place_label": "#10",
             "name": "Sam",
-            "points": 4120
+            "row_name": "Sam",
+            "points": 4120,
+            "week_points": 1904,
+            "week_line": "#10 of 38 players",
+            "month_points": 4120,
+            "month_line": "#10 of 44 players",
+            "all_points": 10170,
+            "all_line": "#10 of 44 players"
           }
         ],
         "total": 44
@@ -4095,7 +4679,14 @@
             "place": 11,
             "place_label": "#11",
             "name": "✦ starlight ✦",
-            "points": 4000
+            "row_name": "✦ starlight ✦",
+            "points": 4000,
+            "week_points": 1840,
+            "week_line": "#11 of 38 players",
+            "month_points": 4000,
+            "month_line": "#11 of 44 players",
+            "all_points": 9900,
+            "all_line": "#11 of 44 players"
           },
           {
             "id": "300000000000000001",
@@ -4104,7 +4695,14 @@
             "place": 12,
             "place_label": "#12",
             "name": "Ada",
-            "points": 3890
+            "row_name": "Ada (you)",
+            "points": 3890,
+            "week_points": 1315,
+            "week_line": "#20 of 38 players",
+            "month_points": 3890,
+            "month_line": "#12 of 44 players",
+            "all_points": 8420,
+            "all_line": "#17 of 44 players"
           },
           {
             "id": "500095028000000000",
@@ -4113,7 +4711,14 @@
             "place": 13,
             "place_label": "#13",
             "name": "Zoë",
-            "points": 3880
+            "row_name": "Zoë",
+            "points": 3880,
+            "week_points": 1776,
+            "week_line": "#12 of 38 players",
+            "month_points": 3880,
+            "month_line": "#13 of 44 players",
+            "all_points": 9630,
+            "all_line": "#12 of 44 players"
           },
           {
             "id": "500102947000000000",
@@ -4122,7 +4727,14 @@
             "place": 14,
             "place_label": "#14",
             "name": "Mateus",
-            "points": 3760
+            "row_name": "Mateus",
+            "points": 3760,
+            "week_points": 1712,
+            "week_line": "#13 of 38 players",
+            "month_points": 3760,
+            "month_line": "#14 of 44 players",
+            "all_points": 9360,
+            "all_line": "#13 of 44 players"
           },
           {
             "id": "500110866000000000",
@@ -4131,7 +4743,14 @@
             "place": 15,
             "place_label": "#15",
             "name": "Hana",
-            "points": 3640
+            "row_name": "Hana",
+            "points": 3640,
+            "week_points": 1648,
+            "week_line": "#14 of 38 players",
+            "month_points": 3640,
+            "month_line": "#15 of 44 players",
+            "all_points": 9090,
+            "all_line": "#14 of 44 players"
           },
           {
             "id": "500118785000000000",
@@ -4140,7 +4759,14 @@
             "place": 16,
             "place_label": "#16",
             "name": "QuizGoblinOfTheNorthernServerLol",
-            "points": 3520
+            "row_name": "QuizGoblinOfTheNorthernServerLol",
+            "points": 3520,
+            "week_points": 1584,
+            "week_line": "#15 of 38 players",
+            "month_points": 3520,
+            "month_line": "#16 of 44 players",
+            "all_points": 8820,
+            "all_line": "#15 of 44 players"
           },
           {
             "id": "500126704000000000",
@@ -4149,7 +4775,14 @@
             "place": 17,
             "place_label": "#17",
             "name": "Ifeoma",
-            "points": 3400
+            "row_name": "Ifeoma",
+            "points": 3400,
+            "week_points": 1520,
+            "week_line": "#16 of 38 players",
+            "month_points": 3400,
+            "month_line": "#17 of 44 players",
+            "all_points": 8550,
+            "all_line": "#16 of 44 players"
           },
           {
             "id": "500134623000000000",
@@ -4158,7 +4791,14 @@
             "place": 18,
             "place_label": "#18",
             "name": "Tomás",
-            "points": 3280
+            "row_name": "Tomás",
+            "points": 3280,
+            "week_points": 1456,
+            "week_line": "#17 of 38 players",
+            "month_points": 3280,
+            "month_line": "#18 of 44 players",
+            "all_points": 8280,
+            "all_line": "#18 of 44 players"
           },
           {
             "id": "500142542000000000",
@@ -4167,7 +4807,14 @@
             "place": 19,
             "place_label": "#19",
             "name": "Wren",
-            "points": 3160
+            "row_name": "Wren",
+            "points": 3160,
+            "week_points": 1392,
+            "week_line": "#18 of 38 players",
+            "month_points": 3160,
+            "month_line": "#19 of 44 players",
+            "all_points": 8010,
+            "all_line": "#19 of 44 players"
           },
           {
             "id": "500150461000000000",
@@ -4176,7 +4823,14 @@
             "place": 20,
             "place_label": "#20",
             "name": "Bao",
-            "points": 3040
+            "row_name": "Bao",
+            "points": 3040,
+            "week_points": 1328,
+            "week_line": "#19 of 38 players",
+            "month_points": 3040,
+            "month_line": "#20 of 44 players",
+            "all_points": 7740,
+            "all_line": "#20 of 44 players"
           }
         ],
         "total": 44
@@ -4199,7 +4853,14 @@
             "place": 1,
             "place_label": "#1",
             "name": "Mika",
-            "points": 12600
+            "row_name": "Mika",
+            "points": 12600,
+            "week_points": 2480,
+            "week_line": "#1 of 38 players",
+            "month_points": 5200,
+            "month_line": "#1 of 44 players",
+            "all_points": 12600,
+            "all_line": "#1 of 44 players"
           },
           {
             "id": "500015838000000000",
@@ -4208,7 +4869,14 @@
             "place": 2,
             "place_label": "#2",
             "name": "Rowan",
-            "points": 12330
+            "row_name": "Rowan",
+            "points": 12330,
+            "week_points": 2416,
+            "week_line": "#2 of 38 players",
+            "month_points": 5080,
+            "month_line": "#2 of 44 players",
+            "all_points": 12330,
+            "all_line": "#2 of 44 players"
           },
           {
             "id": "500023757000000000",
@@ -4216,8 +4884,15 @@
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 3,
             "place_label": "#3",
-            "name": "Ada Lin",
-            "points": 12060
+            "name": "Iris Lin",
+            "row_name": "Iris Lin",
+            "points": 12060,
+            "week_points": 2352,
+            "week_line": "#3 of 38 players",
+            "month_points": 4960,
+            "month_line": "#3 of 44 players",
+            "all_points": 12060,
+            "all_line": "#3 of 44 players"
           },
           {
             "id": "500031676000000000",
@@ -4226,7 +4901,14 @@
             "place": 4,
             "place_label": "#4",
             "name": "Noor",
-            "points": 11790
+            "row_name": "Noor",
+            "points": 11790,
+            "week_points": 2288,
+            "week_line": "#4 of 38 players",
+            "month_points": 4840,
+            "month_line": "#4 of 44 players",
+            "all_points": 11790,
+            "all_line": "#4 of 44 players"
           },
           {
             "id": "500039595000000000",
@@ -4235,7 +4917,14 @@
             "place": 5,
             "place_label": "#5",
             "name": "kai",
-            "points": 11520
+            "row_name": "kai",
+            "points": 11520,
+            "week_points": 2224,
+            "week_line": "#5 of 38 players",
+            "month_points": 4720,
+            "month_line": "#5 of 44 players",
+            "all_points": 11520,
+            "all_line": "#5 of 44 players"
           },
           {
             "id": "500047514000000000",
@@ -4244,7 +4933,14 @@
             "place": 6,
             "place_label": "#6",
             "name": "Jun Park",
-            "points": 11250
+            "row_name": "Jun Park",
+            "points": 11250,
+            "week_points": 2160,
+            "week_line": "#6 of 38 players",
+            "month_points": 4600,
+            "month_line": "#6 of 44 players",
+            "all_points": 11250,
+            "all_line": "#6 of 44 players"
           },
           {
             "id": "500055433000000000",
@@ -4253,7 +4949,14 @@
             "place": 7,
             "place_label": "#7",
             "name": "Priya",
-            "points": 10980
+            "row_name": "Priya",
+            "points": 10980,
+            "week_points": 2096,
+            "week_line": "#7 of 38 players",
+            "month_points": 4480,
+            "month_line": "#7 of 44 players",
+            "all_points": 10980,
+            "all_line": "#7 of 44 players"
           },
           {
             "id": "500063352000000000",
@@ -4262,7 +4965,14 @@
             "place": 8,
             "place_label": "#8",
             "name": "Theo",
-            "points": 10710
+            "row_name": "Theo",
+            "points": 10710,
+            "week_points": 2032,
+            "week_line": "#8 of 38 players",
+            "month_points": 4360,
+            "month_line": "#8 of 44 players",
+            "all_points": 10710,
+            "all_line": "#8 of 44 players"
           },
           {
             "id": "500071271000000000",
@@ -4271,7 +4981,14 @@
             "place": 9,
             "place_label": "#9",
             "name": "Lena",
-            "points": 10440
+            "row_name": "Lena",
+            "points": 10440,
+            "week_points": 1968,
+            "week_line": "#9 of 38 players",
+            "month_points": 4240,
+            "month_line": "#9 of 44 players",
+            "all_points": 10440,
+            "all_line": "#9 of 44 players"
           },
           {
             "id": "500079190000000000",
@@ -4280,7 +4997,14 @@
             "place": 10,
             "place_label": "#10",
             "name": "Sam",
-            "points": 10170
+            "row_name": "Sam",
+            "points": 10170,
+            "week_points": 1904,
+            "week_line": "#10 of 38 players",
+            "month_points": 4120,
+            "month_line": "#10 of 44 players",
+            "all_points": 10170,
+            "all_line": "#10 of 44 players"
           }
         ],
         "total": 44
@@ -4303,7 +5027,14 @@
             "place": 11,
             "place_label": "#11",
             "name": "✦ starlight ✦",
-            "points": 9900
+            "row_name": "✦ starlight ✦",
+            "points": 9900,
+            "week_points": 1840,
+            "week_line": "#11 of 38 players",
+            "month_points": 4000,
+            "month_line": "#11 of 44 players",
+            "all_points": 9900,
+            "all_line": "#11 of 44 players"
           },
           {
             "id": "500095028000000000",
@@ -4312,7 +5043,14 @@
             "place": 12,
             "place_label": "#12",
             "name": "Zoë",
-            "points": 9630
+            "row_name": "Zoë",
+            "points": 9630,
+            "week_points": 1776,
+            "week_line": "#12 of 38 players",
+            "month_points": 3880,
+            "month_line": "#13 of 44 players",
+            "all_points": 9630,
+            "all_line": "#12 of 44 players"
           },
           {
             "id": "500102947000000000",
@@ -4321,7 +5059,14 @@
             "place": 13,
             "place_label": "#13",
             "name": "Mateus",
-            "points": 9360
+            "row_name": "Mateus",
+            "points": 9360,
+            "week_points": 1712,
+            "week_line": "#13 of 38 players",
+            "month_points": 3760,
+            "month_line": "#14 of 44 players",
+            "all_points": 9360,
+            "all_line": "#13 of 44 players"
           },
           {
             "id": "500110866000000000",
@@ -4330,7 +5075,14 @@
             "place": 14,
             "place_label": "#14",
             "name": "Hana",
-            "points": 9090
+            "row_name": "Hana",
+            "points": 9090,
+            "week_points": 1648,
+            "week_line": "#14 of 38 players",
+            "month_points": 3640,
+            "month_line": "#15 of 44 players",
+            "all_points": 9090,
+            "all_line": "#14 of 44 players"
           },
           {
             "id": "500118785000000000",
@@ -4339,7 +5091,14 @@
             "place": 15,
             "place_label": "#15",
             "name": "QuizGoblinOfTheNorthernServerLol",
-            "points": 8820
+            "row_name": "QuizGoblinOfTheNorthernServerLol",
+            "points": 8820,
+            "week_points": 1584,
+            "week_line": "#15 of 38 players",
+            "month_points": 3520,
+            "month_line": "#16 of 44 players",
+            "all_points": 8820,
+            "all_line": "#15 of 44 players"
           },
           {
             "id": "500126704000000000",
@@ -4348,7 +5107,14 @@
             "place": 16,
             "place_label": "#16",
             "name": "Ifeoma",
-            "points": 8550
+            "row_name": "Ifeoma",
+            "points": 8550,
+            "week_points": 1520,
+            "week_line": "#16 of 38 players",
+            "month_points": 3400,
+            "month_line": "#17 of 44 players",
+            "all_points": 8550,
+            "all_line": "#16 of 44 players"
           },
           {
             "id": "300000000000000001",
@@ -4357,7 +5123,14 @@
             "place": 17,
             "place_label": "#17",
             "name": "Ada",
-            "points": 8420
+            "row_name": "Ada (you)",
+            "points": 8420,
+            "week_points": 1315,
+            "week_line": "#20 of 38 players",
+            "month_points": 3890,
+            "month_line": "#12 of 44 players",
+            "all_points": 8420,
+            "all_line": "#17 of 44 players"
           },
           {
             "id": "500134623000000000",
@@ -4366,7 +5139,14 @@
             "place": 18,
             "place_label": "#18",
             "name": "Tomás",
-            "points": 8280
+            "row_name": "Tomás",
+            "points": 8280,
+            "week_points": 1456,
+            "week_line": "#17 of 38 players",
+            "month_points": 3280,
+            "month_line": "#18 of 44 players",
+            "all_points": 8280,
+            "all_line": "#18 of 44 players"
           },
           {
             "id": "500142542000000000",
@@ -4375,7 +5155,14 @@
             "place": 19,
             "place_label": "#19",
             "name": "Wren",
-            "points": 8010
+            "row_name": "Wren",
+            "points": 8010,
+            "week_points": 1392,
+            "week_line": "#18 of 38 players",
+            "month_points": 3160,
+            "month_line": "#19 of 44 players",
+            "all_points": 8010,
+            "all_line": "#19 of 44 players"
           },
           {
             "id": "500150461000000000",
@@ -4384,7 +5171,14 @@
             "place": 20,
             "place_label": "#20",
             "name": "Bao",
-            "points": 7740
+            "row_name": "Bao",
+            "points": 7740,
+            "week_points": 1328,
+            "week_line": "#19 of 38 players",
+            "month_points": 3040,
+            "month_line": "#20 of 44 players",
+            "all_points": 7740,
+            "all_line": "#20 of 44 players"
           }
         ],
         "total": 44
@@ -4407,7 +5201,14 @@
             "place": 1,
             "place_label": "#1",
             "name": "Mika",
-            "points": 2200
+            "row_name": "Mika",
+            "points": 2200,
+            "week_points": 2480,
+            "week_line": "#1 of 38 players",
+            "month_points": 5200,
+            "month_line": "#1 of 44 players",
+            "all_points": 12600,
+            "all_line": "#1 of 44 players"
           },
           {
             "id": "500015838000000000",
@@ -4416,7 +5217,14 @@
             "place": 2,
             "place_label": "#2",
             "name": "Rowan",
-            "points": 2150
+            "row_name": "Rowan",
+            "points": 2150,
+            "week_points": 2416,
+            "week_line": "#2 of 38 players",
+            "month_points": 5080,
+            "month_line": "#2 of 44 players",
+            "all_points": 12330,
+            "all_line": "#2 of 44 players"
           },
           {
             "id": "500023757000000000",
@@ -4424,8 +5232,15 @@
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 3,
             "place_label": "#3",
-            "name": "Ada Lin",
-            "points": 2100
+            "name": "Iris Lin",
+            "row_name": "Iris Lin",
+            "points": 2100,
+            "week_points": 2352,
+            "week_line": "#3 of 38 players",
+            "month_points": 4960,
+            "month_line": "#3 of 44 players",
+            "all_points": 12060,
+            "all_line": "#3 of 44 players"
           },
           {
             "id": "500031676000000000",
@@ -4434,7 +5249,14 @@
             "place": 4,
             "place_label": "#4",
             "name": "Noor",
-            "points": 2050
+            "row_name": "Noor",
+            "points": 2050,
+            "week_points": 2288,
+            "week_line": "#4 of 38 players",
+            "month_points": 4840,
+            "month_line": "#4 of 44 players",
+            "all_points": 11790,
+            "all_line": "#4 of 44 players"
           },
           {
             "id": "300000000000000001",
@@ -4443,7 +5265,14 @@
             "place": 5,
             "place_label": "#5",
             "name": "Ada",
-            "points": 2040
+            "row_name": "Ada (you)",
+            "points": 2040,
+            "week_points": 1315,
+            "week_line": "#20 of 38 players",
+            "month_points": 3890,
+            "month_line": "#12 of 44 players",
+            "all_points": 8420,
+            "all_line": "#17 of 44 players"
           },
           {
             "id": "500039595000000000",
@@ -4452,7 +5281,14 @@
             "place": 6,
             "place_label": "#6",
             "name": "kai",
-            "points": 2000
+            "row_name": "kai",
+            "points": 2000,
+            "week_points": 2224,
+            "week_line": "#5 of 38 players",
+            "month_points": 4720,
+            "month_line": "#5 of 44 players",
+            "all_points": 11520,
+            "all_line": "#5 of 44 players"
           },
           {
             "id": "500047514000000000",
@@ -4461,7 +5297,14 @@
             "place": 7,
             "place_label": "#7",
             "name": "Jun Park",
-            "points": 1950
+            "row_name": "Jun Park",
+            "points": 1950,
+            "week_points": 2160,
+            "week_line": "#6 of 38 players",
+            "month_points": 4600,
+            "month_line": "#6 of 44 players",
+            "all_points": 11250,
+            "all_line": "#6 of 44 players"
           },
           {
             "id": "500055433000000000",
@@ -4470,7 +5313,14 @@
             "place": 8,
             "place_label": "#8",
             "name": "Priya",
-            "points": 1900
+            "row_name": "Priya",
+            "points": 1900,
+            "week_points": 2096,
+            "week_line": "#7 of 38 players",
+            "month_points": 4480,
+            "month_line": "#7 of 44 players",
+            "all_points": 10980,
+            "all_line": "#7 of 44 players"
           },
           {
             "id": "500063352000000000",
@@ -4479,7 +5329,14 @@
             "place": 9,
             "place_label": "#9",
             "name": "Theo",
-            "points": 1850
+            "row_name": "Theo",
+            "points": 1850,
+            "week_points": 2032,
+            "week_line": "#8 of 38 players",
+            "month_points": 4360,
+            "month_line": "#8 of 44 players",
+            "all_points": 10710,
+            "all_line": "#8 of 44 players"
           },
           {
             "id": "500071271000000000",
@@ -4488,7 +5345,14 @@
             "place": 10,
             "place_label": "#10",
             "name": "Lena",
-            "points": 1800
+            "row_name": "Lena",
+            "points": 1800,
+            "week_points": 1968,
+            "week_line": "#9 of 38 players",
+            "month_points": 4240,
+            "month_line": "#9 of 44 players",
+            "all_points": 10440,
+            "all_line": "#9 of 44 players"
           }
         ],
         "total": 44
@@ -4511,7 +5375,14 @@
             "place": 11,
             "place_label": "#11",
             "name": "Sam",
-            "points": 1750
+            "row_name": "Sam",
+            "points": 1750,
+            "week_points": 1904,
+            "week_line": "#10 of 38 players",
+            "month_points": 4120,
+            "month_line": "#10 of 44 players",
+            "all_points": 10170,
+            "all_line": "#10 of 44 players"
           },
           {
             "id": "500087109000000000",
@@ -4520,7 +5391,14 @@
             "place": 12,
             "place_label": "#12",
             "name": "✦ starlight ✦",
-            "points": 1700
+            "row_name": "✦ starlight ✦",
+            "points": 1700,
+            "week_points": 1840,
+            "week_line": "#11 of 38 players",
+            "month_points": 4000,
+            "month_line": "#11 of 44 players",
+            "all_points": 9900,
+            "all_line": "#11 of 44 players"
           },
           {
             "id": "500095028000000000",
@@ -4529,7 +5407,14 @@
             "place": 13,
             "place_label": "#13",
             "name": "Zoë",
-            "points": 1650
+            "row_name": "Zoë",
+            "points": 1650,
+            "week_points": 1776,
+            "week_line": "#12 of 38 players",
+            "month_points": 3880,
+            "month_line": "#13 of 44 players",
+            "all_points": 9630,
+            "all_line": "#12 of 44 players"
           },
           {
             "id": "500102947000000000",
@@ -4538,7 +5423,14 @@
             "place": 14,
             "place_label": "#14",
             "name": "Mateus",
-            "points": 1600
+            "row_name": "Mateus",
+            "points": 1600,
+            "week_points": 1712,
+            "week_line": "#13 of 38 players",
+            "month_points": 3760,
+            "month_line": "#14 of 44 players",
+            "all_points": 9360,
+            "all_line": "#13 of 44 players"
           },
           {
             "id": "500110866000000000",
@@ -4547,7 +5439,14 @@
             "place": 15,
             "place_label": "#15",
             "name": "Hana",
-            "points": 1550
+            "row_name": "Hana",
+            "points": 1550,
+            "week_points": 1648,
+            "week_line": "#14 of 38 players",
+            "month_points": 3640,
+            "month_line": "#15 of 44 players",
+            "all_points": 9090,
+            "all_line": "#14 of 44 players"
           },
           {
             "id": "500118785000000000",
@@ -4556,7 +5455,14 @@
             "place": 16,
             "place_label": "#16",
             "name": "QuizGoblinOfTheNorthernServerLol",
-            "points": 1500
+            "row_name": "QuizGoblinOfTheNorthernServerLol",
+            "points": 1500,
+            "week_points": 1584,
+            "week_line": "#15 of 38 players",
+            "month_points": 3520,
+            "month_line": "#16 of 44 players",
+            "all_points": 8820,
+            "all_line": "#15 of 44 players"
           },
           {
             "id": "500126704000000000",
@@ -4565,7 +5471,14 @@
             "place": 17,
             "place_label": "#17",
             "name": "Ifeoma",
-            "points": 1450
+            "row_name": "Ifeoma",
+            "points": 1450,
+            "week_points": 1520,
+            "week_line": "#16 of 38 players",
+            "month_points": 3400,
+            "month_line": "#17 of 44 players",
+            "all_points": 8550,
+            "all_line": "#16 of 44 players"
           },
           {
             "id": "500134623000000000",
@@ -4574,7 +5487,14 @@
             "place": 18,
             "place_label": "#18",
             "name": "Tomás",
-            "points": 1400
+            "row_name": "Tomás",
+            "points": 1400,
+            "week_points": 1456,
+            "week_line": "#17 of 38 players",
+            "month_points": 3280,
+            "month_line": "#18 of 44 players",
+            "all_points": 8280,
+            "all_line": "#18 of 44 players"
           },
           {
             "id": "500142542000000000",
@@ -4583,7 +5503,14 @@
             "place": 19,
             "place_label": "#19",
             "name": "Wren",
-            "points": 1350
+            "row_name": "Wren",
+            "points": 1350,
+            "week_points": 1392,
+            "week_line": "#18 of 38 players",
+            "month_points": 3160,
+            "month_line": "#19 of 44 players",
+            "all_points": 8010,
+            "all_line": "#19 of 44 players"
           },
           {
             "id": "500150461000000000",
@@ -4592,7 +5519,14 @@
             "place": 20,
             "place_label": "#20",
             "name": "Bao",
-            "points": 1300
+            "row_name": "Bao",
+            "points": 1300,
+            "week_points": 1328,
+            "week_line": "#19 of 38 players",
+            "month_points": 3040,
+            "month_line": "#20 of 44 players",
+            "all_points": 7740,
+            "all_line": "#20 of 44 players"
           }
         ],
         "total": 44
@@ -4611,6 +5545,7 @@
           {
             "id": "11",
             "question_id": 11,
+            "short": "What is the capital of Australia?",
             "question": "What is the capital of Australia?",
             "answer": "Canberra",
             "wrong": [
@@ -4627,6 +5562,7 @@
           {
             "id": "12",
             "question_id": 12,
+            "short": "Which planet has the most moons?",
             "question": "Which planet has the most moons?",
             "answer": "Saturn",
             "wrong": [
@@ -4643,6 +5579,7 @@
           {
             "id": "13",
             "question_id": 13,
+            "short": "What is the smallest prime number?",
             "question": "What is the smallest prime number?",
             "answer": "2",
             "wrong": [
@@ -4659,6 +5596,7 @@
           {
             "id": "14",
             "question_id": 14,
+            "short": "How many hearts does an octopus have?",
             "question": "How many hearts does an octopus have?",
             "answer": "3",
             "wrong": [
@@ -4675,6 +5613,7 @@
           {
             "id": "15",
             "question_id": 15,
+            "short": "Which element has the symbol K?",
             "question": "Which element has the symbol K?",
             "answer": "Potassium",
             "wrong": [
@@ -4691,6 +5630,7 @@
           {
             "id": "16",
             "question_id": 16,
+            "short": "In which year did the first iPhone come out?",
             "question": "In which year did the first iPhone come out?",
             "answer": "2007",
             "wrong": [
@@ -4707,6 +5647,7 @@
           {
             "id": "17",
             "question_id": 17,
+            "short": "What is the longest river in South America?",
             "question": "What is the longest river in South America?",
             "answer": "Amazon",
             "wrong": [
@@ -4723,6 +5664,7 @@
           {
             "id": "18",
             "question_id": 18,
+            "short": "Which language has the most native speakers?",
             "question": "Which language has the most native speakers?",
             "answer": "Mandarin Chinese",
             "wrong": [
@@ -4742,6 +5684,7 @@
           {
             "id": "19",
             "question_id": 19,
+            "short": "What do bees make?",
             "question": "What do bees make?",
             "answer": "Honey",
             "wrong": [
@@ -4758,6 +5701,7 @@
           {
             "id": "20",
             "question_id": 20,
+            "short": "Which instrument has 88 keys?",
             "question": "Which instrument has 88 keys?",
             "answer": "Piano",
             "wrong": [
@@ -4788,6 +5732,7 @@
           {
             "id": "6",
             "question_id": 6,
+            "short": "How many members did we have on our first birthday?",
             "question": "How many members did we have on our first birthday?",
             "answer": "500",
             "wrong": [
@@ -4806,6 +5751,7 @@
           {
             "id": "7",
             "question_id": 7,
+            "short": "What color is our server icon?",
             "question": "What color is our server icon?",
             "answer": "Orange",
             "wrong": [
@@ -4838,6 +5784,7 @@
           {
             "id": "39",
             "question_id": 39,
+            "short": "What is the name of the server's welcome bot?",
             "question": "What is the name of the server's welcome bot?",
             "answer": "camelBot",
             "wrong": [],
@@ -4851,6 +5798,7 @@
           {
             "id": "40",
             "question_id": 40,
+            "short": "Finish the server motto: Be kind, be curious, be ...",
             "question": "Finish the server motto: Be kind, be curious, be ...",
             "answer": "cozy",
             "wrong": [],
@@ -4864,6 +5812,7 @@
           {
             "id": "41",
             "question_id": 41,
+            "short": "What snack is banned from voice chat?",
             "question": "What snack is banned from voice chat?",
             "answer": "Crunchy chips",
             "wrong": [],
@@ -4899,7 +5848,14 @@
             "place": 1,
             "place_label": "#1",
             "name": "Mika",
-            "points": 2480
+            "row_name": "Mika",
+            "points": 2480,
+            "week_points": 2480,
+            "week_line": "#1 of 38 players",
+            "month_points": 5200,
+            "month_line": "#1 of 44 players",
+            "all_points": 12600,
+            "all_line": "#1 of 44 players"
           }
         ],
         "total": 1
@@ -4919,6 +5875,7 @@
           {
             "id": "1",
             "question_id": 1,
+            "short": "What was this server first called?",
             "question": "What was this server first called?",
             "answer": "Cozy Corner",
             "wrong": [
@@ -4935,6 +5892,7 @@
           {
             "id": "2",
             "question_id": 2,
+            "short": "Which month is the server's birthday?",
             "question": "Which month is the server's birthday?",
             "answer": "March",
             "wrong": [
@@ -4951,6 +5909,7 @@
           {
             "id": "4",
             "question_id": 4,
+            "short": "What is the name of our server's mascot?",
             "question": "What is the name of our server's mascot?",
             "answer": "Biscuit",
             "wrong": [
@@ -4970,6 +5929,7 @@
           {
             "id": "7",
             "question_id": 7,
+            "short": "What color is our server icon?",
             "question": "What color is our server icon?",
             "answer": "Orange",
             "wrong": [
@@ -4988,6 +5948,7 @@
           {
             "id": "39",
             "question_id": 39,
+            "short": "What is the name of the server's welcome bot?",
             "question": "What is the name of the server's welcome bot?",
             "answer": "camelBot",
             "wrong": [],
@@ -5001,6 +5962,7 @@
           {
             "id": "40",
             "question_id": 40,
+            "short": "Finish the server motto: Be kind, be curious, be ...",
             "question": "Finish the server motto: Be kind, be curious, be ...",
             "answer": "cozy",
             "wrong": [],
@@ -5014,6 +5976,7 @@
           {
             "id": "42",
             "question_id": 42,
+            "short": "Which drink is on the server's icon?",
             "question": "Which drink is on the server's icon?",
             "answer": "Matcha",
             "wrong": [
@@ -5062,7 +6025,7 @@
         ],
         "what": "add"
       },
-      "done": "Added question 43. It plays in Our questions rounds."
+      "done": "Added. It plays in this server's rounds from now on."
     },
     {
       "method": "trivia_question",
@@ -5079,7 +6042,7 @@
         ],
         "what": "edit"
       },
-      "done": "Saved as question 44."
+      "done": "Saved. Its reports start again."
     },
     {
       "method": "trivia_question",
@@ -5103,7 +6066,7 @@
         "key": "q:6",
         "what": "drop"
       },
-      "done": "Removed question 6."
+      "done": "Removed. It's deleted for good, with its reports."
     },
     {
       "method": "trivia_settings",
