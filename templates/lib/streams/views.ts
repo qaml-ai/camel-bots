@@ -382,7 +382,6 @@ export const PAGE = {
   pickChannel: "Pick a text or announcement channel in this server that the bot can see.",
   pickPingRole: "Pick a ping role, or choose No role.",
   shortsWait: "You just changed YouTube Shorts. Try again in half a minute.",
-  memberRoleInDiscord: "Change this in Discord.",
   noLinks: "Paste a Twitch or YouTube channel, one a line.",
   messageLong: "Keep the message to 300 characters.",
   testWait: "You just sent a test. Try again in a few seconds.",

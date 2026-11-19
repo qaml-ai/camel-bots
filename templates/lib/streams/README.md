@@ -213,7 +213,7 @@ one's success never clears the other's refusals.
   settings shown only while Members link their own is on), a live preview of the Live message, Make a ping role and
   Test alert. Who may link their own is shown, not changed (the page's role picker never offers a role Discord
   manages, and Twitch Subscriber or Server Booster is a right pick there): it changes with /settings in Discord, and
-  `streams_settings` refuses it ("Change this in Discord."). Who gets pinged is A role or No role (the Ping role picker shows for A role; `pingMode`, not a setting),
+  `streams_settings`' closed input has no such field, so a call carrying it is refused. Who gets pinged is A role or No role (the Ping role picker shows for A role; `pingMode`, not a setting),
   with a line saying how many channels have their own ping role, which it doesn't change. Bot-wide switches
   (config.ts) aren't here: the owner changes them through camel-builder.
 
@@ -264,9 +264,8 @@ Data (read-only; a field that doesn't apply is left out, never null):
   detail line title? channel_id? alert_channel? alert_id?`.
 - `streams_preview`: `id`, and the forms' fields. With `id`: `found`, the row's own `post_channel ping_role` and
   `message` (its own, else the server's line: the window form's defaults), `message_hint trouble_line`, `preview` (the
-  next alert, built by `liveAlert` or `videoPost` with the form's values: with any of them, or `form: true`, a field
-  the form left out is cleared; the page's live preview sends no `form`, as the replay mock can't answer a Form arg
-  its own fetch lacks), `last` (a Twitch row's alert as it stands) and `last_line`. Without `id`:
+  next alert, built by `liveAlert` or `videoPost` with the form's values: with any of them, a field the form left out
+  is cleared), `last` (a Twitch row's alert as it stands) and `last_line`. Without `id`:
   the Settings form's sample live alert (`pingMode` none pings nobody). A foreign id is `{ found: false }`.
 
 Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`'s words):
@@ -274,7 +273,7 @@ Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`
 - `streams_add`: `links`, `streams_where`, `streams_ping`. The card's Add channels (`addMany` in setup.ts). Nothing
   added is refused with each line's reason, as the card says them, except once an outside lookup was counted: then
   it's the done words, as a refusal would undo the count (Add channels' lookups, above).
-- `streams_edit`: `id`, `form`, `streams_where`, `streams_ping`, `message`. New, with no card: one channel's own place,
+- `streams_edit`: `id`, `streams_where`, `streams_ping`, `message`. New, with no card: one channel's own place,
   ping role and message (300 characters; `{ping} {name} {platform} {title} {game}`, or for YouTube `{title} {url}`). A
   field left out is cleared (the alerts channel, the server's ping role, the server's message), and a message that is
   the server's line is saved as none. Not on a member's channel.

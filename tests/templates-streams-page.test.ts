@@ -331,7 +331,8 @@ test("previews draw saved Twitch and YouTube messages, refuse member and foreign
   assert.deepEqual([kim.post_channel, kim.ping_role, kim.message], [MEMBERS, QUIET, "{ping} {name} is cooking! {title}"]);
   assert.match(JSON.stringify(kim.last), /was live/);
   assert.equal(sam.message, SETTINGS.liveMessage.default);
-  assert.equal(firstText((await read(rig, "preview", { id: ids.kim, form: true })).preview), `<@&${PING}> **Kim Cooks** is live on Twitch!`);
+  // An emptied Message field (the form sends it empty) is the server's line, and the emptied pickers the server's choices.
+  assert.equal(firstText((await read(rig, "preview", { id: ids.kim, message: "" })).preview), `<@&${PING}> **Kim Cooks** is live on Twitch!`);
   const video = await read(rig, "preview", { id: ids.retro });
   assert.equal(video.preview.content, `<@&${PING}> **Retro Repair Shop** posted a new video!\nhttps://www.youtube.com/channel/${ids.retro.split(":")[1]}`);
   assert.equal(video.message, SETTINGS.videoMessage.default);

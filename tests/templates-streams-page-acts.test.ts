@@ -812,12 +812,21 @@ test("the members form saves its four fields and preserves the managed role pick
   assert.equal(off.member_role_anyone, undefined);
 });
 
-test("sending Who may link their own refuses the whole settings submission", options, async () => {
+test("a hand-made call with Who may link their own, or Edit's old form flag, is refused whole by the closed input", options, async () => {
   const { rig } = await start();
   setStreams(rig, { memberAdds: false, memberRole: MANAGED, memberChannel: ALERTS, memberTopic: "Minecraft", memberMature: false });
-  await no(rig, "settings", { part: "members", memberAdds: true, streams_member_role: PING, streams_member_channel: MEMBERS,
-    memberTopic: "Celeste", memberMature: true }, "Change this in Discord.");
-  await no(rig, "settings", { part: "alerts", streams_channel: MEMBERS, streams_member_role: PING }, "Change this in Discord.");
+  addRow(rig, { platform: "twitch", key: "nova", message: "Old line" });
+  for (const [name, args] of [
+    ["settings", { part: "members", memberAdds: true, streams_member_role: PING, streams_member_channel: MEMBERS, memberTopic: "Celeste", memberMature: true }],
+    ["settings", { part: "alerts", streams_channel: MEMBERS, streams_member_role: PING }],
+    ["edit", { id: "twitch:nova", form: true, message: "New line" }],
+  ] as Array<[string, Args]>) {
+    const before = state(rig), run = await method(rig, name, args);
+    assert.equal(run.outcome.ok, false, `${name} ${JSON.stringify(args)}`);
+    assert.equal(run.outcome.reason, "request", run.outcome.error);
+    assert.deepEqual([run.calls, run.sql, run.actions], [[], [], []]);
+    assert.equal(state(rig), before, "nothing saved");
+  }
 });
 
 test("Add, Edit and Settings refuse foreign picks", options, async () => {
@@ -883,7 +892,7 @@ test("Edit keeps following the server's message", options, async () => {
   for (const [platform, key, setting] of [["twitch", "nova", "liveMessage"], ["youtube", UC, "videoMessage"]] as const) {
     setStreams(rig, { [setting]: "{name} from the server" });
     addRow(rig, { platform, key, message: "Old line" });
-    const args = { id: `${platform}:${key}`, form: true };
+    const args = { id: `${platform}:${key}` };
     await call(rig, "edit", { ...args, message: "{name} from the server" });
     assert.equal(rowFor(rig, platform, key)!.message, null);
     setStreams(rig, { [setting]: "Updated server line" });
@@ -901,7 +910,7 @@ test("Remove keeps underscores in a channel name", options, async () => {
 
 test("Edit previews Kim's next real alert and saves its destination, role and line, with clear refusals for rows it cannot edit", options, async () => {
   const bot = await start(), { rig, twitch } = bot; const seed = await seedServer(rig);
-  const args = { id: seed.ids.kim, form: true, streams_where: IDS.general, streams_ping: PING, message: "{ping} {name}: {title}" };
+  const args = { id: seed.ids.kim, streams_where: IDS.general, streams_ping: PING, message: "{ping} {name}: {title}" };
   const preview = await read(rig, "preview", args);
   await done(rig, "edit", args, PAGE.savedChannel("Kim Cooks"));
   twitch.know("kimcooks", { name: "Kim Cooks" }).goLive("kimcooks", { title: "Sunday pasta from scratch", game: "Food & Drink" });
