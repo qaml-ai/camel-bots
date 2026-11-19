@@ -8,8 +8,10 @@ import type { PageCaller } from "../templates/lib/core/index.ts";
 import { cleanValue } from "../templates/lib/core/settings.ts";
 import { Permissions } from "../src/discord/api.ts";
 import { memberPermissions } from "../src/discord/manage.ts";
+import { compilePages } from "../src/api/pages.ts";
+import { offeredFields, pageFieldValues, pageNormalizedArgs, pagePickerProblem, pageVisibleArgs, type PagePickerTargets } from "../src/api/page-fields.ts";
 import { IDS, PAGE_PEOPLE, type Run, type TemplateRig } from "./template-harness.ts";
-import { act, characterRig, noteRows, notes, ok, options, person, read, ready, readyDms, revisions, setStored, storedSettings, UNKNOWN } from "./templates-character-page-rig.ts";
+import { act, characterFiles, characterRig, noteRows, notes, ok, options, person, read, ready, readyDms, revisions, setStored, storedSettings, UNKNOWN } from "./templates-character-page-rig.ts";
 import { TIMED_OUT } from "./templates-moderation-rig.ts";
 import { PAGE } from "../templates/lib/character/copy.ts";
 import { SETTINGS, type CharacterCore } from "../templates/lib/character/settings.ts";
@@ -155,7 +157,7 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     const rig = await characterRig(storage);
     try {
       await ready(rig);
-      // A thread: /settings' picker offers threads (channelTypes); a page's picker can't list them yet.
+      // /settings' picker offers threads; checkSettingIn trusts an id already held by the setting.
       const THREAD = "200000000000000099";
       const opened = await rig.command("settings"); ok(opened);
       const messageId = rig.lastMessageId(opened);
@@ -177,6 +179,60 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
       assert.deepEqual(saved.calls.map(call => call.method), ["memberPermissions", "listChannels"]);
       assert.deepEqual([storedSettings(rig).chatChannels, storedSettings(rig).quietChannels], [[THREAD, IDS.general], [IDS.spam]]);
       assert.equal((await read(rig, "overview")).changes[0].what, PAGE.log.changed([SETTINGS.quietChannels.label]));
+    } finally { rig.close(); }
+  });
+
+  test("camel's picker check lets a held thread save through the page, refuses other servers and kinds, and leaves new threads to /settings", options, async () => {
+    const rig = await characterRig(storage);
+    try {
+      await ready(rig);
+      const compiled = compilePages(await characterFiles(storage), rig.version.manifest);
+      assert.deepEqual(compiled.problems, []);
+      const page = compiled.pages.find(page => page.id === "character");
+      assert.ok(page);
+      const trees = [page], method = "character_set", fields = offeredFields(trees, trees, method);
+      assert.deepEqual(fields.find(field => field.name === "character_chatChannels")?.channelTypes, SETTINGS.chatChannels.channelTypes);
+      const THREAD = "200000000000000099", NEW_THREAD = "200000000000000098", CATEGORY = "200000000000000097", OTHER_THREAD = "200000000000000096";
+      const targets: PagePickerTargets = {
+        channels: [
+          ...[IDS.general, IDS.levels, IDS.spam].map(id => ({ id, kind: "text" })),
+          { id: IDS.lounge, kind: "voice" }, { id: CATEGORY, kind: "category" },
+        ],
+      };
+      // The rig calls methods directly. Run the page API's checks on the compiled Save chat channels field first.
+      const check = (args: Record<string, unknown>) => {
+        const values = pageFieldValues(fields, pageNormalizedArgs(fields, pageVisibleArgs(trees, method, args)));
+        for (const { field, value } of values) {
+          const problem = pagePickerProblem(field, value) ?? pagePickerProblem(field, value, targets);
+          if (problem) return problem;
+        }
+        return null;
+      };
+      setStored(rig, { chatChannels: [THREAD] });
+      const args = { character_chatChannels: [THREAD, IDS.levels] }, wrong = "That channel isn't in this server. Pick another.";
+      assert.equal(check(args), wrong);
+      // page-routes.checkFields adds { id, kind: "thread" } only after pickerThread confirms this server's thread.
+      // Holding an id in settings does not bypass that check; a foreign thread never enters these targets.
+      targets.channels = [...targets.channels!, { id: THREAD, kind: "thread" }];
+      assert.equal(check(args), null);
+      for (const id of [OTHER_THREAD, IDS.otherGeneral, CATEGORY]) {
+        assert.equal(check({ character_chatChannels: [THREAD, id] }), wrong, id);
+      }
+      assert.equal(check({ character_quietChannels: [THREAD] }), wrong);
+      const saved = await act(rig, "set", args);
+      done(saved, PAGE.saved);
+      assert.deepEqual(saved.calls.map(call => call.method), ["memberPermissions", "listChannels"]);
+      assert.deepEqual(saved.calls.find(call => call.method === "listChannels")?.args, [IDS.guildA]);
+      assert.deepEqual(storedSettings(rig).chatChannels, args.character_chatChannels);
+      const changes = (await read(rig, "overview")).changes;
+      assert.deepEqual(changes.map((row: { what: string }) => row.what), [PAGE.log.changed([SETTINGS.chatChannels.label])]);
+
+      // A new thread picked on the page: the platform verifies it, but checkSettingIn then reads it alone (getChannel),
+      // which needs `channels` or `manageChannels`, and character has neither, so production refuses it (hence the
+      // hint). The rig's stand-in Discord answers that read, so it can't show the refusal.
+      assert.equal(NEW_THREAD.length, 18);
+      assert.notEqual(rig.version.manifest.channels, true);
+      assert.notEqual(rig.version.manifest.manageChannels, true);
     } finally { rig.close(); }
   });
 
@@ -355,8 +411,6 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     } finally { rig.close(); }
   });
 });
-
-test.todo("the pages platform's picker check (src/api/page-routes.ts:494) refuses a stored thread before character_set runs, so Save chat channels fails while a thread is in Chat channels; the kit owner is fixing it");
 
 test("every setting refusal uses the core checker's safe sentence, falling back to Reload for unsafe words", async () => {
   const handler = dashboardUi.methods!.set!.run;

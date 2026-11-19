@@ -95,10 +95,9 @@ it remembers, Notes kept), three tabs, and a fold, Changes made on this page.
 - **In this server**: Memory, Pictures and Starts conversations switches (with a warning while Starts conversations
   is on and no chat channel is picked: the starter needs one); chat channels and quiet channels, each with its own
   Save; Joining in, Content and Replies a day; What it should know. Each saves through `character_set`, which does
-  what /settings does. A thread is added or removed as a chat channel only in Discord, with the bot's settings
-  command: a page's channel picker lists no threads, and today the platform's check of a picked channel refuses a
-  thread the setting already holds, so Save chat channels fails while one is there (the kit owner is fixing it;
-  Quiet channels saves on its own).
+  what /settings does. The Chat channels picker takes the setting's own kinds, threads included, so a thread already
+  there saves with the page. A new thread is added in Discord, with the bot's settings command: checking one picked on
+  the page needs a channel read the character's permissions don't cover (neither `channels` nor `manageChannels`).
 - **Memory**: who it keeps notes about here, 25 a page, newest talk first, with how many notes, days talked and last
   talked; the "Memory off for them" filter lists those who turned it off themselves. No search box: an owner knows
   names, not IDs, and a page can't search the server's members by name (no SDK call; `listMembers` needs the Server
