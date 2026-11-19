@@ -188,6 +188,13 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 
 `BUILDER_PROMPT` (lean prompt, PR #191) and `BUILDER_DELEGATE` (workers write every bot, PR #189) are not merged.
 
+Muse Ember's OpenRouter id is `meta/muse-ember`; camelRun prefixes it with `openrouter/`. It supports tool calls,
+streaming and a 1,048,576-token context. OpenRouter lists $0.10 input and $0.50 output per million tokens; DeepSeek
+1017's prices depend on the host, so this alone does not establish a saving. See the
+[model](https://openrouter.ai/meta/muse-ember) and [endpoints](https://openrouter.ai/api/v1/models/meta/muse-ember/endpoints).
+Keep `DATA_POLICY` (`dataCollection: "deny"`) on every call. Verify a permitted endpoint with the live camelRun
+catalog and builder eval before applying this configuration.
+
 **To change one**:
 
 1. Evaluate a builder change first ([builder-eval.md](builder-eval.md)).

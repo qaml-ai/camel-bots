@@ -234,8 +234,7 @@ unset op
 - **camel-builder's model**: `BUILDER_MODEL` (set in `var.app_env`'s default: `openrouter/meta/muse-ember`),
   a camelRun model id for camel-builder and its workers; unset, camelRun's default. `BUILDER_THINKING` (set in
   `var.app_env`'s default: `high`): how hard that model thinks, one of `off`, `minimal`, `low`, `medium`, `high`,
-  `xhigh`, `max` (anything else stops the node at start; DeepSeek V4.1 Flash's camelRun catalog entry lists `off`, `low`,
-  `high` and `max`). Unset, no level is sent and the model's own default
+  `xhigh`, `max` (anything else stops the node at start; the selected model must support the requested level). Unset, no level is sent and the model's own default
   applies. Either changes like `BOT_MODEL` (a PR, then an apply, which rolls it out): the first node up makes a new
   revision of the builder's definition, which camelRun applies to everyone's live builder at once.
 - **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the
