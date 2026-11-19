@@ -829,17 +829,32 @@ test("use_template and create_bot's templates write the heaviest real set, which
   // The refusal itself (a bot over the limit, the weights it names, dropping the largest) is proved in
   // tests/templates-draft.test.ts with a smaller limit: no real combination of modules reaches 4 MB (the heaviest is about
   // 1.1 MB), so the refusal cannot be provoked here any more.
+  // What binds first is a bot's 2 MB of files (BUNDLE_LIMITS.totalBytes), so the set is as heavy as that allows, with
+  // room for another module's page (HEAVY in tests/templates-draft.test.ts; trivia went when tickets' and helpdesk's
+  // pages took the eight past it). The bot gets the page of each module that has one, and bot.ts's ui export.
   const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
-  const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
+  const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "voice"];
+  const expected = await assembleTemplate(heavy);
+  assert.deepEqual(expected.problems, []);
+  const pages = Object.keys(expected.files).filter(path => path.startsWith("ui/")).sort();
+  for (const id of ["moderation", "tickets", "helpdesk"]) assert.ok(pages.includes(`ui/${id}.tsx`), pages.join(", "));
+  assert.match(expected.files["bot.ts"]!, /^export const ui = bot\.ui satisfies Ui;$/m);
+  const written = async (bot: string) => {
+    const files = (await volume(bot)).files;
+    assert.equal(files.get("/bot.ts")?.content.toString(), expected.files["bot.ts"]);
+    for (const path of pages) assert.equal(files.get(`/${path}`)?.content.toString(), expected.files[path], path);
+  };
   const bot = (await tool("create_bot", { description: "Heavy", name: "heavyweight" })).value.bot.id;
   const seq = (await volume(bot)).seq;
   const added = await tool("use_template", { bot: "heavyweight", templates: heavy }, { manager: true });
   assert.equal(added.error, false, added.value);
   assert.ok((await volume(bot)).seq > seq, "the files were written");
-  assert.match((await volume(bot)).files.get("/bot.ts")?.content.toString() ?? "", /compose\(/);
+  await written(bot);
+  assert.deepEqual([...added.value.pages.files].sort(), pages);
   const made = await tool("create_bot", { description: "Heavy", name: "heavier", templates: heavy });
   assert.equal(made.error, false, made.value);
   assert.ok((await volume(made.value.bot.id)).seq > 0, "its template files were written too");
+  await written(made.value.bot.id);
 });
 
 test("template update tools explain manual merges, enforce ownership and use the approval card once", async t => {

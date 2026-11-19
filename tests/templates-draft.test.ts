@@ -92,11 +92,14 @@ test("templates marked \"offered\": false are not offered: left out of the list,
 test("a bot made from the starter whose bot.ts changed meanwhile is told every module's lines to add, not none", async () => {
   const made = await plan({ "bot.ts": TEMPLATE }, ["tickets", "dice"]);
   const imports = ['import tickets from "./lib/tickets/index.ts";', 'import dice from "./lib/dice/index.ts";'];
-  assert.deepEqual([made.modules, made.botTs.imports, made.botTs.compose], [["tickets", "dice"], imports, ["tickets", "dice"]]);
-  // bot.ts refused as changed (412): the answer gives the lines for both, and bot.ts is a conflict.
+  assert.deepEqual([made.modules, made.botTs.imports, made.botTs.compose, made.botTs.ui], [["tickets", "dice"], imports, ["tickets", "dice"], true]);
+  // bot.ts refused as changed (412): the answer gives the lines for both, and bot.ts is a conflict. Tickets has a
+  // dashboard page, written with the rest, so the lines end with the ui export its page calls through.
   const answer = await templateAnswer(made, { written: Object.keys(made.writes).filter(path => path !== "bot.ts"), changed: ["bot.ts"] });
-  assert.deepEqual(answer.botTs, { add: `${imports.join("\n")}\n// and in compose([...]), before the bot's own module: tickets, dice` });
+  const ui = "// and for the modules' dashboard pages, Ui in the camel-bots type import and this export (a bot.ts with a `ui` of its own spreads bot.ui.data and bot.ui.methods into it):\nexport const ui = bot.ui satisfies Ui;";
+  assert.deepEqual(answer.botTs, { add: `${imports.join("\n")}\n// and in compose([...]), before the bot's own module: tickets, dice\n${ui}` });
   assert.deepEqual(answer.conflicts?.files, ["bot.ts"]);
+  assert.ok(answer.pages?.files.includes("ui/tickets.tsx"), JSON.stringify(answer.pages));
   // Written whole, it just says so.
   assert.equal((await templateAnswer(made, { written: Object.keys(made.writes), changed: [] })).botTs, "bot.ts composes tickets, dice");
 });
@@ -179,7 +182,10 @@ test("use_template's description is the catalog, one line each, with when to use
 
 // ---- The bundle limit: refused before anything is written ----
 
-const HEAVY = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
+// A heavy real set whose files still fit a bot's 2 MB (BUNDLE_LIMITS.totalBytes), with room for another module's page:
+// trivia went when tickets' and helpdesk's pages took the eight past it. When a page takes it past again, the size
+// check names the total (made.problems below): take a module out, as tests/builder-tools.test.ts's heavy set does.
+const HEAVY = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "voice"];
 const bundled = async (files: Record<string, string>) => Buffer.byteLength(await builds.bundle(Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md"))), "bot.ts"));
 const commas = (n: number) => n.toLocaleString("en-US");
 
@@ -207,8 +213,9 @@ test("a bot that would bundle past the script limit is refused before any write,
 });
 
 test("added to a bot, modules that would take it past the limit are refused too: with bot.ts generated, and with bot.ts the builder changed", async () => {
-  const base = await assembleTemplate(["moderation", "welcome", "tickets"]);
-  const more = ["giveaways", "character", "helpdesk", "trivia", "voice"];
+  const had = ["moderation", "welcome", "tickets"];
+  const base = await assembleTemplate(had);
+  const more = HEAVY.filter(id => !had.includes(id));
   const limit = Math.round((await bundled(base.files)) * 0.9);
   const refusal = (files: Record<string, string>) => planOver(files, more, limit).then(() => assert.fail("planned"), (error: Error) => error.message);
   const generated = await refusal(base.files);
