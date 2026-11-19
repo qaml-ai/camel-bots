@@ -138,7 +138,7 @@ export function watchSave(button: Element, tell: (on: boolean | undefined) => vo
 /** For the bar: whether every Form with unsaved changes under the guard has its own Save on screen. */
 export function useSaveCovered(): boolean {
   const guard = useContext(Guard);
-  return useSyncExternalStore(guard?.subscribe ?? NEVER, guard?.covered ?? (() => false), () => false);
+  return useSyncExternalStore(guard?.subscribe ?? NEVER, guard?.covered ?? (() => false), guard?.covered ?? (() => false));
 }
 
 /** For a Form: starts `watchSave` on its own Save button while it has unsaved changes (`report`: its `useUnsavedReport`). */
