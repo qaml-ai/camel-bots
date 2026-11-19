@@ -141,13 +141,16 @@ all say "Ranking works here only if the bot's owner allows this server. They can
 read. The Ranking tile says Not allowed here, Settings and setup say the same line and nothing about the key, the hourly
 sweep doesn't look for the key there, and `ranksFromDiscord` answers false. Everything else works there.
 
-**A rank changes only from that server's own event** (`rankingBlocked` in `reads.ts`), as `ctx.othersServer` is that
-event's fact: a command, a button, a page press, a message or a join there, an accepted application, and with a
-database per server that server's timers, queue and sweep. With one database for every server, timers, the queue
-and the hourly trickle have no server, so they rank nobody: a pending application rank waits for a check from an event
-in that server (Verify, Update roles, a join). `roblox:set-rank` from a schedule or another server's event is refused
-("A rank changes only from something done in that server, like a command or a button there."). The event's server is
-core's word for it once core says (`core.eventGuild`), else what roblox's own handler saw (`eventIn`).
+**A rank changes only from that server's own event or its own work** (`rankingBlocked` in `reads.ts`, on
+`core.eventGuild`), as `ctx.othersServer` is that event's fact. What owners get: anything done in that server (a
+command, a button, a page press, a message, a join, an accepted application, and another module's event there, such
+as `shifts:ended` for `custom`'s `roblox:set-rank`), and, with a database per server (every new bot), that server's own
+timers, queue and hourly sweep, which run as its own work even though no one did anything in Discord. With one
+database for every server, timers, the queue and the hourly trickle have no server, so they rank nobody: a pending
+application rank waits for a check from something done in that server (Verify, Update roles, a join), and
+`roblox:set-rank` from a timer or schedule is refused, as from another server's event ("A rank changes only from
+something done in that server, like a command or a button there."). On a lib/core older than `core.eventGuild`
+nothing ranks (it fails closed).
 
 **Change rank sends the rank the window showed** (`from`, from `rank_now`), and is refused when Roblox has another
 ("Their rank changed since you opened this. Open it again."), so an old window never turns a promotion into a
@@ -182,10 +185,11 @@ page's door). Each calls the card's own function, with the card's checks inside.
 
 - `roblox_update`: `member`. Update roles on whois and `/… update member`: `checkMember(…, "staff")`, with
   `core.mayActOn` unless it is yourself, and a 5-second cooldown per presser.
-- `roblox_let_in`: `member`, `hold` (the hold the window showed: refused when it changed since). Let in anyway on
-  whois: `letIn` (whois.ts), with `core.mayActOn` (never yourself), only while they are held and nobody let them in.
+- `roblox_let_in`: `member`, `hold` and `roblox` (the hold and the Roblox account the window showed: refused when
+  either changed since). Let in anyway on whois: `letIn` (whois.ts), with `core.mayActOn` (never yourself), only while they are held and nobody let them in.
 - `roblox_rank`: `member`, `rank` (1 to 254), `reason`, `roblox` (the account the window showed: refused when their
-  row or camel's link names another now, before Roblox is asked). The rank card: `rankTo` (rankcard.ts), which reads their rank
+  row or camel's link names another now, before Roblox is asked), `from` (the rank it showed: refused when Roblox has
+  another). The rank card: `rankTo` (rankcard.ts), which reads their rank
   and the group from Roblox and runs `canRank` again at the press (staff or Can change ranks by their roles now, the
   key, not yourself, only below the presser's own Roblox rank read now, never the owner's rank, they're in the group),
   then `changeRank`. A Manage Server admin without a staff role or Can change ranks is refused, as on the card. Roblox
@@ -198,7 +202,8 @@ page's door). Each calls the card's own function, with the card's checks inside.
   page never clears a setting it doesn't show. A save does what /settings does: the same value checks, `core.setSetting` for each changed
   key, then the module's `settingsChanged` (changed.ts). Every channel and role is checked to be this server's
   (`core.checkSettingIn`; ids the setting holds already cost no read), as a bot can have this method without the page,
-  where camel's picker check (each picker Field with its setting's own `channelTypes`) never sees the call. A Game that Roblox doesn't find, or ER:LC's own place, is
+  where camel's picker check (each picker Field with its setting's own `channelTypes`) never sees the call. A `game` save
+  waits `GAME_SAVE_MS` (30 seconds) per presser, as a changed Game asks Roblox for it. A Game that Roblox doesn't find, or ER:LC's own place, is
   refused before anything is saved. An empty Game clears it, here and in /settings (`clearGame`: the server forgets
   the game and its post stops updating, so a later channel change posts nothing). `post_game`: setup's Post it again
   (`postGame`), only while the post is gone.
@@ -232,7 +237,8 @@ uses starts with `roblox_` (one type per name across a bot's pages).
 7. **Update everyone's roles every day**: Check ranks every (1 hour at the least); the trickle's size is
    `SWEEP_PER_HOUR`.
 8. **Promote after N hours on duty, or after training**: in the bot's `custom`, listen to `shifts:ended` or
-   `events:started` and emit `roblox:set-rank` (`{ guild, user, rank, by, reason, from }`).
+   `events:started` and emit `roblox:set-rank` (`{ guild, user, rank, by, reason, from }`). It ranks from that server's
+   own events and work (above), in the owner's servers and the ones `RANKING_SERVERS` lists.
 9. **Don't touch roles we give by hand**: Take roles that no longer fit, off; or don't bind that role.
 10. **The panel's words or picture, or another language**: every text is `TEXT` in `config.ts`; the panel's look is
     `panelMessage` in `views.ts`.

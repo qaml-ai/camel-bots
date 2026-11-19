@@ -1,6 +1,6 @@
 {
   "module": "roblox",
-  "recordedAt": 1795038767376,
+  "recordedAt": 1795046777109,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -67,7 +67,7 @@
       "roblox_rank"
     ],
     "configKeys": [],
-    "sourceHash": "76446e68cbf8a72a",
+    "sourceHash": "5aee081b4c30007c",
     "root": {
       "t": "Page",
       "p": {
@@ -2354,6 +2354,13 @@
                         "path": [
                           "person",
                           "hold"
+                        ]
+                      },
+                      "roblox": {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "roblox"
                         ]
                       }
                     }

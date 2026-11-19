@@ -14,7 +14,7 @@ import { blankPerson, deletePending, firstTime, getPerson, linkedTo, listBinds, 
 import { singleRank } from "./binds.ts";
 import { busRankRule } from "./authority.ts";
 import { applicationRank, changeRank } from "./ranks.ts";
-import { blockedText, eventIn, groupName, isRobloxBusy, liveLinkOf, logLine, rankingAllowed, rankingBlocked, rankingKey, readGroup } from "./reads.ts";
+import { blockedText, groupName, isRobloxBusy, liveLinkOf, logLine, rankingAllowed, rankingBlocked, rankingKey, readGroup } from "./reads.ts";
 import { heldText, holdFor, staffReason } from "./requirements.ts";
 import { checkMember, queueCheck, ranksIn, readAccount } from "./sync.ts";
 import { staffAnswer } from "./everyone.ts";
@@ -27,8 +27,6 @@ export const LISTENERS: On & RobloxOn = {
   },
 
   "applications:decided": async (data, ctx, core) => {
-    // applications decides only on a reviewer's press in that server (applications/decide.ts): this event is its own.
-    eventIn(data.guild);
     if (data.outcome !== "accepted") return;
     const settings = await core.settings(data.guild);
     const binds = await listBinds(ctx, data.guild);

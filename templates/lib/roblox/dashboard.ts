@@ -1,10 +1,10 @@
 // The page reads this server's saved Roblox facts. Only a press reads Roblox or changes roles and ranks.
 import type { Ctx, JsonSchema } from "camel-bots";
 import { errorText, fitText, hasAnyRole, isBusy, joinList, type ModuleUi, type PageCaller } from "../core/index.ts";
-import { COOLDOWN_MS, PAGE, RANKING, READBACK_HOLD, agoWords } from "./config.ts";
+import { COOLDOWN_MS, GAME_SAVE_MS, PAGE, RANKING, READBACK_HOLD, agoWords } from "./config.ts";
 import { SETTINGS, type RobloxCore, type Values } from "./settings.ts";
 import { getPerson, getServer, linkedTo, listBinds, parseRanks, type Person, type RankRow, type Server } from "./store.ts";
-import { eventIn, groupName, isRobloxBusy, keyState, liveLinkOf, rankingAllowed, rankingBlocked, type KeyState } from "./reads.ts";
+import { groupName, isRobloxBusy, keyState, liveLinkOf, rankingAllowed, rankingBlocked, type KeyState } from "./reads.ts";
 import { bindText, dangerousPowers } from "./binds.ts";
 import { progressOf, startEveryone } from "./everyone.ts";
 import { otherHolder } from "./requirements.ts";
@@ -492,7 +492,8 @@ async function let_in(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): 
   const name = nameOf(person);
   if (!person.flag || person.flag === "unlinked") who.refuse(PAGE.notHeld(name));
   if (person.allowed_by) who.refuse(PAGE.alreadyIn(name));
-  if (args.hold !== undefined && args.hold !== person.flag) who.refuse(PAGE.changedSince);
+  // The window sent the hold and the Roblox account it showed: a check since may have stored another account held the same way.
+  if ((args.hold !== undefined && args.hold !== person.flag) || (args.roblox !== undefined && args.roblox !== person.roblox_id)) who.refuse(PAGE.changedSince);
   const refused = await roleOrder(core, guild, who.user.id, member, "let in");
   if (refused) who.refuse(clean(refused, 200));
   const checked = await letIn(ctx, core, guild, who.user.id, member);
@@ -602,6 +603,11 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore)
     return { done: PAGE.gamePosted };
   }
   if (action === "linked" && core.module("verification") || action === "ranking" && !RANKING) who.refuse(PAGE.notUsed);
+  // A changed Game asks Roblox for it (uncached, on camel's shared limits): one save per presser per GAME_SAVE_MS.
+  if (action === "game") {
+    const left = await core.cooldown(guild, who.user.id, "page-game", GAME_SAVE_MS);
+    if (left > 0) who.refuse(PAGE.gameCooldown(Math.ceil(left / 1000)));
+  }
   if (args.sent !== undefined && (!Array.isArray(args.sent) || !args.sent.every(name => typeof name === "string"))) who.refuse(PAGE.reload);
   const sent = (args.sent ?? []) as string[];
   const values: Array<{ key: keyof Values; value: Values[keyof Values] }> = [];
@@ -689,8 +695,7 @@ const settingsInput: JsonSchema = object({
   roblox_onUnlink: oneOf("take", "keep"), roblox_rankRoles: { type: "array", items: string, maxItems: 25 }, roblox_game: { type: "string", maxLength: 120 },
   sent: { type: "array", items: { type: "string", maxLength: 40 }, maxItems: 10 },
 }, ["action"]);
-const method = (input: JsonSchema, run: typeof update) => ({ needs, input, output: object({ done: string }),
-  run: (args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore) => { eventIn(who.guild.id); return run(args, who, ctx, core); } });
+const method = (input: JsonSchema, run: typeof update) => ({ needs, input, output: object({ done: string }), run });
 
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {
@@ -701,7 +706,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
     ranks: { needs, run: ranks, input: object({ ...paging, show: oneOf("all", "up", "down", "staff", "apps", "roblox") }, []), output: listOutput(rankOutput), empty: emptyList },
   },
   methods: {
-    update: method(memberInput, update), let_in: method(object({ member, hold: oneOf("young", "group", "banned", "shared") }, ["member"]), let_in),
+    update: method(memberInput, update), let_in: method(object({ member, hold: oneOf("young", "group", "banned", "shared"), roblox: { type: "integer", minimum: 1 } }, ["member"]), let_in),
     rank: method(object({ member, rank: rankNumber, reason: { type: "string", maxLength: 300 }, roblox: { type: "integer", minimum: 1 }, from: { type: "integer", minimum: 0, maximum: 255 } }, ["member", "rank"]), rank),
     update_everyone: method(object({}), update_everyone), settings: method(settingsInput, settings),
   },

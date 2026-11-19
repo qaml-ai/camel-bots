@@ -16,7 +16,7 @@ import { setupClick, setupCommand } from "./setup.ts";
 import { BIND_DELETE, BIND_KIND, BIND_ROLE, SETUP, bindClick } from "./pages.ts";
 import { GAME_TIMER, gameCommand, gameTimer, postGame } from "./game.ts";
 import { LISTENERS, robloxApi } from "./seams.ts";
-import { eventIn, groupName, logLine, noteKeys, staffPress } from "./reads.ts";
+import { groupName, logLine, noteKeys, staffPress } from "./reads.ts";
 import { settingsChanged } from "./changed.ts";
 import { dashboardUi } from "./dashboard.ts";
 // The seam other modules read (core.module("roblox")): core's Apis gets this shape when its registry has roblox.
@@ -91,7 +91,6 @@ async function whoClick(event: InteractionEvent, ctx: Ctx, core: RobloxCore): Pr
  */
 async function onMessage(event: MessageEvent, ctx: Ctx, core: RobloxCore): Promise<void> {
   const guild = event.guild;
-  eventIn(guild);
   if (!guild || event.message.fromBot) return;
   const settings = await core.settings(guild);
   if (!settings.ready) return;
@@ -115,7 +114,6 @@ export default defineModule({
   message: SYNC_ON_CHAT ? onMessage : undefined,
 
   async member(event, ctx, core) {
-    eventIn(event.guild);
     if (event.member.bot) return;
     if (event.action === "leave") return markLeft(ctx, event.guild, event.user.id, Date.now());
     // The joiner is the event's person, so camel's link is free to read: someone linked for another camel bot has
@@ -124,7 +122,6 @@ export default defineModule({
   },
 
   async command(event, ctx, core) {
-    eventIn(event.guild);
     if (!event.guild) return ctx.reply(privately("Roblox roles are kept per server: use this in one."));
     if (event.name === "verify") return pressMe(event, ctx, core);
     if (event.name === "whois") return whoisCommand(event, ctx, core);
@@ -135,7 +132,6 @@ export default defineModule({
   },
 
   async interaction(event, ctx, core) {
-    eventIn(event.guild);
     if (!event.guild) return;
     const id = event.customId;
     if (id === ME || id === DONE) return pressMe(event, ctx, core);
@@ -146,22 +142,19 @@ export default defineModule({
     if (id.startsWith(`${ALL}:`)) return everyoneClick(event, ctx, core);
   },
 
-  // With a database per server, a job's, a timer's and a sweep's event is that server's own; with one database for every
-  // server they have none, so nothing they check ranks anyone (a pending application rank waits).
+  // With a database per server, a job's, a timer's and a sweep's event is that server's own work (core.eventGuild); with
+  // one database for every server they have no server, so nothing they check ranks anyone (a pending rank waits).
   async job(job, ctx, core) {
-    if (core.storage === "server") eventIn(job.guild);
     if (job.kind === "check") await checkJob(job, ctx, core);
   },
 
   async timer(timer, ctx, core) {
-    if (core.storage === "server") eventIn(timer.guild);
     if (timer.kind === GAME_TIMER.kind) await gameTimer(timer, ctx, core);
     if (timer.kind === "everyone") await scanTimer(timer, ctx, core);
   },
 
   async sweep(sweep, ctx, core) {
     const guilds = (await setUpServers(ctx)).map(row => row.guild_id);
-    if (core.storage === "server" && guilds.length === 1) eventIn(guilds[0]);
     if (sweep.daily) {
       await tidy(ctx, sweep.at, LEFT_KEPT_MS, RANKS_KEPT_MS, CARD_MS);
       // Ranks from applications nobody could take up: dropped, and their role goes at their next check.

@@ -203,7 +203,8 @@ export default (
           <Text tone="muted" when={bot.data("roblox_members", { member: row.user_id }).person.missing_line}>{bot.data("roblox_members", { member: row.user_id }).person.missing_line}</Text>
           <Button action={bot.method("roblox_update")} args={{ member: row.user_id }} label="Update roles"
             when={bot.data("roblox_members", { member: row.user_id }).person.can_update} />
-          <Button action={bot.method("roblox_let_in")} args={{ member: row.user_id, hold: bot.data("roblox_members", { member: row.user_id }).person.hold }} label="Let in anyway"
+          <Button action={bot.method("roblox_let_in")} args={{ member: row.user_id, hold: bot.data("roblox_members", { member: row.user_id }).person.hold,
+            roblox: bot.data("roblox_members", { member: row.user_id }).person.roblox }} label="Let in anyway"
             when={bot.data("roblox_members", { member: row.user_id }).person.can_let_in} confirm="The bot gives them their Roblox roles now." submit="Let in anyway">
             <Text title>Let {row.name} in anyway?</Text>
             <Text>{bot.data("roblox_members", { member: row.user_id }).person.let_in_line}</Text>
