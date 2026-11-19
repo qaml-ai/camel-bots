@@ -190,6 +190,12 @@ variable "app_env" {
   }
 }
 
+variable "builder_v2_new" {
+  description = "Create new builders on the configured v2 tenant. Existing builders use their stored placement."
+  type        = bool
+  default     = false
+}
+
 variable "alb_idle_timeout" {
   type    = number
   default = 120
