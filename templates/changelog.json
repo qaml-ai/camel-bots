@@ -630,6 +630,24 @@
       ],
       "data": false,
       "summary": "New streams, Roblox, character and dice bots come with a dashboard on the bot's page, and every bot with them gets their fixes, such as plain refusals and no Roblox ranking in other people's servers unless the owner allows it."
+    },
+    {
+      "version": 28,
+      "kind": "normal",
+      "files": [
+        "lib/core/README.md",
+        "lib/core/core.ts",
+        "lib/core/index.ts",
+        "lib/core/module.ts",
+        "lib/core/panel.ts",
+        "lib/core/post.ts",
+        "lib/core/settings.ts",
+        "lib/core/version.ts",
+        "lib/moderation/copy.ts",
+        "lib/moderation/setup.ts"
+      ],
+      "data": false,
+      "summary": "Changes made in /settings and /mod setup stay saved when Discord is too busy to show them again, a channel the bot can't post in or see is explained in two plain sentences, and a dashboard won't save a bot's or an integration's own role as a setting."
     }
   ]
 }
