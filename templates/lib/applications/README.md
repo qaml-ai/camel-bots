@@ -7,14 +7,23 @@ answer one question at a time in a private thread, and hear the result there. Re
 ## How it works
 
 - `apply post-panel` posts the panel. With no review channel set, the bot makes a private `#staff-applications` for the
-  reviewers (`MAKE_REVIEW_CHANNEL` in `config.ts`). Whoever posted it goes on the ping list, and reviews until reviewer
-  or staff roles are set. The private setup card picks the role Staff gives, who reviews (Reviewer roles, checked as
-  /settings checks them: `core.checkSettingIn`), and the review channel. `/apply records`' Post again is a reviewer's
-  and never while timed out, as on the page. The review channel the bot made follows who reviews (Reviewer roles, else
-  General's staff roles), from the setup card, /settings or the page (`settingsChanged`, `syncReviewChannel`): new
-  roles let in, the ones it let in that left taken out. The roles it let in are kept in the bot's kv
-  (`applications:review-roles:<server>`, no table change); a channel made before that starts from its own role
-  overwrites. A busy Discord keeps the change and the channel follows by the `sync` timer.
+  reviewers (`MAKE_REVIEW_CHANNEL` in `config.ts`), or takes back the one it made before while that's still there.
+  Whoever posted it goes on the ping list, and reviews until reviewer or staff roles are set. The private setup card
+  picks the role Staff gives, who reviews (Reviewer roles, checked as /settings checks them: `core.checkSettingIn`),
+  and the review channel. `/apply records`' Post again is a reviewer's and never while timed out, as on the page.
+- The review channel the bot made follows who reviews (Reviewer roles, else General's staff roles) wherever reviews go,
+  on any change to Reviewer roles, General's staff roles or the review channel, from the setup card, /settings or the
+  page (`settingsChanged`, `syncReviewChannel`): new roles let in, the ones it let in that left taken out.
+  - The roles it may have let in are kept in the bot's kv (`applications:review-roles:<server>`, no table change). Every
+    role a sync may let in is on record before Discord changes, and only a whole sync records exactly who is in.
+  - A busy Discord keeps the change, and the `sync` timer lets every role wanted in again and takes out the rest.
+  - A refusal is the `review-access` problem (the page's Needs fixing and /settings), cleared by the next whole sync.
+  - A channel made before this kept no record: it starts from who reviewed before the change, of the roles that see
+    it, so a role a manager let in by hand stays. (From /settings, which can't say who reviewed before, nothing is
+    taken out at that first change.) A deleted channel is forgotten.
+- A reply or redraw after an event changed Discord (`tell`, the setup card and builder redraws, Apply's answer) lets a
+  busy Discord go (`orBusy` in `thread.ts`), as a thrown busy would undo the event's writes while Discord kept the
+  change. Send reads Discord before its first change.
 - **Apply** checks who may apply (`eligibility.ts`), then opens a private thread in the panel's channel. Questions come
   one at a time (`thread.ts`). Answers save as they go. Before Send, any answer changes by replying to its question,
   pressing another choice, editing the message (read back at the check card and at Send: `reread.ts`), or Change an

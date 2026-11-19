@@ -134,7 +134,7 @@ for (const storage of STORAGES) test(`A refused change is a problem line on the 
 });
 
 for (const storage of STORAGES) test(`A channel made before the update (no record) starts from who reviewed, of the roles that see it: a hand-added role stays (${storage})`, options, async t => {
-  const { rig, pick, review } = await start(t, storage);
+  const { rig, pick, review, card } = await start(t, storage);
   const host = RecordingDiscordHost.prototype, get = host.getChannel;
   t.mock.method(host, "getChannel", async function (this: RecordingDiscordHost, channel: string) {
     if (channel !== review) return get.call(this, channel);
@@ -163,11 +163,23 @@ for (const storage of STORAGES) test(`A channel made before the update (no recor
     assert.deepEqual([perms(busy), settings(rig).reviewerRoles, syncTimers(rig)], [[], [MEMBER], 1]);
     const later = await fire(rig, "sync");
     assert.deepEqual([perms(later), record(rig)], [[[MEMBER, "in"], [MODERATOR, "out"]], [MEMBER]]);
+    // From /settings, which can't say who reviewed before: the roles let in as the bot lets them in (roleA), never
+    // roleB's View alone.
+    rig.exec("delete from kv where key = ?", KEY);
+    const fromSettings = await rig.click("core:s:set:applications:reviewerRoles", { messageId: card, values: [MODERATOR], user: ada });
+    ok(fromSettings);
+    assert.deepEqual([perms(fromSettings), record(rig)], [[[MODERATOR, "in"], [IDS.roleA, "out"]], [MODERATOR]]);
   } finally { rig.close(); }
 });
 
 for (const storage of STORAGES) test(`post-panel with no review channel set takes the made channel again, never a second; once it's deleted, it makes another (${storage})`, options, async t => {
   const { rig, review } = await start(t, storage);
+  // As live reads it: a preview's later event can't read a channel an earlier one made.
+  const host = RecordingDiscordHost.prototype, get = host.getChannel;
+  t.mock.method(host, "getChannel", async function (this: RecordingDiscordHost, channel: string) {
+    if (channel !== review) return get.call(this, channel);
+    return { id: channel, guild: G, name: "staff-applications", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 9, overwrites: [] };
+  });
   try {
     const clear = () => rig.exec("update core_settings set value = json_remove(value, '$.reviewChannel') where guild = ? and module = 'applications'", G);
     clear();

@@ -112,8 +112,10 @@ export async function syncReviewChannel(ctx: Ctx, core: AppsCore, guild: string,
   if (!had) {
     const before = options.before ?? wanted;
     try {
-      const seeing = (await ctx.discord.getChannel(made)).overwrites.flatMap(entry => ("role" in entry && entry.role !== guild && entry.allow.includes("view") ? [entry.role] : []));
-      had = before.filter(role => seeing.includes(role));
+      const seeing = (await ctx.discord.getChannel(made)).overwrites.flatMap(entry => ("role" in entry && entry.role !== guild && entry.allow.includes("view") ? [{ role: entry.role, allow: entry.allow, deny: entry.deny }] : []));
+      // Who reviewed before, of the roles that see it; unknown (/settings), the roles let in as the bot lets them in.
+      had = options.before ? before.filter(role => seeing.some(entry => entry.role === role))
+        : seeing.filter(entry => !entry.deny.length && GRANT.allow!.every(permission => entry.allow.includes(permission))).map(entry => entry.role);
     } catch (error) {
       if (isBusy(error)) {
         await ctx.kv.set(key, union(before, wanted));
