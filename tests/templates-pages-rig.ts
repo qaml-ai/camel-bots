@@ -3,6 +3,7 @@
 // sources are text here, since nothing under tests/ is JSX. `pagedBot` is a bot that has it; `pagedTemplates` is a
 // small templates/ folder (the real lib/core, pagedemo, and a module without a page) for the code that reads one.
 // `onRelease19` is a bot made before module pages: release 19's lib/core (tests/fixtures/templates-v19).
+// `fitTemplates` is a templates/ folder of test-only modules built to the fit check's limits (src/templates/fit.ts).
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -193,3 +194,93 @@ export function pagedTemplates(): { dir: string; catalog: CatalogEntry[]; close(
   for (const entry of PAGED_CATALOG) writeFileSync(join(dir, "catalog", `${entry.id}.json`), `${JSON.stringify(entry, null, 2)}\n`);
   return { dir, catalog: PAGED_CATALOG, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
+
+// ---- Test-only modules for the fit check (src/templates/fit.ts), each built to meet one precondition exactly ----
+
+/**
+ * A test-only module of real code, for the fit tests' sizes: `parts` files of small functions, about `bytes` each, all
+ * reached from its one command, so the bundle keeps every one. By a bot's path under lib/<id>/.
+ */
+export function bulkModule(id: string, parts: number, bytes: number): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (let part = 0; part < parts; part++) {
+    const names: string[] = [];
+    let text = "";
+    for (let n = 0; text.length < bytes - 200; n++) {
+      const name = `${id}_${part}_${n}`;
+      names.push(name);
+      text += `export function ${name}(value: number, label: string): string {\n  const doubled = value * 2 + ${n};\n  return doubled > ${n % 97} ? label + "-" + doubled : label.slice(0, ${n % 13});\n}\n`;
+    }
+    files[`part${part}.ts`] = `${text}export const all${part} = [${names.join(", ")}];\n`;
+  }
+  files["index.ts"] = `import { defineModule } from "../core/index.ts";
+${Array.from({ length: parts }, (_, part) => `import { all${part} } from "./part${part}.ts";`).join("\n")}
+
+export default defineModule({
+  id: "${id}", title: "Bulk ${id}", description: "Test-only code, for the fit check's sizes.",
+  manifest: { commands: [{ name: "count", group: "${id}", description: "Count its functions" }] },
+  async command(event, ctx) {
+    if (event.name === "count") return ctx.reply({ content: String([${Array.from({ length: parts }, (_, part) => `...all${part}`).join(", ")}].length), ephemeral: true });
+  },
+});
+`;
+  return files;
+}
+
+/** A test-only module with `count` named modals (forms, to the person), one short field each: lib/<id>/index.ts. */
+export function formsModule(id: string, count: number): string {
+  const modals = Array.from({ length: count }, (_, n) => `    "${id}-${n}": { title: "Form ${n}", fields: [{ id: "note", label: "Note", style: "short", required: false, max: 100 }] },`);
+  return `import { defineModule } from "../core/index.ts";
+
+export default defineModule({
+  id: "${id}", title: "Forms ${id}", description: "Test-only forms, for the fit check's count.",
+  manifest: {
+    modals: {
+${modals.join("\n")}
+    },
+  },
+});
+`;
+}
+
+/**
+ * The fit tests' modules, each meeting its own precondition whatever the catalog's modules weigh:
+ * - bulka, bulkb, bulkc: real code, about 560K, 500K and 440K characters bundled. lib/core with any two loads within
+ *   the fit line, and with all three it's past it, within every file limit.
+ * - bignotes: a little code and 2.64 MB of notes, past the files' total on its own.
+ * - formsa, formsb, formsc: 15, 10 and 1 forms. a and b come to 25, the most a bot may have; all three to 26.
+ * - plain: no forms and little code (PLAIN).
+ */
+let fitModules: Readonly<Record<string, Record<string, string>>> | undefined;
+export const FIT_MODULES = (): Readonly<Record<string, Record<string, string>>> => fitModules ??= Object.freeze({
+  bulka: bulkModule("bulka", 4, 143_000),
+  bulkb: bulkModule("bulkb", 4, 128_000),
+  bulkc: bulkModule("bulkc", 4, 113_000),
+  bignotes: { "index.ts": PLAIN.replaceAll("plain", "bignotes"), ...Object.fromEntries(Array.from({ length: 11 }, (_, n) => [`notes${n}.md`, `# Notes ${n}\n\n${"Some notes. ".repeat(20_000)}\n`])) },
+  formsa: { "index.ts": formsModule("formsa", 15) },
+  formsb: { "index.ts": formsModule("formsb", 10) },
+  formsc: { "index.ts": formsModule("formsc", 1) },
+  plain: { "index.ts": PLAIN },
+});
+
+/** A templates/ folder of the real lib/core and FIT_MODULES, every entry in the catalog. Close it when the test ends. */
+export function fitTemplates(): { dir: string; catalog: CatalogEntry[]; close(): void } {
+  const dir = mkdtempSync(join(tmpdir(), "camel-fit-templates-"));
+  cpSync(join(TEMPLATES, "lib", "core"), join(dir, "lib", "core"), { recursive: true });
+  mkdirSync(join(dir, "catalog"));
+  writeFileSync(join(dir, "package.json"), `${JSON.stringify({ type: "module" })}\n`);
+  const catalog: CatalogEntry[] = Object.keys(FIT_MODULES()).map((id, order) => ({ id, title: id, summary: "Test-only, for the fit check.", needs: [], kind: "module", order: 10 + order }));
+  for (const [id, files] of Object.entries(FIT_MODULES())) {
+    mkdirSync(join(dir, "lib", id), { recursive: true });
+    for (const [path, text] of Object.entries(files)) writeFileSync(join(dir, "lib", id, path), text);
+  }
+  for (const entry of catalog) writeFileSync(join(dir, "catalog", `${entry.id}.json`), `${JSON.stringify(entry, null, 2)}\n`);
+  return { dir, catalog, close: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/**
+ * What use_template says of the heaviest real set (core, moderation, welcome, tickets, giveaways, character, helpdesk,
+ * trivia, voice), whichever limit it's past as its modules grow: the load's plain words or the forms', or, past the
+ * files' total, that check's own words.
+ */
+export const HEAVY_REFUSED = /^(?:These modules are too big for one bot together, so nothing was written\. Drop [a-z-]+(?: or [a-z-]+)?, the largest, or pick fewer\.|These modules have too many forms for one bot together, so nothing was written\. Drop [a-z-]+(?: or [a-z-]+)?, which (?:have|has) the most, or pick fewer\.|(?:\d+ files: a bot has \d+ at most|The files add up to \d+ bytes: a bot's are \d+ at most)(?:; .+)?)$/;
