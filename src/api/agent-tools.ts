@@ -26,6 +26,12 @@ export interface AgentToolsConfig {
 }
 
 const failure = (message: string): CallToolResult => ({ content: [{ type: "text", text: message }], isError: true });
+/**
+ * A failed tool's error as its agent gets it: the first line, what went wrong. Its stack names the bot's own files and
+ * lines (src/runtime/source-map.ts), which the agent can't act on and could repeat to the bot's members or hand back to
+ * its code: that stays in the logs and errors the owner reads.
+ */
+const toolError = (error: string | undefined) => failure(error?.split("\n", 1)[0] || "The tool failed");
 
 /**
  * Bots' tools for their agents (docs/agents.md, "Tools over MCP"): `<publicUrl>/agents/mcp/<bot>`, one URL per bot,
@@ -71,7 +77,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
     } catch (error) {
       return failure(`The tool did not run: ${(error as Error).message}`);
     }
-    if (!run.outcome?.ok) return failure(run.outcome?.error ?? "The tool failed");
+    if (!run.outcome?.ok) return toolError(run.outcome?.error);
     const value = run.outcome.result ?? null;
     return {
       content: [{ type: "text", text: JSON.stringify(value) }],
@@ -119,7 +125,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
       };
       const result = await config.dispatch(event);
       if (!result.ran) return failure(`The tool did not run: ${result.reason}`);
-      if (!result.outcome.ok) return failure(result.outcome.error ?? "The tool failed");
+      if (!result.outcome.ok) return toolError(result.outcome.error);
       const value = result.outcome.result ?? null;
       return {
         content: [{ type: "text", text: JSON.stringify(value) }],
