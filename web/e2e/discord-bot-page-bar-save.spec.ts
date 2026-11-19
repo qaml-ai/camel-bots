@@ -4,7 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
  * The unsaved changes bar leaves out its "Save changes" while the own Save of every changed Form is on screen, and
  * keeps it when one is scrolled away (kit 5). Shots (SHOTS=1, SHOT_PREFIX=before|after, SHOTS_DIR) take the four states.
  */
-const url = (id: string) => `/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=kit4-forms&page=${id}&lang=en`;
+const url = (id: string) => `/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=${id.startsWith("k5") ? "kit5" : "kit4-forms"}&page=${id}&lang=en`;
 const DIR = process.env.SHOTS_DIR ?? "/private/tmp/claude-501/bots-web-shots";
 
 async function open(page: Page, id: string) {
@@ -57,8 +57,6 @@ test("shots: one and two changed Forms, their Saves on screen and scrolled away"
   const width = Number(process.env.SHOT_W ?? 1440);
   await page.setViewportSize({ width, height: width < 600 ? 844 : 700 });
   const shot = async (n: string, name: string) => { await page.waitForTimeout(250); await page.screenshot({ path: `${DIR}/${SHOTS}-${n}-${name}-${width}.png`, animations: "disabled" }); };
-  const questions = save(page, "Save questions"), replies = save(page, "Save replies"), roles = save(page, "Save panel");
-
   // 1: one Form changed, its Save visible.
   await open(page, "k4-welcome");
   await page.getByLabel("Message", { exact: true }).fill("Hey {user}, welcome to **{server}**!");
@@ -68,18 +66,17 @@ test("shots: one and two changed Forms, their Saves on screen and scrolled away"
   await scrollTo(save(page, "Save"), "away");
   await shot("4", "one-form-save-away");
 
-  // 2: two Forms changed (a role taken off, a reply typed), both Saves on screen where they sit side by side or stacked.
-  await open(page, "k4-tickets");
-  const rows = page.locator(".dash-flist-row");
-  await rows.nth(2).getByRole("button").last().click();
-  await rows.last().locator("textarea").fill("Hello there!");
+  // 2: two Forms changed (the card's message and the goodbye's words), both Saves on screen.
+  await open(page, "k5-card");
+  const own = (at: number) => page.locator(".dash-form").nth(at).locator('button[type="submit"]');
+  await page.locator(".dash-form").nth(0).locator("textarea").first().fill("Welcome {user}, grab a seat!");
+  await page.locator(".dash-form").nth(1).locator("input[type=text], input:not([type])").first().fill("See you soon!");
   await expect(page.locator(".dash-save-box")).toBeVisible();
-  await scrollTo(roles, "centre");
+  await scrollTo(own(0), "centre");
+  await own(1).scrollIntoViewIfNeeded();
   await shot("2", "two-forms-saves-visible");
 
-  // 3: the questions Form changed too, above them: its Save is on screen, one of the others is not.
-  await rows.first().locator("input").first().fill("Which server are you in?");
-  await scrollTo(questions, "centre");
+  // 3: the same, scrolled so one of the two Saves is out of view.
+  await scrollTo(own(1), "away");
   await shot("3", "two-forms-one-save-away");
-  expect(await replies.count()).toBe(1);
 });
