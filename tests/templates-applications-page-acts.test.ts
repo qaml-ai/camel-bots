@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { IDS, type TemplateRig, type Run } from "./template-harness.ts";
 import { COPY, PAGE } from "../templates/lib/applications/copy.ts";
 import { PRESETS, contentOf } from "../templates/lib/applications/positions.ts";
@@ -441,6 +442,48 @@ test("Needs and Reviewers refuse newly added @everyone and take a bot's or an in
       assert.deepEqual([position.needs, position.reviewers], [withMember, [G, IDS.roleC]]);
     }
   } finally { twins.reset(); }
+});
+
+test("/apply records' Post again refuses a timed-out reviewer, as the page does", options, async t => {
+  const { rig, panel } = await server();
+  try {
+    const { thread } = await apply(rig, panel);
+    await answerAll(rig, thread);
+    await sendIt(rig, thread);
+    // The review card was lost: /apply records offers Post again. Cy reviews (General's staff role).
+    rig.exec("update applications_apps set review_message_id = '' where guild_id = ? and number = 1", G);
+    const records = await rig.command("apply records", {}, { user: cy });
+    ok(records);
+    const host = RecordingDiscordHost.prototype, get = host.fetchMember;
+    t.mock.method(host, "fetchMember", async function (this: RecordingDiscordHost, guild: string, user: string) {
+      const member = await get.call(this, guild, user);
+      return user === cy.id && member ? { ...member, timedOutUntil: Date.now() + DAY } : member;
+    });
+    const before = guildState(rig);
+    const repost = await rig.click("applications:repost", { messageId: rig.lastMessageId(records), user: cy });
+    ok(repost);
+    assert.equal(said(repost), COPY.timedOut);
+    assert.deepEqual(repost.actions.filter(a => a.type === "send"), []);
+    assert.deepEqual([guildState(rig), appRow(rig, 1).review_message_id], [before, ""]);
+  } finally { rig.close(); }
+});
+
+test("The setup card's Who reviews saves Reviewer roles as /settings checks them: never @everyone or a bot's or an integration's", options, async t => {
+  const { rig, posted } = await server();
+  discordDirectory(t);
+  try {
+    const card = rig.lastMessageId(posted);
+    const saved = () => JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild=? and module='applications'", G)[0]?.value ?? "{}").reviewerRoles ?? null;
+    const kept = saved();
+    for (const role of [G, IDS.roleC]) {
+      const picked = await rig.click("applications:setup-reviewers", { messageId: card, values: [role], user: ada });
+      ok(picked);
+      assert.match(said(picked), /Reviewer roles takes up to \d+ roles of this server\./);
+      assert.deepEqual(saved(), kept, role);
+    }
+    ok(await rig.click("applications:setup-reviewers", { messageId: card, values: [MODERATOR], user: ada }));
+    assert.deepEqual(saved(), [MODERATOR]);
+  } finally { rig.close(); }
 });
 
 test("Roles it takes away refuse @everyone and a bot's or an integration's role on the card and page", options, async t => {
