@@ -35,7 +35,9 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   mark it done. Every button there, and on `faq unanswered`'s and `faq notes`' private replies (Answer, Dismiss,
   Replace, Remove, their pages), checks the presser at each press (`staffPress`: a staff role, the server's owner, or
   Manage Server as the press carries it, and on those replies Manage Messages too, which the commands take; never timed
-  out), before anything is read, shown or written. A question the
+  out), before anything is read, shown or written; so does `faq note`'s own form. The cards' work, `faq unanswered`'s
+  Answer and Dismiss and the page's all go through `workQuestion`, which checks the question's state now: one already
+  answered, dismissed, done or taken is said so, never answered twice. A question the
   lists hide (`SHOWN`) is gone to the cards too, and Dismiss and Teach close only the shown ones worded the same way. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
 - **Notes.** `faq note` (a form), `faq notes` (see, Replace, Remove), `faq import-notes` (a channel, which then stays in
   sync, or a .txt/.md file), `faq export-notes`, and Teach me the answer on `faq unanswered`. Embeds are read as text.

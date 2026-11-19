@@ -120,6 +120,8 @@ function refused(who: PageCaller, result: Refused, note = false): never {
     case "timedOut": return who.refuse(PAGE.refusal.timedOut);
     case "gone": return who.refuse(note ? PAGE.refusal.noteGone : PAGE.refusal.gone);
     case "handled": return who.refuse(PAGE.refusal.handled);
+    case "done": return who.refuse(PAGE.refusal.doneAlready);
+    case "claimed": return who.refuse(PAGE.refusal.claimed(PAGE.someone));
     case "cap": return who.refuse(PAGE.refusal.cap(LIMITS.notes));
     case "nothing": return who.refuse(PAGE.refusal.writeAnswer);
     case "unsaved": return who.refuse(PAGE.refusal.privateUnsaved);
@@ -432,24 +434,22 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     const id = numberArg(args.question, who), row = await getQuestion(ctx, guild, id);
     // A question the lists don't show (SHOWN) is gone here too: Teach would put its words in a note and in the answer.
     if (!row || !shownRow(row, (await core.settings(guild)).helpChannels)) who.refuse(PAGE.refusal.gone);
-    if (action === "take" || action === "done" || action === "answer") {
-      if (!waiting(row)) who.refuse(PAGE.refusal.doneAlready);
-      if (action === "take" && row.claimed_by) who.refuse(PAGE.refusal.claimed(nameOf(row.claimed_by) || PAGE.someone));
-      if (action === "answer" && !canAnswer(row)) who.refuse(askedPrivately(row) ? PAGE.answerPrivate(`/${core.command("ask")}`) : PAGE.answerVoice);
-    } else {
-      if (!open(row)) who.refuse(PAGE.refusal.handled);
-    }
-    if ((action === "answer" || action === "teach") && !answer) who.refuse(PAGE.refusal.writeAnswer);
-    if (action === "teach" && askedPrivately(row)) {
+    // The question's state (answered, dismissed, done, taken) is workQuestion's to check, for the cards and lists too;
+    // the form's own checks below are for a question still in that state, so a stale one hears that first.
+    const current = action === "teach" || action === "dismiss" ? open(row) : waiting(row);
+    if (current && action === "answer" && !canAnswer(row)) who.refuse(askedPrivately(row) ? PAGE.answerPrivate(`/${core.command("ask")}`) : PAGE.answerVoice);
+    if (current && (action === "answer" || action === "teach") && !answer) who.refuse(PAGE.refusal.writeAnswer);
+    if (current && action === "teach" && askedPrivately(row)) {
       // Asked privately: they can't be told, so only a note helps, under a title of the staff's own (never their words).
       // An old tab that sends no switch counts as off, as the switch starts.
       if (save !== true) who.refuse(PAGE.refusal.privateUnsaved);
       if (!title) who.refuse(PAGE.refusal.privateUntitled);
     }
-    if (action === "teach" && save === false && (tell === false || !tellOk(row, Date.now()))) who.refuse(PAGE.refusal.nothingToDo);
+    if (current && action === "teach" && save === false && (tell === false || !tellOk(row, Date.now()))) who.refuse(PAGE.refusal.nothingToDo);
     // Told only where the page's own check allows it (the plain function checks the mode alone).
     const told = tell !== false && tellOk(row, Date.now());
     const result = await workQuestion(ctx, core, guild, who.user, id, action, { answer, save, title, tell: told }, { manager });
+    if (!result.ok && result.why === "claimed") who.refuse(PAGE.refusal.claimed(nameOf(row.claimed_by) || PAGE.someone));
     if (!result.ok) refused(who, result);
     const name = nameOf(row.user_name) || PAGE.them;
     if (action === "take") return pageWords(PAGE.done.take);

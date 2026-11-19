@@ -474,28 +474,43 @@ async function madeStaffChannel(rig: TemplateRig) {
   return { card, channel: madeIn(made), state };
 }
 
-test("S7. taking staff access away or giving it: a refusal is shown on the Tickets page and the roles stay as they were, to try again; a busy Discord undoes the click", { skip, timeout: 60_000 }, async () => {
+/** The test server's own roles (src/app/preview.ts): the setup card checks Ticket staff as /settings does. */
+const MEMBER_ROLE = "100000000000000012", MODERATOR_ROLE = "100000000000000011";
+
+test("S7. Ticket staff from the setup card: a busy Discord keeps the change and the staff channel follows a minute later, as /settings; a refusal is shown on the Tickets page and the roles stay as they were, to try again", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {
     const { card, channel, state } = await madeStaffChannel(rig);
-    // Busy: the click fails, the setting is not saved, nothing is recorded as done.
+    const saved = () => JSON.parse(rig.query<{ value: string }>("select value from core_settings where module = 'tickets'")[0]!.value).staffRoles;
+    // Busy: the change is kept (as /settings keeps it), nothing is recorded as done, and the `sync` timer is due.
     rig.refusals.set("setPermissions", BUSY);
-    const busy = await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB] });
-    assert.equal(busy.outcome.ok, false);
-    assert.deepEqual(state(), [IDS.roleA]);
+    const busy = await rig.click("tickets:setup:roles", { messageId: card, values: [MEMBER_ROLE] });
+    ok(busy);
+    assert.deepEqual([saved(), state()], [[MEMBER_ROLE], [IDS.roleA]]);
     assert.equal(problems(rig, "access").length, 0);
+    assert.ok(timerDue(rig, IDS.guildA, "sync"));
+    // The card says what the roles do, and nothing about who the staff channel lets in yet (it names the channel as before).
+    const words = textOf(lastMessage(busy));
+    assert.ok(words.includes("They can join, claim and close tickets."), words);
+    assert.doesNotMatch(words, /\b(let in|now see|added to <#)/i);
+    // The timer fires once Discord answers: the channel follows.
+    rig.refusals.delete("setPermissions");
+    const later = await fire(rig, IDS.guildA, Date.now(), "sync");
+    assert.deepEqual(called(later, "setPermissions").map(call => [call.args[1], call.args[2] === null]), [[{ role: MEMBER_ROLE }, false], [{ role: IDS.roleA }, true]]);
+    assert.deepEqual(state(), [MEMBER_ROLE]);
+    assert.equal(timerDue(rig, IDS.guildA, "sync"), undefined);
     // Refused (the bot lacks Manage Roles): the old role is still in the channel, and the page says so.
     rig.refusals.set("setPermissions", "Missing Permissions");
-    const refused = await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB] });
+    const refused = await rig.click("tickets:setup:roles", { messageId: card, values: [MODERATOR_ROLE] });
     ok(refused);
-    assert.deepEqual(state(), [IDS.roleA], "roleA was not taken out, roleB was not let in");
-    assert.match(problems(rig, "access")[0]!.detail, new RegExp(`I couldn't change who can see <#${channel}>\\. <@&${IDS.roleB}>: Missing Permissions <@&${IDS.roleA}>: Missing Permissions Give my role Manage Roles`));
-    // Fixed: the next change does both, and the page is clear again.
+    assert.deepEqual(state(), [MEMBER_ROLE], "Member was not taken out, Moderator was not let in");
+    assert.match(problems(rig, "access")[0]!.detail, new RegExp(`I couldn't change who can see <#${channel}>\\. <@&${MODERATOR_ROLE}>: Missing Permissions <@&${MEMBER_ROLE}>: Missing Permissions Give my role Manage Roles`));
+    // Fixed: the next change does what's left, and the page is clear again.
     rig.refusals.delete("setPermissions");
-    const fixed = await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB, IDS.roleC] });
+    const fixed = await rig.click("tickets:setup:roles", { messageId: card, values: [MEMBER_ROLE, MODERATOR_ROLE] });
     ok(fixed);
-    assert.deepEqual(called(fixed, "setPermissions").map(call => [call.args[1], call.args[2] === null]), [[{ role: IDS.roleB }, false], [{ role: IDS.roleC }, false], [{ role: IDS.roleA }, true]]);
-    assert.deepEqual(state().sort(), [IDS.roleB, IDS.roleC]);
+    assert.deepEqual(called(fixed, "setPermissions").map(call => [call.args[1], call.args[2] === null]), [[{ role: MODERATOR_ROLE }, false]]);
+    assert.deepEqual(state().sort(), [MODERATOR_ROLE, MEMBER_ROLE]);
     assert.equal(problems(rig, "access").length, 0);
   } finally { rig.close(); }
 });

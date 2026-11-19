@@ -97,7 +97,9 @@ async function useChannel(ctx: Ctx, core: TicketsCore, guild: string, channel: s
 
 /** Make one for me: a private #ticket-staff for Ticket staff and the presser, which the bot owns (so it can always post). */
 async function makeStaffChannel(ctx: Ctx, core: TicketsCore, guild: string, user: string): Promise<View> {
-  const roles = (await core.settings(guild)).staffRoles;
+  const s = await core.settings(guild), roles = s.staffRoles;
+  // Only while there's none: a second press (a double click, or the card open twice) never makes another.
+  if (s.logChannel) return { notice: fill(TEXT.staffChannelAlready, { channel: channelMention(s.logChannel) }) };
   const made = await ctx.discord.createChannel({ name: "ticket-staff", members: [user], roles: roles.slice(0, 24), topic: TEXT.staffTopic }).then(found => found.id, errorText);
   if (!/^\d+$/.test(made)) return { notice: fill(TEXT.cantAddOther, { why: made }) };
   await core.setSetting(guild, "logChannel", made);
@@ -138,8 +140,10 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Ticket
     const check = await core.checkSettingIn(guild, "staffRoles", picked);
     if (!check.ok) view = { notice: check.words };
     else {
+      // Then as /settings and the page: the module's settingsChanged, so a busy Discord keeps the change and the staff
+      // channel follows by the `sync` timer. The card's words claim nothing about the channel.
       await core.setSetting(guild, "staffRoles", check.value as string[]);
-      await syncStaffChannel(ctx, core, guild);
+      await settingsChanged(guild, ["staffRoles"], ctx, core);
       view = { tip: picked.length > 0 };
     }
   } else if (action === "channel" && picked[0]) view = await useChannel(ctx, core, guild, picked[0], false);

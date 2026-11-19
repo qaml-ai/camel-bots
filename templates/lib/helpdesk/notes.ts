@@ -202,12 +202,3 @@ export async function teachQuestion(
 
 /** Teach's "Save it as a note": only the private question's form asks (unticked to start); the other always saves. */
 export const saveTicked = (event: InteractionEvent) => (event.modal === "helpdesk-teach-private" ? event.checked?.save === true : true);
-
-/** The card's or unanswered list's Teach form: say what happened, and whether it saved a note. */
-export async function teach(event: InteractionEvent, ctx: Ctx, core: HelpdeskCore, row: Question): Promise<boolean> {
-  const result = await teachQuestion(ctx, core, event.guild!, event.user, row, {
-    answer: event.fields?.answer ?? "", title: event.fields?.title, tell: event.checked?.tell, save: saveTicked(event),
-  });
-  if (result.text) await reply(ctx, result.text);
-  return result.ok && result.saved;
-}

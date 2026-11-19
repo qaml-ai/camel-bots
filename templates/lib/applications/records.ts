@@ -122,6 +122,8 @@ export async function recordsClick(event: InteractionEvent, ctx: Ctx, core: Apps
 
 export async function repostCards(ctx: Ctx, core: AppsCore, guild: string, actor: Actor): Promise<Result<{ posted: number }>> {
   if (!(await canReviewAny(ctx, core, guild, actor.id))) return refuse("reviewer", COPY.onlyReviewers);
+  // Posting is acting: never while timed out, on `/apply records`' Post again as on the page.
+  if (((await core.member(guild, actor.id))?.timedOutUntil ?? 0) > Date.now()) return refuse("timedOut", COPY.timedOut);
   const [missing] = await ctx.sql.query("select number from applications_apps where guild_id = ? and status in ('waiting', 'interview') and review_message_id = '' limit 1", guild);
   if (!missing) return refuse("nothing", COPY.postedAgain(0));
   const posted = await postMissingCards(ctx, core, guild);

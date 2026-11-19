@@ -175,6 +175,7 @@ export const TEXT = {
   cantPostStaff: "I can't post in {channel}. Add me to that channel, or press Make one for me.",
   made: "Made {channel}. Only staff can see it.",
   madeAlone: "Made {channel}. Only you can see it for now. Pick staff roles above and they'll be let in.",
+  staffChannelAlready: "The staff channel is {channel} already, so I didn't make another.",
   staffTopic: "New tickets show up here. Only staff can see this channel.",
   accessProblem: "I couldn't change who can see {channel}. {why} Give my role Manage Roles and Manage Channels there, or change it by hand.",
   faqSaved: "Saved. Your FAQ has {n} characters.",

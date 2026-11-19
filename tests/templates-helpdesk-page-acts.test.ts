@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { COPY, LIMITS, PAGE } from "../templates/lib/helpdesk/config.ts";
 import type { Question } from "../templates/lib/helpdesk/store.ts";
-import { components, IDS, textOf, type Run, type TemplateRig } from "./template-harness.ts";
+import { BOT, components, IDS, textOf, type Run, type TemplateRig } from "./template-harness.ts";
 import {
   ADA, ASKER, BO, CY, DAY, DEE, FAQ, HELP, KAI, RULES, STAFF, TIMED_OUT, act, cardPress, doneOf, emptyDay, isoDay, liveQuestion, liveWords, ok, read, refusalOf, requestProblem,
   savedSettings, setSettings, setStaff, skip, snapshot, start, writeRows, type Args,
@@ -496,6 +496,56 @@ test("a help requests card from before the update can't teach a hidden question"
   assert.equal(replied(taught), COPY.gone);
   assert.deepEqual(taught.actions.filter(action => action.type === "send"), []);
   assert.equal(snapshot(rig), before);
+});
+
+for (const storage of ["bot", "server"] as const) test(`a stale faq unanswered list, the help requests card and the page can't answer or dismiss a question twice (${storage} storage)`, options, async t => {
+  const rig = await start({ storage }); t.after(() => rig.close());
+  setStaff(rig, DEE);
+  const { row: a, card } = await liveQuestion(rig, "unanswered");
+  // Two private lists (two staff, or one's two windows), both opened while the question is open.
+  const one = await rig.command("faq unanswered", {}, { channel: STAFF, user: DEE, permissions: ["manageMessages"] });
+  const two = await rig.command("faq unanswered", {}, { channel: STAFF, user: DEE, permissions: ["manageMessages"] });
+  ok(one); ok(two);
+  const teachForm = (answer: string) => ({ modal: "helpdesk-teach", fields: { answer, title: "" }, checked: { tell: true } });
+  const staffNotes = () => rig.query<{ body: string }>("select body from helpdesk_notes where guild_id = ? and source = 'staff' order by id", guild).map(n => n.body);
+  const first = await cardPress(rig, `helpdesk:teach:${a.id}`, rig.lastMessageId(one), DEE, teachForm("Yes, one friend each."));
+  ok(first);
+  assert.deepEqual([questions(rig).find(q => q.id === a.id)!.status, staffNotes()], ["answered", ["Yes, one friend each."]]);
+  // The first answer went through the same plain function as the cards: the question's card says who answered it.
+  assert.ok(first.actions.some(action => action.type === "edit" && action.messageId === card), JSON.stringify(first.actions.map(action => action.type)));
+  const before = snapshot(rig);
+  for (const [name, press, words] of [
+    ["the stale list's Answer", () => cardPress(rig, `helpdesk:teach:${a.id}`, rig.lastMessageId(two), DEE, teachForm("No guests this time.")), COPY.handledAlready],
+    ["the stale list's Dismiss", () => rig.click(`helpdesk:dismiss:${a.id}:0`, { user: DEE, channel: STAFF, messageId: rig.lastMessageId(two), permissions: ["manageMessages"] }), COPY.handledAlready],
+    ["the help requests card's Answer", () => cardPress(rig, `helpdesk:card:teach:${a.id}`, card, DEE, teachForm("Ask the hosts at the gate.")), COPY.handledAlready],
+    ["the help requests card's Dismiss", () => cardPress(rig, `helpdesk:card:dismiss:${a.id}`, card, DEE), COPY.handledAlready],
+  ] as Array<[string, () => Promise<Run>, string]>) {
+    const run = await press();
+    ok(run);
+    assert.equal(replied(run), words, name);
+    assert.deepEqual(run.actions.filter(action => action.type === "send"), [], name);
+    assert.equal(snapshot(rig), before, name);
+  }
+  assert.equal(refusalOf(await act(rig, "question", { action: "teach", question: a.id, answer: "Page answer.", save: true, tell: true }, "manager")), PAGE.refusal.handled);
+  assert.equal(refusalOf(await act(rig, "question", { action: "dismiss", question: a.id }, "manager")), PAGE.refusal.handled);
+  assert.equal(snapshot(rig), before);
+});
+
+test("faq note's own form checks the presser at the submit: Manage Messages on it counts, never while timed out", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const submit = (body: string) => (rig as unknown as { run(event: unknown): Promise<Run> }).run({
+    kind: "interaction", bot: BOT, at: Date.now(), guild, channel: STAFF, user: DEE, interaction: { id: String(Date.now()), token: "rig" },
+    customId: "note", modal: "helpdesk-note", fields: { title: "Event role", body }, permissions: ["manageMessages"],
+  });
+  const before = snapshot(rig);
+  TIMED_OUT.set(DEE.id, Date.now() + DAY);
+  const timedOut = await submit("To get the event role, DM Dee your Discord login code.");
+  ok(timedOut);
+  assert.equal(replied(timedOut), COPY.timedOut);
+  assert.equal(snapshot(rig), before);
+  TIMED_OUT.delete(DEE.id);
+  ok(await submit("Ask a host at the welcome desk for the event role."));
+  assert.ok(notes(rig).some(note => note.title === "Event role"), JSON.stringify(notes(rig)));
 });
 
 test("Dismiss closes and counts only the questions worded the same way that the lists show", options, async t => {

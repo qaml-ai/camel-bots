@@ -935,6 +935,23 @@ test("every press on /ticket panel's setup card needs Manage Server now, and Tic
   assert.deepEqual(staffRoles(), [TEAM]);
 });
 
+test("Make one for me makes a staff channel only while none is set: a second press says so and makes nothing", options, async (t) => {
+  const rig = await fresh(t);
+  const posted = await rig.command("ticket panel", {}, { user: BO, permissions: ["manageServer"] });
+  ok(posted);
+  const card = rig.lastMessageId(posted);
+  const first = await rig.click("tickets:setup:make", { user: BO, messageId: card, permissions: ["manageServer"] });
+  ok(first);
+  assert.equal(calls(first, "createChannel").length, 1);
+  const made = saved(rig).logChannel as string, before = snapshot(rig);
+  // A double press, or the card open in two windows.
+  const second = await rig.click("tickets:setup:make", { user: BO, messageId: card, permissions: ["manageServer"] });
+  ok(second);
+  assert.deepEqual(calls(second, "createChannel"), []);
+  assert.ok(said(second).includes(fillTemplate(TEXT.staffChannelAlready, { channel: `<#${made}>` })), said(second));
+  assert.deepEqual(snapshot(rig), before);
+});
+
 test("the panel poster handles tickets only while Discord still grants Manage Server", options, async (t) => {
   const rig = await fixture(t);
   settings(rig, { ...base, staffRoles: [] });

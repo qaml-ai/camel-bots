@@ -142,6 +142,10 @@ export const COPY = {
   noHelpRequests: "The staff haven't set up help requests yet. Please ask a staff member directly.",
   alreadyPassed: "Your question is with the staff already.",
   gone: "That question isn't here any more.",
+  /** A stale list, card or page pressed after someone else acted (staff.ts workQuestion). */
+  handledAlready: "Someone answered or dismissed this question already.",
+  doneAlready: "This request is done already.",
+  claimedAlready: "{staff} is on it already.",
 
   // Cards in the help requests channel.
   onlyStaffCan: "Only staff can do this.",

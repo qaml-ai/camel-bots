@@ -80,7 +80,7 @@ export async function review(args: Args, who: PageCaller, ctx: Ctx, core: AppsCo
   }
   if (action === "repost") {
     const result = await repostCards(ctx, core, guild, actor);
-    if (!result.ok) who.refuse(result.why === "reviewer" ? PAGE.refusal.notReviewer : PAGE.refusal.allCards);
+    if (!result.ok) who.refuse(result.why === "reviewer" ? PAGE.refusal.notReviewer : result.why === "timedOut" ? PAGE.refusal.timedOut : PAGE.refusal.allCards);
     return done(PAGE.done.posted(result.posted));
   }
   const app = await pageApp(args, who, ctx), n = app.number;
