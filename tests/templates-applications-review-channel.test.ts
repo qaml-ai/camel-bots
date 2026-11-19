@@ -10,8 +10,6 @@ import { COPY, PAGE } from "../templates/lib/applications/copy.ts";
 import { G, MEMBER, MODERATOR, ada, answerAll, apply, appRow, discordDirectory, fire, ok, pageAs, read, said, sendIt, server, skip } from "./templates-applications-rig.ts";
 
 const BUSY = "slow down: a bot can make 200 Discord actions per 10 s";
-/** The made channel as the bot left it: @everyone denied View, and the staff role (roleA) it let in. */
-const AS_LEFT = [{ role: G, allow: [], deny: ["view"] }, { role: IDS.roleA, allow: ["view", "send", "history"], deny: [] }];
 const options = { skip, timeout: 240_000 };
 const KEY = `applications:review-roles:${G}`;
 const STORAGES = ["server", "bot"] as const;
@@ -162,48 +160,6 @@ for (const storage of STORAGES) test(`Recheck on the review channel's line runs 
   } finally { rig.close(); }
 });
 
-/** The made channel as `overwrites` say it is now (a later preview event can't read it otherwise). */
-function madeChannelIs(t: TestContext, made: string, overwrites: unknown[]) {
-  const host = RecordingDiscordHost.prototype, get = host.getChannel;
-  t.mock.method(host, "getChannel", async function (this: RecordingDiscordHost, channel: string) {
-    if (channel !== made) return get.call(this, channel);
-    return { id: channel, guild: G, name: "staff-applications", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 9, overwrites };
-  });
-}
-
-for (const door of ["command", "page"] as const) test(`post-panel takes back the made channel only while it's as the bot left it: opened to everyone, or a role let in by hand, makes a new private one (${door})`, options, async t => {
-  const { rig, review, panel, where } = await start(t, "server");
-  try {
-    ok(await where(IDS.levels));
-    const again = () => door === "command"
-      ? rig.command("apply post-panel", {}, { user: ada, permissions: ["manageServer"] })
-      : pageAs(rig, "owner", "method", "position", { action: "panel", applications_panelChannel: IDS.general });
-    const clear = () => rig.exec("update core_settings set value = json_remove(value, '$.reviewChannel') where guild = ? and module = 'applications'", G);
-    // Opened to everyone (no @everyone deny), and an application waits with nowhere for its card.
-    madeChannelIs(t, review, []);
-    clear();
-    const { thread } = await apply(rig, panel);
-    await answerAll(rig, thread);
-    await sendIt(rig, thread);
-    assert.equal(appRow(rig).review_message_id, "");
-    const opened = await again();
-    ok(opened);
-    const fresh = madeChannel(rig);
-    assert.deepEqual([opened.calls.filter(call => call.method === "createChannel").length, settings(rig).reviewChannel === review, fresh === review], [1, false, false]);
-    // The waiting card never went into the opened channel, and the record is the new channel's.
-    assert.deepEqual([appRow(rig).review_channel === review, record(rig)], [false, [IDS.roleA]]);
-    // Still private, but a role the bot never let in sees it now: a new one again.
-    t.mock.restoreAll();
-    discordDirectory(t, [review, fresh]);
-    madeChannelIs(t, fresh, [{ role: G, allow: [], deny: ["view"] }, { role: IDS.roleA, allow: ["view", "send", "history"], deny: [] }, { role: IDS.roleB, allow: ["view"], deny: [] }]);
-    clear();
-    const handAdded = await again();
-    ok(handAdded);
-    assert.equal(handAdded.calls.filter(call => call.method === "createChannel").length, 1);
-    assert.notEqual(madeChannel(rig), fresh);
-  } finally { rig.close(); }
-});
-
 for (const storage of STORAGES) test(`A channel made before the update (no record) starts from who reviewed, of the roles that see it: a hand-added role stays (${storage})`, options, async t => {
   const { rig, pick, review, card } = await start(t, storage);
   const host = RecordingDiscordHost.prototype, get = host.getChannel;
@@ -243,32 +199,31 @@ for (const storage of STORAGES) test(`A channel made before the update (no recor
   } finally { rig.close(); }
 });
 
-for (const storage of STORAGES) test(`post-panel with no review channel set takes the made channel again, never a second; once it's deleted, it makes another (${storage})`, options, async t => {
-  const { rig, review } = await start(t, storage);
-  // As live reads it: a preview's later event can't read a channel an earlier one made.
-  const host = RecordingDiscordHost.prototype, get = host.getChannel;
-  t.mock.method(host, "getChannel", async function (this: RecordingDiscordHost, channel: string) {
-    if (channel !== review) return get.call(this, channel);
-    return { id: channel, guild: G, name: "staff-applications", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 9, overwrites: AS_LEFT };
-  });
+for (const door of ["command", "page"] as const) test(`Ruling 70: post-panel with no review channel set always makes a new private channel; the record moves to it, and no card goes into the old one (${door})`, options, async t => {
+  const { rig, review, panel, where, pick } = await start(t, "server");
   try {
-    const clear = () => rig.exec("update core_settings set value = json_remove(value, '$.reviewChannel') where guild = ? and module = 'applications'", G);
-    clear();
-    const again = await rig.command("apply post-panel", {}, { user: ada, permissions: ["manageServer"] });
+    ok(await where(IDS.levels));
+    // The old channel as the live host leaves it, the bot's own member overwrite included: never taken back.
+    const host = RecordingDiscordHost.prototype, get = host.getChannel;
+    t.mock.method(host, "getChannel", async function (this: RecordingDiscordHost, channel: string) {
+      if (channel !== review) return get.call(this, channel);
+      return { id: channel, guild: G, name: "staff-applications", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 9,
+        overwrites: [{ role: G, allow: [], deny: ["view"] }, { role: IDS.roleA, allow: ["view", "send", "history"], deny: [] }, { user: "300000000000000077", allow: ["view", "send", "history"], deny: [] }] };
+    });
+    rig.exec("update core_settings set value = json_remove(value, '$.reviewChannel') where guild = ? and module = 'applications'", G);
+    const { thread } = await apply(rig, panel);
+    await answerAll(rig, thread);
+    await sendIt(rig, thread);
+    const again = door === "command"
+      ? await rig.command("apply post-panel", {}, { user: ada, permissions: ["manageServer"] })
+      : await pageAs(rig, "owner", "method", "position", { action: "panel", applications_panelChannel: IDS.general });
     ok(again);
-    assert.deepEqual([again.calls.filter(call => call.method === "createChannel").length, settings(rig).reviewChannel, madeChannel(rig)], [0, review, review]);
-    // Deleted in Discord: a sync forgets it (no problem line), and post-panel makes a new one.
-    rig.refusals.set("setPermissions", "Unknown Channel (10003)");
-    rig.refusals.set(`getChannel:${review}`, "Unknown Channel (10003)");
-    ok(await rig.click("applications:setup-reviewers", { messageId: rig.lastMessageId(again), values: [MEMBER], user: ada }));
-    rig.refusals.delete("setPermissions");
-    assert.deepEqual([madeChannel(rig), record(rig), (await problems(rig)).filter(problem => problem.id === "review-access")], ["", null, []]);
-    clear();
-    const third = await rig.command("apply post-panel", {}, { user: ada, permissions: ["manageServer"] });
-    rig.refusals.delete(`getChannel:${review}`);
-    ok(third);
-    assert.equal(third.calls.filter(call => call.method === "createChannel").length, 1);
-    assert.notEqual(madeChannel(rig), review);
-    assert.deepEqual([settings(rig).reviewChannel, record(rig)], [madeChannel(rig), [MEMBER]]);
+    const fresh = madeChannel(rig);
+    assert.deepEqual([again.calls.filter(call => call.method === "createChannel").length, fresh === review, settings(rig).reviewChannel === fresh], [1, false, true]);
+    assert.deepEqual([appRow(rig).review_channel === review, record(rig)], [false, [IDS.roleA]]);
+    // The old channel isn't followed any more: a change to who reviews touches only the new one.
+    const moved = await pick([MEMBER]);
+    ok(moved);
+    assert.deepEqual(moved.calls.filter(call => call.method === "setPermissions").map(call => call.args[0]), [fresh, fresh]);
   } finally { rig.close(); }
 });

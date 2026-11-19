@@ -73,6 +73,49 @@ test("Ruling 64: the roles-back line is one for the module, naming each member; 
   } finally { rig.close(); }
 });
 
+test("Ruling 71: applications:decided names only the roles this Accept gives, never a kept one (Roblox ranks from it)", options, async t => {
+  const probe = `import { defineModule } from "../core/index.ts";
+export default defineModule({
+  id: "probe", title: "Probe",
+  on: { "applications:decided": (data, ctx, core) => { core.log("heard gaveRoles=" + data.gaveRoles.join(",")); } },
+});`;
+  const { files, modules } = await assembleTemplate(["applications"]);
+  const { rig, card, review } = await sentApplication({ files: { ...files, "lib/probe/index.ts": probe, "bot.ts": botTs([...modules, "probe"], true) } });
+  discordDirectory(t, [review]);
+  try {
+    const heard = (run: { logs: string[] }) => run.logs.filter(line => line.includes("heard gaveRoles=")).map(line => line.slice(line.indexOf("heard ")));
+    rig.exec("update applications_positions set give_roles = ? where guild_id = ? and id = 'staff'", JSON.stringify([MEMBER]), G);
+    const first = await onCard(rig, review, card, "applications:accept:1", ada);
+    ok(first);
+    assert.deepEqual(heard(first), [`heard gaveRoles=${MEMBER}`]);
+    rig.refuseRoles.set(MEMBER, "Missing Permissions");
+    ok(await onCard(rig, review, card, "applications:reopen:1", ada));
+    rig.refuseRoles.clear();
+    rig.exec("update applications_positions set give_roles = ? where guild_id = ? and id = 'staff'", JSON.stringify([MODERATOR]), G);
+    const second = await onCard(rig, review, card, "applications:accept:1", ada);
+    ok(second);
+    assert.deepEqual([heard(second), JSON.parse(appRow(rig).outcome).kept], [[`heard gaveRoles=${MODERATOR}`], [MEMBER]]);
+  } finally { rig.close(); }
+});
+
+test("Ruling 71: Delete their records drops the member from the roles-back line's kept words, after a Recheck cleared the line too", options, async t => {
+  const { rig, card, review } = await sentApplication();
+  discordDirectory(t, [review]);
+  try {
+    const words = () => JSON.parse(rig.query<{ value: string }>("select value from kv where key = ?", `applications:problem-words:${G}`)[0]?.value ?? "{}") as Record<string, string>;
+    rig.exec("update applications_positions set give_roles = ? where guild_id = ? and id = 'staff'", JSON.stringify([MEMBER]), G);
+    ok(await onCard(rig, review, card, "applications:accept:1", ada));
+    rig.refuseRoles.set(MEMBER, "Missing Permissions");
+    ok(await onCard(rig, review, card, "applications:reopen:1", ada));
+    rig.refuseRoles.clear();
+    assert.match(words()["roles-back"] ?? "", /\bBo\b/);
+    ok(await rig.click("core:s:recheck:applications:roles-back", { messageId: card, user: ada, permissions: ["manageServer"] }));
+    assert.deepEqual(await rolesBack(rig), []);
+    ok(await pageAs(rig, "owner", "method", "review", { app: 1, action: "forget" }));
+    assert.equal("roles-back" in words(), false);
+  } finally { rig.close(); }
+});
+
 test("Ruling 65: Accept keeps on record a kept role the position no longer gives, and its line stays", options, async t => {
   const { rig, card, review } = await sentApplication();
   discordDirectory(t, [review]);
