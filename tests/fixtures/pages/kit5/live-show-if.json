@@ -1,0 +1,103 @@
+{
+  "v": 1,
+  "kit": 5,
+  "id": "live-show-if",
+  "title": {
+    "lit": "Kit 5"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "preview",
+      "args": {
+        "on": {
+          "lit": true
+        }
+      }
+    }
+  ],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 5"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "on"
+              },
+              "label": {
+                "lit": "On"
+              },
+              "type": {
+                "lit": "boolean"
+              },
+              "default": {
+                "lit": true
+              }
+            }
+          },
+          {
+            "t": "Text",
+            "p": {
+              "live": {
+                "lit": true
+              },
+              "showIf": {
+                "lit": {
+                  "key": "on",
+                  "equals": true
+                }
+              }
+            },
+            "c": [
+              {
+                "data": 0,
+                "path": [
+                  "answer"
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Tag",
+            "p": {
+              "live": {
+                "lit": true
+              },
+              "text": {
+                "data": 0,
+                "path": [
+                  "label"
+                ]
+              },
+              "showIf": {
+                "lit": {
+                  "key": "on",
+                  "equals": true
+                }
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

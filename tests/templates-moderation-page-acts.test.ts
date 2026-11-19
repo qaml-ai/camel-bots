@@ -65,9 +65,12 @@ function steady(value: unknown, names: ReadonlyMap<string, string>): unknown {
 
 type CaseRow = { guild_id: string; case_id: number; user_id: string; user_name: string; kind: string; status: string; strikes: number; cleared: number; handled_by: string; by_id: string; by_name: string; reason: string; timed_minutes: number };
 
-/** Everything a staff action can change, read back from the rig, and what its runs asked of Discord. */
-function effectsOf(rig: TemplateRig, runs: Run[]) {
-  const names = cardNames(rig), made = runs.flatMap(run => run.calls), now = Date.now();
+/**
+ * Everything a staff action can change, read back from the rig, and what its runs asked of Discord. `now`: the one
+ * instant both twins' timers are read from (`sameAsCard`), so a timer set for a clock time reads the same in each.
+ */
+function effectsOf(rig: TemplateRig, runs: Run[], now: number) {
+  const names = cardNames(rig), made = runs.flatMap(run => run.calls);
   const s = (value: unknown) => steady(value, names);
   const edits = made.filter(call => call.method === "edit");
   return {
@@ -113,8 +116,8 @@ const answerText = (run: Run) => (run.outcome.result as { done?: string } | null
 type Act<T> = (rig: TemplateRig, seeded: T) => Promise<Run | Run[]>;
 interface Twin<T> { start?: () => Promise<TemplateRig>; seed: (rig: TemplateRig) => Promise<T>; card: Act<T>; page: Act<T>; except?: ReadonlyArray<keyof Effects> }
 
-/** One rig: seeded, then acted on; what it did. */
-async function side<T>(twin: Twin<T>, act: Act<T>) {
+/** One rig: seeded, then acted on; what it did, its timers read from `now`. */
+async function side<T>(twin: Twin<T>, act: Act<T>, now: number) {
   TIMED_OUT.clear();
   NSFW.clear();
   const rig = await (twin.start ?? (() => rigWith()))();
@@ -124,14 +127,18 @@ async function side<T>(twin: Twin<T>, act: Act<T>) {
     const acted = await act(rig, seeded);
     const runs = Array.isArray(acted) ? acted : [acted];
     for (const run of runs) ok(run);
-    return { seeded, runs, effects: effectsOf(rig, runs) };
+    return { seeded, runs, effects: effectsOf(rig, runs, now) };
   } finally { rig.close(); }
 }
 
 /** The card's button pressed in one rig, the page's method called in its twin: both did the same (`except` aside). */
 async function sameAsCard<T>(twin: Twin<T>) {
-  const card = await side(twin, twin.card);
-  const page = await side(twin, twin.page);
+  // Both twins' timers are read from this one instant, taken before either runs. Read each from its own end, the hourly
+  // summary (due at the next whole hour) rounded to 1 hour left in one twin and 0 in the other whenever the half hour
+  // fell between them.
+  const now = Date.now();
+  const card = await side(twin, twin.card, now);
+  const page = await side(twin, twin.page, now);
   assert.deepEqual(page.seeded, card.seeded, "the twins were seeded the same way");
   for (const key of Object.keys(card.effects) as Array<keyof Effects>) {
     if (!twin.except?.includes(key)) assert.deepEqual(page.effects[key], card.effects[key], `${key}: the page's method did something else than the card's button`);

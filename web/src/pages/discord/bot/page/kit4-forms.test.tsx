@@ -5,7 +5,7 @@ import { QUARTER_HOURS } from "./dates";
 import { addWords, wordsIn } from "./field-chips";
 import { colourText, COLOUR_PRESETS, hexToHsv, hsvToHex, tickIsDark, typedWhole } from "./field-color";
 import { customText, emojiMatches, readCustom } from "./field-emoji";
-import { cellFlex, cellSpan, fieldRoom, fitsAcross, fullLine, landing, moveRow, stackedColumns } from "./field-list";
+import { cellFlex, cellSize, fieldRoom, fitsAcross, fullLine, landing, moveRow, rowLayout } from "./field-list";
 import { zoneWords } from "./field-date";
 import { liveMessageOf } from "./form-preview";
 import { dataIndexes, errorHeadline } from "./host";
@@ -210,13 +210,13 @@ describe("FieldList (spec 1)", () => {
     expect(landing(middles, 1, 500)).toBe(3);
   });
   it("puts a row's fields side by side only when they fit the list's own width", () => {
-    const narrow = spec1!.fields;
+    const narrow = spec1!.fields.map(field => cellSize(field));
     expect(fitsAcross(narrow, 400)).toBe(false);
     expect(fitsAcross(narrow, 900)).toBe(true);
     expect(fitsAcross(narrow, 0)).toBe(false);
     // A long text, words as chips or a colour each need a row of their own.
     expect(fieldRoom(spec({ type: "text", multiline: true }))).toBe(Infinity);
-    expect(fitsAcross([spec({ type: "color" })], 2000)).toBe(false);
+    expect(fitsAcross([cellSize(spec({ type: "color" }))], 2000)).toBe(false);
   });
   it("finds the cell the server's words are about by its path, in the rows as they were sent", () => {
     const sent: Record<string, readonly ListRow[]> = { questions: spec1!.initial };
@@ -339,11 +339,12 @@ describe("kit 4 forms, critic round 1", () => {
     expect(typedWhole("#F0B232")).toBe("#f0b232");
     expect(typedWhole("f0b232")).toBe("#f0b232");
   });
-  it("grows a row's cells by kind: words twice as fast, short values to their room and 60px more", () => {
-    expect(cellFlex(spec({ type: "text" }))).toEqual({ flex: "2 1 176px" });
-    expect(cellFlex(spec({ type: "select", choices: [{ label: "A", value: "a" }] }))).toEqual({ flex: "1 1 176px", maxWidth: 236 });
-    expect(cellFlex(spec({ type: "emoji" }))).toEqual({ flex: "1 1 136px", maxWidth: 196 });
-    expect(cellFlex(spec({ type: "boolean" }))).toEqual({ flex: "0 0 72px" });
+  it("grows a row's words from their room; a choice, an emoji and a switch keep theirs (kit 5, round 3)", () => {
+    expect(cellFlex(cellSize(spec({ type: "text" })))).toEqual({ flex: "1 1 176px" });
+    expect(cellFlex(cellSize(spec({ type: "select", choices: [{ label: "A", value: "a" }] })))).toEqual({ flex: "0 1 120px" });
+    expect(cellFlex(cellSize(spec({ type: "emoji" })))).toEqual({ flex: "0 1 136px" });
+    expect(cellFlex(cellSize(spec({ type: "boolean" })))).toEqual({ flex: "0 1 72px" });
+    expect(cellFlex(cellSize(spec({ type: "text", multiline: true })))).toEqual({ flex: "1 1 100%" });
     expect(fullLine(spec({ type: "text", multiline: true }))).toBe(true);
     expect(fullLine(spec({ type: "datetime" }))).toBe(true);
     expect(fullLine(spec({ type: "role" }))).toBe(false);
@@ -431,15 +432,17 @@ describe("a window's confirm of bare words (kits 2 and 3 pages)", () => {
 });
 
 describe("kit 4 forms, critic round 2", () => {
-  it("lays a stacked row's cells on columns of at least 176px, words over two of three or more, long kinds a whole line", () => {
-    expect(stackedColumns(300)).toBe(1);
-    expect(stackedColumns(480)).toBe(2);
-    expect(stackedColumns(700)).toBe(3);
-    expect(stackedColumns(900)).toBe(4);
-    expect(cellSpan(spec({ type: "text" }), 3)).toBe("span 2");
-    expect(cellSpan(spec({ type: "text" }), 2)).toBeUndefined();
-    expect(cellSpan(spec({ type: "select", choices: [{ label: "A", value: "a" }] }), 4)).toBeUndefined();
-    expect(cellSpan(spec({ type: "text", multiline: true }), 3)).toBe("1 / -1");
+  it("stacks a row's cells beside its grip and bin, and puts those on a line of their own only for a cell with no room beside them (kit 5, round 3)", () => {
+    // Kit 4's ticket questions: a question of 45 characters, its answer's kind, an example, a switch.
+    const sizes = [spec({ type: "text", max: 45 }), spec({ type: "select", choices: [{ label: "Short", value: "s" }, { label: "Long", value: "l" }] }), spec({ type: "text" }), spec({ type: "boolean" })].map(field => cellSize(field));
+    expect(rowLayout(sizes, 900)).toEqual({ across: true, compact: false });
+    expect(rowLayout(sizes, 500)).toEqual({ across: false, compact: false });
+    // 176px of words (no `max`) don't fit beside the grip and the bin in 280px: they take the row's width. Round 5:
+    // nor does a box of words that would have under 270px there (a phone's list, 324px).
+    expect(rowLayout(sizes, 280)).toEqual({ across: false, compact: true });
+    expect(rowLayout(sizes, 324)).toEqual({ across: false, compact: true });
+    // Measured before it is drawn: stacked, nothing decided.
+    expect(rowLayout(sizes, 0)).toEqual({ across: false, compact: false });
   });
   it("says a preview's own failure as the preview's, and the bot's or the page's in their words", () => {
     expect(errorHeadline({ status: 500, code: "handler_error", message: "boom" }, say, "preview")).toBe("Couldn't show the preview.");

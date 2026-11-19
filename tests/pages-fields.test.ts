@@ -94,6 +94,19 @@ test("picker values require ids from the supplied server and the offered channel
   assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["text"] }), C, targets), null);
 });
 
+test("a thread the check found passes only a channel field whose channelTypes names threads", () => {
+  const T = "200000000000000009", wrong = "That channel isn't in this server. Pick another.";
+  const targets = { channels: [{ id: C, kind: "text" }, { id: T, kind: "thread" }] };
+  assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["text", "thread"] }), T, targets), null);
+  assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["thread"] }), T, targets), null);
+  assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["thread"], multiple: true }), [T], targets), null);
+  // No channelTypes: every kind but threads, as before threads were offered.
+  assert.equal(pagePickerProblem(picker("channel"), T, targets), wrong);
+  assert.equal(pagePickerProblem(picker("channel"), C, targets), null);
+  assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["text"] }), T, targets), wrong);
+  assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["thread"] }), C, targets), wrong);
+});
+
 test("multiple picks check shape, size, repeats and every choice, including empty lists", () => {
   const selected = picker("select", { multiple: true, max: 2, choices: ["a", "b", "c"] });
   for (const value of [[], ["a"], ["b", "a"]]) assert.equal(pagePickerProblem(selected, value), null);
@@ -349,4 +362,19 @@ test("lookalike literal and row field names keep independent checks, offerings a
   const args = { "questions[].channel": C, questions: [{ action: "none", channel: R }] };
   assert.deepEqual(pageVisibleArgs([rows, literal], "save", args), { "questions[].channel": C, questions: [{ action: "none" }] });
   assert.equal(pageFieldValues(pagePickerFields([rows, literal], "save"), args).length, 3);
+});
+
+test("a Submit offers the Form's checked fields and hidden-field rules, regardless of child order", () => {
+  const submit: PageNode = { t: "Submit", p: { action: { lit: "post" }, label: { lit: "Post" } } };
+  const channel = field("channel", "channel", { showIf: { lit: { key: "on", equals: true } } });
+  const list: PageNode = { t: "FieldList", p: { name: { lit: "questions" } }, c: [field("on", "boolean"), channel, field("color", "color")] };
+  for (const before of [false, true]) {
+    const children = [field("on", "boolean"), channel, field("color", "color"), list];
+    const pages = [tree([form("save", before ? [submit, ...children] : [...children, submit])])];
+    assert.deepEqual(pagePickerFields(pages, "post"), pagePickerFields(pages, "save"));
+    const args = { on: false, channel: C, color: 1, questions: [{ on: false, channel: C, color: 2 }] };
+    assert.deepEqual(pageVisibleArgs(pages, "post", args), { on: false, color: 1, questions: [{ on: false, color: 2 }] });
+    const unavailable = [tree([form("save", children)])];
+    assert.ok(offeredFields(pages, unavailable, "post").every(field => field.offered === false));
+  }
 });

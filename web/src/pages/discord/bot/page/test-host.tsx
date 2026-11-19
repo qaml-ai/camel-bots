@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { PageDataFetch, PageNode, PageTree, PageValue } from "@shared/pages";
 import { formatMessage } from "@/i18n";
 import { PageView } from "./render";
-import { fetchArgs, listStore, type CallResult, type DataState, type FetchOptions, type ListStore, type PageHost, type PickKind, type PickList } from "./host";
+import { fetchArgs, listStore, type CallResult, type DataState, type FetchOptions, type ListStore, type PageHost, type PickKind, type PickList, type PictureSource } from "./host";
 
 /** A host for tests: data answers from a table, nothing is fetched, and the settings form is a marker. */
 
@@ -32,13 +32,18 @@ export interface TestHostOptions {
   answer?: CallResult;
   lists?: ListStore;
   /** Kit 3: what picker fields list, by kind (leave out for a host with no lists, as an older one). */
-  pick?: (kind: PickKind, q: string, ids?: readonly string[]) => PickList;
+  pick?: (kind: PickKind, q: string, ids?: readonly string[], threads?: boolean) => PickList;
+  /** Kit 5: the server's pictures (leave out for a host with none: picture fields say upload isn't on). */
+  pictures?: PictureSource;
+  pictureHost?: string;
 }
 
 export function testHost(options: TestHostOptions): PageHost {
-  const { tree, data = {}, byArgs = {}, config = {}, guild = "100000000000000001", botName = "mochi", isOwner = true, preview = false, catalog = {}, calls = [], asked = [], sent = [], answer = { outcome: "ok" }, lists = listStore(), pick } = options;
+  const { tree, data = {}, byArgs = {}, config = {}, guild = "100000000000000001", botName = "mochi", isOwner = true, preview = false, catalog = {}, calls = [], asked = [], sent = [], answer = { outcome: "ok" }, lists = listStore(), pick, pictures, pictureHost } = options;
   return {
     ...(pick ? { usePickList: pick } : {}),
+    ...(pictures ? { pictures } : {}),
+    ...(pictureHost ? { pictureHost } : {}),
     tree, config, guild, locale: "en", botName, isOwner, preview, lists,
     t: (source, values) => formatMessage(source, values, catalog),
     useData: (indexes, fetchOptions: FetchOptions = {}) => {

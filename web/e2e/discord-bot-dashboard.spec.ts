@@ -114,8 +114,8 @@ test("a danger button confirms first, then calls the method and the table refetc
   await page.getByRole("button", { name: "Reset this week" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("Clear every score in this server?");
-  // The window is Discord's: 400px wide, its two buttons one width, the keyboard on Cancel.
-  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  // The window is Discord's: 400px wide, its two buttons one width, the keyboard on Go back.
+  const cancel = dialog.getByRole("button", { name: "Go back" });
   await expect(cancel).toBeFocused();
   // Its width as laid out: the window is still growing in as this reads it.
   const width = (control: Locator) => control.evaluate((el: HTMLElement) => el.offsetWidth);
@@ -125,7 +125,7 @@ test("a danger button confirms first, then calls the method and the table refetc
   expect(await width(dialog.getByRole("button", { name: "Reset this week" }))).toBe(171);
   await cancel.click();
   await expect(dialog).toHaveCount(0);
-  // The cross at its top right does what Cancel does. A 32px box to press with a 16px drawing in it (the cross itself
+  // The cross at its top right does what Go back does. A 32px box to press with a 16px drawing in it (the cross itself
   // is 15px across), its middle 29px from the window's top and right edges.
   await page.getByRole("button", { name: "Reset this week" }).click();
   const cross = dialog.getByRole("button", { name: "Close window", exact: true });
@@ -168,7 +168,7 @@ test("the tickets page: a form with a confirm, and the list refetches without th
   await page.getByRole("button", { name: "Close ticket", exact: true }).first().click();
   // The window's cross is always "Close window": never a second Cancel, never the action's own word.
   const dialog = page.getByRole("alertdialog");
-  await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Go back", exact: true })).toHaveCount(1);
   await expect(dialog.getByRole("button", { name: "Close window", exact: true })).toHaveCount(1);
   await dialog.getByRole("button", { name: "Close ticket", exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -562,8 +562,8 @@ test("dark mode and keyboard: the controls reach focus and take Enter", async ({
   await expect(reset).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("alertdialog")).toBeVisible();
-  // The keyboard starts on Cancel, with its ring.
-  const cancel = page.getByRole("alertdialog").getByRole("button", { name: "Cancel" });
+  // The keyboard starts on Go back, with its ring.
+  const cancel = page.getByRole("alertdialog").getByRole("button", { name: "Go back" });
   await expect(cancel).toBeFocused();
   expect((await focusRing(cancel))[0]).toBe("solid");
   await page.keyboard.press("Escape");

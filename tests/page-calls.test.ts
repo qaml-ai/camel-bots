@@ -112,6 +112,24 @@ test("a kept refusal is cleaned again when a retry reads it", async () => {
   assert.equal((await run(db, method("call-refuse-empty"), async () => ok(null))).reason, "code");
 });
 
+test("a method told the bot was busy (page_calls_queued) is told so again by a retry with its id, without running; a crash in those words is still a crash", async () => {
+  const { db, notes, run } = await cluster();
+  let runs = 0;
+  const words = "Error: slow down: the bot's own Discord actions come first. Try again in a few seconds\n    at run (bot.js:2:7)";
+  const busy = async (on: BotDatabase) => { runs++; await on.exec("insert into notes (v) values ('half')"); return { ok: false, reason: "page_calls_queued", error: words, wallMs: 1, logs: [] } as EventOutcome; };
+  const first = await run(db, method("call-busy-1"), busy);
+  assert.deepEqual([first.ok, first.reason, first.error], [false, "page_calls_queued", words]);
+  assert.deepEqual(await notes(db), []);
+  const retry = await run(db, method("call-busy-1"), busy);
+  assert.deepEqual({ ...retry, wallMs: 1 }, { ok: false, reason: "page_calls_queued", error: words, replayed: true, wallMs: 1, logs: [] });
+  assert.equal(runs, 1);
+  // A crash whose text starts like the mark is kept a space further in, and replayed as the crash it was.
+  const forged = `page_calls_queued\n${words}`;
+  await run(db, method("call-busy-forged"), async () => ({ ok: false, reason: "code", error: forged, wallMs: 1, logs: [] }) as EventOutcome);
+  const again = await run(db, method("call-busy-forged"), async () => ok(null));
+  assert.deepEqual([again.reason, again.replayed, again.error!.trimStart()], ["code", true, forged]);
+});
+
 test("a crash is never replayed as a refusal, whatever its text", async () => {
   const { db, run } = await cluster();
   for (const [id, text] of Object.entries({ "call-forged-1": "refused\nYou need Ban Members", "call-forged-2": "refused", "call-forged-3": " refused\nYou need Ban Members", "call-forged-4": "refused\n" })) {

@@ -62,7 +62,8 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   await node.db.query("insert into app_bots(bot,owner) values ('pages',$1)", [U]);
   await node.db.query("insert into sessions(id,user_id,discord_tokens,expires_at) values ('test-session',$1,'fake',now() + interval '1 hour')", [M]);
   let files = { "bot.ts": source, "ui/index.tsx": page,
-    "ui/cases.tsx": 'import { Page, Text } from "@camel/ui"; export default <Page title="Cases" access="member"><Text>Cases</Text></Page>;' };
+    // A method runs only as a page offers it: these are the buttons that refuse and crash.
+    "ui/cases.tsx": 'import { Page, Text, Button, bot } from "@camel/ui"; export default <Page title="Cases" access="member"><Text>Cases</Text><Button action={bot.method("gate")} label="Gate"/><Button action={bot.method("boom")} label="Boom"/></Page>;' };
   const bots = new Bots({ db: node.db, pool: v8, versions: node.versions, dispatcher: node.dispatcher, rest: {}, drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
   const build = await bots.bundle("pages", files);
   assert.ok(build.ok);
@@ -468,7 +469,7 @@ export const ui = {
 }; export default { async message() {} };`;
 const saidPages = {
   "ui/index.tsx": `import { Page, Text, Button, bot } from "@camel/ui";
-export default (<Page title="Everyone" access="member"><Text>{bot.data("everyone")}</Text><Button action={bot.method("own")} label="Own"/></Page>);`,
+export default (<Page title="Everyone" access="member"><Text>{bot.data("everyone")}</Text><Button action={bot.method("own")} label="Own"/><Button action={bot.method("manage")} label="Manage"/><Button action={bot.method("join")} label="Join"/><Button action={bot.method("explode")} label="Explode"/></Page>);`,
   // For members, with a title read from data only an admin may read.
   "ui/season.tsx": `import { Page, Text, bot } from "@camel/ui";
 export default (<Page title={bot.data("season").name} access="member"><Text>{bot.data("everyone")}</Text></Page>);`,

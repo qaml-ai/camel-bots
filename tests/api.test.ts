@@ -2612,6 +2612,8 @@ test("channel and role settings: listing for the server's managers and its owner
   const STAFF = "800000000000000011", MEMBERS = "800000000000000012", BOT_ROLE = "800000000000000013";
   // A private channel: @everyone can't view it, the app's role can. BOT_USER is the shared app's own Discord user.
   const PRIVATE = "200000000000000036", BOT_USER = "700000000000000001";
+  // Active threads, for a page's channel field that takes them: one in #general, one in the channel the app can't view.
+  const THREAD = "200000000000000037", HIDDEN_THREAD = "200000000000000038";
   let channelsDown = false, rolesDown = false, memberDown = false, generalGone = false;
   const original = discord.handler;
   discord.handler = async request => {
@@ -2638,6 +2640,9 @@ test("channel and role settings: listing for the server's managers and its owner
       ] };
     }
     if (request.path === `/guilds/${GUILD}/emojis`) return { body: [{ id: EMOJI, name: "party", animated: true }] };
+    if (request.path === `/guilds/${GUILD}/threads/active` && request.headers.authorization === "Bot bot-token") {
+      return { body: { threads: [{ id: THREAD, name: "plans", type: 11, parent_id: CHANNEL }, { id: HIDDEN_THREAD, name: "secret", type: 11, parent_id: HIDDEN }], members: [] } };
+    }
     if (request.path === "/users/@me" && request.headers.authorization === "Bot bot-token") return { body: { id: BOT_USER, username: "camel" } };
     if (request.path === `/guilds/${GUILD}/members/${BOT_USER}` && request.headers.authorization === "Bot bot-token") {
       return memberDown ? { status: 503, body: { message: "Service Unavailable" } } : { body: { roles: [BOT_ROLE] } };
@@ -2708,6 +2713,9 @@ test("channel and role settings: listing for the server's managers and its owner
     { id: NEWS, name: "news", kind: "announcement", category: "Chat" },
   ]);
   assert.ok(!channels.body.channels.some((channel: { id: string }) => channel.id === HIDDEN));
+  // A page's channel field that takes threads: the active ones under a channel the list offers, with the same rights.
+  assert.deepEqual((await call(ana, "GET", `${base}/threads`)).body, { threads: [{ id: THREAD, name: "plans", parent: CHANNEL }] });
+  assert.equal((await call(boCookie, "GET", `${base}/threads`)).status, 200);
   assert.deepEqual((await call(ana, "GET", `${base}/emojis`)).body, { emojis: [{ id: EMOJI, name: "party", animated: true }] });
   assert.equal((await call(boCookie, "GET", `${base}/emojis`)).status, 200);
   const roles = await call(ana, "GET", `${base}/roles`);
@@ -2731,6 +2739,7 @@ test("channel and role settings: listing for the server's managers and its owner
   bo = { owner: false, permissions: Permissions.MANAGE_CHANNELS };
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/members?q=a`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/channels`)), [403, "not_a_manager"]);
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/threads`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/roles`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/emojis`)), [403, "not_a_manager"]);
   bo = null;
@@ -2738,7 +2747,7 @@ test("channel and role settings: listing for the server's managers and its owner
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/roles`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/emojis`)), [403, "not_a_manager"]);
   bo = { owner: false, permissions: Permissions.MANAGE_GUILD };
-  for (const picker of ["channels", "roles", "emojis"]) {
+  for (const picker of ["channels", "threads", "roles", "emojis"]) {
     assert.deepEqual(code(await call(boCookie, "GET", `/api/servers/${GUILD}/bots/bot_absent/${picker}`)), [404, "not_found"]);
   }
 
@@ -2768,6 +2777,7 @@ test("channel and role settings: listing for the server's managers and its owner
   anaIn = false;
   assert.deepEqual(code(await call(ana, "GET", `${base}/members?q=a`)), [403, "not_in_server"]);
   assert.deepEqual(code(await call(ana, "GET", `${base}/channels`)), [403, "not_in_server"]);
+  assert.deepEqual(code(await call(ana, "GET", `${base}/threads`)), [403, "not_in_server"]);
   assert.deepEqual(code(await call(ana, "GET", `${base}/roles`)), [403, "not_in_server"]);
   assert.deepEqual(code(await call(ana, "GET", `${base}/emojis`)), [403, "not_in_server"]);
   assert.equal((await save(ana, { greeting: "from outside" })).status, 200);

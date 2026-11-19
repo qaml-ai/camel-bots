@@ -1,3 +1,4 @@
+import { invalidateServerCommands, queueBotServerCommands, queueExistingServerCommands } from "../discord/server-commands.ts";
 import { createHmac, randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest } from "../types.ts";
@@ -254,14 +255,17 @@ export class PublicLinks {
       if (!remove) return guilds;
       if (block) await sql.query(`insert into bot_public_blocks (bot, guild, blocked_by) select bot, guild, $2 from bot_public_servers where bot = $1
         on conflict (bot, guild) do update set blocked_by = excluded.blocked_by, blocked_at = now()`, [bot, user]);
+      await sql.query("select 1 from discord_bindings where bot = $1 and guild = any($2::text[]) order by guild for update", [bot, guilds]);
+      for (const guild of guilds) await queueBotServerCommands(sql, bot, guild);
       await sql.query("delete from discord_bindings where bot = $1 and guild = any($2::text[])", [bot, guilds]);
       await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       await queueGuilds(sql, guilds);
       return guilds;
     });
+    if (remove) invalidateServerCommands(this.db, bot);
     // Start every leave even if one server's gateway is unavailable.
     await this.leaveVoice(bot, guilds);
-    for (const guild of guilds) this.syncLater(bot, guild);
+    await this.syncLater(bot, guilds);
     invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_link_off", { remove, ...(reason ? { reason } : {}) });
     return this.view(bot);
@@ -272,8 +276,18 @@ export class PublicLinks {
       if (result.status === "rejected") console.error(JSON.stringify({ type: "public_voice_leave_failed", bot, guild: guilds[i], error: String(result.reason) }));
     });
   }
-  private syncLater(bot: string, guild: string) {
-    void this.options.bots.syncServer(bot, guild).catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
+  private async syncLater(bot: string, guilds: string[]) {
+    let queued: Set<string>;
+    try { queued = new Set(await queueExistingServerCommands(this.db, null, guilds)); }
+    catch (error) {
+      console.error(JSON.stringify({ type: "public_command_sync_failed", bot, error: (error as Error).message }));
+      return;
+    }
+    for (const guild of guilds) {
+      if (queued.has(guild)) continue;
+      // syncServer takes the bulk lane before its per-server queue reads as well as its Discord writes.
+      void this.options.bots.syncServer(bot, guild, "bulk").catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
+    }
   }
   async unblock(bot: string, user = "team") {
     const guilds = await this.locked(bot, async sql => {
@@ -282,7 +296,8 @@ export class PublicLinks {
       await sql.query("delete from bot_public_blocks where bot = $1 and blocked_by = 'team'", [bot]);
       return (await sql.query("select guild from bot_public_servers where bot = $1", [bot])).rows.map(r => r.guild as string);
     });
-    for (const guild of guilds) this.syncLater(bot, guild);
+    await this.syncLater(bot, guilds);
+    invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_link_off", { unblocked: true });
     return this.view(bot);
   }
@@ -297,16 +312,19 @@ export class PublicLinks {
       if (block) await sql.query(`insert into bot_public_blocks (bot, guild, blocked_by) values ($1, $2, $3)
         on conflict (bot, guild) do update set blocked_by = excluded.blocked_by, blocked_at = now()`, [bot, guild, user]);
       await sql.query("delete from bot_public_adds where guild = $2 and code in (select code from bot_public_links where bot = $1)", [bot, guild]);
+      await sql.query("select 1 from discord_bindings where bot = $1 and guild = $2 for update", [bot, guild]);
+      await queueBotServerCommands(sql, bot, guild);
       await sql.query("delete from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
       await sql.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
       await queueGuilds(sql, [guild]);
       return row;
     });
     if (!removed) return;
+    invalidateServerCommands(this.db, bot, guild);
     await this.leaveVoice(bot, [guild]);
     invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_server_removed", { guild, ...(removed.name ? { server: removed.name } : {}), blocked: block });
-    this.syncLater(bot, guild);
+    await this.syncLater(bot, [guild]);
   }
   async publicBot(code: string, live?: LinkBot) {
     const row = live ?? await this.page(code);

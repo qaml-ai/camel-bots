@@ -1,0 +1,209 @@
+{
+  "v": 1,
+  "kit": 5,
+  "id": "inner-table",
+  "title": {
+    "lit": "Kit 5"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "panels",
+      "args": {}
+    },
+    {
+      "name": "categories",
+      "args": {
+        "panel": {
+          "row": [
+            "id"
+          ]
+        }
+      }
+    },
+    {
+      "name": "category",
+      "args": {
+        "id": {
+          "row": [
+            "id"
+          ]
+        }
+      }
+    }
+  ],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 5"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "opens": {
+            "lit": "panel"
+          }
+        },
+        "row": {
+          "t": "Text",
+          "p": {},
+          "c": [
+            {
+              "row": [
+                "name"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "panel"
+          },
+          "title": {
+            "lit": "Panel"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {
+                "title": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "name"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Table",
+              "p": {
+                "of": {
+                  "data": 1,
+                  "path": []
+                },
+                "columns": {
+                  "lit": [
+                    {
+                      "key": "name",
+                      "label": "Name"
+                    }
+                  ]
+                },
+                "opensOver": {
+                  "lit": "category"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "category"
+          },
+          "title": {
+            "lit": "Category"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {
+                "title": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "name"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "save"
+                },
+                "args": {
+                  "args": {
+                    "id": {
+                      "row": [
+                        "id"
+                      ]
+                    }
+                  }
+                }
+              },
+              "c": [
+                {
+                  "t": "FieldList",
+                  "p": {
+                    "name": {
+                      "lit": "questions"
+                    },
+                    "label": {
+                      "lit": "Questions"
+                    },
+                    "default": {
+                      "data": 2,
+                      "path": [
+                        "questions"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "label"
+                        },
+                        "label": {
+                          "lit": "Question"
+                        },
+                        "type": {
+                          "lit": "text"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

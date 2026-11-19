@@ -1,0 +1,4 @@
+import { Page, Section, Text, Stat, List, Table, Window, Form, Field, FieldList, Submit, Button, Switch, Tag, Message, Modal, bot, config } from "@camel/ui";
+export default <Page title="Kit 5">
+<Modal of={bot.data("dialog")} /><Text>{bot.data("dialog").title}</Text><List of={bot.data("rows")} opens="edit">{(row) => <Text>{row.name}</Text>}</List><Window id="edit" title="Edit">{(row) => <Section><Modal of={row.dialog} /></Section>}</Window>
+</Page>;

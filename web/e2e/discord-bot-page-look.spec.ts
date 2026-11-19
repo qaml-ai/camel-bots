@@ -287,7 +287,7 @@ test("a confirm whose action is too long for half its line stacks the two at ful
   const confirm = page.getByRole("alertdialog");
   await expect(confirm).toBeVisible();
   await still(confirm);
-  const act = await rect(confirm.getByRole("button", { name: "Clear every strike from this list" })), cancel = await rect(confirm.getByRole("button", { name: "Cancel" }));
+  const act = await rect(confirm.getByRole("button", { name: "Clear every strike from this list" })), cancel = await rect(confirm.getByRole("button", { name: "Go back" }));
   const foot = await rect(confirm.locator(".dash-modal-foot"));
   expect(act.width).toBe(foot.width);
   expect(cancel.width).toBe(foot.width);
