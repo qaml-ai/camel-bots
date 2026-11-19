@@ -482,11 +482,12 @@ test("S7. Ticket staff from the setup card: a busy Discord keeps the change and 
   try {
     const { card, channel, state } = await madeStaffChannel(rig);
     const saved = () => JSON.parse(rig.query<{ value: string }>("select value from core_settings where module = 'tickets'")[0]!.value).staffRoles;
-    // Busy: the change is kept (as /settings keeps it), nothing is recorded as done, and the `sync` timer is due.
+    // Busy: the change is kept (as /settings keeps it), every role it may have let in is on record (ruling 54), and the
+    // `sync` timer is due.
     rig.refusals.set("setPermissions", BUSY);
     const busy = await rig.click("tickets:setup:roles", { messageId: card, values: [MEMBER_ROLE] });
     ok(busy);
-    assert.deepEqual([saved(), state()], [[MEMBER_ROLE], [IDS.roleA]]);
+    assert.deepEqual([saved(), state()], [[MEMBER_ROLE], [IDS.roleA, MEMBER_ROLE]]);
     assert.equal(problems(rig, "access").length, 0);
     assert.ok(timerDue(rig, IDS.guildA, "sync"));
     // The card says what the roles do, and nothing about who the staff channel lets in yet (it names the channel as before).
@@ -554,7 +555,7 @@ test("S7. Ticket staff changed on the /settings page while Discord is busy: the 
     const changed = await rig.click("core:s:set:tickets:staffRoles", { values: [IDS.roleB] });
     ok(changed);
     assert.match(rig.query<{ value: string }>("select value from core_settings where module = 'tickets'")[0]!.value, new RegExp(IDS.roleB));
-    assert.deepEqual(state(), [IDS.roleA], "nothing is recorded as done");
+    assert.deepEqual(state(), [IDS.roleA, IDS.roleB], "every role it may have let in is on record (ruling 54)");
     assert.ok(timerDue(rig, IDS.guildA, "sync"));
     rig.refusals.delete("setPermissions");
     const later = await fire(rig, IDS.guildA, Date.now(), "sync");
