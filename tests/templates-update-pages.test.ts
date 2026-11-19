@@ -255,8 +255,10 @@ test("a plan blocked by an edit, or with a data fix pending, has no pages", asyn
   assert.equal(blocked.state, "blocked");
   assert.equal("pages" in blocked, false);
   assert.ok(!blocked.files.some(file => file.action === "page" || file.action === "export"));
-  const data = { ...CHANGELOG, entries: CHANGELOG.entries.map(entry => entry.version === TO ? { ...entry, data: true } : entry) };
-  assert.ok(data.entries.find(entry => entry.version === TO)!.files.includes(VERSION_TS));
+  // The newest fix to lib/core's version, made a data fix: it is pending for a bot on release 19's lib/core.
+  const fix = Math.max(...CHANGELOG.entries.filter(entry => entry.files.includes(VERSION_TS)).map(entry => entry.version));
+  assert.ok(fix > 19);
+  const data = { ...CHANGELOG, entries: CHANGELOG.entries.map(entry => entry.version === fix ? { ...entry, data: true } : entry) };
   const held = asked(old, { changelog: data });
   assert.equal(held.state, "manual_data");
   assert.equal("pages" in held, false);
