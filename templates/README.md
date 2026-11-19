@@ -113,7 +113,8 @@ decision and undo as the move; every plan's `pages` says what a request would ad
 it holds the bot's storage mode: it gets `UI_EXPORT` by one anchored edit (`uiExportEdit`: `Ui` in its one camel-bots
 type import, the export after its tools line), or already has it, or the page is not added and camel-builder gets the
 lines to add by hand. A page is not added either when the owner deleted it (a record and no file), lib/core after the
-move is older than `PAGES_CORE`, any of the module's code differs from the template's, the bot would lose the Settings
+move is older than `PAGES_CORE`, any of the module's or lib/core's code differs from the template's (compose.ts checks
+every page call), the bot would lose the Settings
 page it has with no page of its own (`manifest.config`), or the modules' page handlers (32 data and 32 methods) or the
 bot's pages (10) would pass a bot's limits. If the release's check refuses a page, the fixes go again without the
 pages and bot.ts's line, in the same lock, and the decision's `detail.pagesDropped` says why. The owner's no to a

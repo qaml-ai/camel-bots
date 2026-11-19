@@ -95,11 +95,12 @@ const MODULE_CODE = /\.m?[tj]s$/;
 /**
  * The pages of installed modules the bot never had, on `after` (its sources with this plan's moves). One is added at
  * the latest release where the bot has no file at its path and no record of one (a record and no file: the owner
- * deleted it), lib/core can hold pages (PAGES_CORE), and the module's code is the template's, every file of it. Then
- * the pages go in compose order while: the bot keeps a Settings page of its own (a bot with no page and settings fields
- * has one, and any page would take its place); bot.ts takes the export by uiExportEdit, or has it; the modules'
- * handlers fit a bot's (an export not there yet hands over every installed module's); and the bot stays within its ten
- * pages. A page at the path already, the bot's own or a copy, is the moving rules' (planUpdate).
+ * deleted it), lib/core can hold pages (PAGES_CORE), and the code under the page is the template's: every file of the
+ * module and of lib/core, whose compose.ts checks every page call. Then the pages go in compose order while: the bot
+ * keeps a Settings page of its own (a bot with no page and settings fields has one, and any page would take its place);
+ * bot.ts takes the export by uiExportEdit, or has it; the modules' handlers fit a bot's (an export not there yet hands
+ * over every installed module's); and the bot stays within its ten pages. A page at the path already, the bot's own or
+ * a copy, is the moving rules' (planUpdate).
  */
 function planPages(input: PlanInput, after: Readonly<Record<string, string>>, installed: readonly string[], recorded: ReadonlySet<string>): { plan: PagePlan; botTs?: string } {
   const { latest, handlers = {}, ownSettings = false } = input;
@@ -112,7 +113,8 @@ function planPages(input: PlanInput, after: Readonly<Record<string, string>>, in
     if (!Object.hasOwn(latest, path) || Object.hasOwn(after, path)) continue;
     if (recorded.has(path)) { skip(path, "deleted", "It was deleted from this bot, so it stays deleted."); continue; }
     if (core < PAGES_CORE) { skip(path, "core", `The bot's lib/core is version ${core}, older than pages need (version ${PAGES_CORE}).`); continue; }
-    const code = (files: Readonly<Record<string, string>>) => Object.keys(files).filter(file => file.startsWith(`lib/${id}/`) && MODULE_CODE.test(file));
+    // lib/core's too: who may read and act through a page is checked there (compose.ts: uiFor, admit), not in the module.
+    const code = (files: Readonly<Record<string, string>>) => Object.keys(files).filter(file => (file.startsWith(`lib/${id}/`) || file.startsWith("lib/core/")) && MODULE_CODE.test(file));
     const own = [...new Set([...code(latest), ...code(after)])].sort().find(file => after[file] !== latest[file]);
     if (own) { skip(path, "own_code", `${own} is this bot's own version, so the ${id} dashboard page isn't added: the page is made for the template's code.`); continue; }
     wanted.push(path);

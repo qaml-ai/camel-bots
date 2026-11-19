@@ -287,6 +287,19 @@ test("a module whose code is the owner's gets no page, and the words name the fi
   assert.deepEqual(asked({ ...files, "lib/moderation/README.md": "mine" }, { records }).pages?.add, [PAGE]);
 });
 
+test("an owner's own lib/core is their code too: every page call is checked in compose.ts, so the page waits, and the words name the file", async () => {
+  const { files } = await without(["moderation"]);
+  const records = recordsOf(files);
+  const compose = "lib/core/compose.ts";
+  // An edit no fix has changed since its base: the move keeps it and blocks nothing, and the page isn't added on it.
+  const looser = asked({ ...files, [compose]: `${files[compose]}// mine: a looser gate\n` }, { records });
+  assert.deepEqual(untouched(looser), ["current", []]);
+  assert.deepEqual(looser.pages?.skipped, [{ path: PAGE, reason: "own_code", why: `${compose} is this bot's own version, so the moderation dashboard page isn't added: the page is made for the template's code.` }]);
+  // A code file the owner added to lib/core counts too; its README doesn't.
+  assert.deepEqual(asked({ ...files, "lib/core/mine.ts": "export const mine = 1;\n" }, { records }).pages?.skipped.map(skip => [skip.reason, skip.why.split(" ")[0]]), [["own_code", "lib/core/mine.ts"]]);
+  assert.deepEqual(asked({ ...files, "lib/core/README.md": "mine" }, { records }).pages?.add, [PAGE]);
+});
+
 test("a bot whose lib/core is still older than PAGES_CORE after the move (a 5 between pages and core 6) gets no page", async () => {
   const { files } = await without(["moderation"]);
   const five = `export const CORE_VERSION = ${PAGES_CORE - 1};\n`;
