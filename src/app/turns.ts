@@ -289,8 +289,11 @@ export class Turns {
     // A shared-app bot's answer in a DM starts each message with its name line, as its other DM messages do.
     const from = !preview ? await this.dmSender(row) : null;
     const dm = from ? { nameLine: nameLine(from.bot, from.chats), posted: () => this.options.dms?.add("bot_reply") } : {};
+    // Its requests are the bot's agents' (`bot:stream`, so a stranger's turns can't hold back the bot's own events) and
+    // the person's who started it, for the guard on Discord's refusals (src/discord/invalid-requests.ts).
+    const guard = { who: () => `${row.bot}:stream`, ...(row.user_id ? { actor: () => row.user_id! } : {}) };
     return new TurnStream({
-      bot: row.bot, dm: inDm(row), rest: inDm(row) && rest instanceof DiscordRest ? rest.within({ dm: true, dmSource: { kind: "bot", bot: row.bot, guild: row.guild } }) : rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream, depth: row.chain ?? 1,
+      bot: row.bot, dm: inDm(row), rest: rest instanceof DiscordRest ? rest.within({ ...(inDm(row) ? { dm: true, dmSource: { kind: "bot" as const, bot: row.bot, guild: row.guild } } : {}), ...guard }) : rest, guard, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream, depth: row.chain ?? 1,
       ...(this.options.personas && !preview && rest instanceof DiscordRest ? { personas: { sends: this.options.personas, guild: guildOf(row, rest), ...replyOf(row) } } : {}),
       ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
       save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },

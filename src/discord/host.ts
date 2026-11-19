@@ -498,6 +498,23 @@ export class DiscordBotHost implements DiscordHost {
   readonly #who = () => this.#pageScoped ? `${this.#bot}:page` : this.#keyed ?? this.#bot;
   /** The last `#rateKey`. */
   #keyed: string | undefined;
+  /** What the event's persona requests carry: its observer, and whose they are (Personas' `Via`). */
+  get #personaVia(): Pick<RequestOptions, "observe" | "who" | "actor"> {
+    return { observe: this.#observe, who: this.#who, actor: this.#actor };
+  }
+  /**
+   * Whose doing the event is, for the guard's count of one person's refusals (invalid-requests.ts): its user; another
+   * camel bot, for its message (they all post as the app's user, which is no one person); else its server, so an
+   * event no one is named for (a deletion, a schedule) stops with its server's.
+   */
+  readonly #actor = () => {
+    const event = this.#event as { user?: { id?: unknown } | null; guild?: Snowflake | null; message?: { fromBot?: { camelBot?: string } } };
+    const user = typeof event.user?.id === "string" ? event.user.id : undefined;
+    if (user && user !== this.#app) return user;
+    const camel = event.message?.fromBot?.camelBot;
+    if (camel) return `camel:${camel}`;
+    return event.guild ? `guild:${event.guild}` : undefined;
+  };
   /** Counts each of the event's Discord requests in `spent`. */
   readonly #observe: NonNullable<RequestOptions["observe"]> = call => {
     this.#spent.calls++;
@@ -515,7 +532,7 @@ export class DiscordBotHost implements DiscordHost {
     const deadline = options.deadline;
     const eventEnd = deadline === undefined ? null : typeof deadline === "function" ? deadline : () => deadline;
     const waitBy = eventEnd && (() => eventEnd() - WAIT_ROOM_MS);
-    this.#rest = options.rest.within({ dmSource: { kind: "bot", bot: options.event.bot, guild: options.event.guild }, ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy && eventEnd ? { waitBy, sendBy: () => eventEnd() - SEND_ROOM_MS } : {}), observe: this.#observe, who: this.#who });
+    this.#rest = options.rest.within({ dmSource: { kind: "bot", bot: options.event.bot, guild: options.event.guild }, ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy && eventEnd ? { waitBy, sendBy: () => eventEnd() - SEND_ROOM_MS } : {}), observe: this.#observe, who: this.#who, actor: this.#actor });
     this.#app = options.applicationId;
     this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;
@@ -1198,7 +1215,7 @@ export class DiscordBotHost implements DiscordHost {
   async #persona(channel: Snowflake): Promise<Persona | null> {
     if (!this.#personas) return null;
     const guild = channel === this.#event.channel ? this.#event.guild : () => this.#guildOf(channel).catch(() => null);
-    return this.#personas.persona(this.#bot, guild, channel, (message) => this.#log(message, "warn"), this.#observe);
+    return this.#personas.persona(this.#bot, guild, channel, (message) => this.#log(message, "warn"), this.#personaVia);
   }
 
   /** Log a split once per event. Check the complete text for invites before the first part of a DM goes out. */
@@ -1272,7 +1289,7 @@ export class DiscordBotHost implements DiscordHost {
       if (persona) {
         // A reaction's message may be a bot's (the app's, or a webhook's): only a message's or an edit's author is named.
         const author = e.kind === "reaction" ? null : e.user.id;
-        const id = await this.#personas!.send(persona, asPersonaReply(await this.#rolePings(payload, e.channel, true), replyLine(e.guild!, e.channel, e.message.id, author)), files, nonce.nonce, sendDepth(e), this.#observe);
+        const id = await this.#personas!.send(persona, asPersonaReply(await this.#rolePings(payload, e.channel, true), replyLine(e.guild!, e.channel, e.message.id, author)), files, nonce.nonce, sendDepth(e), this.#personaVia);
         if (id) { this.#acted = true; return { id }; }
       }
       const sent = await this.#dmPost(dmUser, e.channel, await this.#pings(await this.#rolePings(payload, e.channel), e.channel), (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
@@ -1339,7 +1356,7 @@ export class DiscordBotHost implements DiscordHost {
     await this.#checkDmChannelInvite(target, built, splitInvite);
     const persona = await this.#persona(target);
     if (persona) {
-      const id = await this.#personas!.send(persona, await this.#rolePings(payload, target, true), files, nonce.nonce, sendDepth(this.#event), this.#observe);
+      const id = await this.#personas!.send(persona, await this.#rolePings(payload, target, true), files, nonce.nonce, sendDepth(this.#event), this.#personaVia);
       if (id) { this.#acted = true; return { id }; }
     }
     const dmUser = this.#inDm(target) ? this.#dmUser() : null;
@@ -1372,7 +1389,7 @@ export class DiscordBotHost implements DiscordHost {
       body = await this.#rolePings(body, target, !!webhook);
       // After a deferred update, @original is the message the component is on (this also works for ephemeral ones).
       if (componentMessage) await this.#viaHook("edit", async () => this.#rest.patch(`${this.#hook()}/messages/@original`, { dm: this.#inDm(target), auth: false, body: await this.#pings(body, target, true), ...uploading(files) }));
-      else if (webhook) await this.#personas!.edit(webhook, target, messageId, body, files, this.#observe);
+      else if (webhook) await this.#personas!.edit(webhook, target, messageId, body, files, this.#personaVia);
       else await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { dm: this.#inDm(target), body: await this.#pings(body, target, true), ...uploading(files) });
     };
     try {
@@ -1401,7 +1418,7 @@ export class DiscordBotHost implements DiscordHost {
     const webhook = componentMessage ? null : await this.#personas?.webhookOf(target, messageId);
     try {
       if (componentMessage) await this.#viaHook("delete", () => this.#rest.delete(`${this.#hook()}/messages/@original`, { auth: false }));
-      else if (webhook) await this.#personas!.delete(webhook, target, messageId, this.#observe);
+      else if (webhook) await this.#personas!.delete(webhook, target, messageId, this.#personaVia);
       else await this.#rest.delete(`/channels/${target}/messages/${messageId}`);
       this.#acted = true;
     } catch (error) {

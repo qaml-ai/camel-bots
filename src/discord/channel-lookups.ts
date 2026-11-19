@@ -23,7 +23,8 @@ export async function lookupChannel<T>(rest: DiscordRest, bot: string, channel: 
   if (hit && hit.until > Date.now()) throw hit.error;
   const done = await room();
   let raw: T;
-  try { raw = await rest.get<T>(`/channels/${channel}`); }
+  // Its own memory, below: a minute, as pages' checks were reviewed with (docs/design/pages.md §10).
+  try { raw = await rest.get<T>(`/channels/${channel}`, { remember: false }); }
   catch (error) {
     if (!(error instanceof DiscordApiError && (error.status === 403 || error.status === 404))) {
       done(null);

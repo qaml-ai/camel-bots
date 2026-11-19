@@ -11,6 +11,7 @@ import { HostError } from "./manage.ts";
 import type { Snowflake } from "../types.ts";
 import { THREAD_TYPES, isSnowflake } from "./api.ts";
 import type { DiscordRest } from "./rest.ts";
+import { DiscordHeldError } from "./invalid-requests.ts";
 
 interface RawChannel {
   id: Snowflake;
@@ -64,8 +65,9 @@ export class ThreadMap {
         this.#channel(raw);
         return this.#parents.get(channel) ?? null;
       })
-      // Refusals live for 60 seconds in lookupChannel; transient errors are never remembered.
-      .catch(error => { if (error instanceof HostError) throw error; return null; })
+      // Refusals live for 60 seconds in lookupChannel; transient errors are never remembered. A host's lookup (one with
+      // `room`) held by the guard (invalid-requests.ts) says so, rather than "not added"; the gateway's is no answer.
+      .catch(error => { if (error instanceof HostError || (room && error instanceof DiscordHeldError)) throw error; return null; })
       .finally(() => this.#lookups.delete(key));
     this.#lookups.set(key, lookup);
     return lookup;
