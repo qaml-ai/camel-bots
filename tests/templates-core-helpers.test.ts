@@ -100,7 +100,7 @@ test("checkSetting: each kind of setting, clean and refused, as /settings checks
 
 test("plainText: a problem's words with no Discord markup, and a channel always \"the channel\", never its name", () => {
   assert.equal(plainText(`<#${B}> was deleted. Pick another channel.`), "The channel was deleted. Pick another channel.");
-  assert.equal(plainText(`The bot can't see <#${B}>: its role needs View Channel there.`), "The bot can't see the channel: its role needs View Channel there.");
+  assert.equal(plainText(`The bot can't see <#${B}>. Its role needs View Channel there.`), "The bot can't see the channel. Its role needs View Channel there.");
   // The host's "channel <id>", even with the name it gave (which may be another server's channel).
   assert.equal(plainText(`Discord refused it in <#${A}>: this bot isn't added to channel ${C} (#spam): it can only use the channels it is added to`),
     "Discord refused it in the channel: this bot isn't added to the channel: it can only use the channels it is added to");
@@ -283,7 +283,7 @@ for (const storage of ["server", "bot"] as const) {
       if (storage === "server") assert.deepEqual([stored(IDS.guildA), stored(null)], [["alerts", "live", "role"], ["live"]]);
       read = await problems(rig);
       assert.deepEqual(read.rows.map(row => row.purpose).sort(), ["alerts", "live", "role"]);
-      assert.deepEqual(byPurpose(read.rows).live, ["no_permission", "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there.", IDS.general], "the newer");
+      assert.deepEqual(byPurpose(read.rows).live, ["no_permission", "The bot can't post in the channel. Its role needs Send Messages and Embed Links there.", IDS.general], "the newer");
       rig.refuse.set(IDS.general, NOT_ADDED);
 
       // The host's words kept as they are (as helpdesk's core.problem keeps them): its "channel <id> (#general)" is
