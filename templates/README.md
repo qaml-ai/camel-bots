@@ -86,6 +86,10 @@ and adding a module never writes over the `lib/core` a bot has. So
 `use_template` refuses to add a module with a page to a bot whose `lib/core` is older, writes nothing, and tells
 camel-builder to update the bot's template parts first (`template_updates`, then `update_templates` with the owner's
 yes) and then add the module. It refuses in that case only: a module without a page is added to any bot as before.
+So a catalog module calls no core API newer than those cores have: `CORE_API_SINCE` (same file) says which core first
+had each call, and `tests/templates-pages-copy.test.ts` scans every module's code against `PAGES_CORE` for a module
+with a page and release 19's core (3) for one without. The first module with a page to call `checkIdsIn` (core 7)
+raises `PAGES_CORE` to 7.
 
 Bots' copies are recorded in `bot_template_files`: each copied file's original hash and templates version.
 Source lives in camelRun, so a table keeps the record outside the files the builder can see and edit.

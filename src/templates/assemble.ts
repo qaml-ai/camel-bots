@@ -206,9 +206,20 @@ export function templatesCoreVersion(dir = TEMPLATES): number {
 
 /**
  * The first lib/core that can hold a module's dashboard page: Module.ui and compose's `ui` for bot.ts to export (4), and
- * what pages call on core (6: checkSetting, checkSettingIn, problems, and `needs` with no manifest flag).
+ * what pages call on core (6: checkSetting, checkSettingIn, problems, and `needs` with no manifest flag). A module with
+ * a page calls no core API newer than this (CORE_API_SINCE): the first that calls checkIdsIn raises it to 7.
  */
 export const PAGES_CORE = 6;
+
+/**
+ * The core version that first had each call a module can make on core (`core.<name>(…)`), for those core gained after
+ * release 19's core (3). An add never writes over the lib/core a bot has, so a catalog module calls one only when every
+ * core use_template adds it to has it: PAGES_CORE's for a module with a page, release 19's for one without
+ * (tests/templates-pages-copy.test.ts scans their code). `core.storage` (5) and `core.eventGuild` (release 27) are
+ * values, not calls: a core before them leaves them undefined, and a module reading them says what that means
+ * (storage: "bot", as every bot on those cores is; eventGuild: roblox's reads.ts, character's store.ts).
+ */
+export const CORE_API_SINCE: Readonly<Record<string, number>> = { checkSetting: 6, checkSettingIn: 6, problems: 6, checkIdsIn: 7 };
 
 /**
  * Why a bot can't be given these modules, each with a dashboard page, or null when it can. `bot` is its lib/core's
