@@ -51,6 +51,15 @@ const WAITING = "handed_at > 0 and handoff_at = 0 and card_done = 0";
 /** Not asked privately (askedPrivately in store.ts, by its mode or its shape), in SQL. */
 const NOT_PRIVATE = "mode != 'private' and not (message_id = '' and mode != 'agent' and channel_id != '')";
 const OPEN = "status in ('unknown', 'unsure')";
+// The reads of kept questions below, made of fixed pieces only: SHOWN (store.ts) is fixed text with its own `?`.
+const COUNTS_SQL = `select coalesce(sum(handed_at > 0 and handoff_at = 0 and card_done = 0), 0) as waiting,
+  count(distinct case when status in ('unknown', 'unsure') and asked_at >= ? then norm end) as unanswered,
+  coalesce(sum(status in ('unknown', 'unsure') and asked_at >= ?), 0) as unanswered_times from helpdesk_questions where guild_id = ? and ${SHOWN}`;
+const USED_SQL = `select count(distinct j.value) as total from helpdesk_questions q, json_each(q.notes) j where q.guild_id = ? and q.asked_at >= ? and ${SHOWN}`;
+const SAME_SQL = `select norm, count(*) as total from helpdesk_questions where guild_id = ? and ${SHOWN} and status in ('unknown', 'unsure')
+  and norm in (select value from json_each(?)) group by norm`;
+const RECENT_SQL = `select j.value as id, count(distinct q.id) as total from helpdesk_questions q, json_each(q.notes) j
+  where q.guild_id = ? and ${SHOWN} and q.asked_at >= ? and j.value in (select value from json_each(?)) group by j.value`;
 
 function pageOf(args: Args, most: number) {
   const whole = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
@@ -230,15 +239,11 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     const guild = who.guild.id, now = Date.now(), settings = await core.settings(guild), state = await readState(ctx, guild);
     const shown = shownIn(settings.helpChannels);
     const [counts] = await ctx.sql.query<{ waiting: number; unanswered: number; unanswered_times: number }>(
-      `select coalesce(sum(handed_at > 0 and handoff_at = 0 and card_done = 0), 0) as waiting,
-       count(distinct case when status in ('unknown', 'unsure') and asked_at >= ? then norm end) as unanswered,
-       coalesce(sum(status in ('unknown', 'unsure') and asked_at >= ?), 0) as unanswered_times from helpdesk_questions where guild_id = ? and ${SHOWN}`,
-      now - LIMITS.keepMs, now - LIMITS.keepMs, guild, shown);
+      COUNTS_SQL, now - LIMITS.keepMs, now - LIMITS.keepMs, guild, shown);
     const week = await weekCounts(ctx, guild, settings.helpChannels);
     const [notes] = await ctx.sql.query<{ notes: number; flagged: number }>(
       "select count(*) as notes, coalesce(sum(unhelpful >= helpful + 3), 0) as flagged from helpdesk_notes where guild_id = ?", guild);
-    const [used] = await ctx.sql.query<{ total: number }>(
-      `select count(distinct j.value) as total from helpdesk_questions q, json_each(q.notes) j where q.guild_id = ? and q.asked_at >= ? and ${SHOWN}`, guild, now - 7 * DAY, shown);
+    const [used] = await ctx.sql.query<{ total: number }>(USED_SQL, guild, now - 7 * DAY, shown);
     const ping = await ctx.sql.query("select user_id from helpdesk_pings where guild_id = ? and user_id = ?", guild, who.user.id);
     const imported = await ctx.sql.query<{ source_channel: string; total: number }>(
       "select source_channel, count(*) as total from helpdesk_notes where guild_id = ? and source = 'import' group by source_channel", guild);
@@ -332,9 +337,7 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     const [count] = await ctx.sql.query<{ total: number }>(countSql, ...params);
     const rows = await ctx.sql.query<Question & { times?: number }>(rowsSql, ...params, limit, offset);
     const norms = [...new Set(rows.filter(open).map(row => row.norm))];
-    const same = view !== "unanswered" && norms.length ? await ctx.sql.query<{ norm: string; total: number }>(
-      `select norm, count(*) as total from helpdesk_questions where guild_id = ? and ${SHOWN} and status in ('unknown', 'unsure')
-       and norm in (select value from json_each(?)) group by norm`, guild, shown, JSON.stringify(norms)) : [];
+    const same = view !== "unanswered" && norms.length ? await ctx.sql.query<{ norm: string; total: number }>(SAME_SQL, guild, shown, JSON.stringify(norms)) : [];
     const byWording = new Map(same.map(row => [row.norm, row.total]));
     const ids = [...new Set(rows.filter(row => row.mode === "notes" || row.mode === "quote").flatMap(row => idList(row.notes)))];
     const sources = ids.length ? await ctx.sql.query<{ id: number; title: string }>(
@@ -406,9 +409,7 @@ async function notes(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCore) 
     const [count] = await ctx.sql.query<{ total: number }>(countSql, ...params);
     const rows = await ctx.sql.query<Note>(rowsSql, ...params, limit, offset);
     const recent = rows.length ? await ctx.sql.query<{ id: number; total: number }>(
-      `select j.value as id, count(distinct q.id) as total from helpdesk_questions q, json_each(q.notes) j
-       where q.guild_id = ? and ${SHOWN} and q.asked_at >= ? and j.value in (select value from json_each(?)) group by j.value`,
-      guild, shownIn((await core.settings(guild)).helpChannels), Date.now() - 30 * DAY, JSON.stringify(rows.map(row => row.id))) : [];
+      RECENT_SQL, guild, shownIn((await core.settings(guild)).helpChannels), Date.now() - 30 * DAY, JSON.stringify(rows.map(row => row.id))) : [];
     const uses = new Map(recent.map(row => [row.id, row.total]));
     return { rows: rows.map(row => noteRowOf(row, uses.get(row.id) ?? 0)), total: count!.total };
   });

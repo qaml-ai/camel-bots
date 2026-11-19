@@ -251,22 +251,24 @@ export async function bumpDay(ctx: Ctx, guild: string, counts: DayCounts): Promi
     guild, utcDay(), ...DAY.map(column => counts[column] ?? 0));
 }
 
+// Statements made of fixed pieces only (SHOWN is fixed text with its own `?`): every value is a bound parameter.
+const WEEK_SQL = `select coalesce(sum(asked), 0) as asked, coalesce(sum(written + quoted), 0) as answered, coalesce(sum(helpful), 0) as helpful,
+  coalesce(sum(unhelpful), 0) as unhelpful, (select count(*) from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure')
+  and asked_at >= ? and ${SHOWN}) as unanswered from helpdesk_days where guild_id = ? and day >= ?`;
+const UNANSWERED_SQL = `select * from (select *, count(*) over (partition by norm) as times, row_number() over (partition by norm order by asked_at desc, id desc) as place
+  from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure') and asked_at >= ? and ${SHOWN}) where place = 1 order by asked_at desc, id desc`;
+
 /** The last 7 days (the weekly summary, the settings page). `helpChannels`: today's, for SHOWN. */
 export async function weekCounts(ctx: Ctx, guild: string, helpChannels: readonly string[]): Promise<{ asked: number; answered: number; helpful: number; unhelpful: number; unanswered: number }> {
   const since = Date.now() - 7 * 86_400_000;
   const [week] = await ctx.sql.query<{ asked: number; answered: number; helpful: number; unhelpful: number; unanswered: number }>(
-    `select coalesce(sum(asked), 0) as asked, coalesce(sum(written + quoted), 0) as answered, coalesce(sum(helpful), 0) as helpful,
-     coalesce(sum(unhelpful), 0) as unhelpful, (select count(*) from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure')
-     and asked_at >= ? and ${SHOWN}) as unanswered from helpdesk_days where guild_id = ? and day >= ?`, guild, since, shownIn(helpChannels), guild, utcDay(since));
+    WEEK_SQL, guild, since, shownIn(helpChannels), guild, utcDay(since));
   return week!;
 }
 
 /** The unanswered questions since `since`, one per wording (the newest), with how often each was asked. `helpChannels`: today's, for SHOWN. */
 export function unansweredGroups(ctx: Ctx, guild: string, since: number, helpChannels: readonly string[]): Promise<Array<Question & { times: number }>> {
-  return ctx.sql.query<Question & { times: number }>(
-    `select * from (select *, count(*) over (partition by norm) as times, row_number() over (partition by norm order by asked_at desc, id desc) as place
-     from helpdesk_questions where guild_id = ? and status in ('unknown', 'unsure') and asked_at >= ? and ${SHOWN}) where place = 1 order by asked_at desc, id desc`,
-    guild, since, shownIn(helpChannels));
+  return ctx.sql.query<Question & { times: number }>(UNANSWERED_SQL, guild, since, shownIn(helpChannels));
 }
 
 /** Close the unanswered questions worded the same way, returning how many changed. */
