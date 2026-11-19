@@ -142,7 +142,7 @@ test("SF1. 60 transcript jobs onto the staff cards (no Transcripts channel): the
 // ---- SF2: each place has its own access problem ------------------------------------------------------------------
 
 /** The test server's Member role (src/app/preview.ts): Ticket staff from the setup card must be one of its roles. */
-const MEMBER_ROLE = "100000000000000012";
+const MEMBER_ROLE = "100000000000000012", MODERATOR_ROLE = "100000000000000011";
 
 test("SF2. the staff channel's access problem stays when a Move works, and a refused Move has its own: each clears only itself", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
@@ -175,6 +175,34 @@ test("SF2. the staff channel's access problem stays when a Move works, and a ref
     assert.deepEqual(problems(rig, "access"), []);
     assert.equal(problems(rig, "move").length, 1);
     assert.deepEqual(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles), [MEMBER_ROLE]);
+  } finally { rig.close(); }
+});
+
+test("a staff channel sync cut short by a busy Discord forgets no role it let in: the next change takes it out, the timer lets every staff role in again", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { run } = await panel(rig);
+    const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
+    set(rig, { staffRoles: [IDS.roleA] });
+    ok(await rig.click("tickets:setup:make", { messageId: card }));
+    const madeRoles = () => [...(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles) as string[])].sort();
+    const perms = (done: Run | undefined) => (done?.calls ?? []).filter(call => call.method === "setPermissions").map(call => [(call.args[1] as { role?: string }).role, call.args[2] === null ? "out" : "in"]);
+    const real = rig.refusals.get.bind(rig.refusals);
+    let n = 0;
+    (rig.refusals as unknown as { get: (key: string) => string | Error | undefined }).get = (key: string) => (key === "setPermissions" && ++n === 2 ? BUSY : real(key));
+    const member = await rig.click("tickets:setup:roles", { messageId: card, values: [MEMBER_ROLE] });
+    delete (rig.refusals as unknown as { get?: unknown }).get;
+    ok(member);
+    // Member went in; taking roleA out was busy: both kept as let in.
+    assert.deepEqual([perms(member), madeRoles()], [[[MEMBER_ROLE, "in"], [IDS.roleA, "out"]], [IDS.roleA, MEMBER_ROLE].sort()]);
+    const moderator = await rig.click("tickets:setup:roles", { messageId: card, values: [MODERATOR_ROLE] });
+    ok(moderator);
+    assert.deepEqual([perms(moderator), madeRoles()], [[[MODERATOR_ROLE, "in"], [IDS.roleA, "out"], [MEMBER_ROLE, "out"]], [MODERATOR_ROLE]]);
+    rig.exec("update core_timers set due = ? where module = 'tickets' and kind = 'sync'", Date.now() - 1_000);
+    rig.alarms.set("core:timer", Date.now());
+    const later = await rig.alarm();
+    ok(later);
+    assert.deepEqual([perms(later), madeRoles()], [[[MODERATOR_ROLE, "in"]], [MODERATOR_ROLE]]);
   } finally { rig.close(); }
 });
 
