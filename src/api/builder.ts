@@ -3276,7 +3276,8 @@ export class Builder {
               ...(file.manualMerge ? { why: "This file needs a manual merge." } : {}), preview: file.preview })),
             ...(pages ? { pages: { add: pageModules(pages.add), notAdded: notAddedPages(pages, owner), what: TEMPLATE_PAGES_WHAT } } : {}),
             canApply, why: canApply ? null : !owner ? TEMPLATE_OWNER_ONLY : plan.draftInProgress ? "The draft is in progress. Publish or discard it and wait for its worker before updating templates." : plan.reason,
-            lastUpdate: await updates.lastUpdate(found.id),
+            // Nor an undo: undo_template_update is the owner's alone too.
+            lastUpdate: await updates.lastUpdate(found.id).then(last => (last && !owner ? { ...last, canUndo: false } : last)),
           };
         },
       }),

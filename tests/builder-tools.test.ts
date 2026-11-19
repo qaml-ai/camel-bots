@@ -1011,12 +1011,15 @@ test("template update tools say which module pages an update adds, why any isn't
     state: "held", owner: USERS.ana.id, pending: [], manifestChanges, pages, draftInProgress: false, reason: "A module's dashboard page can be added.",
     files: [{ path: "bot.ts", action: "export", manualMerge: false, preview: `+${how}` }, { path: "ui/moderation.tsx", action: "page", manualMerge: false, preview: "+page" }],
   } as never));
+  // An undo too (code review finding 6): the last update is told as it is, and canUndo is the owner's.
+  t.mock.method(updates, "lastUpdate", async () => ({ date: new Date("2026-11-18T00:00:00Z"), from: 3, to: 4, canUndo: true }));
   const editor = await tool("template_updates", { bot }, { as: asBo });
   assert.equal(editor.error, false, editor.value);
   assert.deepEqual([editor.value.canApply, editor.value.why], [false, TEMPLATE_OWNER_ONLY]);
+  assert.deepEqual(editor.value.lastUpdate, { date: "2026-11-18T00:00:00.000Z", from: 3, to: 4, canUndo: false });
   assert.deepEqual(editor.value.pages.notAdded[0], { module: "tickets", why: "bot.ts has a ui export of its own.", add: how });
   const mine = await tool("template_updates", { bot });
-  assert.deepEqual([mine.value.canApply, mine.value.pages.notAdded[0].then], [true, TEMPLATE_PAGES_THEN]);
+  assert.deepEqual([mine.value.canApply, mine.value.pages.notAdded[0].then, mine.value.lastUpdate.canUndo], [true, TEMPLATE_PAGES_THEN, true]);
 });
 
 
