@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { UnsavedBar } from "./unsaved-bar";
+import { hidesSave, UnsavedBar } from "./unsaved-bar";
 import { UnsavedGuarded, unsavedGuard, watchSave } from "./unsaved-guard";
 
 vi.mock("@/i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
@@ -67,11 +67,23 @@ describe("the bar's Save changes beside a Form's own Save", () => {
   it("keeps the room under the bar out of what counts as on screen, and lets go on unmount", () => {
     const seen = fakeObserver(), guard = unsavedGuard();
     const { who, stop } = changedForm(guard);
-    expect(seen.options).toEqual([{ rootMargin: "0px 0px -0px 0px" }]);
+    expect(seen.options).toEqual([{ rootMargin: "0px 0px -0px 0px", threshold: 1 }]);
     seen.see(true);
     expect(guard.covered()).toBe(true);
     stop();
     expect(guard.covered()).toBe(false);
     guard.report(who, false);
+  });
+  it("counts a Save cut by the page edge as off screen (the whole button must be in view)", () => {
+    const seen = fakeObserver(), guard = unsavedGuard();
+    changedForm(guard);
+    expect((seen.options[0] as { threshold: number }).threshold).toBe(1);
+    seen.see(false); // the browser reports a partly visible button as not intersecting at threshold 1
+    expect(saveHidden(bar(guard))).toBe(false);
+  });
+  it("never hides the bar's Save while it has the keyboard focus", () => {
+    expect(hidesSave(true, false)).toBe(true);
+    expect(hidesSave(true, true)).toBe(false);
+    expect(hidesSave(false, false)).toBe(false);
   });
 });

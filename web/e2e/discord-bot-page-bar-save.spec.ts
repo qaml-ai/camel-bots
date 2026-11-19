@@ -62,9 +62,19 @@ test("shots: one and two changed Forms, their Saves on screen and scrolled away"
   await page.getByLabel("Message", { exact: true }).fill("Hey {user}, welcome to **{server}**!");
   await scrollTo(save(page, "Save"), "centre");
   await shot("1", "one-form-save-visible");
+  // 5: leaving with the change unsaved: the press is held back and the bar turns red.
+  await page.getByRole("navigation").getByRole("button", { name: /^Support/ }).first().click();
+  await expect(page.locator(".dash-save-box")).toHaveAttribute("data-asked", "");
+  await shot("5", "held");
+  await page.waitForTimeout(1600);
   // 4: the same, its Save scrolled away.
   await scrollTo(save(page, "Save"), "away");
   await shot("4", "one-form-save-away");
+  // 6: the bar's Save has the keyboard focus, and the Form's Save comes back into view: the bar's stays.
+  await barSave(page).focus();
+  await scrollTo(save(page, "Save"), "centre");
+  await expect(barSave(page)).toBeVisible();
+  await shot("6", "focus");
 
   // 2: two Forms changed (the card's message and the goodbye's words), both Saves on screen.
   await open(page, "k5-card");

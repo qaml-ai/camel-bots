@@ -117,7 +117,7 @@ export function useHeldPress(): (go: () => void) => void {
 }
 
 /**
- * For a Form with unsaved changes: watches its own Save button and tells the guard whether it is on screen, in the
+ * For a Form with unsaved changes: watches its own Save button and tells the guard whether it is wholly on screen, in the
  * viewport and not under the unsaved changes bar (`bar`, measured when the watch starts). Returns what stops the
  * watch. Where there is no IntersectionObserver nothing is told, so the bar keeps its own Save.
  */
@@ -127,7 +127,7 @@ export function watchSave(button: Element, tell: (on: boolean | undefined) => vo
   const observer = new IntersectionObserver(entries => {
     const last = entries[entries.length - 1];
     if (last) tell(last.isIntersecting);
-  }, { rootMargin: `0px 0px -${under}px 0px` });
+  }, { rootMargin: `0px 0px -${under}px 0px`, threshold: 1 });
   observer.observe(button);
   return () => {
     observer.disconnect();

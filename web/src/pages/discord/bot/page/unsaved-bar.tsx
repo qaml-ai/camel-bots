@@ -61,6 +61,9 @@ function useKeepFocusInView(room: HTMLElement | null) {
   }, [room]);
 }
 
+/** The bar's Save leaves out of sight only while every changed Form's own Save is on screen, and never while it has the keyboard focus. */
+export const hidesSave = (covered: boolean, focused: boolean) => covered && !focused;
+
 export function UnsavedBar({ form, saving = false, waiting = false, save = true, alert, again, onReset }: {
   /** The id of the form "Save changes" sends, so Enter in one of its fields saves too. */
   form?: string;
@@ -84,7 +87,8 @@ export function UnsavedBar({ form, saving = false, waiting = false, save = true,
   // Presses held back before this bar was there are not its to show.
   const asked = useUnsavedAsked();
   // Kit 5: every changed Form's own Save is on screen, so the bar keeps its place and size but leaves out its Save.
-  const covered = useSaveCovered();
+  const [focused, setFocused] = useState(false);
+  const covered = hidesSave(useSaveCovered(), focused);
   const [first] = useState(asked);
   const [calm, setCalm] = useState(asked);
   const box = useRef<HTMLDivElement>(null);
@@ -108,7 +112,7 @@ export function UnsavedBar({ form, saving = false, waiting = false, save = true,
             : <>
               <button type="button" className="dash-save-reset dash-focus" disabled={saving || waiting} onClick={onReset}>{t("Reset")}</button>
               {/* While it saves the button stays green at its own width and shows the dots; a second press does nothing. */}
-              {save ? <Button type={form && !saving && !waiting ? "submit" : "button"} form={form} size="sm" variant="green" className={cn(DO, covered && "invisible")} aria-hidden={covered || undefined} tabIndex={covered ? -1 : undefined} aria-disabled={saving || waiting || undefined} aria-busy={saving || undefined}>
+              {save ? <Button type={form && !saving && !waiting ? "submit" : "button"} form={form} size="sm" variant="green" className={cn(DO, covered && "invisible")} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} aria-hidden={covered || undefined} tabIndex={covered ? -1 : undefined} aria-disabled={saving || waiting || undefined} aria-busy={saving || undefined}>
                 <Words busy={saving}>{t("Save changes")}</Words>
               </Button> : null}
             </>}
