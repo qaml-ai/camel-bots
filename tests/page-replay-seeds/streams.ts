@@ -51,7 +51,7 @@ const seed: ReplaySeed = {
       extra: windows,
       press: [
         { method: "streams_run", args: { action: "test" } },
-        { method: "streams_edit", args: { id: ids.kim, form: true, streams_where: MEMBERS, streams_ping: QUIET, message: "{ping} {name} is cooking again! {title}" } },
+        { method: "streams_edit", args: { id: ids.kim, streams_where: MEMBERS, streams_ping: QUIET, message: "{ping} {name} is cooking again! {title}" } },
         { method: "streams_settings", args: settingsForm(ALERTS, PING) },
         { method: "streams_remove", args: { id: ids.lee } },
         { method: "streams_add", args: { links: "tess_tinkers" } },

@@ -330,8 +330,8 @@ async function preview(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore)
   if (!row || row.state === "blocked" || row.source === "member") return { found: false };
   const made = await joinRole(ctx, guild);
   // The window's live preview sends the form's fields: an emptied one there is the server's choice, not the saved one.
-  // With all three emptied it can't tell (the Message field starts filled, so that's rare); `form: true` says so.
-  const form = args.form === true || ["streams_where", "streams_ping", "message"].some(key => key in args);
+  // With all three emptied it can't tell (the Message field starts filled, so that's rare).
+  const form = ["streams_where", "streams_ping", "message"].some(key => key in args);
   const post_channel = form ? snowflake(args.streams_where, who) ?? null : row.post_channel;
   const ping_role = form ? snowflake(args.streams_ping, who) ?? null : row.ping_role;
   const message = form ? messageArg(args.message, who) : row.message;
@@ -437,10 +437,6 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
   if (part === "members" && !TWITCH) who.refuse(PAGE.reload);
   const current = await core.settings(guild);
   if (args.memberAdds !== undefined && typeof args.memberAdds !== "boolean") who.refuse(PAGE.reload);
-  // Who may link their own is only checked, never given, so a role Discord manages (Twitch Subscriber, Server Booster)
-  // is a right pick there, which the page's role picker never offers or accepts: it's changed in Discord (/settings),
-  // and the page shows it.
-  if (args.streams_member_role !== undefined) who.refuse(PAGE.memberRoleInDiscord);
   // Who gets pinged: Nobody, or A role, which then needs one.
   const mode = args.pingMode === undefined ? undefined : choice(args.pingMode, ["role", "none"] as const, who);
   if (mode === "role" && args.streams_ping_role === undefined) who.refuse(PAGE.pickPingRole);
@@ -457,7 +453,12 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
     if (JSON.stringify(checked.value) !== JSON.stringify(current[key])) { values[key] = checked.value; changed.push(key); }
   }
   // In an others' server, Shorts count against others' half (setup.ts shortsOverShare): refused past it, before a save.
-  if (changed.includes("shorts") && values.shorts === true && await shortsOverShare(ctx, guild)) who.refuse(PAGE.shortsOver);
+  // The owner note first (taken back in an others' server): a Shorts no then answers in words, so a note it changed stays.
+  const noted = await noteOwn(ctx, guild);
+  if (changed.includes("shorts") && values.shorts === true && await shortsOverShare(ctx, guild)) {
+    if (noted) return { done: PAGE.shortsOver };
+    who.refuse(PAGE.shortsOver);
+  }
   // Each Shorts change watches or lets go of a feed per YouTube channel: a presser waits between them.
   if (changed.includes("shorts") && await core.cooldown(guild, who.user.id, "shorts", 30_000)) who.refuse(PAGE.shortsWait);
   await noteOwn(ctx, guild);
@@ -510,7 +511,7 @@ const message: JsonSchema = object({ layout: array(layoutPart), content: string,
 const previewOutput: JsonSchema = object({ found: boolean, ...fields(string, "id post_channel ping_role message message_hint trouble_line last_line"), preview: message, last: message }, ["found"]);
 const alertsInput: Record<string, JsonSchema> = { pingMode: oneOf("role", "none"), streams_channel: snow, streams_ping_role: snow, liveMessage: text300,
   videoMessage: text300, ended: oneOf("edit", "delete", "keep"), streams_quiet_for: { type: "integer", minimum: 0, maximum: DAY }, shorts: boolean };
-const channelInput: Record<string, JsonSchema> = { form: boolean, streams_where: snow, streams_ping: snow, message: text300 };
+const channelInput: Record<string, JsonSchema> = { streams_where: snow, streams_ping: snow, message: text300 };
 const method = (input: JsonSchema, run: typeof add) => ({ needs, input, output: object({ done: string }), run });
 
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {
@@ -531,7 +532,10 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
     add: method(object({ links: { type: "string", maxLength: 1_500 }, streams_where: snow, streams_ping: snow }, ["links"]), add),
     edit: method(object({ id, ...channelInput }, ["id"]), edit), remove: method(object({ id }), remove),
     run: method(object({ action: oneOf("test", "make_role") }), run),
-    settings: method(object({ part: oneOf("alerts", "members"), ...alertsInput, memberAdds: boolean, streams_member_role: snow,
+    // No Who may link their own: it's only checked, never given, so a role Discord manages (Twitch Subscriber, Server
+    // Booster) is a right pick there, which the page's role picker never offers: it changes in Discord (/settings), and
+    // the closed input refuses it.
+    settings: method(object({ part: oneOf("alerts", "members"), ...alertsInput, memberAdds: boolean,
       streams_member_channel: snow, memberTopic: text200, memberMature: boolean }, ["part"]), settings),
   },
 };

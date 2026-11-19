@@ -4,9 +4,9 @@
 // in place and answers with a private line.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import { errorText, isBusy, joinList, privately, type GeneralKey } from "../core/index.ts";
-import { COOLDOWN, HANDLES, LIMITS, LOOKUPS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
+import { COOLDOWN, LIMITS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import type { SETTINGS, StreamsCore, StreamsSettings } from "./settings.ts";
-import { counts, deleteRow, getRow, newRow, noteOwn, OVER_SHARE, overShare, saveRow, serverRows, shortsOverShare, type Channel, type Platform } from "./store.ts";
+import { counts, deleteRow, getRow, newRow, noteOwn, OVER_SHARE, overShare, saveRow, serverRows, shortsOverShare, spendLookup, type Channel, type Platform } from "./store.ts";
 export { shortsOverShare } from "./store.ts";
 import { stopHearing, systemChannel, twitchTrouble } from "./deliver.ts";
 import { checkPingRole, joinRole, namesOf, readRoles, saveJoinRole } from "./pings.ts";
@@ -83,13 +83,15 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Stream
 type Added = { twitch: string } | { text: string; stop?: true };
 interface Form {
   guild: string; user: string; where: string | null; ping: string | null; settings: StreamsSettings; room: { left: number }; saved: number;
-  /** A write a refusal must not undo: an outside lookup counted (lookup below), or this others' server noted. */
+  /** A write a refusal must not undo: an outside lookup counted (lookup below), or the server's owner note changed. */
   looked: boolean;
 }
 
 /** Add channels' words when a server's lookups are used up for now, or its @names for today. */
 const LOOKUP_WAIT = "Wait a minute before adding more channels.";
 const HANDLES_USED = "This server has looked up as many YouTube @names as it may today. Paste the channel's link instead, like youtube.com/channel/UC…";
+/** In a server the owner doesn't run, the day's @names are shared by all such servers. */
+const HANDLES_USED_OTHERS = "Servers the bot's owner doesn't run have used today's YouTube @name lookups. Paste the channel's link instead, like youtube.com/channel/UC…";
 /** Camel's limits on what the bot follows, in a server the owner doesn't run: no counts of the owner's. */
 export const CAMEL_FULL_OTHERS = "The bot can't follow more channels right now. Ask its owner.";
 const FULL = `This server follows ${LIMITS.server} channels, the most it can. Remove one first.`;
@@ -100,14 +102,9 @@ const FULL = `This server follows ${LIMITS.server} channels, the most it can. Re
  * made. The words to say instead when they're used up, or null.
  */
 async function lookup(ctx: Ctx, form: Form, handle = false): Promise<string | null> {
-  // Others' servers share one count, so more of them don't make more lookups.
-  const others = ctx.othersServer === true, now = Date.now(), key = others ? "streams:lookups:others" : `streams:lookups:${form.guild}`;
-  const minute = Math.floor(now / 60_000), day = Math.floor(now / 86_400_000);
-  const used = await ctx.shared.kv.get<{ minute: number; n: number; day: number; handles: number }>(key);
-  const n = used?.minute === minute ? used.n : 0, handles = used?.day === day ? used.handles : 0;
-  if (n >= (others ? LOOKUPS.others : LOOKUPS.perMinute)) return LOOKUP_WAIT;
-  if (handle && handles >= (others ? HANDLES.others : HANDLES.perDay)) return HANDLES_USED;
-  await ctx.shared.kv.set(key, { minute, n: n + 1, day, handles: handles + (handle ? 1 : 0) });
+  const used = await spendLookup(ctx, form.guild, handle);
+  if (used === "minute") return LOOKUP_WAIT;
+  if (used === "day") return ctx.othersServer === true ? HANDLES_USED_OTHERS : HANDLES_USED;
   form.looked = true;
   return null;
 }
@@ -131,6 +128,9 @@ export async function addMany(ctx: Ctx, core: StreamsCore, input: AddInput): Pro
     guild, user: input.user, where: input.where, ping: input.ping, settings,
     room: { left: LIMITS.server - (await counts(ctx, guild)).server }, saved: 0, looked: false,
   };
+  // First, whatever the links: a note changed here (the owner's, or taken back) must stay, so the page's Add then
+  // answers in words.
+  if (await noteOwn(ctx, guild)) form.looked = true;
   const destination = where(form.where ?? settings.channel ?? input.here);
   const twitch: string[] = [], lines: string[] = [];
   let handled = 0;
@@ -157,7 +157,6 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
   const link = readLink(text);
   if ("bad" in link) return { text: `I can't read **${safe(link.bad, 80)}**. Paste a Twitch name or link, or a YouTube channel link.` };
   if (link.platform === "twitch" && !TWITCH) return { text: "Twitch alerts aren't available right now. YouTube channels work." };
-  await noteOwn(ctx, form.guild);
   let key: string, name: string | null = null;
   if ("handle" in link) {
     // An @name spends the owner's YouTube quota: what would refuse it anyway comes first (a full list, others' half),
