@@ -30,7 +30,7 @@ export interface Channel {
   /** The live alert: its message, channel and first line (kept as posted, so edits never ping). */
   alert_id: string | null; alert_channel: string | null; alert_line: string | null;
   last_ping_at: number | null; burst_at: number | null; burst_n: number; burst_message: string | null;
-  skipped: "unsafe" | "topic" | "mature" | "role" | null; shorts: number;
+  skipped: "unsafe" | "topic" | "mature" | "role" | "unchecked" | null; shorts: number;
 }
 
 /** A new row, before it is saved. */
@@ -103,16 +103,55 @@ export async function counts(ctx: Ctx, guild: string): Promise<{ server: number;
   return row ?? { server: 0, members: 0 };
 }
 
+/** Others' servers that added a follow (`streams:others:<guild>`, shared kv): their rows share one pool. */
+const othersPrefix = "streams:others:";
+/** The parameters of the SQL's "the rows of every noted others' server" (written out in each query). */
+const inOthers = [othersPrefix.length + 1, othersPrefix, "streams:others;"] as const;
 /**
- * Whether a server the bot's owner doesn't run follows its share of a platform already (OTHERS_SHARE), so it may add no
- * more. A blocked row follows nothing. `othersServer` is camel's (cast until the SDK's types have it).
+ * Note this event's server as an others' one (`ctx.othersServer`), for the pool's count. True when this call wrote the
+ * note, which a page method's refusal would undo: Add then answers in words instead.
  */
-export async function overShare(ctx: Ctx, guild: string, platform: Platform): Promise<boolean> {
-  if (!(ctx as Ctx & { othersServer?: boolean }).othersServer) return false;
-  const [row] = await ctx.shared.sql.query<{ n: number }>(
-    "select count(*) as n from streams_channels where guild_id = ? and platform = ? and state <> 'blocked'", guild, platform);
-  return Number(row?.n ?? 0) >= OTHERS_SHARE[platform];
+export async function noteOthers(ctx: Ctx, guild: string): Promise<boolean> {
+  if (ctx.othersServer !== true || await ctx.shared.kv.get(`${othersPrefix}${guild}`)) return false;
+  await ctx.shared.kv.set(`${othersPrefix}${guild}`, { at: Date.now() });
+  return true;
 }
+/** What all others' servers follow together: YouTube feeds (a channel with Shorts is 2) and Twitch channels, each once. */
+async function othersPool(ctx: Ctx, key: string | null): Promise<{ feeds: number; twitch: number; has: boolean; hasShorts: boolean }> {
+  const [row] = await ctx.shared.sql.query<{ feeds: number; twitch: number; has: number | null; shorts: number | null }>(`select
+      count(distinct case when platform = 'youtube' then key end) + count(distinct case when platform = 'youtube' and shorts = 1 then key end) as feeds,
+      count(distinct case when platform = 'twitch' then key end) as twitch,
+      max(key = ?) as has, max(key = ? and platform = 'youtube' and shorts = 1) as shorts
+    from streams_channels where state <> 'blocked' and guild_id in (select substr(key, ?) from kv where key >= ? and key < ?)`,
+    key ?? "", key ?? "", ...inOthers);
+  return { feeds: Number(row?.feeds ?? 0), twitch: Number(row?.twitch ?? 0), has: Boolean(row?.has), hasShorts: Boolean(row?.shorts) };
+}
+/**
+ * Whether following `key` (null: an @name not looked up yet) in this server would take others' servers past their
+ * half (OTHERS_SHARE): only what it adds counts (a channel another of them follows already costs nothing, its Shorts
+ * feed 1 when it has none yet). In one of the owner's servers, never. It notes an others' server first.
+ */
+export async function overShare(ctx: Ctx, guild: string, platform: Platform, key: string | null, shorts = false): Promise<boolean> {
+  if (ctx.othersServer !== true) return false;
+  await noteOthers(ctx, guild);
+  const pool = await othersPool(ctx, key), keyed = key !== null && pool.has;
+  if (platform === "twitch") return !keyed && pool.twitch + 1 > OTHERS_SHARE.twitch;
+  const cost = (keyed ? 0 : 1) + (shorts && !(key !== null && pool.hasShorts) ? 1 : 0);
+  return cost > 0 && pool.feeds + cost > OTHERS_SHARE.feeds;
+}
+/** Whether turning Shorts on in this others' server would: one feed more for each of its YouTube channels without one in the pool. */
+export async function shortsOverShare(ctx: Ctx, guild: string): Promise<boolean> {
+  if (ctx.othersServer !== true) return false;
+  await noteOthers(ctx, guild);
+  const [row] = await ctx.shared.sql.query<{ n: number }>(`select count(distinct key) as n from streams_channels
+    where guild_id = ? and platform = 'youtube' and state <> 'blocked' and shorts = 0
+      and key not in (select key from streams_channels where platform = 'youtube' and shorts = 1
+        and state <> 'blocked' and guild_id in (select substr(key, ?) from kv where key >= ? and key < ?))`, guild, ...inOthers);
+  const more = Number(row?.n ?? 0);
+  return more > 0 && (await othersPool(ctx, null)).feeds + more > OTHERS_SHARE.feeds;
+}
+/** The plain words for a follow past others' half (OTHERS_SHARE). */
+export const OVER_SHARE = "The bot's owner has set how many channels other servers can follow, and that's reached.";
 
 /** Whether any server following a YouTube channel posts its Shorts (so the bot watches its Shorts feed). */
 export async function anyShorts(ctx: Ctx, key: string): Promise<boolean> {

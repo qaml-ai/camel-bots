@@ -3,7 +3,7 @@
 // get a `fan` timer due now, so a streamer in 80 servers never holds the bot's other events up. Each server's part
 // runs in its own savepoint: an error undoes only that server's writes, shows on its /settings, and the others go on.
 import type { Ctx, Json } from "camel-bots";
-import { errorText, fitText, isBusy } from "../core/index.ts";
+import { errorText, isBusy } from "../core/index.ts";
 import { FAN_PER_EVENT, FEATURED } from "./config.ts";
 import type { StreamsCore } from "./settings.ts";
 import { anyFollow, getRow, newRow, rowsFor, saveRow, type Channel, type Platform } from "./store.ts";
@@ -11,7 +11,10 @@ import { anyFollow, getRow, newRow, rowsFor, saveRow, type Channel, type Platfor
 /** A Twitch channel as an event names it. */
 export interface Streamer { id: string; login: string; name: string; url: string; avatar: string | null }
 /** A live stream: from the event, with what a stream read added (mature, tags, a late title). */
-export interface LiveStream { id: string; startedAt: number; thumbnail: string; title: string | null; game: string | null; mature: boolean; tags: string[] }
+export interface LiveStream { id: string; startedAt: number; thumbnail: string; title: string | null; game: string | null; mature: boolean | null; tags: string[] }
+/** The module's own problem words a page may match (dashboard.ts), so a stored text is never shown. */
+export const NO_ALERTS_CHANNEL = "Pick an Alerts channel on this page.";
+export const ALERT_FAILED = "An alert failed. The bot's owner can see why in its logs.";
 /** The last past broadcast, for the end card (`createdAt` tells whether it is this stream's). */
 export interface Broadcast { url: string; thumbnail: string; seconds: number; createdAt: number }
 export interface Video { id: string; url: string; short: boolean; title: string; published: number | null; author: string | null }
@@ -51,8 +54,8 @@ export async function inServer(ctx: Ctx, core: StreamsCore, guild: string, paylo
     if (isBusy(error)) return later(core, guild, payload, 30_000);
     core.log(`${payload.action} in ${guild} failed: ${errorText(error)}`);
     // No history entry: the throw may have come after the alert posted (an edit, a save), and its writes, a rename's
-    // included, are undone. The problem says it, on /settings and the page.
-    await core.problem(guild, payload.action === "video" ? "video" : "live", `An alert failed: ${fitText(errorText(error), 200)}`);
+    // included, are undone. The problem says it in fixed words, on /settings and the page; the error is in the log.
+    await core.problem(guild, payload.action === "video" ? "video" : "live", ALERT_FAILED);
   }
 }
 

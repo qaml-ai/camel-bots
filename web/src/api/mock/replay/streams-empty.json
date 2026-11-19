@@ -1,6 +1,6 @@
 {
   "module": "streams",
-  "recordedAt": 1795043581545,
+  "recordedAt": 1795046662339,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -101,7 +101,7 @@
       "streams_remove"
     ],
     "configKeys": [],
-    "sourceHash": "dd8b588f034bbe6b",
+    "sourceHash": "aa3f70c61b5145c1",
     "root": {
       "t": "Page",
       "p": {
@@ -2191,6 +2191,29 @@
               {
                 "t": "Text",
                 "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "held_title_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "held_title_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
                   "tone": {
                     "lit": "muted"
                   },
@@ -2652,7 +2675,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795043581:R>"
+                  "content": "-# Started <t:1795046662:R>"
                 }
               ]
             }
@@ -2894,7 +2917,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795043582:R>"
+                  "content": "-# Started <t:1795046662:R>"
                 }
               ]
             }

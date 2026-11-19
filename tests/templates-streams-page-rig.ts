@@ -31,7 +31,11 @@ function channels(guild: string, names: Readonly<Record<string, string>>): Chann
     topic: null, category: null, overwrites: [], nsfw: false, slowmode: 0 }));
 }
 interface Server { channels: ChannelInfo[]; roles: GuildRole[] }
-interface Hosts { servers: Map<string, Server>; handles: Map<string, { id: string; title: string }> }
+interface Hosts {
+  servers: Map<string, Server>;
+  handles: Map<string, { id: string; title: string }>;
+  handleErrors: Map<string, string[]>;
+}
 const hosts = new WeakMap<TemplateRig, Hosts>();
 
 /** TemplateRig makes a fresh host per event and exposes no server-list or fetch fixture. Supply those replies
@@ -39,7 +43,7 @@ const hosts = new WeakMap<TemplateRig, Hosts>();
 export function streamsHosts(rig: TemplateRig): Hosts {
   const existing = hosts.get(rig);
   if (existing) return existing;
-  const fixture: Hosts = { handles: new Map(), servers: new Map([
+  const fixture: Hosts = { handles: new Map(), handleErrors: new Map(), servers: new Map([
     [IDS.guildA, { channels: channels(IDS.guildA, TEXT_CHANNELS), roles: [role(PING, "Moderator"), role(QUIET, "Member", false), role(MANAGED, "Integration")] }],
     [IDS.guildB, { channels: channels(IDS.guildB, { [OTHER_ALERTS]: "other-alerts", [OTHER_MEMBERS]: "other-members" }),
       roles: [role(OTHER_PING, "Other pings"), role(OTHER_OWN_ROLE, "Other crew", false)] }],
@@ -62,8 +66,10 @@ export function streamsHosts(rig: TemplateRig): Hosts {
         if (name === "fetch") {
           const url = new URL(args.url);
           if (url.origin === "https://www.googleapis.com" && url.pathname === "/youtube/v3/channels" && url.searchParams.has("forHandle")) {
-            const found = fixture.handles.get(url.searchParams.get("forHandle")!);
-            replies.set(request.id, { status: 200, headers: {}, body: JSON.stringify({ items: found ? [{ id: found.id, snippet: { title: found.title } }] : [] }) });
+            const handle = url.searchParams.get("forHandle")!, found = fixture.handles.get(handle), reasons = fixture.handleErrors.get(handle);
+            const body = reasons ? { error: { errors: reasons.map(reason => ({ reason })) } }
+              : { items: found ? [{ id: found.id, snippet: { title: found.title } }] : [] };
+            replies.set(request.id, { status: reasons ? 403 : 200, headers: {}, body: JSON.stringify(body) });
           }
         }
       }
@@ -83,19 +89,9 @@ export function streamsHosts(rig: TemplateRig): Hosts {
   return fixture;
 }
 
-export async function pageBot(storage: "server" | "bot" = "server", othersGuild?: string) {
+export async function pageBot(storage: "server" | "bot" = "server") {
   const { files, modules } = await assembleTemplate(["streams"]);
   files["bot.ts"] = botTs(modules, true, storage);
-  // This runtime doesn't supply othersServer yet. Give the real card and page handlers the flag in this guild only.
-  if (othersGuild) files["bot.ts"] += `
-const inGuild = (ctx: import("camel-bots").Ctx, guild: string | null) =>
-  guild === ${JSON.stringify(othersGuild)} ? { ...ctx, othersServer: true } : ctx;
-const interaction = bot.handlers.interaction!;
-bot.handlers.interaction = (event, ctx) => interaction(event, inGuild(ctx, event.guild));
-const add = ui.methods.streams_add!;
-const runAdd = add.run;
-add.run = (args, ctx, call) => runAdd(args, inGuild(ctx, call.guild.id), call);
-`;
   const rig = await TemplateRig.start(files, pool), twitch = new FakeTwitch(), feeds = new FakeFeeds();
   streamsHosts(rig);
   rig.twitchApi = twitch;

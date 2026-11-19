@@ -110,8 +110,8 @@ for (const storage of ["bot", "server"] as const) describe(`streams page permiss
     const aMarks = [ALERTS, MEMBERS, PING, "A {ping} {name}", ...logs(rig).flatMap(entry => [entry.id, ...(entry.alert ? [entry.alert] : [])])];
     const bMarks = [OTHER_ALERTS, OTHER_MEMBERS, OTHER_PING, "B {ping} {name}", ...logs(rig, IDS.guildB).flatMap(entry => [entry.id, ...(entry.alert ? [entry.alert] : [])])];
     // The two real problems have different failure kinds, so each notice can be attributed to its server.
-    for (const [who, forbidden, prefix, otherProblem] of [["owner", bMarks, "Guild B ", PAGE.postProblem("test", "no_access", "", { test: true, pick: "alerts" })],
-      ["otherServer", aMarks, "Guild A ", PAGE.postProblem("test", "no_permission", "", { test: true, pick: "alerts" })]] as const) {
+    for (const [who, forbidden, prefix, otherProblem] of [["owner", bMarks, "Guild B ", PAGE.postProblem("test", "no_access", { test: true, pick: "alerts" })],
+      ["otherServer", aMarks, "Guild A ", PAGE.postProblem("test", "no_permission", { test: true, pick: "alerts" })]] as const) {
       for (const [name, args] of [...DATA, ["preview", { id: a.ids.sam }], ["channels", { scope: "server", limit: 50 }],
         ["channels", { scope: "members", limit: 50 }], ["history", { limit: 50 }]] as Array<[string, Args]>) {
         const result = await read(rig, name, args, who), json = JSON.stringify(result);
@@ -121,7 +121,7 @@ for (const storage of ["bot", "server"] as const) describe(`streams page permiss
       }
       const overview = await read(rig, "overview", {}, who);
       assert.equal(overview.settings.channel, who === "owner" ? ALERTS : OTHER_ALERTS);
-      assert.ok((overview.notices as Array<{ line: string }>).some(notice => notice.line === PAGE.postProblem("test", who === "owner" ? "no_permission" : "no_access", "", { test: true, pick: "alerts" })));
+      assert.ok((overview.notices as Array<{ line: string }>).some(notice => notice.line === PAGE.postProblem("test", who === "owner" ? "no_permission" : "no_access", { test: true, pick: "alerts" })));
     }
     rig.execIn(null, "update streams_channels set live = 0, alert_id = null, alert_channel = null, ended_at = null, last_ping_at = null where key = 'sam_plays'");
     twitch.know("sam_plays", { name: "Sam Plays" }).goLive("sam_plays", { title: "Both servers" });

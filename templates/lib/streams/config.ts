@@ -28,11 +28,19 @@ export const TITLE_CHECK = true;
 /** Server channels and members' channels a server, and links one Add channels form takes. */
 export const LIMITS = { server: 25, members: 25, perForm: 10 } as const;
 /**
- * A server the bot's owner doesn't run (`ctx.othersServer`: a public link's, or a stranger's on the owner's own app) may
- * use at most half of what camel lets the bot follow: 20 YouTube feeds a bot and 100 Twitch channels a bot (README,
- * "Keys, requests and limits"), counted from that server's own rows. Twitch's 50 is above LIMITS' 25 a list today.
+ * The servers the bot's owner doesn't run (`ctx.othersServer`: a public link's, or a stranger's on the owner's own
+ * app), all together, may use at most half of what camel lets the bot follow: 20 YouTube feeds a bot (a channel is
+ * 1, or 2 with Shorts) and 100 Twitch channels a bot (README, "Keys, requests and limits"). The owner's own servers
+ * always keep the other half.
  */
-export const OTHERS_SHARE = { youtube: 10, twitch: 50 } as const;
+export const OTHERS_SHARE = { feeds: 10, twitch: 50 } as const;
+/**
+ * Add channels' outside lookups a server may make a minute (a Twitch name, a new YouTube channel's feed, an @name):
+ * they spend the bot's Twitch reads and the owner's feed reads, shared by every server. Fewer in others' servers.
+ */
+export const LOOKUPS = { perMinute: 20, others: 5 } as const;
+/** YouTube @name lookups a server may make a day: each spends the owner's YOUTUBE_KEY quota (10,000 a day). */
+export const HANDLES = { perDay: 100, others: 20 } as const;
 /** Twitch stream types that post: add "rerun" or "premiere" to post those too. */
 export const TWITCH_TYPES: readonly string[] = ["live"];
 export const COLORS = { twitch: 0x9146ff, youtube: 0xff0033, ended: 0x4f545c } as const;
@@ -52,8 +60,8 @@ export const FAN_PER_EVENT = 10;
 /** A members' bio code: how long it lasts, and how many a server may start an hour. */
 export const CODE_MS = 30 * MINUTE;
 export const CODES_PER_HOUR = 20;
-/** Cooldowns: Check a code, Notify me, /stream list, and a server's YouTube @name lookups in Add channels (the owner's quota). */
-export const COOLDOWN = { check: MINUTE, notify: 3_000, list: 10_000, handle: 10_000 } as const;
+/** Cooldowns: Check a code, Notify me, /stream list. */
+export const COOLDOWN = { check: MINUTE, notify: 3_000, list: 10_000 } as const;
 /** The hourly safety net reads this many live channels at most; a channel staff removed stays blocked this long. */
 export const SWEEP_LOGINS = 30;
 export const BLOCK_MS = 90 * 24 * HOUR;

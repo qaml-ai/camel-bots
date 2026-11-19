@@ -202,7 +202,8 @@ export function memberCard(row: Channel | null, destination: string, topic: stri
   const why = row.skipped === "unsafe" ? "Its title or name looked against the rules here."
     : row.skipped === "topic" ? `It didn't seem to be about ${safe(topic, 200)}.`
     : row.skipped === "mature" ? "Twitch marks it for mature audiences, and this server doesn't post those."
-    : row.skipped === "role" ? "You don't have the role this server needs for it." : "";
+    : row.skipped === "role" ? "You don't have the role this server needs for it."
+    : row.skipped === "unchecked" ? "I couldn't check whether it's for adults, and this server doesn't post those." : "";
   return card({
     ephemeral: true, color: COLORS.twitch,
     text: [`**twitch.tv/${row.key}** is linked to you here. I post in ${destination} when you go live.`, why ? `-# Your last stream wasn't posted. ${why}` : ""],
@@ -285,7 +286,8 @@ export const PAGE = {
   /** A channel's Status, and a member's. */
   status: { live: "Live", on: "Posting", trouble: "Needs a look", posting: "Posting", blocked: "Blocked" },
   /** A held-back member's Status: why, in plain words. */
-  heldTag: { unsafe: "Held back: rules", topic: "Held back: not about the topic", mature: "Held back: 18+", role: "Held back: no role" } as Readonly<Record<string, string>>,
+  heldTag: { unsafe: "Held back: rules", topic: "Held back: not about the topic", mature: "Held back: 18+", role: "Held back: no role",
+    unchecked: "Held back: 18+ unknown" } as Readonly<Record<string, string>>,
   /** A length in words: "45 minutes", "1 hour", "3 hours 12 minutes" (lengthText's "3 h 12 min" is the alert's). */
   length: (ms: number) => {
     const minutes = Math.max(1, Math.round(ms / 60_000)), hours = Math.floor(minutes / 60);
@@ -299,14 +301,14 @@ export const PAGE = {
   /** The channels whose last alert didn't post in one channel for one reason: one line for them all. */
   failed: (list: readonly string[], more: number, why: string, fix: { test: boolean; pick: ChannelPick }) =>
     `${list.length + more === 1 ? "The last alert for" : "The last alerts for"} ${names(list, more)} didn't post. ${whyNot(why, fix)}`,
-  /** A kind of post that isn't going out, as core keeps it (no one channel to name). `said`: core.problem's own words. */
-  postProblem: (purpose: string, kind: string, said: string, fix: { test: boolean; pick: ChannelPick }) => `${({
+  /** A kind of post that isn't going out, as core keeps it (no one channel to name), by its kind: never stored text. */
+  postProblem: (purpose: string, why: string, fix: { test: boolean; pick: ChannelPick }) => `${({
     live: "Live alerts aren't posting.", "member-live": "Members' live alerts aren't posting.", video: "New videos aren't posting.",
     test: "The last test alert didn't post.", "member-test": "The last test in the members' channel didn't post.",
     panel: "The members' panel didn't post.",
-  } as Readonly<Record<string, string>>)[purpose] ?? "Some alerts aren't posting."} ${kind === "other" && said
-    ? `${said}${fix.test ? " Then press Test alert." : ""}` : whyNot(kind, fix)}`,
+  } as Readonly<Record<string, string>>)[purpose] ?? "Some alerts aren't posting."} ${whyNot(why, fix)}`,
   pingRole: "The ping role needs a look. Pick it again in Settings to see why.",
+  shortsOver: "Shorts aren't posted here. The bot's owner has set how many channels other servers can follow, and Shorts would pass it.",
   notifyRole: "Notify me can't give out the ping role. Press Make a ping role for one members can join.",
   otherProblem: "Stream alerts had a problem. The bot keeps trying.",
   /** The notice box past its first lines. */
@@ -318,6 +320,7 @@ export const PAGE = {
     topic: "It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings.",
     mature: "Twitch marks it for mature audiences, and this server doesn't post those. Turn on Members' 18+ streams in Settings to post these.",
     role: "They don't have the role this server needs for it. Give them the role, or change Who may link their own with the bot's settings command in Discord.",
+    unchecked: "The bot couldn't check whether it's for adults, and this server doesn't post those. It checks again at their next stream.",
   } as Readonly<Record<string, string>>,
   heldLine: (why: string) => `Their last stream wasn't posted. ${PAGE.held[why] ?? ""}`.trim(),
   /** A member's channel staff removed: blocked from when they did, until the daily sweep deletes it (BLOCK_MS). */
@@ -338,7 +341,10 @@ export const PAGE = {
   wentLive: (game: string) => (game ? `Went live in ${game}.` : "Went live."),
   ended: (length: string) => `The stream ended after ${length}.`,
   video: (short: boolean) => (short ? "Posted a new Short." : "Posted a new video."),
-  heldEntry: (why: string, game: string) => `${game ? `A stream in ${game}` : "The stream"} was held back. ${PAGE.held[why] ?? ""}`.trim(),
+  heldEntry: (why: string, game: string) => `${game ? `A stream in ${game}` : "The stream"} was held back. ${PAGE.held[why] ?? ""}${
+    PAGE.titleHidden(why) ? ` ${PAGE.titleHidden(why)}` : ""}`.trim(),
+  /** A held stream's title shows only when the AI checked it (a topic hold): a role or 18+ hold comes before the check. */
+  titleHidden: (why: string) => (["role", "mature", "unchecked"].includes(why) ? "Title not shown. The bot didn't check it." : ""),
   failedEntry: (why: string) => `The alert didn't post. ${CAUSE[why as Why] ?? CAUSE.other}`,
   goneEntry: "Twitch couldn't find this channel. They may have changed their name.",
   backEntry: "Twitch found this channel again.",
@@ -380,7 +386,14 @@ export const PAGE = {
   messageLong: "Keep the message to 300 characters.",
   testWait: "You just sent a test. Try again in a few seconds.",
   roleThere: (name: string) => `The bot made @${name} already. Pick it as the Ping role in Settings.`,
-  roleFailed: "The bot couldn't make the role. It needs Manage Roles.",
+  /** Make a ping role when the roles can't be read or the role can't be made, by cause (setup.ts roleCause). */
+  roleFailed: {
+    busy: "Discord didn't answer just now. Try again in a minute.",
+    consent: "This server hasn't allowed the bot to manage roles. Someone who manages it can allow that where the bot was added.",
+    limit: "The bot has made as many roles here as it may. Delete one it made, then try again.",
+    permission: "The bot needs Manage Roles in this server to make the role.",
+    other: "The bot couldn't make the role. Try again in a minute.",
+  } as Readonly<Record<string, string>>,
   noMakeRole: "Pick a Ping role in Settings.",
   settingBad: (label: string) => `${label} doesn't fit. Check it and try again.`,
   /** Under Add channels: that the list is full, or how many more fit when that's fewer than one form takes. */

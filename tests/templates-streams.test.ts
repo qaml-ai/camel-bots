@@ -6,7 +6,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, lastMessage, textOf, type Run } from "./template-harness.ts";
-import { pageBot, RETRO, seedTwitchShare, seedYouTubeRows } from "./templates-streams-page-rig.ts";
+import { OVER_SHARE } from "../templates/lib/streams/store.ts";
+import { logs, PAGE, pageBot, read, RETRO, seedTwitchShare, seedYouTubeRows } from "./templates-streams-page-rig.ts";
 import {
   addChannels, addRow, ALERTS, answer, bareBot, bo, cy, DAY, edits, events, feedUrl, fireAll, held, HOUR, kv, MEMBERS, mentions, ok, PING,
   pool, problems, QUIET, rowFor, rows, sent, sends, setStreams, setup, skip, streamsBot, streamsFiles, streamsSettings, sweep, timers,
@@ -134,20 +135,21 @@ test("5. A YouTube channel is added by one read of its uploads feed and one watc
 });
 
 test("Add channels stops at ten YouTube channels in someone else's server, including during one form", { skip, timeout: 120_000 }, async () => {
-  const { rig, feeds } = await pageBot("server", IDS.guildA);
+  const { rig, feeds } = await pageBot();
   try {
+    rig.othersServer = true;
     seedYouTubeRows(rig, 9);
     feeds.serve(YT).serve(feedUrl(RETRO));
-    const limit = "This server follows 10 YouTube channels, the most the bot's owner allows here. Remove one first.";
     const batch = answer(await addChannels(rig, [UC, RETRO]));
-    assert.ok(batch.includes(limit), batch);
+    assert.ok(batch.includes(OVER_SHARE), batch);
     assert.equal(rows(rig).length, 10);
     assert.equal(rowFor(rig, "youtube", UC)?.source, "staff");
     assert.equal(rowFor(rig, "youtube", RETRO), undefined);
-    assert.equal(answer(await addChannels(rig, [RETRO])), limit);
+    assert.equal(answer(await addChannels(rig, [RETRO])), OVER_SHARE);
     assert.deepEqual(feeds.reads, [YT]);
     assert.deepEqual(feeds.watches, [YT]);
 
+    rig.othersServer = false;
     seedYouTubeRows(rig, 10, IDS.guildB);
     ok(await addChannels(rig, [RETRO], { guild: IDS.guildB, channel: OTHER }));
     assert.equal(rowFor(rig, "youtube", RETRO, IDS.guildB)?.source, "staff");
@@ -156,16 +158,16 @@ test("Add channels stops at ten YouTube channels in someone else's server, inclu
 });
 
 test("at fifty Twitch channels Add channels and Link my channel refuse, and a blocked row frees a slot", { skip, timeout: 120_000 }, async () => {
-  const { rig, twitch } = await pageBot("server", IDS.guildA);
+  const { rig, twitch } = await pageBot();
   try {
+    rig.othersServer = true;
     seedTwitchShare(rig);
     setStreams(rig, { memberAdds: true });
     twitch.know("bo_live");
-    assert.equal(answer(await addChannels(rig, ["bo_live"])),
-      "This server follows 50 Twitch channels, the most the bot's owner allows here. Remove one first.");
+    assert.equal(answer(await addChannels(rig, ["bo_live"])), OVER_SHARE);
     ok(await rig.click("streams:link", { user: bo }));
     const link = () => rig.click("streams:linkform", { user: bo, modal: "streams-link", fields: { link: "bo_live" } });
-    assert.equal(answer(await link()), "This server follows as many Twitch channels as the bot's owner allows here. Ask the staff.");
+    assert.equal(answer(await link()), OVER_SHARE);
     assert.equal(kv(rig, `streams:proof:${IDS.guildA}:${IDS.bo}`), undefined);
     assert.equal(rowFor(rig, "twitch", "bo_live"), undefined);
     assert.deepEqual(twitch.calls, []);
@@ -175,7 +177,16 @@ test("at fifty Twitch channels Add channels and Link my channel refuse, and a bl
     const proof = said(ok(await link()));
     const code = /Add \*\*(cb-[A-Z0-9]{5})\*\*/.exec(proof)?.[1];
     assert.ok(code, proof);
-    twitch.know("bo_live", { description: code });
+    twitch.know("bo_live", { description: code }).know("last_slot");
+    ok(await addChannels(rig, ["last_slot"], { guild: IDS.guildB, channel: OTHER }));
+    assert.equal(answer(await addChannels(rig, ["member_0"])), OVER_SHARE);
+    assert.equal(rowFor(rig, "twitch", "member_0")?.state, "blocked");
+    assert.equal(answer(await rig.click("streams:proof", { user: bo })), OVER_SHARE);
+    assert.deepEqual(twitch.follows, ["last_slot"]);
+    assert.equal(rowFor(rig, "twitch", "bo_live"), undefined);
+
+    ok(await rig.click("streams:remove", { guild: IDS.guildB, values: ["twitch:last_slot"] }));
+    rig.exec("delete from core_cooldowns where name = 'check'");
     ok(await rig.click("streams:proof", { user: bo }));
     assert.equal(rowFor(rig, "twitch", "bo_live")?.member_id, IDS.bo);
     assert.equal(rows(rig).filter(row => row.state !== "blocked").length, 50);
@@ -217,6 +228,47 @@ test("5b. A YouTube channel whose watch camel refuses for the feed cap says whic
     feeds.watching.clear();
     const owner = await addChannels(rig, [`youtube.com/channel/${UC}`]);
     assert.match(answer(owner), /Your bots follow 100 feeds together, the most camel allows\./);
+  } finally { rig.close(); }
+});
+
+test("Camel's Twitch and feed limits in another server give only the owner's next step", { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch, feeds } = await streamsBot();
+  try {
+    const limited = "The bot can't follow more channels right now. Ask its owner.";
+    twitch.know("nova");
+    for (const [error, owner] of [
+      ["a bot hears 100 Twitch channels at most", "This bot follows 100 Twitch channels, the most camel allows. Remove one first."],
+      ["a person's bots hear 300 Twitch channels at most", "Your bots follow 300 Twitch channels together, the most camel allows."],
+    ]) {
+      twitch.fail("follow", error);
+      rig.othersServer = true;
+      assert.equal(answer(await addChannels(rig, ["nova"], { guild: IDS.guildB })), limited);
+      rig.othersServer = false;
+      assert.equal(answer(await addChannels(rig, ["nova"])), owner);
+    }
+    rig.othersServer = true;
+    feeds.serve(YT).fail("watch", "Feed limit: 20 per bot and 100 per owner");
+    assert.equal(answer(await addChannels(rig, [UC], { guild: IDS.guildB })), limited);
+    assert.deepEqual(rows(rig, IDS.guildB), []);
+  } finally { rig.close(); }
+});
+
+// A member's words name no counts of the owner's anywhere, and the staff are who they can ask.
+test("a member's Check keeps its Camel limit words, without the owner's counts, in another server", { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch } = await streamsBot();
+  try {
+    rig.othersServer = true;
+    setStreams(rig, { memberAdds: true });
+    const form = await rig.click("streams:linkform", { user: bo, modal: "streams-link", fields: { link: "bo_live" } });
+    const code = /Add \*\*(cb-[A-Z0-9]{5})\*\*/.exec(answer(form))?.[1];
+    assert.ok(code);
+    twitch.know("bo_live", { description: code });
+    for (const error of ["a bot hears 100 Twitch channels at most", "one person's bots hear 300 Twitch channels at most together"]) {
+      twitch.fail("follow", error);
+      assert.equal(answer(await rig.click("streams:proof", { user: bo })), "This bot follows as many Twitch channels as camel allows. Ask the staff.");
+      assert.equal(rowFor(rig, "twitch", "bo_live"), undefined);
+      rig.exec("delete from core_cooldowns where name = 'check'");
+    }
   } finally { rig.close(); }
 });
 
@@ -1080,6 +1132,33 @@ test("The daily check respects the event's call budget when many feeds are due: 
 
 // --- Members' own channels (13, 23-29), with the module's switches on ----------------------------------------------
 
+for (const missing of ["throws", "returns offline"]) test(`a member's 18+ status is unknown when the Twitch read ${missing}`, { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch } = await pageBot();
+  try {
+    setStreams(rig, { memberAdds: true, memberChannel: MEMBERS, memberMature: false });
+    addRow(rig, { platform: "twitch", key: "bo_live", source: "member", member_id: IDS.bo });
+    twitch.know("bo_live");
+    if (missing === "throws") twitch.fail("stream", "Twitch timed out");
+    const stream = { title: "Tonight's game", game: "Celeste" };
+    const held = ok(await rig.twitch("online", "bo_live", { ...stream, id: "first" }));
+    assert.deepEqual(sends(held), []);
+    assert.equal(rowFor(rig, "twitch", "bo_live")?.skipped, "unchecked");
+    const [entry] = logs(rig);
+    assert.equal(entry.why, "unchecked");
+    assert.equal(entry.title, undefined);
+    const [member] = (await read(rig, "channels", { scope: "members" })).rows;
+    assert.equal(member.status, PAGE.heldTag.unchecked);
+    assert.equal(member.held_line, PAGE.heldLine("unchecked"));
+    assert.match(answer(await rig.click("streams:link", { user: bo })), /I couldn't check whether it's for adults/);
+
+    setStreams(rig, { memberMature: true });
+    const allowed = ok(await rig.twitch("online", "bo_live", { ...stream, id: "second" }));
+    assert.deepEqual(sends(allowed).map(post => post.channel), [MEMBERS]);
+    assert.equal(rowFor(rig, "twitch", "bo_live")?.skipped, null);
+    assert.deepEqual(twitch.asked("stream"), ["stream:bo_live", "stream:bo_live"]);
+  } finally { rig.close(); }
+});
+
 test("23-29. With members link their own on, Bo proves his channel with a code in its bio; his go-live posts in the members' channel with no ping, and a mature, unsafe or role-gated one is held back", { skip, timeout: 120_000 }, async () => {
   const { rig, twitch } = await streamsBot();
   try {
@@ -1157,6 +1236,8 @@ test("23-29. With members link their own on, Bo proves his channel with a code i
     const gated = await rig.twitch("online", "bo_live", { id: "st-bo-4", name: "Bo Live", title: "Minecraft", game: "Minecraft" });
     assert.deepEqual(sends(gated), []);
     assert.equal(rowFor(rig, "twitch", "bo_live")!.skipped, "role");
+    const heldTitles = logs(rig).filter(entry => entry.kind === "held").map(entry => [entry.why, entry.title]);
+    assert.deepEqual(Object.fromEntries(heldTitles), { mature: undefined, unsafe: undefined, topic: "A different game", role: undefined });
     // Their card won't even open: the gate says the role they need (a member who lost it after linking sees it on their card).
     assert.match(said(await rig.click("streams:link", { user: bo })), /Only members with @Moderator can link a channel here\./);
   } finally { rig.close(); }
