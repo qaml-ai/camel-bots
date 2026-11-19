@@ -18,17 +18,18 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { builds } from "../src/runtime/build.ts";
 import type { Ownership } from "../src/storage/index.ts";
 import {
-  assembleTemplate, BOT_TS_MAX, botTs, isTemplatePath, pagePath, PAGES_CORE, readCatalog, resolveModules, templateFiles, TEMPLATES, templateSource,
+  assembleTemplate, BOT_TS_MAX, botTs, isTemplatePath, pagePath, PAGES_CORE, readCatalog, resolveModules, templateFiles, templateModule, TEMPLATES, templateSource,
   UI_EXPORT, UI_EXPORT_HOW, UI_EXPORT_OTHERWISE, uiExportEdit, type CatalogEntry,
 } from "../src/templates/assemble.ts";
 import { readChangelog, type Changelog } from "../src/templates/changelog.ts";
 import { fileHash, readCopies } from "../src/templates/record.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { readReleasedUi } from "../src/templates/released-ui.ts";
-import { PAGE_NOT_ASKED, PAGE_TAKEN_OUT, planUpdate, TemplateUpdates, type PlanInput, type TemplateUpdatesOptions, type UpdatePlan } from "../src/templates/update.ts";
+import { PAGE_NOT_ASKED, PAGE_TAKEN_OUT, PAGES_TOO_BIG, planUpdate, TemplateUpdates, type PlanInput, type TemplateUpdatesOptions, type UpdateFile, type UpdatePlan } from "../src/templates/update.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-import { IDS, TemplateRig, type Run } from "./template-harness.ts";
+import { ALL_IN_ONE, IDS, TemplateRig, type Run } from "./template-harness.ts";
+import { UPDATE_WAITS } from "../src/templates/fit.ts";
 import { PAGEDEMO, PAGEDEMO_PAGE, release19Core } from "./templates-pages-rig.ts";
 
 const CATALOG = readCatalog();
@@ -722,6 +723,66 @@ test("a page the check refuses is left out: the fixes go alone, bot.ts stays as 
   assert.equal(await alone.live(), 1);
   assert.equal(await alone.count(), versions);
   assert.deepEqual(await alone.liveFiles(), files);
+});
+
+/** fit() as if the pages were what takes the bot past a limit (a page isn't code, fit.ts: it never is by itself). */
+const pagesTooBig = (sized: string[][]) => async (plan: UpdatePlan, _sources: unknown, moves: readonly UpdateFile[] = plan.files) => {
+  sized.push(moves.map(file => file.path));
+  return moves.some(file => file.action === "page" || file.action === "export") ? "size" as const : null;
+};
+
+test("pages that would take the bot past a limit while its fixes alone fit: the fixes go without them, and nothing is held", options, async t => {
+  const { files } = await without(["moderation"]);
+  const fixed = `${files[PANEL]}\n// A safety fix.\n`;
+  const w = await rig(t, files, synthetic({ [PANEL]: fixed }));
+  const sized: string[][] = [];
+  t.mock.method(w.service, "fit", pagesTooBig(sized));
+  // What the owner is shown: the fix alone, the page left out in words, and nothing too big.
+  const preview = await w.service.preview(BOT);
+  assert.equal(preview.tooBig, undefined);
+  assert.deepEqual(preview.files.map(file => [file.path, file.action]), [[PANEL, "update"]]);
+  assert.deepEqual(preview.pages?.skipped, [{ path: PAGE, reason: "too_big", why: PAGES_TOO_BIG.size }]);
+  assert.deepEqual(sized, [["bot.ts", PANEL, PAGE], [PANEL]], "sized with the page, then as the fixes alone (pages: [])");
+  const result = await w.service.apply(BOT, { mode: "request", user: OWNER, pages: ["moderation"] });
+  assert.equal(result.status, "applied", result.reason);
+  assert.deepEqual(await w.liveFiles(), { ...files, [PANEL]: fixed }, "bot.ts byte for byte, and no page");
+  const [row] = await w.rows();
+  assert.deepEqual([row.mode, row.status, row.files, row.detail.pagesTooBig], ["request", "applied", [PANEL], { pages: [PAGE], limit: "size" }]);
+  assert.deepEqual(result.plan.pages?.skipped.map(skip => [skip.path, skip.reason, skip.why]), [[PAGE, "too_big", PAGES_TOO_BIG.size]]);
+
+  // A request that is its page alone: nothing to do, in words, and nothing held or recorded.
+  const alone = await rig(t, files);
+  t.mock.method(alone.service, "fit", pagesTooBig([]));
+  const only = await alone.service.apply(BOT, { mode: "request", user: OWNER, pages: ["moderation"] });
+  assert.deepEqual([only.status, only.reasonCode, only.reason], ["nothing", "pages_too_big", PAGES_TOO_BIG.size]);
+  assert.deepEqual(await alone.rows(), []);
+  assert.equal(await alone.live(), 1);
+});
+
+test("when the fixes alone won't fit either, the update waits whole, held as too big, its safety fix pending and told", options, async t => {
+  // #847's 26th form: the all-in-one has 25, and a safety fix to moderation adds one more. Its pages add none, so with
+  // them or without, the bot would be past 25 forms.
+  const index = templateFiles("moderation")["lib/moderation/index.ts"]!;
+  const more = index.replace("const MODALS: Record<string, Modal> = {", 'const MODALS: Record<string, Modal> = {\n  "moderation-extra": { title: "One more form", fields: [reason] },');
+  assert.notEqual(more, index);
+  const { files } = await without([...ALL_IN_ONE]);
+  const w = await rig(t, files, synthetic({ "lib/moderation/index.ts": more }));
+  const paged = (await w.service.plan(BOT, "request")).pages?.add ?? [];
+  assert.ok(paged.includes(PAGE), JSON.stringify(paged));
+  // The sweep holds it, as #847 does: an automatic row with its safety fix, which owner-notices tells.
+  const [swept] = await w.service.sweep();
+  assert.deepEqual([swept!.status, swept!.reasonCode], ["held", "too_big"]);
+  // The owner's request with its pages: too big as its fixes alone too, so held whole, and nothing moved.
+  const preview = await w.service.preview(BOT);
+  assert.equal(preview.tooBig, "forms");
+  const held = await w.service.apply(BOT, { mode: "request", user: OWNER, pages: paged.map(path => templateModule(path)!) });
+  assert.deepEqual([held.status, held.reasonCode, held.reason], ["held", "too_big", UPDATE_WAITS.forms]);
+  assert.equal(await w.live(), 1);
+  assert.deepEqual(await w.liveFiles(), files);
+  const rows = await w.rows();
+  assert.deepEqual(rows.map(row => [row.mode, row.status, row.detail.reasonCode, row.detail.limit, row.fixes]), [["auto", "held", "too_big", "forms", [2]], ["request", "held", "too_big", "forms", [2]]]);
+  assert.equal(rows[0].notified_at, null, "the automatic row waits for owner-notices to tell of its safety fix");
+  assert.deepEqual((await w.service.plan(BOT)).pending.map(fix => fix.version), [2], "the safety fix stays pending");
 });
 
 test("an automatic update handed a page (it never plans one) drops it and applies the safety fix alone, never holding it", options, async t => {

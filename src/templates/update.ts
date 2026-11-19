@@ -32,7 +32,7 @@ export interface UpdateFile {
   after?: string;
 }
 /** Why a module's page the bot never had is not added. */
-export type PageSkipReason = "deleted" | "core" | "own_code" | "not_asked" | "settings" | "bot_ts" | "budget" | "page_cap" | "check";
+export type PageSkipReason = "deleted" | "core" | "own_code" | "not_asked" | "settings" | "bot_ts" | "budget" | "page_cap" | "check" | "too_big";
 export interface PageSkip {
   path: string;
   reason: PageSkipReason;
@@ -343,14 +343,22 @@ const isPageWork = (file: UpdateFile) => file.action === "page" || file.action =
  * page (planUpdate's states without them). load() never plans a page in that mode; this is the guard if one ever did,
  * so a bot's safety fixes are never held behind a page.
  */
-function withoutPageWork(plan: BotUpdatePlan): BotUpdatePlan {
+function withoutPageWork(plan: BotUpdatePlan, left?: { reason: PageSkipReason; why: string }): BotUpdatePlan {
   const files = plan.files.filter(file => !isPageWork(file));
-  const pages = plan.pages ? { pages: { add: [], botTs: null, skipped: plan.pages.skipped } } : {};
+  // `left`: why the pages it had are left out (each skipped so), and the words when nothing else is left to move.
+  const skipped = [...plan.pages?.skipped ?? [], ...left ? plan.pages?.add.map(path => ({ path, ...left })) ?? [] : []];
+  const pages = plan.pages ? { pages: { add: [], botTs: null, skipped } } : {};
   if (plan.state !== "held" || plan.pending.some(fix => fix.kind === "normal")) return { ...plan, files, ...pages };
   const moves = plan.pending.length > 0 || files.some(file => file.action === "add" || file.action === "removed");
-  const reason = moves ? READY : "The live template files are current.";
+  const reason = moves ? READY : left?.why ?? "The live template files are current.";
   return { ...plan, files, ...pages, state: moves ? "ready" : "current", reasons: [reason], reasonCode: moves ? "ready" : "current", reason };
 }
+
+/** Why a request's pages are left out when, with them, the update wouldn't fit but its fixes alone do. */
+export const PAGES_TOO_BIG: Readonly<Record<FitLimit, string>> = Object.freeze({
+  size: "With its dashboard page the update would make the bot too big to run, so the fixes go without the page.",
+  forms: "With its dashboard page the update would give the bot too many forms, so the fixes go without the page.",
+});
 
 /** Manifest changes with the page handlers (`ui`) as their names: their schemas are long (moderation's, about 9 KB). */
 export function shortManifestChanges<T extends { added: Record<string, unknown> } | null>(changes: T): T {
@@ -481,13 +489,28 @@ export class TemplateUpdates {
     return pastLimit(moved(sources, files), modules, await liveForms(this.options.db, plan.bot.id), this.options.dir ?? TEMPLATES);
   }
 
+  /**
+   * The plan as it fits. Whole when its moves fit. When they don't with its pages but do as its fixes alone (the plan with
+   * `pages: []`), the plan without its pages, each left out as too_big in words: a page never holds a fix. `limit` only
+   * when the fixes alone don't fit: then the update waits whole, held (#847), its safety fixes pending and told.
+   */
+  private async fitted(plan: BotUpdatePlan, sources: Readonly<Record<string, string>>): Promise<{ plan: BotUpdatePlan; limit: FitLimit | null; pagesLimit?: FitLimit }> {
+    const limit = await this.fit(plan, sources);
+    if (!limit || !plan.files.some(isPageWork)) return { plan, limit };
+    const alone = await this.fit(plan, sources, plan.files.filter(file => !isPageWork(file)));
+    if (alone) return { plan, limit: alone };
+    return { plan: withoutPageWork(plan, { reason: "too_big", why: PAGES_TOO_BIG[limit] }), limit: null, pagesLimit: limit };
+  }
+
   async preview(bot: string) {
     const loaded = await this.load(bot, "request");
     let { plan } = loaded;
-    const files = moved(loaded.sources ?? {}, plan.files);
     const movable = ["ready", "held"].includes(plan.state) && !plan.draftInProgress && loaded.sources !== null && !("error" in loaded);
-    const limit = movable ? await this.fit(plan, loaded.sources!) : null;
+    const fitted = movable ? await this.fitted(plan, loaded.sources!) : { plan, limit: null };
+    plan = fitted.plan;
+    const limit = fitted.limit;
     if (limit) plan = { ...plan, tooBig: limit, reasonCode: "too_big", reason: UPDATE_WAITS[limit], reasons: [UPDATE_WAITS[limit], ...plan.reasons] };
+    const files = moved(loaded.sources ?? {}, plan.files);
     const manifestChanges = ["ready", "held"].includes(plan.state) && plan.liveVersion !== null
       ? shortManifestChanges(await this.options.bots.sourceManifestChanges(bot, files, plan.liveVersion)) : null;
     let remaining = 16_000;
@@ -579,8 +602,13 @@ export class TemplateUpdates {
       // An update that would take the bot past what loads waits whole, held: never in part, and never "failed", whose
       // notice says a safety fix didn't pass its checks. It's checked after the automatic hold for a normal fix above, so
       // an automatic update of normal fixes alone stays held for those, as before, and tells nobody (owner-notices.ts).
-      const limit = await this.fit(plan, sources!);
-      if (limit) return this.record(plan, options.mode, "held", "too_big", UPDATE_WAITS[limit], { limit });
+      // A page never holds the fixes: past a limit with its pages, it is sized again as its fixes alone, and when those
+      // fit they go without the pages (fitted), and nothing is held.
+      const fitted = await this.fitted(plan, sources!);
+      if (fitted.limit) return this.record(plan, options.mode, "held", "too_big", UPDATE_WAITS[fitted.limit], { limit: fitted.limit });
+      const pagesTooBig = fitted.pagesLimit ? { pages: plan.pages?.add ?? [], limit: fitted.pagesLimit } : undefined;
+      plan = fitted.plan;
+      if (!plan.files.length) return nothing("pages_too_big", plan.reason);
       const write = (planned: readonly UpdateFile[]) => moved(sources!, planned);
       const removed = plan.files.filter(file => file.after === undefined).map(file => file.path);
       const release = (files: Record<string, string>) => this.options.bots.releaseSources(bot, files, {
@@ -624,7 +652,7 @@ export class TemplateUpdates {
       // Record the live result first. A stale draft permits a fresh decision if a later publish regresses the fix.
       const applied = await transaction(this.options.db, async sql => {
         const result = await this.record(applying, options.mode, "applied", "applied", "The live bot was updated to the current templates.",
-          { ...(released.publishWarning ? { publishWarning: released.publishWarning } : {}), ...(pagesDropped ? { pagesDropped } : {}) }, released.version, sql);
+          { ...(released.publishWarning ? { publishWarning: released.publishWarning } : {}), ...(pagesDropped ? { pagesDropped } : {}), ...(pagesTooBig ? { pagesTooBig } : {}) }, released.version, sql);
         await recordCopies(sql, bot, files, applying.files.map(file => file.path), applying.toTemplates);
         return result;
       });
