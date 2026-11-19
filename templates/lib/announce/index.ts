@@ -4,7 +4,7 @@
 import type { Command, Ctx, InteractionEvent, Modal } from "camel-bots";
 import { defineModule, isBusy, privately } from "../core/index.ts";
 import { DMS, EVERYONE, HOSTS, ROLE_PINGS, TEXT } from "./config.ts";
-import { SETTINGS, type AnnounceCore } from "./settings.ts";
+import { SETTINGS, settingsChanged, type AnnounceCore } from "./settings.ts";
 import { MIGRATIONS, getRow, type PostRow } from "./store.ts";
 import { checkChannel, checkLine } from "./channels.ts";
 import { announceJob, postTimer, resumePost } from "./deliver.ts";
@@ -13,6 +13,7 @@ import { bellClick, listClick, postClick, postJob, postsList } from "./posts.ts"
 import { reminderClick, reminderTimer, remindCommand, remindersCard, remindersClick } from "./reminders.ts";
 import { sweep } from "./sweep.ts";
 import { named } from "./views.ts";
+import { announceUi } from "./dashboard.ts";
 
 const staffOnly = HOSTS.length ? { requires: [...HOSTS] } : {};
 const COMMANDS: Command[] = [
@@ -59,6 +60,7 @@ export default defineModule({
   description: "Scheduled posts and members' reminders.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
+  ui: announceUi,
   // An alert's public buttons check core.isStaff; every time follows the server's zone.
   staff: true,
   timezone: true,
@@ -115,13 +117,9 @@ export default defineModule({
 
   sweep,
 
-  async settingsChanged(guild, changed, ctx, core) {
-    if (changed.includes("reminders") && !(await core.settings(guild)).reminders) {
-      await ctx.sql.exec("update announce_reminders set state = 'done', rule = null, done_at = ? where guild_id = ? and rule is not null and state = 'pending'", Date.now(), guild);
-    }
-  },
+  settingsChanged,
 
-  hidden() { return ROLE_PINGS ? [] : ["pingRole"]; },
+  hidden() { return ROLE_PINGS ? ["postColor"] : ["postColor", "pingRole"]; },
 
   // A ping role the server doesn't let everyone mention pings nobody: the settings page says so (when the bot may read roles).
   async panelText(guild, ctx, core) {

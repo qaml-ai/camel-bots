@@ -1,0 +1,6000 @@
+{
+  "module": "announce",
+  "recordedAt": 1795047237937,
+  "tree": {
+    "v": 1,
+    "kit": 5,
+    "id": "announce",
+    "title": {
+      "lit": "Announcements"
+    },
+    "order": 40,
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "announce_overview",
+        "args": {}
+      },
+      {
+        "name": "announce_posts",
+        "args": {
+          "view": {
+            "lit": "coming"
+          },
+          "show": {
+            "lit": "all"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "announce_preview",
+        "args": {
+          "when": {
+            "lit": "now"
+          },
+          "day": {
+            "lit": 1
+          },
+          "hours": {
+            "lit": "6"
+          },
+          "announce_time": {
+            "lit": "09:00"
+          },
+          "ping_list": {
+            "lit": true
+          }
+        }
+      },
+      {
+        "name": "announce_posts",
+        "args": {
+          "view": {
+            "lit": "sent"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "announce_post",
+        "args": {
+          "post": {
+            "row": [
+              "id"
+            ]
+          }
+        }
+      },
+      {
+        "name": "announce_preview",
+        "args": {
+          "post": {
+            "row": [
+              "id"
+            ]
+          }
+        }
+      },
+      {
+        "name": "announce_preview",
+        "args": {}
+      }
+    ],
+    "methods": [
+      "announce_act",
+      "announce_save",
+      "announce_settings"
+    ],
+    "configKeys": [],
+    "sourceHash": "dc58d5144882592f",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Announcements"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 40
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Scheduled"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "scheduled"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "calendar"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Repeating"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "repeating"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "clock"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Sent in 30 days"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "sent"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "megaphone"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "On the ping list"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "ping_list"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "bell"
+                },
+                "hint": {
+                  "lit": "Pressed Ping me."
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "These didn't go out"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "attention"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "List",
+              "p": {
+                "of": {
+                  "data": 0,
+                  "path": [
+                    "attention_rows"
+                  ]
+                },
+                "opens": {
+                  "lit": "post"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "attention_rows"
+                  ]
+                }
+              },
+              "row": {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "danger"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "reason_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "announce_act"
+                      },
+                      "args": {
+                        "args": {
+                          "post": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "what": {
+                            "lit": "resume"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Try again"
+                      },
+                      "when": {
+                        "row": [
+                          "can_resume"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "announce_act"
+                      },
+                      "args": {
+                        "args": {
+                          "post": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "what": {
+                            "lit": "now"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Post it now"
+                      },
+                      "when": {
+                        "row": [
+                          "can_now"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "t": "List",
+              "p": {
+                "of": {
+                  "data": 0,
+                  "path": [
+                    "problem_rows"
+                  ]
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problem_count"
+                  ]
+                }
+              },
+              "row": {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "danger"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "reason_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "format": {
+                        "lit": "channel"
+                      },
+                      "when": {
+                        "row": [
+                          "channel"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "channel"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Coming up"
+                },
+                "count": {
+                  "data": 0,
+                  "path": [
+                    "attention"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "opens": {
+                      "lit": "post"
+                    },
+                    "search": {
+                      "lit": "Search posts"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "Everything",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Repeating",
+                              "value": "repeating"
+                            },
+                            {
+                              "label": "Once",
+                              "value": "once"
+                            },
+                            {
+                              "label": "Switched off",
+                              "value": "paused"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "Nothing scheduled yet. Write one in the Write a post tab."
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "name",
+                          "label": "Post"
+                        },
+                        {
+                          "key": "state",
+                          "label": "State",
+                          "tag": "tone"
+                        },
+                        {
+                          "key": "next_at",
+                          "label": "Next",
+                          "format": "datetime"
+                        },
+                        {
+                          "key": "repeat_short",
+                          "label": "Repeats"
+                        },
+                        {
+                          "key": "channel_id",
+                          "label": "Channel",
+                          "format": "channel"
+                        }
+                      ]
+                    },
+                    "columnZones": {
+                      "args": {
+                        "2": {
+                          "data": 1,
+                          "path": [
+                            "zone"
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "row": {
+                    "t": "Switch",
+                    "p": {
+                      "label": {
+                        "lit": "On"
+                      },
+                      "value": {
+                        "row": [
+                          "on"
+                        ]
+                      },
+                      "action": {
+                        "lit": "announce_act"
+                      },
+                      "args": {
+                        "args": {
+                          "post": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "what": {
+                            "lit": "on"
+                          }
+                        }
+                      },
+                      "when": {
+                        "row": [
+                          "can_switch"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Write a post"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "zone_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Form",
+                  "p": {
+                    "action": {
+                      "lit": "announce_save"
+                    },
+                    "submit": {
+                      "lit": "Post or schedule it"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "announce_channel"
+                        },
+                        "label": {
+                          "lit": "Post in"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text",
+                            "announcement"
+                          ]
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "post_channel"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "title"
+                        },
+                        "label": {
+                          "lit": "Title"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "max": {
+                          "lit": 200
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "text"
+                        },
+                        "label": {
+                          "lit": "Message"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "multiline": {
+                          "lit": true
+                        },
+                        "max": {
+                          "lit": 3000
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "hint": {
+                          "lit": "{date}, {time} and {count} fill in when it goes out."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "picture"
+                        },
+                        "label": {
+                          "lit": "Picture link"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "max": {
+                          "lit": 500
+                        },
+                        "hint": {
+                          "lit": "A link to a picture or GIF, shown under the words."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "when"
+                        },
+                        "label": {
+                          "lit": "When"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "lit": "now"
+                        },
+                        "hint": {
+                          "lit": "Post it now sends it as soon as you press the button."
+                        },
+                        "choices": {
+                          "lit": [
+                            {
+                              "label": "Post it now",
+                              "value": "now"
+                            },
+                            {
+                              "label": "Once, later",
+                              "value": "once"
+                            },
+                            {
+                              "label": "Every day",
+                              "value": "daily"
+                            },
+                            {
+                              "label": "Every weekday",
+                              "value": "weekdays"
+                            },
+                            {
+                              "label": "Every week",
+                              "value": "weekly"
+                            },
+                            {
+                              "label": "Every other week",
+                              "value": "fortnightly"
+                            },
+                            {
+                              "label": "Every month",
+                              "value": "monthly"
+                            },
+                            {
+                              "label": "Every few hours",
+                              "value": "hours"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "announce_at"
+                        },
+                        "label": {
+                          "lit": "Date and time"
+                        },
+                        "type": {
+                          "lit": "datetime"
+                        },
+                        "showIf": {
+                          "lit": {
+                            "key": "when",
+                            "equals": "once"
+                          }
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "zone": {
+                          "data": 0,
+                          "path": [
+                            "zone"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "It posts at that moment."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "announce_days"
+                        },
+                        "label": {
+                          "lit": "On"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "multiple": {
+                          "lit": true
+                        },
+                        "max": {
+                          "lit": 7
+                        },
+                        "choices": {
+                          "lit": [
+                            {
+                              "label": "Monday",
+                              "value": "1"
+                            },
+                            {
+                              "label": "Tuesday",
+                              "value": "2"
+                            },
+                            {
+                              "label": "Wednesday",
+                              "value": "3"
+                            },
+                            {
+                              "label": "Thursday",
+                              "value": "4"
+                            },
+                            {
+                              "label": "Friday",
+                              "value": "5"
+                            },
+                            {
+                              "label": "Saturday",
+                              "value": "6"
+                            },
+                            {
+                              "label": "Sunday",
+                              "value": "0"
+                            }
+                          ]
+                        },
+                        "showIf": {
+                          "lit": {
+                            "key": "when",
+                            "equals": [
+                              "weekly",
+                              "fortnightly"
+                            ]
+                          }
+                        },
+                        "required": {
+                          "lit": true
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "day"
+                        },
+                        "label": {
+                          "lit": "Day of the month"
+                        },
+                        "type": {
+                          "lit": "number"
+                        },
+                        "min": {
+                          "lit": 1
+                        },
+                        "max": {
+                          "lit": 31
+                        },
+                        "default": {
+                          "lit": 1
+                        },
+                        "showIf": {
+                          "lit": {
+                            "key": "when",
+                            "equals": "monthly"
+                          }
+                        },
+                        "hint": {
+                          "lit": "31 means the last day in shorter months."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "hours"
+                        },
+                        "label": {
+                          "lit": "Every"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "lit": "6"
+                        },
+                        "showIf": {
+                          "lit": {
+                            "key": "when",
+                            "equals": "hours"
+                          }
+                        },
+                        "choices": {
+                          "lit": [
+                            {
+                              "label": "2 hours",
+                              "value": "2"
+                            },
+                            {
+                              "label": "3 hours",
+                              "value": "3"
+                            },
+                            {
+                              "label": "4 hours",
+                              "value": "4"
+                            },
+                            {
+                              "label": "6 hours",
+                              "value": "6"
+                            },
+                            {
+                              "label": "8 hours",
+                              "value": "8"
+                            },
+                            {
+                              "label": "12 hours",
+                              "value": "12"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "announce_time"
+                        },
+                        "label": {
+                          "lit": "At"
+                        },
+                        "type": {
+                          "lit": "time"
+                        },
+                        "default": {
+                          "lit": "09:00"
+                        },
+                        "showIf": {
+                          "lit": {
+                            "key": "when",
+                            "equals": [
+                              "daily",
+                              "weekdays",
+                              "weekly",
+                              "fortnightly",
+                              "monthly"
+                            ]
+                          }
+                        },
+                        "required": {
+                          "lit": true
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "zone"
+                        },
+                        "label": {
+                          "lit": "Time zone"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "zone"
+                          ]
+                        },
+                        "choices": {
+                          "data": 0,
+                          "path": [
+                            "zone_choices"
+                          ]
+                        },
+                        "showIf": {
+                          "lit": {
+                            "key": "when",
+                            "equals": [
+                              "daily",
+                              "weekdays",
+                              "weekly",
+                              "fortnightly",
+                              "monthly"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "ping_list"
+                        },
+                        "label": {
+                          "lit": "Ping people who asked"
+                        },
+                        "type": {
+                          "lit": "boolean"
+                        },
+                        "default": {
+                          "lit": true
+                        },
+                        "hint": {
+                          "lit": "Members who pressed Ping me get a ping when it goes out."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Message",
+                      "p": {
+                        "live": {
+                          "lit": true
+                        },
+                        "of": {
+                          "data": 2,
+                          "path": [
+                            "card"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Sent"
+                }
+              },
+              "c": [
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 3,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "opens": {
+                      "lit": "post"
+                    },
+                    "search": {
+                      "lit": "Search posts"
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "name",
+                          "label": "Post"
+                        },
+                        {
+                          "key": "last_at",
+                          "label": "Sent",
+                          "format": "relative"
+                        },
+                        {
+                          "key": "last_channel_id",
+                          "label": "Channel",
+                          "format": "channel"
+                        },
+                        {
+                          "key": "posts",
+                          "label": "Times sent",
+                          "format": "number"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "Nothing sent in the last 30 days."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Settings"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Buttons and reminders"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Ping me button"
+                        },
+                        "hint": {
+                          "lit": "A 🔔 button on posts that ping the list. Members who press it join the list."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "ping_list_on"
+                          ]
+                        },
+                        "action": {
+                          "lit": "announce_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "key": {
+                              "lit": "pingList"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Members' reminders"
+                        },
+                        "hint": {
+                          "data": 0,
+                          "path": [
+                            "reminders_hint"
+                          ]
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "reminders_on"
+                          ]
+                        },
+                        "action": {
+                          "lit": "announce_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "key": {
+                              "lit": "reminders"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Form",
+                  "p": {
+                    "action": {
+                      "lit": "announce_settings"
+                    },
+                    "args": {
+                      "args": {
+                        "key": {
+                          "lit": "form"
+                        }
+                      }
+                    },
+                    "submit": {
+                      "lit": "Save"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "announce_post_channel"
+                        },
+                        "label": {
+                          "lit": "Posts channel"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text",
+                            "announcement"
+                          ]
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "post_channel"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Where new posts go unless you pick another."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "announce_alert_channel"
+                        },
+                        "label": {
+                          "lit": "Staff alerts"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text"
+                          ]
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "alert_channel"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Where the bot says a post couldn't go out. Without one, failed posts only show here."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "announce_reminder_channel"
+                        },
+                        "label": {
+                          "lit": "Reminders channel"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text"
+                          ]
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "reminder_channel"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Used when a reminder can't go where it was set."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "style"
+                        },
+                        "label": {
+                          "lit": "Look"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "style"
+                          ]
+                        },
+                        "choices": {
+                          "lit": [
+                            {
+                              "label": "A card with a coloured bar",
+                              "value": "card"
+                            },
+                            {
+                              "label": "A plain message",
+                              "value": "plain"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "announce_color"
+                        },
+                        "label": {
+                          "lit": "Card colour"
+                        },
+                        "type": {
+                          "lit": "color"
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "color"
+                          ]
+                        },
+                        "showIf": {
+                          "lit": {
+                            "key": "style",
+                            "equals": "card"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "zone"
+                        },
+                        "label": {
+                          "lit": "Server time zone"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "setup_zone"
+                          ]
+                        },
+                        "choices": {
+                          "data": 0,
+                          "path": [
+                            "setup_zone_choices"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "New posts use it. Posts already scheduled keep their own zone until you change them."
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "post"
+            },
+            "title": {
+              "lit": "Post"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "title": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "name"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "status_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "status_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Next"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "next_at"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "datetime"
+                      },
+                      "zone": {
+                        "row": [
+                          "zone"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "next_at"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "zone_label"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "zone_label"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Repeats"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "repeat_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "repeat_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Last sent"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "last_message_id"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "DiscordLink",
+                    "p": {
+                      "channel": {
+                        "data": 4,
+                        "path": [
+                          "last_channel_id"
+                        ]
+                      },
+                      "message": {
+                        "data": 4,
+                        "path": [
+                          "last_message_id"
+                        ]
+                      },
+                      "label": {
+                        "lit": "Open it in Discord"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Message",
+                "p": {
+                  "of": {
+                    "data": 5,
+                    "path": [
+                      "card"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Switch",
+                "p": {
+                  "label": {
+                    "lit": "On"
+                  },
+                  "value": {
+                    "row": [
+                      "on"
+                    ]
+                  },
+                  "action": {
+                    "lit": "announce_act"
+                  },
+                  "args": {
+                    "args": {
+                      "post": {
+                        "row": [
+                          "id"
+                        ]
+                      },
+                      "what": {
+                        "lit": "on"
+                      }
+                    }
+                  },
+                  "when": {
+                    "row": [
+                      "can_switch"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Change it"
+                  },
+                  "fold": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "can_edit"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "announce_save"
+                      },
+                      "args": {
+                        "args": {
+                          "post": {
+                            "row": [
+                              "id"
+                            ]
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save changes"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "announce_channel"
+                          },
+                          "label": {
+                            "lit": "Post in"
+                          },
+                          "type": {
+                            "lit": "channel"
+                          },
+                          "channelTypes": {
+                            "lit": [
+                              "text",
+                              "announcement"
+                            ]
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "channel_id"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "title"
+                          },
+                          "label": {
+                            "lit": "Title"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "max": {
+                            "lit": 200
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "title"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "text"
+                          },
+                          "label": {
+                            "lit": "Message"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "multiline": {
+                            "lit": true
+                          },
+                          "max": {
+                            "lit": 3000
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "body"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "picture"
+                          },
+                          "label": {
+                            "lit": "Picture link"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "max": {
+                            "lit": 500
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "picture"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "when"
+                          },
+                          "label": {
+                            "lit": "When"
+                          },
+                          "type": {
+                            "lit": "select"
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "when"
+                            ]
+                          },
+                          "choices": {
+                            "lit": [
+                              {
+                                "label": "Once, later",
+                                "value": "once"
+                              },
+                              {
+                                "label": "Every day",
+                                "value": "daily"
+                              },
+                              {
+                                "label": "Every weekday",
+                                "value": "weekdays"
+                              },
+                              {
+                                "label": "Every week",
+                                "value": "weekly"
+                              },
+                              {
+                                "label": "Every other week",
+                                "value": "fortnightly"
+                              },
+                              {
+                                "label": "Every month",
+                                "value": "monthly"
+                              },
+                              {
+                                "label": "Every few hours",
+                                "value": "hours"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "announce_at"
+                          },
+                          "label": {
+                            "lit": "Date and time"
+                          },
+                          "type": {
+                            "lit": "datetime"
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "at_iso"
+                            ]
+                          },
+                          "showIf": {
+                            "lit": {
+                              "key": "when",
+                              "equals": "once"
+                            }
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "zone": {
+                            "data": 4,
+                            "path": [
+                              "zone"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "announce_days"
+                          },
+                          "label": {
+                            "lit": "On"
+                          },
+                          "type": {
+                            "lit": "select"
+                          },
+                          "multiple": {
+                            "lit": true
+                          },
+                          "max": {
+                            "lit": 7
+                          },
+                          "choices": {
+                            "lit": [
+                              {
+                                "label": "Monday",
+                                "value": "1"
+                              },
+                              {
+                                "label": "Tuesday",
+                                "value": "2"
+                              },
+                              {
+                                "label": "Wednesday",
+                                "value": "3"
+                              },
+                              {
+                                "label": "Thursday",
+                                "value": "4"
+                              },
+                              {
+                                "label": "Friday",
+                                "value": "5"
+                              },
+                              {
+                                "label": "Saturday",
+                                "value": "6"
+                              },
+                              {
+                                "label": "Sunday",
+                                "value": "0"
+                              }
+                            ]
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "days"
+                            ]
+                          },
+                          "showIf": {
+                            "lit": {
+                              "key": "when",
+                              "equals": [
+                                "weekly",
+                                "fortnightly"
+                              ]
+                            }
+                          },
+                          "required": {
+                            "lit": true
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "day"
+                          },
+                          "label": {
+                            "lit": "Day of the month"
+                          },
+                          "type": {
+                            "lit": "number"
+                          },
+                          "min": {
+                            "lit": 1
+                          },
+                          "max": {
+                            "lit": 31
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "day"
+                            ]
+                          },
+                          "showIf": {
+                            "lit": {
+                              "key": "when",
+                              "equals": "monthly"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "hours"
+                          },
+                          "label": {
+                            "lit": "Every"
+                          },
+                          "type": {
+                            "lit": "select"
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "hours"
+                            ]
+                          },
+                          "showIf": {
+                            "lit": {
+                              "key": "when",
+                              "equals": "hours"
+                            }
+                          },
+                          "choices": {
+                            "lit": [
+                              {
+                                "label": "2 hours",
+                                "value": "2"
+                              },
+                              {
+                                "label": "3 hours",
+                                "value": "3"
+                              },
+                              {
+                                "label": "4 hours",
+                                "value": "4"
+                              },
+                              {
+                                "label": "6 hours",
+                                "value": "6"
+                              },
+                              {
+                                "label": "8 hours",
+                                "value": "8"
+                              },
+                              {
+                                "label": "12 hours",
+                                "value": "12"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "announce_time"
+                          },
+                          "label": {
+                            "lit": "At"
+                          },
+                          "type": {
+                            "lit": "time"
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "time"
+                            ]
+                          },
+                          "showIf": {
+                            "lit": {
+                              "key": "when",
+                              "equals": [
+                                "daily",
+                                "weekdays",
+                                "weekly",
+                                "fortnightly",
+                                "monthly"
+                              ]
+                            }
+                          },
+                          "required": {
+                            "lit": true
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "zone"
+                          },
+                          "label": {
+                            "lit": "Time zone"
+                          },
+                          "type": {
+                            "lit": "select"
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "zone"
+                            ]
+                          },
+                          "choices": {
+                            "data": 4,
+                            "path": [
+                              "zone_choices"
+                            ]
+                          },
+                          "showIf": {
+                            "lit": {
+                              "key": "when",
+                              "equals": [
+                                "daily",
+                                "weekdays",
+                                "weekly",
+                                "fortnightly",
+                                "monthly"
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "ping_list"
+                          },
+                          "label": {
+                            "lit": "Ping people who asked"
+                          },
+                          "type": {
+                            "lit": "boolean"
+                          },
+                          "default": {
+                            "data": 4,
+                            "path": [
+                              "ping_list"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Members who pressed Ping me get a ping when it goes out."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Message",
+                        "p": {
+                          "live": {
+                            "lit": true
+                          },
+                          "of": {
+                            "data": 6,
+                            "path": [
+                              "card"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "announce_act"
+                  },
+                  "args": {
+                    "args": {
+                      "post": {
+                        "row": [
+                          "id"
+                        ]
+                      },
+                      "what": {
+                        "lit": "now"
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Post it now"
+                  },
+                  "when": {
+                    "row": [
+                      "can_now"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "It goes out now. A repeating post that is on still goes out at its next time too."
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Post "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": " now?"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "announce_act"
+                  },
+                  "args": {
+                    "args": {
+                      "post": {
+                        "row": [
+                          "id"
+                        ]
+                      },
+                      "what": {
+                        "lit": "now"
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Post it again"
+                  },
+                  "when": {
+                    "row": [
+                      "can_again"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "It goes out again now. The message it sent stays in the channel."
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Post "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": " again?"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "announce_act"
+                  },
+                  "args": {
+                    "args": {
+                      "post": {
+                        "row": [
+                          "id"
+                        ]
+                      },
+                      "what": {
+                        "lit": "unsend"
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Delete the sent message"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "when": {
+                    "row": [
+                      "can_unsend"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "The message comes down from the channel. The post stays here."
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Delete the message it sent?"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "announce_act"
+                  },
+                  "args": {
+                    "args": {
+                      "post": {
+                        "row": [
+                          "id"
+                        ]
+                      },
+                      "what": {
+                        "lit": "delete"
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Delete this post"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "when": {
+                    "row": [
+                      "can_delete"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "It won't go out again. Messages it already sent stay in the channel."
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Delete "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": "?"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "search": [
+    "game",
+    "zzzz"
+  ],
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000041",
+        "name": "rules",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000042",
+        "name": "games",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000043",
+        "name": "announcements",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000044",
+        "name": "events",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000045",
+        "name": "clips",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000046",
+        "name": "town-hall",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000047",
+        "name": "staff-lounge",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000048",
+        "name": "counting",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000049",
+        "name": "join-log",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000021",
+        "name": "Lounge",
+        "kind": "voice",
+        "category": null
+      },
+      {
+        "id": "200000000000000050",
+        "name": "Game night",
+        "kind": "voice",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      },
+      {
+        "id": "400000000000000951",
+        "name": "Server Booster",
+        "color": 16023551
+      },
+      {
+        "id": "400000000000000952",
+        "name": "Giveaway Host",
+        "color": 3066993
+      },
+      {
+        "id": "400000000000000956",
+        "name": "VIP",
+        "color": 15844367
+      }
+    ],
+    "members": [
+      {
+        "id": "218340561972840000",
+        "name": "Mika",
+        "username": "mika",
+        "avatar": null
+      },
+      {
+        "id": "218340561972847919",
+        "name": "Rowan",
+        "username": "rowan",
+        "avatar": null
+      },
+      {
+        "id": "218340561972855838",
+        "name": "Ada Lin",
+        "username": "ada_lin",
+        "avatar": null
+      },
+      {
+        "id": "218340561972863757",
+        "name": "Noor",
+        "username": "noor",
+        "avatar": null
+      },
+      {
+        "id": "218340561972871676",
+        "name": "Kai",
+        "username": "kai",
+        "avatar": null
+      },
+      {
+        "id": "218340561972879595",
+        "name": "Jun Park",
+        "username": "jun_park",
+        "avatar": null
+      },
+      {
+        "id": "218340561972887514",
+        "name": "Priya",
+        "username": "priya",
+        "avatar": null
+      },
+      {
+        "id": "218340561972895433",
+        "name": "Theo",
+        "username": "theo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972903352",
+        "name": "Lena",
+        "username": "lena",
+        "avatar": null
+      },
+      {
+        "id": "218340561972911271",
+        "name": "Sam",
+        "username": "sam",
+        "avatar": null
+      },
+      {
+        "id": "218340561972919190",
+        "name": "Yuki",
+        "username": "yuki",
+        "avatar": null
+      },
+      {
+        "id": "218340561972927109",
+        "name": "Ezra",
+        "username": "ezra",
+        "avatar": null
+      },
+      {
+        "id": "218340561972935028",
+        "name": "Mateo",
+        "username": "mateo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972942947",
+        "name": "Inès",
+        "username": "inès",
+        "avatar": null
+      },
+      {
+        "id": "218340561972950866",
+        "name": "Oskar",
+        "username": "oskar",
+        "avatar": null
+      },
+      {
+        "id": "218340561972958785",
+        "name": "Hana",
+        "username": "hana",
+        "avatar": null
+      },
+      {
+        "id": "218340561972966704",
+        "name": "Felix",
+        "username": "felix",
+        "avatar": null
+      },
+      {
+        "id": "218340561972974623",
+        "name": "Zoë",
+        "username": "zoë",
+        "avatar": null
+      },
+      {
+        "id": "218340561972982542",
+        "name": "Ravi",
+        "username": "ravi",
+        "avatar": null
+      },
+      {
+        "id": "218340561972990461",
+        "name": "Nia",
+        "username": "nia",
+        "avatar": null
+      },
+      {
+        "id": "218340561972998380",
+        "name": "Ola",
+        "username": "ola",
+        "avatar": null
+      },
+      {
+        "id": "218340561973006299",
+        "name": "Bea",
+        "username": "bea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973014218",
+        "name": "Leo",
+        "username": "leo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973022137",
+        "name": "Iris",
+        "username": "iris",
+        "avatar": null
+      },
+      {
+        "id": "218340561973030056",
+        "name": "Tomás",
+        "username": "tomás",
+        "avatar": null
+      },
+      {
+        "id": "218340561973037975",
+        "name": "Amara",
+        "username": "amara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973045894",
+        "name": "Finn",
+        "username": "finn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973053813",
+        "name": "Sora",
+        "username": "sora",
+        "avatar": null
+      },
+      {
+        "id": "218340561973061732",
+        "name": "Dax",
+        "username": "dax",
+        "avatar": null
+      },
+      {
+        "id": "218340561973069651",
+        "name": "Elif",
+        "username": "elif",
+        "avatar": null
+      },
+      {
+        "id": "218340561973077570",
+        "name": "Bianca",
+        "username": "bianca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973085489",
+        "name": "Cole",
+        "username": "cole",
+        "avatar": null
+      },
+      {
+        "id": "218340561973093408",
+        "name": "Dina",
+        "username": "dina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973101327",
+        "name": "Emeka",
+        "username": "emeka",
+        "avatar": null
+      },
+      {
+        "id": "218340561973109246",
+        "name": "Freya",
+        "username": "freya",
+        "avatar": null
+      },
+      {
+        "id": "218340561973117165",
+        "name": "Gus",
+        "username": "gus",
+        "avatar": null
+      },
+      {
+        "id": "218340561973125084",
+        "name": "Hiro",
+        "username": "hiro",
+        "avatar": null
+      },
+      {
+        "id": "218340561973133003",
+        "name": "Isla",
+        "username": "isla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973140922",
+        "name": "Jonas",
+        "username": "jonas",
+        "avatar": null
+      },
+      {
+        "id": "218340561973148841",
+        "name": "Kira",
+        "username": "kira",
+        "avatar": null
+      },
+      {
+        "id": "218340561973156760",
+        "name": "Luca",
+        "username": "luca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973164679",
+        "name": "Mina",
+        "username": "mina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973172598",
+        "name": "Nate",
+        "username": "nate",
+        "avatar": null
+      },
+      {
+        "id": "218340561973180517",
+        "name": "Orla",
+        "username": "orla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973188436",
+        "name": "Pia",
+        "username": "pia",
+        "avatar": null
+      },
+      {
+        "id": "218340561973196355",
+        "name": "Quinn",
+        "username": "quinn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973204274",
+        "name": "Rhea",
+        "username": "rhea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973212193",
+        "name": "Soren",
+        "username": "soren",
+        "avatar": null
+      },
+      {
+        "id": "218340561973220112",
+        "name": "Tess",
+        "username": "tess",
+        "avatar": null
+      },
+      {
+        "id": "218340561973228031",
+        "name": "Uri",
+        "username": "uri",
+        "avatar": null
+      },
+      {
+        "id": "218340561973235950",
+        "name": "Vera",
+        "username": "vera",
+        "avatar": null
+      },
+      {
+        "id": "218340561973243869",
+        "name": "Wes",
+        "username": "wes",
+        "avatar": null
+      },
+      {
+        "id": "218340561973251788",
+        "name": "Xena",
+        "username": "xena",
+        "avatar": null
+      },
+      {
+        "id": "218340561973259707",
+        "name": "Yara",
+        "username": "yara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973267626",
+        "name": "Zed",
+        "username": "zed",
+        "avatar": null
+      },
+      {
+        "id": "218340561973275545",
+        "name": "Alma",
+        "username": "alma",
+        "avatar": null
+      },
+      {
+        "id": "218340561973283464",
+        "name": "Bruno",
+        "username": "bruno",
+        "avatar": null
+      },
+      {
+        "id": "218340561973291383",
+        "name": "Cleo",
+        "username": "cleo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973299302",
+        "name": "Dev",
+        "username": "dev",
+        "avatar": null
+      },
+      {
+        "id": "218340561973307221",
+        "name": "Eden",
+        "username": "eden",
+        "avatar": null
+      }
+    ],
+    "emojis": [
+      {
+        "id": "500000000000000001",
+        "name": "camel",
+        "animated": false
+      },
+      {
+        "id": "500000000000000002",
+        "name": "gg",
+        "animated": false
+      },
+      {
+        "id": "500000000000000003",
+        "name": "party",
+        "animated": true
+      }
+    ]
+  },
+  "access": {
+    "data": {
+      "announce_overview": "guildAdmin",
+      "announce_post": "guildAdmin",
+      "announce_posts": "guildAdmin",
+      "announce_preview": "guildAdmin"
+    },
+    "methods": {
+      "announce_act": "guildAdmin",
+      "announce_save": "guildAdmin",
+      "announce_settings": "guildAdmin"
+    }
+  },
+  "empty": {
+    "announce_overview": {
+      "scheduled": 0,
+      "repeating": 0,
+      "sent": 0,
+      "ping_list": 0,
+      "attention": 0,
+      "attention_rows": [],
+      "problem_rows": [],
+      "problem_count": 0,
+      "post_channel": "",
+      "alert_channel": "",
+      "reminder_channel": "",
+      "style": "card",
+      "color": 5793266,
+      "ping_list_on": true,
+      "reminders_on": true,
+      "reminders_hint": "Members can set their own reminders with /remind. 0 are waiting.",
+      "zone": "UTC",
+      "zone_choices": [
+        {
+          "value": "UTC",
+          "label": "UTC"
+        },
+        {
+          "value": "Pacific/Honolulu",
+          "label": "Honolulu"
+        },
+        {
+          "value": "America/Anchorage",
+          "label": "Anchorage"
+        },
+        {
+          "value": "America/Los_Angeles",
+          "label": "Los Angeles"
+        },
+        {
+          "value": "America/Denver",
+          "label": "Denver"
+        },
+        {
+          "value": "America/Chicago",
+          "label": "Chicago"
+        },
+        {
+          "value": "America/New_York",
+          "label": "New York"
+        },
+        {
+          "value": "America/Mexico_City",
+          "label": "Mexico City"
+        },
+        {
+          "value": "America/Bogota",
+          "label": "Bogotá and Lima"
+        },
+        {
+          "value": "America/Sao_Paulo",
+          "label": "São Paulo and Brasília"
+        },
+        {
+          "value": "America/Argentina/Buenos_Aires",
+          "label": "Buenos Aires"
+        },
+        {
+          "value": "Europe/London",
+          "label": "London and Lisbon"
+        },
+        {
+          "value": "Europe/Paris",
+          "label": "Paris, Berlin and Madrid"
+        },
+        {
+          "value": "Europe/Athens",
+          "label": "Athens, Helsinki and Kyiv"
+        },
+        {
+          "value": "Europe/Istanbul",
+          "label": "Istanbul"
+        },
+        {
+          "value": "Europe/Moscow",
+          "label": "Moscow"
+        },
+        {
+          "value": "Asia/Riyadh",
+          "label": "Riyadh"
+        },
+        {
+          "value": "Asia/Dubai",
+          "label": "Dubai"
+        },
+        {
+          "value": "Asia/Karachi",
+          "label": "Karachi"
+        },
+        {
+          "value": "Asia/Kolkata",
+          "label": "India"
+        },
+        {
+          "value": "Asia/Bangkok",
+          "label": "Bangkok and Jakarta"
+        },
+        {
+          "value": "Asia/Shanghai",
+          "label": "China, Singapore and Manila"
+        },
+        {
+          "value": "Asia/Tokyo",
+          "label": "Tokyo and Seoul"
+        },
+        {
+          "value": "Australia/Sydney",
+          "label": "Sydney"
+        },
+        {
+          "value": "Pacific/Auckland",
+          "label": "Auckland"
+        }
+      ],
+      "setup_zone": "",
+      "setup_zone_choices": [
+        {
+          "value": "",
+          "label": "Not set (UTC)"
+        },
+        {
+          "value": "UTC",
+          "label": "UTC"
+        },
+        {
+          "value": "Pacific/Honolulu",
+          "label": "Honolulu"
+        },
+        {
+          "value": "America/Anchorage",
+          "label": "Anchorage"
+        },
+        {
+          "value": "America/Los_Angeles",
+          "label": "Los Angeles"
+        },
+        {
+          "value": "America/Denver",
+          "label": "Denver"
+        },
+        {
+          "value": "America/Chicago",
+          "label": "Chicago"
+        },
+        {
+          "value": "America/New_York",
+          "label": "New York"
+        },
+        {
+          "value": "America/Mexico_City",
+          "label": "Mexico City"
+        },
+        {
+          "value": "America/Bogota",
+          "label": "Bogotá and Lima"
+        },
+        {
+          "value": "America/Sao_Paulo",
+          "label": "São Paulo and Brasília"
+        },
+        {
+          "value": "America/Argentina/Buenos_Aires",
+          "label": "Buenos Aires"
+        },
+        {
+          "value": "Europe/London",
+          "label": "London and Lisbon"
+        },
+        {
+          "value": "Europe/Paris",
+          "label": "Paris, Berlin and Madrid"
+        },
+        {
+          "value": "Europe/Athens",
+          "label": "Athens, Helsinki and Kyiv"
+        },
+        {
+          "value": "Europe/Istanbul",
+          "label": "Istanbul"
+        },
+        {
+          "value": "Europe/Moscow",
+          "label": "Moscow"
+        },
+        {
+          "value": "Asia/Riyadh",
+          "label": "Riyadh"
+        },
+        {
+          "value": "Asia/Dubai",
+          "label": "Dubai"
+        },
+        {
+          "value": "Asia/Karachi",
+          "label": "Karachi"
+        },
+        {
+          "value": "Asia/Kolkata",
+          "label": "India"
+        },
+        {
+          "value": "Asia/Bangkok",
+          "label": "Bangkok and Jakarta"
+        },
+        {
+          "value": "Asia/Shanghai",
+          "label": "China, Singapore and Manila"
+        },
+        {
+          "value": "Asia/Tokyo",
+          "label": "Tokyo and Seoul"
+        },
+        {
+          "value": "Australia/Sydney",
+          "label": "Sydney"
+        },
+        {
+          "value": "Pacific/Auckland",
+          "label": "Auckland"
+        }
+      ],
+      "zone_line": "The server's time zone isn't set, so repeating posts use UTC. Set it in Settings."
+    },
+    "announce_post": {},
+    "announce_posts": {
+      "rows": [],
+      "total": 0
+    },
+    "announce_preview": {
+      "card": {
+        "content": ""
+      }
+    }
+  },
+  "answers": [
+    {
+      "name": "announce_overview",
+      "args": {},
+      "value": {
+        "scheduled": 7,
+        "repeating": 5,
+        "sent": 8,
+        "ping_list": 40,
+        "attention": 1,
+        "attention_rows": [
+          {
+            "channel_id": "200000000000000046",
+            "status_line": "The bot can't see that channel. Give the bot's role View Channel in that channel, then try again.",
+            "on": false,
+            "can_switch": false,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": false,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "id": 8,
+            "name": "Town hall tomorrow",
+            "reason_line": "The bot can't see that channel. Give the bot's role View Channel in that channel, then try again.",
+            "can_resume": false
+          }
+        ],
+        "problem_rows": [],
+        "problem_count": 0,
+        "post_channel": "200000000000000043",
+        "alert_channel": "200000000000000047",
+        "reminder_channel": "",
+        "style": "card",
+        "color": 15105570,
+        "ping_list_on": true,
+        "reminders_on": true,
+        "reminders_hint": "Members can set their own reminders with /remind. 2 are waiting.",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "setup_zone": "America/New_York",
+        "setup_zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "zone_line": "Repeating posts follow the server's time zone (New York)."
+      }
+    },
+    {
+      "name": "announce_posts",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "all",
+        "view": "coming"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 3,
+            "name": "Good morning",
+            "channel_id": "200000000000000001",
+            "repeat_line": "Every day at 8:00 AM, New York time",
+            "repeat_short": "Daily 8:00 AM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795093200000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 1,
+            "name": "Game night",
+            "channel_id": "200000000000000044",
+            "repeat_line": "Every Friday at 6:00 PM, New York time",
+            "repeat_short": "Fri 6:00 PM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795215600000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 5,
+            "name": "Movie night poll",
+            "channel_id": "200000000000000044",
+            "repeat_line": "",
+            "state": "Once",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": false,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": false,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795300200000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 2,
+            "name": "Weekly clip contest",
+            "channel_id": "200000000000000001",
+            "repeat_line": "Every Monday at 12:00 PM, New York time",
+            "repeat_short": "Mon 12:00 PM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795366800000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 6,
+            "name": "Server update",
+            "channel_id": "200000000000000043",
+            "repeat_line": "",
+            "state": "Once",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": false,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": false,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795795200000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 4,
+            "name": "Monthly rules reminder",
+            "channel_id": "200000000000000041",
+            "repeat_line": "Every month on the 1st at 10:00 AM, New York time",
+            "repeat_short": "1st of month 10:00 AM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795964400000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 7,
+            "name": "Sunday recap",
+            "channel_id": "200000000000000046",
+            "repeat_line": "Every Sunday at 7:00 PM, New York time",
+            "repeat_short": "Sun 7:00 PM",
+            "state": "Off",
+            "tone": "muted",
+            "status_line": "Off. It won't go out until you switch it on.",
+            "on": false,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York"
+          },
+          {
+            "id": 8,
+            "name": "Town hall tomorrow",
+            "channel_id": "200000000000000046",
+            "repeat_line": "",
+            "state": "Didn't go out",
+            "tone": "danger",
+            "status_line": "The bot can't see that channel. Give the bot's role View Channel in that channel, then try again.",
+            "on": false,
+            "can_switch": false,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": false,
+            "can_delete": true,
+            "zone": "America/New_York"
+          }
+        ],
+        "total": 8,
+        "zone": "America/New_York"
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000001": "general",
+          "200000000000000044": "events",
+          "200000000000000043": "announcements",
+          "200000000000000041": "rules",
+          "200000000000000046": "town-hall"
+        }
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "announce_time": "09:00",
+        "day": 1,
+        "hours": "6",
+        "ping_list": true,
+        "when": "now"
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": ""
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_posts",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "view": "sent"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 9,
+            "name": "Welcome to the new season",
+            "channel_id": "200000000000000001",
+            "repeat_line": "",
+            "state": "Sent",
+            "tone": "muted",
+            "status_line": "",
+            "on": false,
+            "can_switch": false,
+            "can_edit": false,
+            "can_now": false,
+            "can_again": true,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "posts": 1,
+            "where": "Open",
+            "last_at": 1795025637886,
+            "last_channel_id": "200000000000000001",
+            "last_message_id": "930000000000000009"
+          },
+          {
+            "id": 3,
+            "name": "Good morning",
+            "channel_id": "200000000000000001",
+            "repeat_line": "Every day at 8:00 AM, New York time",
+            "repeat_short": "Daily 8:00 AM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": false,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795093200000,
+            "zone_label": "New York time",
+            "posts": 61,
+            "where": "Open",
+            "last_at": 1795011237886,
+            "last_channel_id": "200000000000000001",
+            "last_message_id": "930000000000000003"
+          },
+          {
+            "id": 2,
+            "name": "Weekly clip contest",
+            "channel_id": "200000000000000001",
+            "repeat_line": "Every Monday at 12:00 PM, New York time",
+            "repeat_short": "Mon 12:00 PM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": false,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795366800000,
+            "zone_label": "New York time",
+            "posts": 9,
+            "where": "Open",
+            "last_at": 1794788037886,
+            "last_channel_id": "200000000000000001",
+            "last_message_id": "930000000000000002"
+          },
+          {
+            "id": 1,
+            "name": "Game night",
+            "channel_id": "200000000000000044",
+            "repeat_line": "Every Friday at 6:00 PM, New York time",
+            "repeat_short": "Fri 6:00 PM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": false,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795215600000,
+            "zone_label": "New York time",
+            "posts": 14,
+            "where": "Open",
+            "last_at": 1794615237886,
+            "last_channel_id": "200000000000000044",
+            "last_message_id": "930000000000000001"
+          },
+          {
+            "id": 10,
+            "name": "Giveaway winners",
+            "channel_id": "200000000000000043",
+            "repeat_line": "",
+            "state": "Sent",
+            "tone": "muted",
+            "status_line": "",
+            "on": false,
+            "can_switch": false,
+            "can_edit": false,
+            "can_now": false,
+            "can_again": true,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "posts": 1,
+            "where": "Open",
+            "last_at": 1794312837886,
+            "last_channel_id": "200000000000000043",
+            "last_message_id": "930000000000000010"
+          },
+          {
+            "id": 11,
+            "name": "Tournament signups open",
+            "channel_id": "200000000000000001",
+            "repeat_line": "",
+            "state": "Sent",
+            "tone": "muted",
+            "status_line": "",
+            "on": false,
+            "can_switch": false,
+            "can_edit": false,
+            "can_now": false,
+            "can_again": true,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "posts": 1,
+            "where": "Open",
+            "last_at": 1793751237886,
+            "last_channel_id": "200000000000000001",
+            "last_message_id": "930000000000000011"
+          },
+          {
+            "id": 4,
+            "name": "Monthly rules reminder",
+            "channel_id": "200000000000000041",
+            "repeat_line": "Every month on the 1st at 10:00 AM, New York time",
+            "repeat_short": "1st of month 10:00 AM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": false,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795964400000,
+            "zone_label": "New York time",
+            "posts": 5,
+            "where": "Open",
+            "last_at": 1793405637886,
+            "last_channel_id": "200000000000000041",
+            "last_message_id": "930000000000000004"
+          },
+          {
+            "id": 12,
+            "name": "Thank you for 1,000 members",
+            "channel_id": "200000000000000043",
+            "repeat_line": "",
+            "state": "Sent",
+            "tone": "muted",
+            "status_line": "",
+            "on": false,
+            "can_switch": false,
+            "can_edit": false,
+            "can_now": false,
+            "can_again": true,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "posts": 1,
+            "where": "Open",
+            "last_at": 1793189637886,
+            "last_channel_id": "200000000000000043",
+            "last_message_id": "930000000000000012"
+          }
+        ],
+        "total": 8,
+        "zone": "America/New_York"
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000001": "general",
+          "200000000000000044": "events",
+          "200000000000000043": "announcements",
+          "200000000000000041": "rules"
+        }
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {},
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": ""
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_posts",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "repeating",
+        "view": "coming"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 3,
+            "name": "Good morning",
+            "channel_id": "200000000000000001",
+            "repeat_line": "Every day at 8:00 AM, New York time",
+            "repeat_short": "Daily 8:00 AM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795093200000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 1,
+            "name": "Game night",
+            "channel_id": "200000000000000044",
+            "repeat_line": "Every Friday at 6:00 PM, New York time",
+            "repeat_short": "Fri 6:00 PM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795215600000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 2,
+            "name": "Weekly clip contest",
+            "channel_id": "200000000000000001",
+            "repeat_line": "Every Monday at 12:00 PM, New York time",
+            "repeat_short": "Mon 12:00 PM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795366800000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 4,
+            "name": "Monthly rules reminder",
+            "channel_id": "200000000000000041",
+            "repeat_line": "Every month on the 1st at 10:00 AM, New York time",
+            "repeat_short": "1st of month 10:00 AM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795964400000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 7,
+            "name": "Sunday recap",
+            "channel_id": "200000000000000046",
+            "repeat_line": "Every Sunday at 7:00 PM, New York time",
+            "repeat_short": "Sun 7:00 PM",
+            "state": "Off",
+            "tone": "muted",
+            "status_line": "Off. It won't go out until you switch it on.",
+            "on": false,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York"
+          }
+        ],
+        "total": 5,
+        "zone": "America/New_York"
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000001": "general",
+          "200000000000000044": "events",
+          "200000000000000041": "rules",
+          "200000000000000046": "town-hall"
+        }
+      }
+    },
+    {
+      "name": "announce_posts",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "once",
+        "view": "coming"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 5,
+            "name": "Movie night poll",
+            "channel_id": "200000000000000044",
+            "repeat_line": "",
+            "state": "Once",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": false,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": false,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795300200000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 6,
+            "name": "Server update",
+            "channel_id": "200000000000000043",
+            "repeat_line": "",
+            "state": "Once",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": false,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": false,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795795200000,
+            "zone_label": "New York time"
+          },
+          {
+            "id": 8,
+            "name": "Town hall tomorrow",
+            "channel_id": "200000000000000046",
+            "repeat_line": "",
+            "state": "Didn't go out",
+            "tone": "danger",
+            "status_line": "The bot can't see that channel. Give the bot's role View Channel in that channel, then try again.",
+            "on": false,
+            "can_switch": false,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": false,
+            "can_delete": true,
+            "zone": "America/New_York"
+          }
+        ],
+        "total": 3,
+        "zone": "America/New_York"
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000044": "events",
+          "200000000000000043": "announcements",
+          "200000000000000046": "town-hall"
+        }
+      }
+    },
+    {
+      "name": "announce_posts",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "paused",
+        "view": "coming"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 7,
+            "name": "Sunday recap",
+            "channel_id": "200000000000000046",
+            "repeat_line": "Every Sunday at 7:00 PM, New York time",
+            "repeat_short": "Sun 7:00 PM",
+            "state": "Off",
+            "tone": "muted",
+            "status_line": "Off. It won't go out until you switch it on.",
+            "on": false,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York"
+          }
+        ],
+        "total": 1,
+        "zone": "America/New_York"
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000046": "town-hall"
+        }
+      }
+    },
+    {
+      "name": "announce_posts",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "game",
+        "show": "all",
+        "view": "coming"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 1,
+            "name": "Game night",
+            "channel_id": "200000000000000044",
+            "repeat_line": "Every Friday at 6:00 PM, New York time",
+            "repeat_short": "Fri 6:00 PM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": true,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795215600000,
+            "zone_label": "New York time"
+          }
+        ],
+        "total": 1,
+        "zone": "America/New_York"
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000044": "events"
+        }
+      }
+    },
+    {
+      "name": "announce_posts",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "show": "all",
+        "view": "coming"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "zone": "America/New_York"
+      }
+    },
+    {
+      "name": "announce_posts",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "game",
+        "view": "sent"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 1,
+            "name": "Game night",
+            "channel_id": "200000000000000044",
+            "repeat_line": "Every Friday at 6:00 PM, New York time",
+            "repeat_short": "Fri 6:00 PM",
+            "state": "Scheduled",
+            "tone": "success",
+            "status_line": "",
+            "on": true,
+            "can_switch": true,
+            "can_edit": false,
+            "can_now": true,
+            "can_again": false,
+            "can_unsend": true,
+            "can_delete": true,
+            "zone": "America/New_York",
+            "next_at": 1795215600000,
+            "zone_label": "New York time",
+            "posts": 14,
+            "where": "Open",
+            "last_at": 1794615237886,
+            "last_channel_id": "200000000000000044",
+            "last_message_id": "930000000000000001"
+          }
+        ],
+        "total": 1,
+        "zone": "America/New_York"
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000044": "events"
+        }
+      }
+    },
+    {
+      "name": "announce_posts",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "view": "sent"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "zone": "America/New_York"
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 8
+      },
+      "value": {
+        "title": "Town hall tomorrow",
+        "body": "Town hall starts at 7 PM tomorrow. Questions go in the thread.",
+        "picture": "",
+        "channel_id": "200000000000000046",
+        "when": "once",
+        "days": [],
+        "day": 1,
+        "hours": "6",
+        "time": "09:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 8
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Town hall tomorrow\nTown hall starts at 7 PM tomorrow. Questions go in the thread."
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 3
+      },
+      "value": {
+        "title": "Good morning",
+        "body": "Good morning, everyone. What are you playing today?",
+        "picture": "",
+        "channel_id": "200000000000000001",
+        "last_channel_id": "200000000000000001",
+        "last_message_id": "930000000000000003",
+        "when": "daily",
+        "at_iso": "2026-11-19T13:00:00.000Z",
+        "days": [],
+        "day": 1,
+        "hours": "6",
+        "time": "08:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 3
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Good morning\nGood morning, everyone. What are you playing today?"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 1
+      },
+      "value": {
+        "title": "Game night",
+        "body": "Game night is tonight at 8 PM in the Game night voice channel. Bring a friend!",
+        "picture": "",
+        "channel_id": "200000000000000044",
+        "last_channel_id": "200000000000000044",
+        "last_message_id": "930000000000000001",
+        "when": "weekly",
+        "at_iso": "2026-11-20T23:00:00.000Z",
+        "days": [
+          "5"
+        ],
+        "day": 1,
+        "hours": "6",
+        "time": "18:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 1
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Game night\nGame night is tonight at 8 PM in the Game night voice channel. Bring a friend!"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 5
+      },
+      "value": {
+        "title": "Movie night poll",
+        "body": "Vote for Saturday's movie in the poll below.",
+        "picture": "",
+        "channel_id": "200000000000000044",
+        "when": "once",
+        "at_iso": "2026-11-21T22:30:00.000Z",
+        "days": [],
+        "day": 1,
+        "hours": "6",
+        "time": "09:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 5
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Movie night poll\nVote for Saturday's movie in the poll below."
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 2
+      },
+      "value": {
+        "title": "Weekly clip contest",
+        "body": "Post your best clip of the week in #clips. Voting opens Sunday.",
+        "picture": "",
+        "channel_id": "200000000000000001",
+        "last_channel_id": "200000000000000001",
+        "last_message_id": "930000000000000002",
+        "when": "weekly",
+        "at_iso": "2026-11-22T17:00:00.000Z",
+        "days": [
+          "1"
+        ],
+        "day": 1,
+        "hours": "6",
+        "time": "12:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 2
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Weekly clip contest\nPost your best clip of the week in #clips. Voting opens Sunday."
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 6
+      },
+      "value": {
+        "title": "Server update",
+        "body": "We're adding a new #clips forum next week. More soon.",
+        "picture": "https://cdn.discordapp.com/embed/avatars/2.png",
+        "channel_id": "200000000000000043",
+        "when": "once",
+        "at_iso": "2026-11-27T16:00:00.000Z",
+        "days": [],
+        "day": 1,
+        "hours": "6",
+        "time": "09:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 6
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Server update\nWe're adding a new #clips forum next week. More soon."
+                },
+                {
+                  "type": "gallery",
+                  "items": [
+                    {
+                      "url": "https://cdn.discordapp.com/embed/avatars/2.png"
+                    }
+                  ]
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 4
+      },
+      "value": {
+        "title": "Monthly rules reminder",
+        "body": "A quick reminder to read #rules again. They changed a little this month.",
+        "picture": "",
+        "channel_id": "200000000000000041",
+        "last_channel_id": "200000000000000041",
+        "last_message_id": "930000000000000004",
+        "when": "monthly",
+        "at_iso": "2026-11-29T15:00:00.000Z",
+        "days": [],
+        "day": 1,
+        "hours": "6",
+        "time": "10:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 4
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Monthly rules reminder\nA quick reminder to read #rules again. They changed a little this month."
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 7
+      },
+      "value": {
+        "title": "Sunday recap",
+        "body": "The week in the server: new members, best clips and what's coming.",
+        "picture": "",
+        "channel_id": "200000000000000046",
+        "last_channel_id": "200000000000000046",
+        "last_message_id": "930000000000000007",
+        "when": "weekly",
+        "days": [
+          "0"
+        ],
+        "day": 1,
+        "hours": "6",
+        "time": "19:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 7
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Sunday recap\nThe week in the server: new members, best clips and what's coming."
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 9
+      },
+      "value": {
+        "title": "Welcome to the new season",
+        "body": "Welcome to the new season. Thanks for being here.",
+        "picture": "",
+        "channel_id": "200000000000000001",
+        "last_channel_id": "200000000000000001",
+        "last_message_id": "930000000000000009",
+        "when": "once",
+        "days": [],
+        "day": 1,
+        "hours": "6",
+        "time": "09:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 9
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Welcome to the new season\nWelcome to the new season. Thanks for being here."
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 10
+      },
+      "value": {
+        "title": "Giveaway winners",
+        "body": "Giveaway winners. Thanks for being here.",
+        "picture": "",
+        "channel_id": "200000000000000043",
+        "last_channel_id": "200000000000000043",
+        "last_message_id": "930000000000000010",
+        "when": "once",
+        "days": [],
+        "day": 1,
+        "hours": "6",
+        "time": "09:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 10
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Giveaway winners\nGiveaway winners. Thanks for being here."
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 11
+      },
+      "value": {
+        "title": "Tournament signups open",
+        "body": "Tournament signups open. Thanks for being here.",
+        "picture": "",
+        "channel_id": "200000000000000001",
+        "last_channel_id": "200000000000000001",
+        "last_message_id": "930000000000000011",
+        "when": "once",
+        "days": [],
+        "day": 1,
+        "hours": "6",
+        "time": "09:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 11
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Tournament signups open\nTournament signups open. Thanks for being here."
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "announce_post",
+      "args": {
+        "post": 12
+      },
+      "value": {
+        "title": "Thank you for 1,000 members",
+        "body": "Thank you for 1,000 members. Thanks for being here.",
+        "picture": "",
+        "channel_id": "200000000000000043",
+        "last_channel_id": "200000000000000043",
+        "last_message_id": "930000000000000012",
+        "when": "once",
+        "days": [],
+        "day": 1,
+        "hours": "6",
+        "time": "09:00",
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "value": "UTC",
+            "label": "UTC"
+          },
+          {
+            "value": "Pacific/Honolulu",
+            "label": "Honolulu"
+          },
+          {
+            "value": "America/Anchorage",
+            "label": "Anchorage"
+          },
+          {
+            "value": "America/Los_Angeles",
+            "label": "Los Angeles"
+          },
+          {
+            "value": "America/Denver",
+            "label": "Denver"
+          },
+          {
+            "value": "America/Chicago",
+            "label": "Chicago"
+          },
+          {
+            "value": "America/New_York",
+            "label": "New York"
+          },
+          {
+            "value": "America/Mexico_City",
+            "label": "Mexico City"
+          },
+          {
+            "value": "America/Bogota",
+            "label": "Bogotá and Lima"
+          },
+          {
+            "value": "America/Sao_Paulo",
+            "label": "São Paulo and Brasília"
+          },
+          {
+            "value": "America/Argentina/Buenos_Aires",
+            "label": "Buenos Aires"
+          },
+          {
+            "value": "Europe/London",
+            "label": "London and Lisbon"
+          },
+          {
+            "value": "Europe/Paris",
+            "label": "Paris, Berlin and Madrid"
+          },
+          {
+            "value": "Europe/Athens",
+            "label": "Athens, Helsinki and Kyiv"
+          },
+          {
+            "value": "Europe/Istanbul",
+            "label": "Istanbul"
+          },
+          {
+            "value": "Europe/Moscow",
+            "label": "Moscow"
+          },
+          {
+            "value": "Asia/Riyadh",
+            "label": "Riyadh"
+          },
+          {
+            "value": "Asia/Dubai",
+            "label": "Dubai"
+          },
+          {
+            "value": "Asia/Karachi",
+            "label": "Karachi"
+          },
+          {
+            "value": "Asia/Kolkata",
+            "label": "India"
+          },
+          {
+            "value": "Asia/Bangkok",
+            "label": "Bangkok and Jakarta"
+          },
+          {
+            "value": "Asia/Shanghai",
+            "label": "China, Singapore and Manila"
+          },
+          {
+            "value": "Asia/Tokyo",
+            "label": "Tokyo and Seoul"
+          },
+          {
+            "value": "Australia/Sydney",
+            "label": "Sydney"
+          },
+          {
+            "value": "Pacific/Auckland",
+            "label": "Auckland"
+          }
+        ],
+        "ping_list": true,
+        "ping_role": false
+      }
+    },
+    {
+      "name": "announce_preview",
+      "args": {
+        "post": 12
+      },
+      "value": {
+        "card": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 15105570,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Thank you for 1,000 members\nThank you for 1,000 members. Thanks for being here."
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "announce:bell",
+                      "label": "🔔 Ping me for posts",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "done": [
+    {
+      "method": "announce_settings",
+      "args": {
+        "key": "pingList",
+        "on": true
+      },
+      "done": "Saved."
+    }
+  ]
+}

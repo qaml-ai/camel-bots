@@ -2244,6 +2244,7 @@ export class DiscordBotHost implements DiscordHost {
     try {
       await call();
     } catch (error) {
+      this.#permissionReads.clear();
       if (!(prior && error instanceof HostError && gone?.test(error.message))) {
         // Refused: nothing was done. A failure or a request that timed out may have done it, which a retry finds.
         if (entry.action === "dm" && finalDmRefusal(error)) {
@@ -2257,6 +2258,8 @@ export class DiscordBotHost implements DiscordHost {
         throw error;
       }
     }
+    // A member's roles or timeout, or a role, may have changed: the next permission read asks again.
+    this.#permissionReads.clear();
     await this.#directory.finishAction(this.#bot, key);
     this.#acted = true;
     this.#log(`${said}${entry.reason ? ` (reason: ${entry.reason})` : ""}`);
@@ -2554,6 +2557,24 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /**
+   * The member, server and roles reads memberPermissions makes, kept for a page call only (a host is made per event), so
+   * a page asking about ten channels for its caller reads each once. Each call still takes its own action. A read that
+   * fails is forgotten, never kept as an answer; the timeout rule runs on every call over the kept member read. Every
+   * write that can change a member or a role (#act) forgets them, so a read after it sees the change. Other events
+   * (commands, messages, tools) read afresh every time.
+   */
+  readonly #permissionReads = new Map<string, Promise<unknown>>();
+  #permissionRead<T>(key: string, read: () => Promise<T>): Promise<T> {
+    if (this.#event.kind !== "page") return read();
+    const kept = this.#permissionReads.get(key);
+    if (kept) return kept as Promise<T>;
+    const started = read();
+    this.#permissionReads.set(key, started);
+    started.catch(() => { if (this.#permissionReads.get(key) === started) this.#permissionReads.delete(key); });
+    return started;
+  }
+
+  /**
    * A page call may read its own caller's permissions in its own server with no flag, and in a server reached by a
    * public link that allowed neither roles nor moderation: the read takes no Discord permission and acts on nobody,
    * the person is the one using the page, and camel already tells the bot whether they manage the server (`rights`).
@@ -2572,7 +2593,7 @@ export class DiscordBotHost implements DiscordHost {
     let roles: Snowflake[], timedOutUntil = 0;
     try {
       // The same read gives their timeout: a timed-out member keeps only View Channel and Read Message History.
-      const found = await this.#call("View Channel", where, () => this.#rest.get<{ roles?: Snowflake[]; communication_disabled_until?: string | null }>(`/guilds/${where}/members/${member}`));
+      const found = await this.#permissionRead(`member:${where}:${member}`, () => this.#call("View Channel", where, () => this.#rest.get<{ roles?: Snowflake[]; communication_disabled_until?: string | null }>(`/guilds/${where}/members/${member}`)));
       roles = found.roles ?? [];
       const until = found.communication_disabled_until ? Date.parse(found.communication_disabled_until) : NaN;
       if (Number.isFinite(until)) timedOutUntil = until;
@@ -2581,8 +2602,8 @@ export class DiscordBotHost implements DiscordHost {
       throw error;
     }
     const [server, all] = await Promise.all([
-      this.#call("View Channel", where, () => this.#rest.get<RawGuild>(`/guilds/${where}`)),
-      this.#call("View Channel", where, () => this.#rest.get<RawRole[]>(`/guilds/${where}/roles`)),
+      this.#permissionRead(`server:${where}`, () => this.#call("View Channel", where, () => this.#rest.get<RawGuild>(`/guilds/${where}`))),
+      this.#permissionRead(`roles:${where}`, () => this.#call("View Channel", where, () => this.#rest.get<RawRole[]>(`/guilds/${where}/roles`))),
     ]);
     let overwrites: RawChannel["permission_overwrites"] | null = null;
     if (target) {

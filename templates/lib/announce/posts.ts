@@ -2,7 +2,7 @@
 // sent one-off's message edited or deleted in place, or posted again. Also the buttons on staff alerts (public: the
 // post's author or the server's staff) and 🔔 Ping me for posts (anyone).
 import type { Ctx, InteractionEvent, LayoutComponent, Message, Row } from "camel-bots";
-import { COLORS, channelMention, errorText, idParts, isBusy, pageOf, pager, plural, privately, timestamp, userMention, type Job } from "../core/index.ts";
+import { COLORS, channelMention, errorText, idParts, isBusy, pageOf, pager, plural, privately, timestamp, userMention, type Job, type When } from "../core/index.ts";
 import { TEXT } from "./config.ts";
 import type { AnnounceCore } from "./settings.ts";
 import { countRows, deleteRow, getPerson, getRow, patch, ruleOf, setPerson, type PostRow } from "./store.ts";
@@ -14,6 +14,9 @@ import { asContainer, button, channelSelect, describeRule, jump, named, panel, p
 const ICONS: Record<string, string> = { scheduled: "🕒", paused: "⏸️", sent: "✅", missed: "⚠️", failed: "⚠️" };
 const PAGE = 10;
 const back = row(button("announce:posts:0", TEXT.back));
+
+export type PostStamp = Pick<PostRow, "updated_at" | "updated_by">;
+export type PostPatch = Partial<Pick<PostRow, "channel_id" | "body" | "title" | "picture" | "ping_list" | "ping_role">> & PostStamp & { state?: "scheduled" | "paused" };
 
 /** `posts`: scheduled and paused first, then those sent in the last 30 days, 10 a page. Opening it repairs late timers here. */
 export async function postsList(ctx: Ctx, core: AnnounceCore, guild: string, page: number): Promise<Message> {
@@ -53,7 +56,7 @@ export async function postsList(ctx: Ctx, core: AnnounceCore, guild: string, pag
 export async function postCard(ctx: Ctx, core: AnnounceCore, post: PostRow, notice = "", confirm = false): Promise<Message> {
   const settings = await core.settings(post.guild_id);
   const rule = ruleOf(post);
-  const look = postMessage({ title: post.title, body: post.body, picture: post.picture, variant: post.variant, zone: post.zone, style: settings.postStyle, bell: post.ping_list === 1, preview: true }, post.next_at ?? Date.now(), post.posts + 1);
+  const look = postMessage({ title: post.title, body: post.body, picture: post.picture, variant: post.variant, zone: post.zone, style: settings.postStyle, color: settings.postColor, bell: post.ping_list === 1, preview: true }, post.next_at ?? Date.now(), post.posts + 1);
   const active = post.state === "scheduled" || post.state === "paused";
   const next = post.next_at ? `${timestamp(post.next_at, "F")} (${timestamp(post.next_at, "R")})` : "";
   const what = rule ? say(post.state === "paused" ? TEXT.postRepeatPaused : TEXT.postRepeat, { rule: describeRule(rule).replace(/^e/, "E"), zone: zoneName(post.zone), when: next })
@@ -105,20 +108,9 @@ export async function postClick(event: InteractionEvent, ctx: Ctx, core: Announc
   if (action === "delete") return void (await show(event, ctx, await postCard(ctx, core, post, say(TEXT.confirmDelete, { id: post.id }), true)));
   if (action === "again") return openDraft(event, ctx, core, post);
   if (action === "delete-yes" || action === "remove") {
-    await closeAlert(ctx, core, post);
-    // A code post stays as a row without its words, so the sweep doesn't make it again.
-    if (post.code_key) await patch(ctx, "announce_posts", guild, post.id, { state: "deleted", body: "", next_at: null });
-    else await deleteRow(ctx, "announce_posts", guild, post.id);
-    await core.timers.cancel({ guild, kind: "post", key: String(post.id) });
-    await core.problem(guild, `post-${post.id}`, null);
-    return void (await show(event, ctx, panel(TEXT.deleted, [back])));
+    return void (await show(event, ctx, panel(await deletePost(ctx, core, post), [back])));
   }
-  if (action === "pause") {
-    await closeAlert(ctx, core, post);
-    await patch(ctx, "announce_posts", guild, post.id, { state: "paused", reason: "", fails: 0, retry_at: null, retry_for: null, ...stamp });
-    await core.timers.cancel({ guild, kind: "post", key: String(post.id) });
-    notice = TEXT.paused;
-  }
+  if (action === "pause") notice = await pausePost(ctx, core, post, stamp);
   if (action === "resume") notice = (await resumePost(ctx, core, post)).text;
   if (action === "now") notice = await nowAnswer(ctx, core, post);
   if (action === "chan" && value) {
@@ -134,6 +126,27 @@ export async function postClick(event: InteractionEvent, ctx: Ctx, core: Announc
   await show(event, ctx, await postCard(ctx, core, (await getRow<PostRow>(ctx, "announce_posts", guild, post.id))!, notice));
 }
 
+/** Pause by hand: close the alert, clear any pending retry, and cancel the post's timer. */
+export async function pausePost(ctx: Ctx, core: AnnounceCore, post: PostRow, stamp: PostStamp): Promise<string> {
+  const guild = post.guild_id;
+  await closeAlert(ctx, core, post);
+  await patch(ctx, "announce_posts", guild, post.id, { state: "paused", reason: "", fails: 0, retry_at: null, retry_for: null, ...stamp });
+  await core.timers.cancel({ guild, kind: "post", key: String(post.id) });
+  return TEXT.paused;
+}
+
+/** Delete the saved post; messages it already sent stay. */
+export async function deletePost(ctx: Ctx, core: AnnounceCore, post: PostRow): Promise<string> {
+  const guild = post.guild_id;
+  await closeAlert(ctx, core, post);
+  // A code post stays as a row without its words, so the sweep doesn't make it again.
+  if (post.code_key) await patch(ctx, "announce_posts", guild, post.id, { state: "deleted", body: "", next_at: null });
+  else await deleteRow(ctx, "announce_posts", guild, post.id);
+  await core.timers.cancel({ guild, kind: "post", key: String(post.id) });
+  await core.problem(guild, `post-${post.id}`, null);
+  return TEXT.deleted;
+}
+
 /** Post now, and what to say: where it went, or why it didn't. Busy sends wait in the queue. */
 async function nowAnswer(ctx: Ctx, core: AnnounceCore, post: PostRow): Promise<string> {
   const sent = await postNow(ctx, core, post);
@@ -141,21 +154,40 @@ async function nowAnswer(ctx: Ctx, core: AnnounceCore, post: PostRow): Promise<s
 }
 
 /** Change on a post that hasn't gone: new words, and a new time read in the server's current zone. */
-async function changePost(ctx: Ctx, core: AnnounceCore, post: PostRow, fields: Record<string, string> | undefined, stamp: object): Promise<string> {
+async function changePost(ctx: Ctx, core: AnnounceCore, post: PostRow, fields: Record<string, string> | undefined, stamp: PostStamp): Promise<string> {
   const form = edited(fields, { text: post.body, title: post.title, picture: post.picture });
   const badPicture = !pictureOK(form.picture);
   if (badPicture) form.picture = post.picture;
-  const change: Record<string, string | number | null> = { body: form.text, title: form.title, picture: form.picture, ...stamp };
+  const change: PostPatch = { body: form.text, title: form.title, picture: form.picture, ...stamp };
+  let when: When | undefined;
   if (form.when) {
-    const { when, error } = readTime(form, await core.timezone(post.guild_id));
-    if (!when) return error!;
+    const reading = readTime(form, await core.timezone(post.guild_id));
+    if (!reading.when) return reading.error!;
+    when = reading.when;
+  }
+  await updatePost(ctx, core, post, change, when);
+  return badPicture ? TEXT.badPicture : "";
+}
+
+/** Save changed fields and, when given, replace the time and any pending retry.
+ * The page may also replace state: re-arm a failed post, or stop its old timer before posting an edit now.
+ * Discord's edits omit state and keep their existing behaviour. */
+export async function updatePost(ctx: Ctx, core: AnnounceCore, post: PostRow, values: PostPatch, when?: When): Promise<void> {
+  const change: Record<string, string | number | null> = { ...values };
+  if (when) {
     await closeAlert(ctx, core, post);
     // A new time ends a try again that was waiting: the post's one timer is set again below.
     Object.assign(change, { rule: when.repeat ? JSON.stringify(when.repeat) : null, zone: when.zone, next_at: when.at, fails: 0, retry_at: null, retry_for: null, missed_at: null });
-    if (post.state === "scheduled") await setPostTimer(core, post.guild_id, post.id, when.at);
+    if (values.state) {
+      change.reason = "";
+      await core.problem(post.guild_id, `post-${post.id}`, null);
+    }
+    if ((values.state ?? post.state) === "scheduled") await setPostTimer(core, post.guild_id, post.id, when.at);
+  }
+  if (values.state === "paused" && post.state === "scheduled") {
+    await core.timers.cancel({ guild: post.guild_id, kind: "post", key: String(post.id) });
   }
   await patch(ctx, "announce_posts", post.guild_id, post.id, change);
-  return badPicture ? TEXT.badPicture : "";
 }
 
 /** Edit the message of a post sent already, in place. A When typed here isn't used. */
@@ -163,8 +195,8 @@ async function editSent(ctx: Ctx, core: AnnounceCore, post: PostRow, event: Pick
   const form = edited(event.fields, { text: post.body, title: post.title, picture: post.picture });
   const badPicture = !pictureOK(form.picture);
   if (badPicture) form.picture = post.picture;
-  const { postStyle } = await core.settings(post.guild_id);
-  const message = postMessage({ title: form.title, body: form.text, picture: form.picture, variant: Math.max(0, post.variant - 1), zone: post.zone, style: postStyle, bell: post.ping_list === 1 }, post.last_at ?? Date.now(), post.posts);
+  const { postStyle, postColor } = await core.settings(post.guild_id);
+  const message = postMessage({ title: form.title, body: form.text, picture: form.picture, variant: Math.max(0, post.variant - 1), zone: post.zone, style: postStyle, color: postColor, bell: post.ping_list === 1 }, post.last_at ?? Date.now(), post.posts);
   try {
     await ctx.discord.edit(post.last_message_id!, message, post.last_channel_id ?? undefined);
   } catch (error) {
@@ -211,7 +243,7 @@ export async function listClick(event: InteractionEvent, ctx: Ctx, core: Announc
   await show(event, ctx, post ? await postCard(ctx, core, post) : await postsList(ctx, core, guild, pageOf(event.customId, "announce:posts")));
 }
 
-async function unpost(ctx: Ctx, core: AnnounceCore, post: PostRow, queued = false): Promise<string> {
+export async function unpost(ctx: Ctx, core: AnnounceCore, post: PostRow, queued = false): Promise<string> {
   try { await ctx.discord.delete(post.last_message_id!, post.last_channel_id ?? undefined); }
   catch (error) {
     if (isBusy(error)) {
