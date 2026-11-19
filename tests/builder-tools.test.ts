@@ -12,6 +12,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, resumeId } from "../src/api/builder.ts";
 import { Bots, TEMPLATE, type BotsDeps } from "../src/api/bots.ts";
 import { assembleTemplate, readCatalog, templateFiles } from "../src/templates/assemble.ts";
+import { DASHBOARD_NEXT } from "../src/templates/draft.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { DiscordApps, DiscordRest, PgBotDirectory, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
@@ -911,6 +912,60 @@ test("template update tools explain manual merges, enforce ownership and use the
     assert.match(answer.value.whatHappened, [/manual merge: lib\/core\/panel.ts/, /draft is in progress/, /failed its checks/, /files are current/][i]);
     call.mock.restore();
   }
+});
+
+test("template update tools say which module pages an update adds, why any isn't, and where the dashboard is after", async t => {
+  const made = await tool("create_bot", { name: "template-pages", description: "Template page checks" }, { key: "template-pages-create" });
+  assert.equal(made.error, false, made.value);
+  const bot = made.value.bot.id;
+  const updates = node.templateUpdates!;
+  const how = "Ui in the camel-bots type import and this export: export const ui = bot.ui satisfies Ui;";
+  const pages = {
+    add: ["ui/moderation.tsx"], botTs: "added", generated: true,
+    skipped: [{ path: "ui/tickets.tsx", reason: "bot_ts", why: "bot.ts has a ui export of its own.", add: how },
+      { path: "ui/welcome.tsx", reason: "deleted", why: "It was deleted from this bot, so it stays deleted." }],
+  };
+  const manifestChanges = { added: { ui: { data: ["moderation_cases"], methods: ["moderation_close"] } }, removed: {}, changed: {} };
+  t.mock.method(updates, "preview", async () => ({
+    state: "held", pending: [], manifestChanges, pages, draftInProgress: false, reason: "A module's dashboard page can be added.",
+    files: [{ path: "bot.ts", action: "export", manualMerge: false, preview: `+${how}` }, { path: "ui/moderation.tsx", action: "page", manualMerge: false, preview: "+page" }],
+  } as never));
+  t.mock.method(updates, "lastUpdate", async () => null);
+  const seen = await tool("template_updates", { bot });
+  assert.equal(seen.error, false, seen.value);
+  assert.equal(seen.value.canApply, true);
+  assert.deepEqual(seen.value.files.map((file: any) => [file.path, file.whatHappens]),
+    [["bot.ts", "gets the one line its dashboard page needs"], ["ui/moderation.tsx", "adds its module's dashboard page"]]);
+  assert.deepEqual(seen.value.manifestChanges.added.ui, manifestChanges.added.ui, "the handlers by name, as preview gives them");
+  assert.deepEqual(seen.value.pages, {
+    add: ["ui/moderation.tsx"],
+    notAdded: [
+      { page: "ui/tickets.tsx", why: "bot.ts has a ui export of its own.", add: how, then: "With the owner's yes, put that in bot.ts and publish; then update_templates adds the page." },
+      { page: "ui/welcome.tsx", why: "It was deleted from this bot, so it stays deleted." },
+    ],
+    what: "Each is its module's dashboard on the bot's page on the web. The bot's data and where it is kept don't change; undo_template_update takes it out again.",
+  });
+
+  // A plan with no page to add or skip says nothing about pages.
+  t.mock.method(updates, "preview", async () => ({ state: "current", pending: [], files: [], pages: { add: [], botTs: null, skipped: [] }, manifestChanges: null, draftInProgress: false, reason: "Current." } as never));
+  assert.equal("pages" in (await tool("template_updates", { bot })).value, false);
+
+  const by = { via: "api", from: USERS.ana.id };
+  const applied = t.mock.method(updates, "apply", async () => ({ status: "applied", row: { to_version: 4 }, manifestChanges, plan: { pages } } as never));
+  const answer = await tool("update_templates", { bot }, { key: "template-pages-apply", approvedBy: by });
+  assert.equal(answer.error, false, answer.value);
+  assert.equal(applied.mock.callCount(), 1);
+  assert.deepEqual(answer.value.pages.added, ["ui/moderation.tsx"]);
+  assert.deepEqual(answer.value.pages.notAdded.map((skip: any) => skip.page), ["ui/tickets.tsx", "ui/welcome.tsx"]);
+  assert.equal(answer.value.whatHappened, `The bot is live at version 4. ${DASHBOARD_NEXT}`);
+  applied.mock.restore();
+
+  // The check refused the page, so the fixes went alone: no dashboard line, and the page says why.
+  const dropped = { add: [], botTs: null, skipped: [{ path: "ui/moderation.tsx", reason: "check", why: "It didn't pass the check: ui/moderation.tsx:3: Unknown part" }] };
+  t.mock.method(updates, "apply", async () => ({ status: "applied", row: { to_version: 5 }, plan: { pages: dropped }, pagesDropped: { pages: ["ui/moderation.tsx"], problem: "ui/moderation.tsx:3: Unknown part" } } as never));
+  const alone = await tool("update_templates", { bot }, { key: "template-pages-dropped", approvedBy: by });
+  assert.equal(alone.value.whatHappened, "The bot is live at version 5.");
+  assert.deepEqual(alone.value.pages, { added: [], notAdded: [{ page: "ui/moderation.tsx", why: "It didn't pass the check: ui/moderation.tsx:3: Unknown part" }] });
 });
 
 
