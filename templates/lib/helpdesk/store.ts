@@ -271,8 +271,13 @@ export function unansweredGroups(ctx: Ctx, guild: string, since: number, helpCha
   return ctx.sql.query<Question & { times: number }>(UNANSWERED_SQL, guild, since, shownIn(helpChannels));
 }
 
-/** Close the unanswered questions worded the same way, returning how many changed. */
-export async function closeSameWording(ctx: Ctx, guild: string, norm: string, status: "answered" | "dismissed"): Promise<number> {
-  const { changes } = await ctx.sql.exec("update helpdesk_questions set status = ? where guild_id = ? and norm = ? and status in ('unknown', 'unsure')", status, guild, norm);
+const CLOSE_SQL = `update helpdesk_questions set status = ? where guild_id = ? and norm = ? and status in ('unknown', 'unsure') and ${SHOWN}`;
+
+/**
+ * Close the unanswered questions worded the same way, returning how many changed: only those the lists show (SHOWN,
+ * with today's `helpChannels`), so the count is the one the window gave. Hidden ones are left to age out.
+ */
+export async function closeSameWording(ctx: Ctx, guild: string, norm: string, status: "answered" | "dismissed", helpChannels: readonly string[]): Promise<number> {
+  const { changes } = await ctx.sql.exec(CLOSE_SQL, status, guild, norm, shownIn(helpChannels));
   return changes;
 }

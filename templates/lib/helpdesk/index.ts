@@ -4,11 +4,11 @@ import type { Command, Modal } from "camel-bots";
 import { defineModule, idParts, pageOf, privately } from "../core/index.ts";
 import { ADDRESSED_ONLY, COPY, LIMITS, ROLE_PINGS } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
-import { MIGRATIONS, closeSameWording, getQuestion, readState, setStaffDown, utcDay } from "./store.ts";
+import { MIGRATIONS, closeSameWording, getQuestion, readState, setStaffDown, shownRow, utcDay } from "./store.ts";
 import { askCommand, onMessage } from "./ask.ts";
 import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts";
 import { answerClick, questionsDeleted, ticketOpened } from "./answers.ts";
-import { cardClick, cardTimer, redrawTimer, settingsChanged, weeklySummary } from "./staff.ts";
+import { cardClick, cardTimer, redrawTimer, settingsChanged, staffPress, weeklySummary } from "./staff.ts";
 import { noteFormSent, notesClick, notesCommand, teach, tipFor } from "./notes.ts";
 import { exportCommand, importCommand, importTimer, syncDeleted, syncEdited } from "./importer.ts";
 import { panelLines, unansweredCard } from "./views.ts";
@@ -95,16 +95,20 @@ export default defineModule({
     const [action = "", id, page] = idParts(event.customId);
     if (action === "helped" || action === "unhelped" || action === "staff") return answerClick(event, ctx, core);
     if (action === "card") return cardClick(event, ctx, core);
+    // Everything below is a button on `faq unanswered`'s or `faq notes`' private reply (or Replace's form): the command
+    // was allowed when it ran, and the reply stays pressable, so each press checks the presser fresh, as the help
+    // requests cards do (staffPress), before anything is read, shown or written.
+    if (!(await staffPress(event, ctx, core))) return;
     if (action === "replace") return noteFormSent(event, ctx, core);
     if (action === "unans") {
       if (event.message) await ctx.discord.edit(event.message.id, await unansweredCard(ctx, core, guild, pageOf(event.customId, "helpdesk:unans")));
       return;
     }
     if (action === "teach" || action === "dismiss") {
-      const row = await getQuestion(ctx, guild, Number(id));
-      if (!row) return void (await ctx.reply(privately(COPY.gone)));
+      const row = await getQuestion(ctx, guild, Number(id)), helpChannels = (await core.settings(guild)).helpChannels;
+      if (!row || !shownRow(row, helpChannels)) return void (await ctx.reply(privately(COPY.gone)));
       if (action === "teach") return void (await teach(event, ctx, core, row));
-      await closeSameWording(ctx, guild, row.norm, "dismissed");
+      await closeSameWording(ctx, guild, row.norm, "dismissed", helpChannels);
       if (event.message) await ctx.discord.edit(event.message.id, await unansweredCard(ctx, core, guild, Number(page) || 0));
       return;
     }

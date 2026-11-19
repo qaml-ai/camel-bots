@@ -120,18 +120,28 @@ async function syncStaffChannel(ctx: Ctx, core: TicketsCore, guild: string): Pro
   await saveState(ctx, guild, { made_roles: [...state.made_roles.filter(role => !removed.includes(role) || !done.includes(role)), ...added.filter(role => done.includes(role))] });
 }
 
-/** A click on the setup card (`tickets:setup:<action>`), or its FAQ form sent. */
+/**
+ * A click on the setup card (`tickets:setup:<action>`), or its FAQ form sent. `/ticket panel` needs Manage Server, but
+ * its private card stays pressable, so every press needs it too, as the press itself carries it (free, and fresh), as
+ * verification's setup card does: a manager demoted since can't use an old card.
+ */
 export async function setupClick(event: InteractionEvent, ctx: Ctx, core: TicketsCore, action: string, arg: string): Promise<void> {
   const guild = event.guild!, user = event.user.id, picked = event.values ?? [];
+  if (!event.permissions?.some(permission => permission === "manageServer" || permission === "administrator")) return tell(ctx, TEXT.setupNeedsManager);
   let view: View = {};
   if (action === "panel") {
     const panel = PANELS.find(found => found.id === picked[0]);
     return panel ? showPrivately(ctx, event, await postPanel(ctx, core, guild, event.channel, user, panel)) : undefined;
   }
   if (action === "roles") {
-    await core.setSetting(guild, "staffRoles", picked);
-    await syncStaffChannel(ctx, core, guild);
-    view = { tip: picked.length > 0 };
+    // As /settings and the page check it: this server's roles, never @everyone or a bot's or an integration's.
+    const check = await core.checkSettingIn(guild, "staffRoles", picked);
+    if (!check.ok) view = { notice: check.words };
+    else {
+      await core.setSetting(guild, "staffRoles", check.value as string[]);
+      await syncStaffChannel(ctx, core, guild);
+      view = { tip: picked.length > 0 };
+    }
   } else if (action === "channel" && picked[0]) view = await useChannel(ctx, core, guild, picked[0], false);
   else if (action === "anyway") view = await useChannel(ctx, core, guild, arg, true);
   else if (action === "make") view = await makeStaffChannel(ctx, core, guild, user);

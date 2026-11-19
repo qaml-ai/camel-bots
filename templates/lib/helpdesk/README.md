@@ -32,7 +32,10 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   services or a crisis line, and to say a staff member can help. Code does not check messages for it.
 - **A person, one press away.** Ask the staff opens a ticket (with `TICKETS_TYPE` and the tickets module) or posts a
   help request in the Help requests channel. Staff take it, answer it back to the member (and save it as a note), or
-  mark it done. Every button there checks `core.isStaff`. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
+  mark it done. Every button there, and on `faq unanswered`'s and `faq notes`' private replies (Answer, Dismiss,
+  Replace, Remove, their pages), checks the presser at each press (`staffPress`: a staff role, the server's owner, or
+  Manage Server as the press carries it; never timed out), before anything is read, shown or written. A question the
+  lists hide (`SHOWN`) is gone to the cards too, and Dismiss and Teach close only the shown ones worded the same way. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
 - **Notes.** `faq note` (a form), `faq notes` (see, Replace, Remove), `faq import-notes` (a channel, which then stays in
   sync, or a .txt/.md file), `faq export-notes`, and Teach me the answer on `faq unanswered`. Embeds are read as text.
   A file's note of the same title (any case) changes in place, so export, edit and import again never makes doubles;

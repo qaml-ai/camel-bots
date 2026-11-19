@@ -2,7 +2,9 @@
 
 Private help tickets from a panel (docs/templates/tickets.md is the full spec). Someone with Manage Server runs
 `/… ticket panel` in the channel where members should find it: the panel is posted at once, and a private card offers
-three optional extras (staff roles, a staff channel, a FAQ). Members press a button, fill in a short form, and get a
+three optional extras (staff roles, a staff channel, a FAQ). Every press on that card needs Manage Server (or
+Administrator) as the press carries it, so an old card is no pass, and Ticket staff is checked as /settings checks it
+(`core.checkSettingIn`). Members press a button, fill in a short form, and get a
 private thread (or channel). Staff are pinged by name, an AI answers only what the server's FAQ answers, quiet tickets
 close themselves politely, and a closed ticket leaves a rating, a reopen window and a transcript.
 

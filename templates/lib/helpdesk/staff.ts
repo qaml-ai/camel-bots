@@ -1,6 +1,7 @@
 // The help requests channel: help requests (Ask the staff), each unanswered question (Tell staff "Each one") and the
 // weekly summary, all through core.post. Every button on these cards is `helpdesk:card:…` and checks that the person
-// is staff (General's staff roles, or the owner) and not timed out, since anyone who can see the channel can press them.
+// is staff (General's staff roles, the owner, or Manage Server on the press) and not timed out (staffPress's rule),
+// since anyone who can see the channel can press them.
 // Staff who press Ping me are mentioned on new help requests, and so is Ping a role when it's set.
 import type { Button, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import {
@@ -9,7 +10,7 @@ import {
 import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import {
-  askedPrivately, closeSameWording, getQuestion, readState, setStaffDown, teachForm, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question,
+  askedPrivately, closeSameWording, getQuestion, readState, setStaffDown, shownRow, teachForm, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question,
 } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
 import { saveNote, saveTicked, teachQuestion } from "./notes.ts";
@@ -34,6 +35,21 @@ export async function mayStaff(core: HelpdeskCore, guild: string, actor: string,
   if (!manager && !(await core.isStaff(guild, actor))) return refuse("staff", COPY.onlyStaffCan);
   const member = await core.member(guild, actor).catch(error => { if (isBusy(error)) throw error; return null; });
   return (member?.timedOutUntil ?? 0) > Date.now() ? refuse("timedOut", COPY.timedOut) : null;
+}
+
+/** Manage Server or Administrator, as the press itself carries them (free, and fresh). */
+const managesNow = (event: InteractionEvent) => event.permissions?.some(permission => permission === "manageServer" || permission === "administrator") ?? false;
+
+/**
+ * A press on a staff card or a staff command's private reply (the help requests cards, `faq unanswered`'s list,
+ * `faq notes`): mayStaff, fresh at each press, with Manage Server (or Administrator) as the press itself carries it
+ * (`event.permissions`) counting as the page's manager. A reply stays pressable after its command was allowed, so being
+ * let run the command is no pass. Said privately when refused; true when the press may go on.
+ */
+export async function staffPress(event: InteractionEvent, ctx: Ctx, core: HelpdeskCore): Promise<boolean> {
+  const refused = await mayStaff(core, event.guild!, event.user.id, managesNow(event));
+  if (refused) await ctx.reply(privately(refused.text));
+  return !refused;
 }
 
 /** Join or leave the help-request ping list; without `on`, toggle as the card does. */
@@ -155,15 +171,15 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
   const [, action = "", id] = idParts(event.customId);
   const say = (text: string) => ctx.reply(privately(text));
   if (action === "ping" || action === "list") {
-    const refused = await mayStaff(core, guild, event.user.id);
-    if (refused) return void (await say(refused.text));
+    if (!(await staffPress(event, ctx, core))) return;
     if (action === "ping") return void (await say((await setPing(ctx, guild, event.user.id)) ? COPY.pingOn : COPY.pingOff));
     return void (await ctx.reply({ ...(await unansweredCard(ctx, core, guild, 0)), ephemeral: true }));
   }
-  // A card press without a message still refuses as gone; it must not become a page action.
+  // A card press without a message still refuses as gone; it must not become a page action. workQuestion checks the
+  // presser (staffPress's rule: Manage Server as the press carries it counts as the page's manager).
   await workQuestion(ctx, core, guild, event.user, Number(id), action as QuestionAction, {
     answer: event.fields?.answer, title: event.fields?.title, tell: event.checked?.tell, save: action === "teach" ? saveTicked(event) : event.checked?.save === true,
-  }, { pressed: event.message?.id ?? "", say });
+  }, { pressed: event.message?.id ?? "", say, manager: managesNow(event) });
 }
 
 type QuestionAction = "take" | "done" | "dismiss" | "teach" | "answer";
@@ -193,8 +209,9 @@ export async function workQuestion(
   };
   const refused = await mayStaff(core, guild, actor.id, options.manager);
   if (refused) return say(refused);
-  const row = await getQuestion(ctx, guild, id);
-  if (!row) return say(refuse("gone", COPY.gone));
+  const row = await getQuestion(ctx, guild, id), helpChannels = (await core.settings(guild)).helpChannels;
+  // A question the lists don't show (SHOWN) is gone here too, card or page: Teach would put its words in a note.
+  if (!row || !shownRow(row, helpChannels)) return say(refuse("gone", COPY.gone));
   const cards = cardsOf(row);
   const pressed = options.pressed;
   // The card must be one of this question's own (an old card never acts on another question).
@@ -226,7 +243,7 @@ export async function workQuestion(
     return { ok: true, text: "" };
   }
   if (action === "dismiss") {
-    const same = await closeSameWording(ctx, guild, row.norm, "dismissed");
+    const same = await closeSameWording(ctx, guild, row.norm, "dismissed", helpChannels);
     await update([fillTemplate(COPY.dismissedBy, { staff })], { card_done: 1, status: "dismissed" });
     return { ok: true, text: "", same };
   }
@@ -245,7 +262,7 @@ export async function workQuestion(
   if (!answer) return refuse("nothing", "");
   const saved = work.save === true
     && (await saveNote(ctx, guild, { title: row.text, body: answer, also: row.text, source: "staff", author: actor })) !== null;
-  if (saved) await closeSameWording(ctx, guild, row.norm, "answered");
+  if (saved) await closeSameWording(ctx, guild, row.norm, "answered", helpChannels);
   const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
   // Posted before the card says "Answered by": Discord too busy for the post stops the event with the card as it was.
   posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {

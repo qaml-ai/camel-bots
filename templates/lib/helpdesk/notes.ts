@@ -188,7 +188,7 @@ export async function teachQuestion(
   if (saved && (await saveNote(ctx, guild, { title, body: answer, also: secret ? "" : row.text, source: "staff", author: actor })) === null) {
     return refuse("cap", named(core, COPY.noteCap));
   }
-  const same = await closeSameWording(ctx, guild, row.norm, "answered");
+  const same = await closeSameWording(ctx, guild, row.norm, "answered", (await core.settings(guild)).helpChannels);
   let told = false;
   if (work.tell !== false && Date.now() - row.asked_at < LIMITS.tellMs && !secret && row.channel_id && row.user_id) {
     const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
