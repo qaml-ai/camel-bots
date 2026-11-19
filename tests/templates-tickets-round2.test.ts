@@ -489,8 +489,10 @@ test("S7. Ticket staff from the setup card: a busy Discord keeps the change and 
     assert.deepEqual([saved(), state()], [[MEMBER_ROLE], [IDS.roleA]]);
     assert.equal(problems(rig, "access").length, 0);
     assert.ok(timerDue(rig, IDS.guildA, "sync"));
-    // The card's words claim nothing about the staff channel while it waits.
-    assert.doesNotMatch(textOf(lastMessage(busy)), new RegExp(`<#${channel}>`));
+    // The card says what the roles do, and nothing about who the staff channel lets in yet (it names the channel as before).
+    const words = textOf(lastMessage(busy));
+    assert.ok(words.includes("They can join, claim and close tickets."), words);
+    assert.doesNotMatch(words, /\b(let in|now see|added to <#)/i);
     // The timer fires once Discord answers: the channel follows.
     rig.refusals.delete("setPermissions");
     const later = await fire(rig, IDS.guildA, Date.now(), "sync");

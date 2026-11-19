@@ -256,7 +256,9 @@ export function templateTasks({ call }: EvalEnv): Record<string, Task> {
   }
   /** A button or select pressed (as alex, or as the owner): a button's form sent with every field filled in, a select's first option picked. */
   function press(entry: Pressable, preview: Preview, modals: any, as: "alex" | "owner" = "alex"): Promise<any> {
-    const fields = entry.modal ? Object.fromEntries(((modals?.[entry.modal]?.fields ?? []) as any[]).map(field => [field.id, "billing"])) : undefined;
+    // Words long enough for a field that asks for some (tickets' forms take 10 or more), cut to a field's own most.
+    const words = (field: any) => "A billing question about my last order.".slice(0, typeof field.max === "number" ? field.max : undefined);
+    const fields = entry.modal ? Object.fromEntries(((modals?.[entry.modal]?.fields ?? []) as any[]).map(field => [field.id, words(field)])) : undefined;
     return preview({
       kind: "interaction", customId: entry.customId, ...(as === "alex" ? { as } : {}), ...(entry.messageId ? { messageId: entry.messageId } : {}),
       ...(entry.values ? { values: entry.values } : {}), ...(entry.modal ? { modal: entry.modal, fields } : {}),
