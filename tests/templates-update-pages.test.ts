@@ -167,7 +167,7 @@ test("a bot that never had its module's page gets it and bot.ts's one line on re
   }
 });
 
-test("a page the owner deleted is not added again, in either mode", async () => {
+test("a page taken out after it was added is not added again in either mode, until the owner names it", async () => {
   const { files } = await without(["moderation"]);
   const records = [...recordsOf(files), { path: PAGE, hash: fileHash(MODERATION_PAGE), version: 20 }];
   for (const pages of [false, true]) {
@@ -175,6 +175,14 @@ test("a page the owner deleted is not added again, in either mode", async () => 
     assert.deepEqual(untouched(planned), ["current", []]);
     assert.deepEqual(planned.pages, { add: [], botTs: null, skipped: [{ path: PAGE, reason: "deleted", why: PAGE_TAKEN_OUT }] });
   }
+  // A request that names another page, or none, leaves it out too.
+  for (const said of [[], ["tickets"]]) assert.deepEqual(asked(files, { records, asked: said }).pages?.skipped.map(skip => skip.reason), ["deleted"], said.join());
+  assert.match(PAGE_TAKEN_OUT, /adds it again only if the owner asks for it back: update_templates with its module id in pages\./);
+  // The owner's yes to it by name brings it back, with bot.ts's export, as for a page it never had.
+  const back = asked(files, { records, asked: ["moderation"] });
+  assert.equal(back.state, "held");
+  assert.deepEqual(moves(back), [["bot.ts", "export"], [PAGE, "page"]]);
+  assert.deepEqual(back.pages, { add: [PAGE], botTs: "added", generated: true, skipped: [] });
 });
 
 test("a page of the bot's own at the module's page path stays as it is, and nothing is added", async () => {
@@ -592,6 +600,11 @@ test("a rollback to before the page was added takes its record, so it is offered
   assert.ok(PAGE in await w.copies());
   const kept = await w.service.plan(BOT, "request");
   assert.deepEqual([kept.state, kept.pages?.add, kept.pages?.skipped], ["current", [], [{ path: PAGE, reason: "deleted", why: PAGE_TAKEN_OUT }]]);
+  // Until the owner asks for it back by name.
+  const back = await w.service.apply(BOT, { mode: "request", user: OWNER, pages: ["moderation"] });
+  assert.equal(back.status, "applied", back.reason);
+  assert.equal((await w.liveFiles())[PAGE], MODERATION_PAGE);
+  assert.deepEqual((await w.copies())[PAGE], [fileHash(MODERATION_PAGE), TO]);
 });
 
 /**
