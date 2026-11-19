@@ -5,7 +5,8 @@ import { COLORS, channelMention, pager, userMention } from "../core/index.ts";
 import { DAY } from "./config.ts";
 import { COPY, inWords } from "./copy.ts";
 import { canReview, canReviewAny, refuse, reviewState, type Actor, type Result } from "./reviewers.ts";
-import { ROLES_BACK, refreshRolesBack } from "./problems.ts";
+import { pageWords } from "./problem-words.ts";
+import { ROLES_BACK, raise, refreshRolesBack } from "./problems.ts";
 import { postMissingCards } from "./send.ts";
 import type { AppsCore } from "./settings.ts";
 import { appsOf, forgetMember, getApp, listAnswers, listNotes, listPanels, listPings, listPositions, listVotes, sentSince, waitingApps, type App } from "./store.ts";
@@ -147,7 +148,9 @@ export async function forgetRecords(ctx: Ctx, core: AppsCore, guild: string, act
   await core.queue.add(guild, "drop-thread", apps.filter(app => app.thread_id).map(app => ({ thread: app.thread_id })), "delete");
   await core.queue.add(guild, "drop-card", apps.filter(app => app.review_message_id).map(app => ({ channel: app.review_channel, message: app.review_message_id })), "delete");
   // Their applications are gone, so the roles-back line no longer names them (ruling 64).
+  // A line Recheck cleared keeps no words either: they may name them (ruling 71).
   if ((await core.problems(guild)).some(problem => problem.purpose === ROLES_BACK)) await refreshRolesBack(ctx, core, guild);
+  else if (ROLES_BACK in (await pageWords(ctx, guild))) await raise(ctx, core, guild, ROLES_BACK, null);
   const name = apps[0]?.user_name ?? "";
   return { ok: true, text: COPY.deleted(safe(name || "That member"), apps.length), count: apps.length, name };
 }

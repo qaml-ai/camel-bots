@@ -115,7 +115,7 @@ export async function decideApp(ctx: Ctx, core: AppsCore, guild: string, actor: 
   if (outcome === "accepted") await welcome(ctx, core, app, settings);
   await core.emit("applications:decided", {
     guild, number, user: app.user_id, name: app.user_name, position: { id: app.position_id, name: app.position_name },
-    outcome, by: actor.id, gaveRoles: roles?.given ?? [], tookRoles: roles?.taken ?? [],
+    outcome, by: actor.id, gaveRoles: givenNow, tookRoles: roles?.taken ?? [],
   });
   return { ok: true, text: outcome === "accepted" ? COPY.acceptedDone(user) : COPY.deniedDone(user), told,
     given: app.given_roles, taken: app.taken_roles, failed: app.failed_roles, outcome: app.outcome ?? {} };

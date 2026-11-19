@@ -207,13 +207,13 @@ test("a staff channel sync cut short by a busy Discord forgets no role it let in
   } finally { rig.close(); }
 });
 
-test("Ruling 66: taking out an overwrite Discord says isn't there (a grant that was busy) counts as out: no problem line, and the role is let in when it's back", { skip, timeout: 60_000 }, async t => {
+for (const gone of ["Discord refused it: 404 (10009) Unknown Overwrite", "that role isn't in this server"]) test(`Rulings 66 and 71: taking out an overwrite Discord says isn't there (a grant that was busy) counts as out: no problem line, and the role is let in when it's back (${gone})`, { skip, timeout: 60_000 }, async t => {
   // Discord as it is: a role's overwrite exists only once a grant went through; deleting a missing one is 404 (10009).
   const host = RecordingDiscordHost.prototype, real = host.setPermissions;
   let busyGrant = false, memberIn = false;
   t.mock.method(host, "setPermissions", async function (this: RecordingDiscordHost, channel: string, target: { role?: string }, access: unknown) {
     if (target.role === MEMBER_ROLE && access && busyGrant) throw new Error(BUSY);
-    if (target.role === MEMBER_ROLE && access === null && !memberIn) throw new Error("Discord refused it: 404 (10009) Unknown Overwrite");
+    if (target.role === MEMBER_ROLE && access === null && !memberIn) throw new Error(gone);
     await (real as (...args: unknown[]) => Promise<void>).call(this, channel, target, access);
     if (target.role === MEMBER_ROLE) memberIn = access !== null;
   });

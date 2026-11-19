@@ -51,31 +51,18 @@ async function threadsClosed(ctx: Ctx, guild: string, channel: string): Promise<
 }
 
 /**
- * A private #staff-applications for the reviewer roles (else the staff roles, else whoever ran the command). The one the
- * bot made before takes reviews again (and still follows who reviews) only while it's as the bot left it (ruling 61):
- * @everyone denied View, and no role with View there that the bot didn't let in. Otherwise a new private one, as ever.
+ * A private #staff-applications for the reviewer roles (else the staff roles, else whoever ran the command), always a
+ * new one, as main makes it (ruling 70): the record (the state, the roles it let in, the line) moves to it, and one the
+ * bot made before is no longer followed.
  */
 async function makeReviewChannel(ctx: Ctx, core: AppsCore, guild: string, user: string, settings: AppsSettings): Promise<Notes> {
-  const before = (await getState(ctx, guild)).made_channel;
-  // The panel is posted already, so a busy Discord here makes nothing: the card asks for a channel.
-  const channel = before ? await ctx.discord.getChannel(before).catch(error => (isBusy(error) ? null : undefined)) : undefined;
-  if (channel === null) return {};
-  const letIn = channel ? (await ctx.kv.get<string[]>(reviewRolesKey(guild))) ?? [] : [];
-  const there = !!channel && channel.overwrites.some(entry => "role" in entry && entry.role === guild && entry.deny.includes("view"))
-    && channel.overwrites.every(entry => !("role" in entry) || entry.role === guild || !entry.allow.includes("view") || letIn.includes(entry.role));
-  if (there) {
-    await core.setSetting(guild, "reviewChannel", before);
-    await settingsChanged(guild, ["reviewChannel"], ctx, core);
-    return {};
-  }
-  // Opened, reused or gone: no longer the bot's to follow.
-  if (before) await forgetReviewChannel(ctx, core, guild);
   const roles = (settings.reviewerRoles.length ? settings.reviewerRoles : await core.staffRoles(guild)).slice(0, 24);
   try {
     const made = await ctx.discord.createChannel({ guild, name: "staff-applications", roles, members: roles.length ? [] : [user] });
     await core.setSetting(guild, "reviewChannel", made.id);
     await setState(ctx, guild, { made_channel: made.id });
     await ctx.kv.set(reviewRolesKey(guild), roles);
+    await raise(ctx, core, guild, "review-access", null);
     return { made: true };
   } catch (error) {
     return { failed: fitText(errorText(error), 200) };
