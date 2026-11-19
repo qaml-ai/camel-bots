@@ -41,6 +41,14 @@ export type SettingValues<S extends Settings> = { -readonly [K in keyof S]: Sett
 /** A value checked as /settings checks it (core.checkSetting): clean, ready for setSetting, or why not in `words`. */
 export type SettingCheck<T = Json> = { ok: true; value: T } | { ok: false; words: string };
 
+/** Ids checked to be the server's (core.checkIdsIn): all are, or why the first that isn't, in `words`. */
+export type IdsCheck = { ok: true } | { ok: false; words: string };
+/**
+ * What core.checkIdsIn takes: channels of `channelTypes` (any kind without it); roles never @everyone unless
+ * `everyone: true`, nor a bot's or an integration's own (managed) unless `managed: "allow"`.
+ */
+export interface IdRules { channelTypes?: readonly ChannelKind[]; everyone?: boolean; managed?: "refuse" | "allow" }
+
 /**
  * One of a module's problems in a server (core.problems), in plain words for a web page. `channel`: the id of the
  * channel it is about, when it is about one, for the page to show with format="channel" (the text says "the channel").
@@ -110,6 +118,16 @@ export interface Core<S extends Settings = Settings> {
    * `needs: ["manageServer"]`), never in a data read. General's "staffRoles" and "timezone" as checkSetting takes them.
    */
   checkSettingIn<K extends string>(guild: string, key: K, value: unknown): Promise<SettingCheck<K extends keyof S ? SettingValue<S[K]> : Json>>;
+  /**
+   * Ids that aren't a setting's (a module's own table's, such as a position's roles), checked as checkSettingIn checks
+   * a setting's: each is this server's, a channel the bot can see (of `channelTypes`, when given), a role never
+   * @everyone (unless `everyone: true`) nor a bot's or an integration's own (unless `managed: "allow"`). None is held,
+   * so every id is read: one listChannels or listRoles, then each it lacks alone (getChannel, getRole), stopping at the
+   * first miss. `{ ok: true }`, or `{ ok: false, words }`: one sentence for the person, saying why. A wait is thrown.
+   * For a page's method, once per save, never in a data read. Since core 7.
+   */
+  checkIdsIn(guild: string, kind: "channel", ids: readonly string[], options?: Pick<IdRules, "channelTypes">): Promise<IdsCheck>;
+  checkIdsIn(guild: string, kind: "role", ids: readonly string[], options?: Pick<IdRules, "everyone" | "managed">): Promise<IdsCheck>;
   /** The server's time zone (General page; "UTC" until staff pick one). Set `timezone: true` on the module. */
   timezone(guild: string): Promise<string>;
   /** The server's staff roles (General page). */

@@ -260,7 +260,7 @@ test("a bot from before pages is not given a module with a page: use_template sa
   const old = onRelease19((await assembleTemplate(["plain"], from)).files);
   assert.deepEqual(Object.keys(old).filter(path => path.startsWith("lib/core/")).sort(), recorded.map(([path]) => path));
   assert.equal(coreVersion(old["lib/core/version.ts"]), 3);
-  assert.equal(templatesCoreVersion(from.dir), 6, "the current core: module pages, isolated storage, and what pages call on core");
+  assert.equal(templatesCoreVersion(from.dir), 7, "the current core: module pages, isolated storage, what pages call on core, and checkIdsIn");
 
   // planTemplate is all use_template runs before it writes (src/api/builder.ts, useTemplate): a throw here writes nothing.
   const behind = (modules: string, version = 3) => `This bot's ready-made parts are behind, so nothing is written. ${modules}, and the bot's lib/core is version ${version}, older than pages need (version 6). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
@@ -322,7 +322,9 @@ test("every catalog module without a page, added to a bot on release 19's lib/co
 test("pagesProblem with PAGES_CORE 6: a bot whose lib/core is 4 or 5 (pages, but before checkSetting and problems) updates first, as one from before pages does", async t => {
   const from = fixture(t);
   assert.equal(PAGES_CORE, 6);
-  assert.equal(templatesCoreVersion(), PAGES_CORE, "today's core holds today's pages");
+  // Core 7 added checkIdsIn, which no page calls yet: the first module with a page that calls it raises PAGES_CORE to 7.
+  assert.equal(templatesCoreVersion(), 7);
+  assert.ok(templatesCoreVersion() >= PAGES_CORE, "today's core holds today's pages");
   const behind = (version: number) => `This bot's ready-made parts are behind, so nothing is written. pagedemo comes with a dashboard page, and the bot's lib/core is version ${version}, older than pages need (version 6). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
   for (const version of [1, 3, 4, 5]) assert.equal(pagesProblem(version, ["pagedemo"]), behind(version), `version ${version}`);
   for (const version of [6, 7, null]) assert.equal(pagesProblem(version, ["pagedemo"]), null, `version ${version}`);

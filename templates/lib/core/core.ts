@@ -2,8 +2,8 @@
 // and raid.ts, bound to its module and this event. Made once per module per event.
 import type { Scope } from "./scope.ts";
 import { callsLeft, timeLeft, requireGuild } from "./scope.ts";
-import type { AnyModule, Core } from "./module.ts";
-import { checkSetting, checkSettingIn, readSettings, writeSetting } from "./settings.ts";
+import type { AnyModule, Core, IdRules } from "./module.ts";
+import { checkIdsIn, checkSetting, checkSettingIn, readSettings, writeSetting } from "./settings.ts";
 import { clearProblem, plainProblems, post, saveProblem } from "./post.ts";
 import { cancelTimer, setTimer } from "./timers.ts";
 import { addJobs, pendingJobs } from "./queue.ts";
@@ -35,6 +35,7 @@ export function coreFor(s: Scope, module: AnyModule): Core<any> {
     setSetting: (g, key, value) => writeSetting(s, module, guild(g), key, value),
     checkSetting: (key, value) => checkSetting(settingOf(key), key, value) as never,
     checkSettingIn: (g, key, value) => checkSettingIn(s, settingOf(key), guild(g), key, value) as never,
+    checkIdsIn: (g: string, kind: "channel" | "role", ids: readonly string[], options?: IdRules) => checkIdsIn(s, guild(g), kind, ids, options),
     timezone: g => serverZone(s, guild(g)),
     staffRoles: g => staffRoles(s, guild(g)),
     setGeneral: (g, key, value) => setGeneral(s, module, guild(g), key, value),

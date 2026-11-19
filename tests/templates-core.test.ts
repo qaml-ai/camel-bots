@@ -669,7 +669,7 @@ test("times in a zone: skipped and doubled local times, repeats by day, week, ot
 
 test("core's version is in NOTES.md, and adding modules says which core the bot has", async () => {
   const version = templatesCoreVersion();
-  assert.equal(version, 6);
+  assert.equal(version, 7);
   const { files } = await assembleTemplate(["leveling"]);
   assert.match(files["NOTES.md"]!, new RegExp(`lib/core is version ${version} \\(\`lib/core/version\\.ts\`\\)`));
   assert.deepEqual((await addModules(files, ["tickets"])).core, { bot: version, templates: version });

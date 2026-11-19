@@ -3,7 +3,7 @@
 // out so a value that no longer fits (a setting's kind changed) falls back to its default.
 import type { ChannelKind, Json } from "camel-bots";
 import type { Scope } from "./scope.ts";
-import type { AnyModule, Setting, SettingCheck, SettingValues, Settings } from "./module.ts";
+import type { AnyModule, IdRules, IdsCheck, Setting, SettingCheck, SettingValues, Settings } from "./module.ts";
 import { isBusy } from "./guard.ts";
 import { channelMention, fitText, formatDuration, formatNumber, parseDuration, roleMention } from "./text.ts";
 import { canonicalZone } from "./time.ts";
@@ -117,45 +117,90 @@ export async function checkSettingIn(scope: Scope, module: AnyModule, guild: str
   const held = new Set(listOf((await readSettings(scope, module, guild) as Record<string, unknown>)[key]));
   const ids = listOf(checked.value).filter(id => !held.has(id));
   if (!ids.length) return checked;
+  // As /settings' pickers offer: a channel of the setting's types; a role never @everyone, nor a bot's or an
+  // integration's own.
+  const channels = setting.kind === "channel" || setting.kind === "channels";
+  const miss = await firstMiss(scope, guild, channels ? "channel" : "role", ids, channels ? { channelTypes: setting.channelTypes } : {});
+  return miss ? { ok: false, words: takes(setting.label, allowedIn(setting)) } : checked;
+}
+
+/** Why an id isn't one the rules take: not the server's (or hidden from the bot), a channel of another kind, @everyone, a managed role. */
+type IdMiss = "missing" | "type" | "everyone" | "managed";
+
+/**
+ * checkSettingIn's and checkIdsIn's reads: why the first of `ids` that isn't this server's (by `rules`) isn't, or null
+ * when every one is. Channels: one listChannels (no threads), then each id it lacks read alone with getChannel (a
+ * refusal, such as another server's, one the bot can't see or no `channels`, is a miss), stopping at the first miss.
+ * Roles: @everyone (the server's id) with no read, then one listRoles, which lists every role, or where it is refused
+ * (neither roles nor moderation, a public link's server that didn't allow them) getRole for each, stopping at the first
+ * miss; both say managed. A wait is thrown, as any.
+ */
+async function firstMiss(scope: Scope, guild: string, kind: "channel" | "role", ids: readonly string[], rules: IdRules): Promise<IdMiss | null> {
   const discord = scope.ctx.discord;
-  const no: SettingCheck = { ok: false, words: takes(setting.label, allowedIn(setting)) };
-  if (setting.kind === "channel" || setting.kind === "channels") {
-    const types = setting.channelTypes?.length ? setting.channelTypes : null;
+  if (kind === "channel") {
+    const types = rules.channelTypes?.length ? rules.channelTypes : null;
     const listed = new Map<string, string>((await discord.listChannels(guild)).map(channel => [channel.id, channel.type]));
     for (const id of ids) {
       let type = listed.get(id);
       if (type === undefined) {
-        // A refusal (another server's, one the bot can't see, no `channels`) is a no; a wait is thrown.
         try {
           const channel = await discord.getChannel(id);
           if (channel.guild === guild) type = channel.type;
         } catch (error) { if (isBusy(error)) throw error; }
       }
-      if (!type || (types && !types.includes(type as ChannelKind))) return no;
+      if (!type) return "missing";
+      if (types && !types.includes(type as ChannelKind)) return "type";
     }
-    return checked;
+    return null;
   }
-  // As /settings' role picker offers: never @everyone (the server's id), nor a bot's or an integration's own role.
-  if (ids.includes(guild)) return no;
-  let listed: ReadonlySet<string> | null;
+  if (!rules.everyone && ids.includes(guild)) return "everyone";
+  let listed: ReadonlyMap<string, boolean> | null;
   try {
-    listed = new Set((await discord.listRoles(guild)).filter(role => !role.managed).map(role => role.id));
+    listed = new Map((await discord.listRoles(guild)).map(role => [role.id, role.managed]));
   } catch (error) {
     if (isBusy(error)) throw error;
     listed = null;
   }
   for (const id of ids) {
-    // getRole says whether a role is managed too, so either way a bot's or an integration's own role is refused.
-    const found = listed ? listed.has(id) : await discord.getRole(guild, id).then(role => role !== null && !role.managed);
-    if (!found) return no;
+    const role = listed ? (listed.has(id) ? { managed: listed.get(id) } : null) : await discord.getRole(guild, id);
+    if (!role) return "missing";
+    if (role.managed === true && rules.managed !== "allow") return "managed";
   }
-  return checked;
+  return null;
 }
+
+/**
+ * Ids that aren't a setting's (a module's own table's: a position's roles), checked as checkSettingIn checks a
+ * setting's new ids (core.checkIdsIn). None is held here, so every id is read, with the same reads and rules
+ * (firstMiss); the rules are the options: `channelTypes`, and for roles `everyone` (refused unless true) and `managed`
+ * ("refuse" by default, or "allow"). The words are one sentence saying why the first miss is one.
+ */
+export async function checkIdsIn(scope: Scope, guild: string, kind: "channel" | "role", ids: readonly string[], options: IdRules = {}): Promise<IdsCheck> {
+  if (kind !== "channel" && kind !== "role") throw new Error(`checkIdsIn: kind is "channel" or "role", not ${JSON.stringify(kind)}`);
+  if (!Array.isArray(ids)) throw new Error("checkIdsIn: ids is a list of ids");
+  const unique = [...new Set(ids)];
+  const it = unique.length > 1 ? `One of those ${kind}s` : `That ${kind}`;
+  // Something that isn't a Discord id is no channel or role of the server's, with no read.
+  const miss = unique.some(id => typeof id !== "string" || !ID.test(id)) ? "missing" : unique.length ? await firstMiss(scope, guild, kind, unique, options) : null;
+  switch (miss) {
+    case null: return { ok: true };
+    case "missing": return { ok: false, words: kind === "channel" ? `${it} isn't in this server, or the bot can't see it.` : `${it} isn't in this server.` };
+    case "type": {
+      const types = options.channelTypes ?? [];
+      return { ok: false, words: `${it} isn't ${/^[aeiou]/.test(types[0] ?? "") ? "an" : "a"} ${either(types)} channel.` };
+    }
+    case "everyone": return { ok: false, words: "@everyone can't be picked here." };
+    case "managed": return { ok: false, words: `${it} belongs to a bot or an integration, so it can't be picked here.` };
+  }
+}
+
+/** "text", "text or voice", "text, voice or thread". */
+const either = (items: readonly string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} or ${items.at(-1)}` : items[0] ?? "");
 
 /** What a channel or role setting takes in the server, as the end of a sentence: "a role of this server, or none". */
 function allowedIn(setting: Setting): string {
   const types = (setting.kind === "channel" || setting.kind === "channels") && setting.channelTypes?.length ? setting.channelTypes : null;
-  const kinds = types ? ` (${types.length > 1 ? `${types.slice(0, -1).join(", ")} or ${types.at(-1)}` : types[0]})` : "";
+  const kinds = types ? ` (${either(types)})` : "";
   const most = Math.min((setting.kind === "channels" || setting.kind === "roles" ? setting.max : undefined) ?? 25, 25);
   switch (setting.kind) {
     case "channel": return `a channel of this server that the bot can see${kinds}, or none`;

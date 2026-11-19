@@ -206,7 +206,10 @@ export function templatesCoreVersion(dir = TEMPLATES): number {
 
 /**
  * The first lib/core that can hold a module's dashboard page: Module.ui and compose's `ui` for bot.ts to export (4), and
- * what pages call on core (6: checkSetting, checkSettingIn, problems, and `needs` with no manifest flag).
+ * what pages call on core (6: checkSetting, checkSettingIn, problems, and `needs` with no manifest flag). Core 7 added
+ * checkIdsIn, which no module calls yet: the release in which a module with a page first calls it raises this to 7, or
+ * an add would put that module on a core 6 bot, where core.checkIdsIn is undefined. Nothing guards a module without a
+ * page that way (it goes on any core), so such a module doesn't call it.
  */
 export const PAGES_CORE = 6;
 
