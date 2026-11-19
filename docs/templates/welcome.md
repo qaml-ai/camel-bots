@@ -357,9 +357,9 @@ minutes have passed.
 minute (a `log` timer, set by the first unposted line and never moved), so a raid of 300 is a few messages, not 300.
 Up to 10 lines a post; beyond that, one summary line ("🌊 And 190 more. 120 of their accounts are under a week
 old."). When moderation's server log shows every join and leave (`core.module("moderation")?.joinLog(guild)` is
-`"all"`: a Server log channel set and "Log joins and leaves" on Everyone), the plain joined and left lines are left
+`"all"`: a Server log channel set and "Log joins and leaves" on Every join and leave), the plain joined and left lines are left
 out, and only welcome's own lines below stay: came back, names left out, waves, and roles it couldn't give. With
-moderation's log off or on "Only new accounts", welcome keeps them, so no join goes unlogged. Lines:
+moderation's log off or on "Joins of new accounts", welcome keeps them, so no join goes unlogged. Lines:
 
 - "📥 {mention} joined. Their account is {age} old. Member #{count}." (`{age}` from the id's timestamp: "2 hours",
   "3 days", "4 years"; under 7 days the line starts with ⚠️.)

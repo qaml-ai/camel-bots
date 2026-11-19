@@ -2,7 +2,10 @@
 
 Private help tickets from a panel (docs/templates/tickets.md is the full spec). Someone with Manage Server runs
 `/… ticket panel` in the channel where members should find it: the panel is posted at once, and a private card offers
-three optional extras (staff roles, a staff channel, a FAQ). Members press a button, fill in a short form, and get a
+three optional extras (staff roles, a staff channel, a FAQ). Every press on that card needs Manage Server (or
+Administrator) as the press carries it, so an old card is no pass, and Ticket staff is checked as /settings checks it
+(`core.checkSettingIn`, then `settingsChanged`, as /settings: a busy Discord keeps it and the staff channel follows by
+the `sync` timer). Make one for me makes a staff channel only while none is set. Members press a button, fill in a short form, and get a
 private thread (or channel). Staff are pinged by name, an AI answers only what the server's FAQ answers, quiet tickets
 close themselves politely, and a closed ticket leaves a rating, a reopen window and a transcript.
 
@@ -46,8 +49,9 @@ close themselves politely, and a closed ticket leaves a rating, a reopen window 
 - **The message handler** costs one query outside a ticket and no Discord call; in a ticket one more write, a timer on
   a side's change, and a queued job for the opener's words while the AI may answer. It answers nothing and never STOPs.
 - **Staff** are the server's owner, General's staff roles, the type's team ("{Type} team" setting) or else Ticket
-  staff, and the panel's poster while Ticket staff is empty. Who may press each button is the `ACTIONS` table in
-  `index.ts`.
+  staff, and the panel's poster while Ticket staff is empty and they still hold Manage Server. Who may press each
+  button is the `ACTIONS` table in `index.ts`. Timed-out staff can read the queue and Stats but cannot act as staff or
+  change pings.
 
 ## Commands (group `ticket`)
 
@@ -60,6 +64,131 @@ close themselves politely, and a closed ticket leaves a rating, a reopen window 
 Ticket staff, Staff channel, Transcripts channel, Tickets are (threads or channels), Category for ticket channels, one
 "{Type} team" per type, Open tickets per type, Can't open tickets, Ping a role, AI (off, sorts, also answers first),
 FAQ channel, Remind staff after, Close quiet tickets after, Delete closed channels after, Ask for a rating, Transcripts.
+
+## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `config.ts`)
+
+`page.tsx` is a bot's `ui/tickets.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
+`manageServer`). From the top: four tiles (Waiting on staff, Unclaimed, Closed today, Waiting longest: how long the
+ticket waiting on staff the longest has waited, and its number), a line saying the ticket staff keep working in
+Discord, and four tabs. The Open tab's red count is every open ticket, as its list shows them by default (Show's
+closed state doesn't say what it's set to, so the list starts on All open). First-answer times are in Stats only.
+
+Who sees what: everyone with Manage Server in the server reads every ticket of every type, staff notes included (a
+manager can make themselves ticket staff under Settings anyway), except their own: on a ticket they opened or were
+added to, the window leaves out its staff notes and the AI's summary (written from them) and says so in one line
+(`notes_hidden_line`), as the cards keep them from the member. So can the bot's owner and its editors, in servers
+the bot reached without a public link. Acting on a ticket follows the same rule as Discord, read fresh on every press,
+through the same plain function as the card: staff for that ticket's type (the owner, General's staff roles, the
+type's team or else Ticket staff, and the panel's poster while Ticket staff is empty and they still have Manage
+Server), never while Discord has them timed out. The opener may also close their own ticket now and reopen it (as
+`/ticket close` and the closed card let them), and add or remove people while `MEMBERS_MAY_ADD` is on. A manager who
+can't act reads, and the ticket's window says why in one line (`missing_line`). Volunteer staff without Manage Server
+don't get the page: they keep the staff cards and `/ticket` commands.
+
+- Each list says its order in a line above it (or its window's line).
+- **Open**: the open tickets, waiting on staff first, then unclaimed, then by priority, then the longest waiting;
+  Show (all, waiting on staff, unclaimed, mine, waiting on the member, closing soon) and Type filters; search by name,
+  ID or number. **Closed**: the closed tickets, newest first, with When, Type and Rating filters. **Stats**: 7 days,
+  30 days and all time, as `/ticket queue`'s Stats (`statsOf`: counts exact, times from the newest 5,000 tickets; the
+  page counts a removed type's tickets too, the card only the types the viewer handles), tickets a day for 30 days in
+  the server's time zone, open now by type (waiting on staff, unclaimed), and the staff for 30 days. **Settings**: what
+  needs fixing (`core.problems`), Ping me, every Tickets setting from /settings, the types' teams, posting and updating
+  panels, the FAQ, and Who's pinged (a fold: whom a new ticket of each type pings, read only once it's opened, as it
+asks Discord about the first 3 people on each type's ping list, then "and N more on the list"). A ticket of a type taken out of `config.ts` shows with "(type removed)" and can still be closed.
+- **Ticket** window (a click on a row): where an open one stands, its priority, who has it, the first answer, how a
+  closed one ended (reason, outcome, rating, the member's comment, the AI's summary, the transcript), the form's
+  answers, staff notes (the newest 15, and Add a note), the newest 50 messages in a fold (read from Discord only while
+  it is open; the fold sits in an untitled Section so a tall window can't squeeze it shut, until the renderer's own fix
+  is on main), the people in it (Add someone, Remove from ticket), their other tickets (how many open and closed, each
+  with when it opened), and the staff card's actions in a footer that stays in view: Claim (which lets them in too, so
+  Join shows only beside someone else's claim, as "Join to help"), Take it over, Unclaim, Priority, Move, Close (now,
+  or ask them first) and Reopen.
+- **A new server** (before the module's tables exist): each read's `empty` is built from the code, so the page shows
+  the ticket types, the panel to post, and every setting at its default, and the Open, Closed and Stats tabs say the
+  next step (`start_line`, `stats_line`).
+
+Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
+
+- `tickets_overview`: `part` (top, stats, setup).
+  - `top`: `open waiting unclaimed closed_today`, `longest` (how long the ticket waiting on staff the longest has
+    waited, in words, as its queue row counts it, or "Nobody") and `longest_hint` (its number), `start_line` (only
+    while there's no ticket and no panel posted). No Discord call.
+  - `stats`: `periods` (`id label opened closed first_half first_most close_half rating`), `days` (`id day opened
+    closed`), `by_type` (`id type open waiting unclaimed`: every type, then a removed one with open tickets), `staff`
+    (`id user_id helped closed rating`), `ai_line`, `cap_line`, `stats_line` (only before the first ticket). No
+    Discord call.
+  - `setup`: `problems` (`id text at channel?`: tickets' own words by the problem's kind and purpose, never Discord's
+    or the host's; core's own words only for a post the bot isn't added to, may not post in, can't see, or whose
+    channel is gone; and the channel's id to show as a mention), each
+    setting by its key (`staffRoles logChannel transcriptChannel where category maxOpen blockedRole pingRole ai
+    faqChannel remindStaff quietClose deleteAfter ratings transcripts`), `role_pings faq_here faq_text faq_empty_line helpdesk_line` (`faq_empty_line`
+    while the AI is set to answer and has no FAQ words or FAQ channel to answer from),
+    the viewer's pings (`can_ping pinged ping_line no_ping_line`), `ping_role_line`, `types` (`id type form_line
+    handled_by team`; `handled_by` is Discord markdown of role mentions), `panels` (`id title offers_line`), `posted`
+    (`id message_id channel_id panel_title posted_at stale`). One fetchMember for the viewer, the panel poster's Manage
+    Server while Ticket staff is empty, and a listRoles while Ping a role is set.
+  - `pinged`: `pinged_types` (`id type pinged`; `pinged`, Discord markdown of user mentions, is whom a new ticket of
+    the type pings now, as the ping finds them: people on its ping list or `PING_USERS` who are staff for the type
+    right now, else the server's owner, or nobody with `OWNER_FALLBACK` "no-staff-channel" and a staff channel). Only
+    the first 3 on each type's list are checked, then "and N more on the list" (the owner is said only when the whole
+    list was checked): one fetchMember for each of those (each read once), at most 3 a type. Only Who's pinged's fold
+    reads it, and a fold keeps its data once opened, so a live page reads it again on every refresh after that.
+- `tickets_tickets`: `view` (open, closed, member), `page` (1,000 at most), `limit` (25 at most), `q`, `show`, `type`,
+  `when`, `rating`, `member`, `except`. `rows`, `total`, `type_choices`. Each row has `id number ref title type_name
+  name avatar opener_id opened_at removed`; open rows `stands stands_tone priority priority_tone claimer_id?`; closed
+  rows `closed_at closed_by? took stars?`; member rows `stands` (the queue's words for an open one) and `opened_line`. No Discord call.
+- `tickets_ticket`: `number`, `part` (messages). The window's facts and lists (`ticketOutput` in `dashboard.ts` is the
+  whole list: `stands_line priority_tag has_line` only while open, `closed_at took_line` and the ending only once
+  closed), `move_choices close_choices`, the window lines (`close_line reopen_line take_line missing_line others_line notes_line`) and
+  `can_join can_claim can_take can_unclaim can_note can_priority can_move can_close can_reopen can_add` (each true
+  only when the viewer may act and it applies; a flag only hides a button), and on one's own ticket
+  `notes_hidden_line` in place of `notes` and `summary`. One fetchMember (the viewer's staff check). `part:
+  "messages"`: `messages messages_line`, one fetchMessages, cleaned (no mentions, links, timestamps or ids).
+
+Every word the page shows that a person, a module or Discord wrote goes through one cleaner (`words` in
+`dashboard.ts`): no control, direction or zero-width characters; a person, role or channel mention, a time, a command
+and an emoji become words, and a bare id of 15 digits or more becomes "someone".
+
+Methods (both need Manage Server, asked fresh; each answers `{ done }`, the words to show after the press). Tickets'
+share of the all-in-one is 3 data and 3 methods, so one method is free.
+
+- `tickets_act`: `action` and its args. Each is the card's own action through the same plain function (staff.ts,
+  close.ts), which checks again who may (`ruleOf` names the rule) and that the ticket is open (or closed): `join`,
+  `claim`, `take`, `unclaim`, `note` (`note`), `priority` (`priority` 0-3), `move` (`to`: a type id), `close` (`how`:
+  now or ask, `reason`), `reopen`, `add` (`tickets_member`, a member picker: `/ticket add-member`), `remove` (`member`:
+  `/ticket remove-member`), and `pings` (`on`: the state wanted, never a toggle: the Ping me button's; turning them off says when a type's new
+  tickets now ping the server's owner, counting only the people a ping would still reach, as Who's pinged does). The page also
+  re-checks the state its window showed (it's yours already, nobody has it, a close request already out, it's that
+  type already). A busy Discord before a claim or move changed anything in Discord is a refusal ("try again"), and the
+  press again does it all once; after a step Discord can't take back (the cards say who has it, a rename), the claim
+  or move stands and what's left to say in the ticket is said a minute later (an `again` timer), so a press again
+  never says or renames it twice. The card's buttons behave the same.
+- `tickets_setup`: `action`: `settings` (`form`: staff, opening, ping, quiet, ratings, transcripts or ai, and its
+  fields: each value checked as /settings checks it, `core.checkSettingIn` for a channel or role, nothing saved when
+  one doesn't fit, `core.setSetting` for each that changed, then the module's own `settingsChanged` once with them),
+  `team` (`type`, `tickets_team`: its "{Type} team" setting), `panel` (`panel` and `tickets_channel` to post a panel,
+  or `message` to update a posted one: `/ticket panel`'s post, which also puts the poster on the ping lists), `faq`
+  (`faq`, `tickets_faqChannel`: the setup card's FAQ and the FAQ channel setting; refused with the help desk). A new
+  FAQ channel is saved only when the caller can read it (View Channel and Read Message History there, read fresh): the
+  AI reads its messages and answers ticket openers from them. Refused in plain words when they can't, or when Discord
+  won't say (then /settings in Discord, whose picker shows only the channels they see). The FAQ box sent back
+  unchanged keeps the FAQ as it was typed. A picker
+  field's name starts `tickets_` so it can't clash with another module's page in an all-in-one bot.
+
+Camel's app (docs/operations/camel-app-rules.md): tickets kicks and bans nobody and sends no invites. Its one DM is
+the transcript to the opener when `TRANSCRIPT_DM` is on; on Camel's app it reaches only an opener who used the bot in
+the last 7 days, within the DM caps, and a refused one is skipped (the transcript is still posted for the staff). The
+page sends no DM.
+
+Safe to change: the page's layout and its fixed words (keep each true for every ticket it shows on), which tabs show
+and their order, page sizes (`pageOf`), and the words in `PAGE`. Types, their questions and panels stay in
+`config.ts`: the page says to ask camel-builder for those.
+
+Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only: new
+names, optional args and fields are free); `needs` (only grows); the checks inside each plain function (who may for
+the type, timed out, the ticket's state, read fresh); `guild_id = ?` on every read; data stays read-only (no write,
+no send). A refusal goes through `who.refuse` with `PAGE` words, never a card's text, which holds mentions. A safety
+fix never touches a handler's shape.
 
 ## For other modules (docs/templates/seams.md)
 
@@ -96,7 +225,7 @@ FAQ channel, Remind staff after, Close quiet tickets after, Delete closed channe
 - **When claimed, only the claimer can talk**: `CLAIM_LOCKS` in `config.ts` (channel tickets only).
 - **Name tickets after the member**: `NAME_FORMAT` (`"{type}-{user}"`).
 - **The owner pinged only without a staff channel**: `OWNER_FALLBACK` in `config.ts`.
-- **A staff leaderboard, more stats**: `statsCard` in `queue.ts`.
+- **A staff leaderboard, more stats**: `statsOf` in `queue.ts`, which `/ticket queue`'s Stats card and the page share.
 - **Which files from a form are kept on the welcome card**: `FILE_TYPES`, `FILE_MAX` and `FILES_MAX` in `config.ts`.
 - **The look of a card**: `cards.ts`. Tables and queries: `store.ts` (`TICKET_COLUMNS` is the ticket table; once a bot
   has shipped, add changes to `MIGRATIONS` as new statements at the end).
@@ -123,6 +252,7 @@ the default copy and types, so a change to them is a change to the tests that na
 | `FILE_TYPES`, `FILE_MAX`, `FILES_MAX` | The files test in the round-1 file |
 | The stats (`queue.ts`) | Scenario 66-67 and the 5,000-ticket stats test |
 | A column or table (`store.ts`) | The no-prototype-migrations test and any test that inserts rows by hand |
+| The page, its handlers or `PAGE` words (`page.tsx`, `dashboard.ts`) | `tests/templates-tickets-page*.test.ts`, which also hold the page's fixed labels to the cards' words |
 
 The checks that need no change: every catalog entry with tickets must still check with no problems and no warnings
 (the first test in `tests/templates-tickets.test.ts`), and the module stays under its 135 KB ceiling.

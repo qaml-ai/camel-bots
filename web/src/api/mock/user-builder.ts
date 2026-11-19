@@ -341,7 +341,7 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       await step({ name: first ? "write" : "edit", args: { path: "/bot/bot.ts" }, result: "ok" }, 900);
       if (stopped) return null;
       // Asked about its dashboard, it changes a page's file too, which puts "Open Leaderboard" under its reply.
-      const pageFile = /\b(dashboard|page)\b/i.test(asked) ? mockPageFile(target.bot.id, asked) : null;
+      const pageFile = /\b(dashboard|page)\b/i.test(asked) ? await mockPageFile(target.bot.id, asked) : null;
       if (pageFile) {
         await step({ name: "edit", args: { path: pageFile }, result: "ok" }, 600);
         if (stopped) return null;

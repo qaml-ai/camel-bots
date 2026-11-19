@@ -3,6 +3,7 @@
 // set), raid mode from joins, the safety check's count, and removal for people who never verify (KICKS). The
 // Unverified role fails open: a join the bot misses (or the bot being down) leaves that person without it.
 import type { Ctx, MemberEvent } from "camel-bots";
+import type { VerificationSettings } from "./settings.ts";
 import { userMention, type Job, type Timer } from "../core/index.ts";
 import { KICK_WINDOW_MS, KICKS, KICKS_PER_WINDOW, RAID_NEW_ACCOUNT_MS, TEXT } from "./config.ts";
 import { isVerified } from "./check.ts";
@@ -50,22 +51,54 @@ export async function removeTimer(timer: Timer, ctx: Ctx, core: VerificationCore
 
 /**
  * A queued removal (KICKS), checked again first: someone who verified meanwhile stays, and camel's kick line holds.
- * One that Camel's app's limit stopped stays in the server: the log says so in core's words, and it isn't tried again.
+ * One that Camel's app's limit stopped stays in the server: the log says so in TEXT.kickLimit's words, and it isn't
+ * tried again.
  */
 export async function kickJob(job: Job, ctx: Ctx, core: VerificationCore): Promise<void> {
-  const { user, reason } = job.data as { user: string; reason: string };
+  const { user, reason, denied } = job.data as { user: string; reason: string; denied?: boolean };
   const settings = await core.settings(job.guild);
   const member = await core.member(job.guild, user);
   if (!KICKS || !member || isVerified(member, settings) || (await core.isStaff(job.guild, user, member.roles))) return;
+  // Deny's removal goes only while the denial stands (staff may have reset or approved them since).
+  if (denied && (await getMember(ctx, job.guild, user))?.status !== "denied") return;
   // Past camel's line (20 kicks in 10 minutes) it stops the bot's kicks and bans for 30 minutes: this one waits.
-  if ((await countEvents(ctx, job.guild, "kick", Date.now() - KICK_WINDOW_MS)).people >= KICKS_PER_WINDOW) return queueKick(ctx, core, job.guild, user, reason);
+  if ((await countEvents(ctx, job.guild, "kick", Date.now() - KICK_WINDOW_MS)).people >= KICKS_PER_WINDOW) return queueKick(ctx, core, job.guild, user, reason, denied);
+  await kickOnce(ctx, core, job.guild, settings, user, reason);
+}
+
+/** The kick, its event and its log line. Camel's app's limit's words when that stopped it (logged, never tried again). */
+async function kickOnce(ctx: Ctx, core: VerificationCore, guild: string, settings: VerificationSettings, user: string, reason: string): Promise<string | null> {
   try {
-    await ctx.discord.kick(job.guild, user, { reason });
+    await ctx.discord.kick(guild, user, { reason });
   } catch (error) {
     const used = kickLimitWords(error);
     if (!used) throw error;
-    return log(core, job.guild, settings, TEXT.log.notRemoved(userMention(user), used), false);
+    await log(core, guild, settings, TEXT.log.notRemoved(userMention(user), used), false);
+    return used;
   }
-  await addEvent(ctx, job.guild, "kick", user);
-  await log(core, job.guild, settings, TEXT.log.removed(userMention(user), `${reason}.`), false);
+  await addEvent(ctx, guild, "kick", user);
+  // The line ends the reason with its own period.
+  await log(core, guild, settings, TEXT.log.removed(userMention(user), reason.replace(/\.$/, "")), false);
+  return null;
+}
+
+/**
+ * Deny's "Also remove them" (KICKS): now, so the presser hears when Camel's app's limit stops it ({ limit:
+ * TEXT.kickLimit's words }). Someone who left, verified or is staff isn't removed ("none"). Past camel's line, or when
+ * the kick fails any other way, it goes to the queue, which tries again ("queued").
+ */
+export async function removeNow(ctx: Ctx, core: VerificationCore, guild: string, user: string, reason: string): Promise<"removed" | "queued" | "none" | { limit: string }> {
+  const settings = await core.settings(guild);
+  const member = await core.member(guild, user);
+  if (!member || isVerified(member, settings) || (await core.isStaff(guild, user, member.roles))) return "none";
+  if ((await countEvents(ctx, guild, "kick", Date.now() - KICK_WINDOW_MS)).people < KICKS_PER_WINDOW) {
+    try {
+      const limit = await kickOnce(ctx, core, guild, settings, user, reason);
+      return limit ? { limit } : "removed";
+    } catch (error) {
+      core.log("a removal goes to the queue:", String(error));
+    }
+  }
+  await queueKick(ctx, core, guild, user, reason, true);
+  return "queued";
 }

@@ -17,13 +17,16 @@ DM anyone. Afterwards camelBot kept making 100–700 refused DM sends an hour, m
 ## The rules
 
 All numbers are `CAMEL_APP_RULES` in [src/shared/camel-app-rules.ts](../../src/shared/camel-app-rules.ts), which
-[src/discord/camel-app-rules.ts](../../src/discord/camel-app-rules.ts) enforces and the create flow's app step shows.
+[src/discord/camel-app-rules.ts](../../src/discord/camel-app-rules.ts) enforces. On the create flow’s app step, the
+**Safety limits** box calls out welcome DMs, who the bot can DM and the hourly kick or ban limit. **See every
+difference** opens with setup and safety, including the per-bot and per-owner DM counts, the invite rule and the
+daily kick or ban limit. Switch app summarizes the two bullets in a quiet note under Camel’s app.
 
 | What | Rule on Camel's app |
 |---|---|
 | Who a bot can start a DM with | Its owner; the server owner (at most once per 10 minutes, as before); someone who used this bot in the last 7 days: a command, a button, menu or form, a DM to the bot, an @mention of it, a reply to its message, or a reaction on its message. Not a message that only starts with the bot's name or prefix. A member who just joined hasn't used it, so welcome DMs are refused. |
 | How many DMs | 20 an hour and 100 a day per bot, and 40 an hour and 200 a day for one person's bots together. DMs to the owner and DMs answering the person's own action in that event (an ephemeral reply sent as a DM, a Chat in DMs click) don't count. |
-| Invite links | Only in DMs to the bot's owner. The check covers text, embeds and components, including edits and replies. It recognizes Discord invite URLs, dsc.gg, discord.me, discord.io, invite.gg and disboard.org/server/join/ links. |
+| Invite links | Only in DMs to the bot's owner. The check covers text, embeds and components, including edits and replies. It recognizes Discord invite URLs, dsc.gg, discord.me, discord.io, invite.gg and disboard.org/server/join/ links. An AI agent's streamed answer in a DM (src/app/stream.ts) goes out a piece at a time, so instead of being refused, each link in it becomes "(invite link removed)" and the rest is sent. |
 | Kicks and bans | 10 an hour and 30 a day per bot, together, in all its servers (public-link servers too). The owner's raised safety limits don't raise this. |
 | All of Camel's app | 200 counted DMs an hour from all its bots together. Past it, those DMs are refused for every bot until the hour's count drops, and the team gets an alert. |
 | Replies in a DM the person opened | Outside the DM count limits. The invite rule still applies. |

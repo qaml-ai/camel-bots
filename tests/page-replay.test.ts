@@ -43,7 +43,8 @@ for (const id of recorded) {
 }
 
 test("a stale recording says what no longer fits: a changed tree, an answer out of its handler's shape, args it doesn't take, a fetch the page makes with none", { skip, timeout: 300_000 }, async () => {
-  const id = recorded.find(name => name === readReplay(name).module)!, replay = readReplay(id);
+  // A module's own recording with three answers or more, so each kind of staleness has an answer to spoil.
+  const id = recorded.find(name => name === readReplay(name).module && readReplay(name).answers.length >= 3)!, replay = readReplay(id);
   const stale = structuredClone(replay);
   const [opening, ...rest] = stale.answers;
   stale.tree = { ...stale.tree, sourceHash: "changed" };

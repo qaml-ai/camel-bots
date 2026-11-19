@@ -7,21 +7,22 @@ import { KICK_WINDOW_MS, KICKS_PER_WINDOW, TEXT } from "./config.ts";
 import type { VerificationCore } from "./settings.ts";
 import { countEvents, firstEventAt } from "./store.ts";
 
-/** Queue a kick, or wait on its own timer when the last 10 minutes already had KICKS_PER_WINDOW. */
-export async function queueKick(ctx: Ctx, core: VerificationCore, guild: string, user: string, reason: string): Promise<void> {
+/** Queue a kick, or wait on its own timer when the last 10 minutes already had KICKS_PER_WINDOW. `denied`: Deny's
+ * removal, which goes only while the denial stands. */
+export async function queueKick(ctx: Ctx, core: VerificationCore, guild: string, user: string, reason: string, denied?: boolean): Promise<void> {
   const since = Date.now() - KICK_WINDOW_MS;
   if ((await countEvents(ctx, guild, "kick", since)).people < KICKS_PER_WINDOW) {
-    await core.queue.add(guild, "kick", [{ user, reason }], "moderation");
+    await core.queue.add(guild, "kick", [{ user, reason, ...(denied ? { denied } : {}) }], "moderation");
     return;
   }
   const oldest = (await firstEventAt(ctx, guild, "kick", since)) ?? Date.now();
-  await core.timers.set({ guild, kind: "kick", key: user, when: Math.max(oldest + KICK_WINDOW_MS - Date.now() + 1_000, 1_000), data: { reason } });
+  await core.timers.set({ guild, kind: "kick", key: user, when: Math.max(oldest + KICK_WINDOW_MS - Date.now() + 1_000, 1_000), data: { reason, ...(denied ? { denied } : {}) } });
 }
 
 /** The kick timer: try again now that the window may have room (the queue checks again too). */
 export async function kickTimer(timer: Timer, ctx: Ctx, core: VerificationCore): Promise<void> {
-  const { reason = "" } = (timer.data ?? {}) as { reason?: string };
-  await queueKick(ctx, core, timer.guild, timer.key, reason);
+  const { reason = "", denied } = (timer.data ?? {}) as { reason?: string; denied?: boolean };
+  await queueKick(ctx, core, timer.guild, timer.key, reason, denied === true);
 }
 
 /** How camel's refusal of a kick or ban past Camel's app's limit starts (camel_app_kick_ban, docs/operations/camel-app-rules.md). */

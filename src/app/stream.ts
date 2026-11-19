@@ -4,6 +4,7 @@
  * characters, and finished with the outcome's whole text. The bot never touches it; the host makes every message, with
  * no mentions allowed.
  */
+import { withoutInvites } from "../discord/camel-app-rules.ts";
 import { dmDeliveryRefused, finalDmRefusal, type RequestOptions } from "../discord/rest.ts";
 import type { Snowflake } from "../types.ts";
 import { FILE_LIMITS, MessageFlags, PersonaGone, asPersonaReply, checkFiles, type BotDirectory, type DiscordRest, type Persona, type Personas } from "../discord/index.ts";
@@ -71,6 +72,8 @@ export interface StreamState {
   shown?: string[];
   /** The agent's tools' own lines for while they run (BotToolSpec.working), by tool name, as the turn started. */
   working?: Record<string, string>;
+  /** A server invite link was taken out of the answer and its owner will be told (`noInvites`): once per turn. */
+  inviteHeld?: boolean;
 }
 
 export interface TurnStreamOptions {
@@ -104,6 +107,11 @@ export interface TurnStreamOptions {
   nameLine?: string;
   /** Told of each new message the answer posts (the DM counts, src/discord/dm-counts.ts). */
   posted?: () => void;
+  /**
+   * A Camel's-app bot's answer in a DM to someone other than its owner (docs/operations/camel-app-rules.md): server
+   * invite links are taken out of it, and `held` is told the first time one is.
+   */
+  noInvites?: { held: () => void };
   /** Messages the answer may take (STREAM_LIMITS.messages by default), and the line ending the last when it's cut. */
   messages?: number;
   cut?: string;
@@ -324,14 +332,23 @@ export class TurnStream {
    * each starting with the name line (a chunk and the line fit Discord's 2,000 characters).
    */
   private pieces(): string[] {
-    const body = [this.text.trim(), this.status ? `-# ${this.status}` : ""].filter(Boolean).join("\n\n");
+    const clean = (text: string) => this.options.noInvites ? withoutInvites(text) : text;
+    const text = clean(this.text.trim());
+    // Only the answer's own links are told: a status line can name a site it reads ("reading discord.gg"). Saved with
+    // the next message it writes, so a turn another node takes over isn't told again.
+    if (text !== this.text.trim() && !this.state.inviteHeld) {
+      this.state.inviteHeld = true;
+      this.options.noInvites!.held();
+    }
+    const body = [text, this.status ? `-# ${clean(this.status)}` : ""].filter(Boolean).join("\n\n");
     if (!body) return [];
-    const pieces = splitMessage(body);
+    // Again after splitting and cutting: a link glued to a long word reads as another site until a cut frees it.
+    const pieces = splitMessage(body).map(clean);
     const most = this.options.messages ?? STREAM_LIMITS.messages;
     if (pieces.length <= most) return pieces.map(piece => this.lined(piece));
     const kept = pieces.slice(0, most);
     const cut = this.options.cut ?? "-# (cut: the answer is longer than Discord can show)";
-    kept[most - 1] = `${kept[most - 1]!.slice(0, STREAM_LIMITS.chunk - cut.length - 2)}\n${cut}`;
+    kept[most - 1] = `${clean(kept[most - 1]!.slice(0, STREAM_LIMITS.chunk - cut.length - 2))}\n${cut}`;
     return kept.map(piece => this.lined(piece));
   }
 

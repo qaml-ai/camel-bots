@@ -33,7 +33,7 @@ import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
-import { kitPages, mockPages } from "./pages";
+import { kitPages, mockPages, mockPagesReady } from "./pages";
 import { kit5Pictures } from "./pages-kit5";
 import { replayServer, searchReplayPeople, type ReplayServer } from "./pages-replay";
 import { KIT3_PEOPLE, kit3Channels, kit3Roles, searchKit3People, setKit3Lists } from "./pages-kit3-forms";
@@ -85,7 +85,11 @@ setKit4Roles((scope) => scope.preview ? previewTargets().roles : [...(MOCK_ROLES
 setKit3Lists((scope) => scope.preview ? previewTargets()
   : { channels: [...configChannelsOf(scope.guild ?? ""), ...kit3Channels((scope.guild ?? "").slice(0, 16))], roles: [...(MOCK_ROLES[scope.guild ?? ""] ?? []), ...kit3Roles((scope.guild ?? "").slice(0, 15) + "9")], members: KIT3_PEOPLE });
 /** A recorded page's server (`?mockPages=replay-<name>`, pages-replay.ts): the pickers of its bot answer with its channels, roles, people and emojis. */
-const recorded = (botId: string): ReplayServer | undefined => (botId === "bot_mochi" || botId === "b00000000000000aa" ? replayServer(kitPages()) : undefined);
+async function recorded(botId: string): Promise<ReplayServer | undefined> {
+  if (botId !== "bot_mochi" && botId !== "b00000000000000aa") return undefined;
+  await mockPagesReady();
+  return replayServer(kitPages());
+}
 /** `?mockPickers=outside|down` (this page load): the person isn't in the server (403 not_in_server), or Discord can't say (503). */
 const pickersMode = new URLSearchParams(window.location.search).get("mockPickers");
 function pickerAccess(guildId: string, botId: string) {
@@ -1014,6 +1018,7 @@ export const mockApi: Api = {
   },
   async botPages(id, scope) {
     await latency();
+    await mockPagesReady();
     if (scope.code) {
       const at = publicPages(scope.code, scope);
       return mockPages.list(closedBot(at), at.viewer, false);
@@ -1022,6 +1027,7 @@ export const mockApi: Api = {
   },
   async botPage(id, page, scope) {
     await latency();
+    await mockPagesReady();
     // A public bot's pages, by its code. This build says which kit it draws (real.ts sends `kit=`), so no page gets
     // the old tab's reload line.
     if (scope.code) {
@@ -1032,6 +1038,7 @@ export const mockApi: Api = {
   },
   async botPageData(id, request) {
     await latency();
+    await mockPagesReady();
     if (request.code) {
       const at = publicPages(request.code, request);
       // As the server does: a closed viewer's data and calls are refused before anything runs.
@@ -1042,6 +1049,7 @@ export const mockApi: Api = {
   },
   async botPageCall(id, request) {
     await latency();
+    await mockPagesReady();
     if (request.code) {
       const at = publicPages(request.code, request);
       if (at.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
@@ -1081,6 +1089,7 @@ export const mockApi: Api = {
   // Server managers' view (src/api/guild-access.ts): Rowan manages GUILDS with canManage; elsewhere, only their own bots.
   async serverBots(guildId) {
     await latency();
+    await mockPagesReady();
     const manages = GUILDS.some((guild) => guild.id === guildId && guild.canManage) && pageViewerMode !== "member";
     const guildName = [...GUILDS, BOOK_CLUB].find((guild) => guild.id === guildId)?.name ?? guildId;
     const own = state.bots.filter((entry) => entry.bot.bindings.some((binding) => binding.guildId === guildId) && configView(entry.bot.id, false).guilds.some((guild) => guild.id === guildId))
@@ -1101,7 +1110,8 @@ export const mockApi: Api = {
   async serverBotChannels(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
-    if (recorded(botId)) return recorded(botId)!.channels;
+    const server = await recorded(botId);
+    if (server) return server.channels;
     return [...configChannelsOf(guildId), ...kit3Channels(guildId.slice(0, 16))];
   },
   async serverBotThreads(guildId, botId) {
@@ -1113,24 +1123,27 @@ export const mockApi: Api = {
   async serverBotRoles(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
-    if (recorded(botId)) return recorded(botId)!.roles;
+    const server = await recorded(botId);
+    if (server) return server.roles;
     return clone([...(MOCK_ROLES[guildId] ?? []), ...kit3Roles(guildId.slice(0, 15) + "9"), ...kit4Roles()]);
   },
   async previewConfigTargets(botId) {
     await latency();
     find(botId);
-    return recorded(botId) ?? previewTargets();
+    return (await recorded(botId)) ?? previewTargets();
   },
   async serverBotMembers(guildId, botId, q) {
     await latency();
     pickerAccess(guildId, botId);
-    if (recorded(botId)) return searchReplayPeople(recorded(botId)!.members, q);
+    const server = await recorded(botId);
+    if (server) return searchReplayPeople(server.members, q);
     return searchKit3People(q);
   },
   async serverBotEmojis(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
-    if (recorded(botId)) return recorded(botId)!.emojis;
+    const server = await recorded(botId);
+    if (server) return server.emojis;
     return kit4Emojis();
   },
   // Kit 5: a page's picture field (pages-kit5.ts imitates the server's list, upload and removal).

@@ -11,7 +11,7 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 import { isKit4PartsData, isKit4PartsMethod, KIT4_PARTS_ACCESS, kit4PartsBook, kit4PartsCall, kit4PartsData, KIT4_PARTS_TREES, type Kit4PartsBook } from "./pages-kit4-parts";
 import { isKit4FormsData, isKit4FormsMethod, KIT4_FORMS_ACCESS, KIT4_FORMS_TREES, kit4FormsCall, kit4FormsData, resetKit4Forms } from "./pages-kit4-forms";
 import { isKit5Data, isKit5Method, KIT5_ACCESS, KIT5_PICTURE_HOST, KIT5_TREES, kit5Call, kit5Data, kit5PictureLinks, kit5PicturesOff, resetKit5 } from "./pages-kit5";
-import { isReplaySet, replayAccess, replayCall, replayData, replayTrees } from "./pages-replay";
+import { isReplaySet, loadReplays, replayAccess, replayCall, replayData, replayTrees } from "./pages-replay";
 
 /**
  * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
@@ -52,6 +52,11 @@ export function kitPages(): KitPages | null {
     return known(asked);
   }
 }
+/**
+ * Reads the recorded pages the current set shows (pages-replay.ts loadReplays), once: every async mock API function
+ * that reaches mockPages or mockPageFile awaits this first, since they look the recordings up synchronously.
+ */
+export const mockPagesReady = (): Promise<void> => loadReplays(kitPages());
 /** `?mockMod=`, as the mock loaded. */
 const TEMPLATE_MODE = templateMode();
 
@@ -186,7 +191,8 @@ function pagesOf(bot: string, preview = false): Array<{ id: string; title: strin
  * The page file the mock camel-builder changes when it is asked about a bot's dashboard: the page `asked` names, else
  * the first one. Only a page the bot wrote itself has a file: the Settings page a bot is given has none (null).
  */
-export function mockPageFile(bot: string, asked = ""): string | null {
+export async function mockPageFile(bot: string, asked = ""): Promise<string | null> {
+  await mockPagesReady();
   const own = pagesOf(bot, true).filter(({ tree }) => tree !== SETTINGS_ONLY);
   const named = own.find(({ title }) => asked.toLowerCase().includes(title.toLowerCase())) ?? own[0];
   return named ? `/bot/ui/${named.id}.tsx` : null;

@@ -136,7 +136,8 @@ export function CreateFlow({ me }: { me: Me }) {
   const command = (isKnownName(name) ? "" : slugName(name)) || suggested;
   // Your own app's name and picture: changed on "Name your bot", else as Discord has them, else the suggestion. An app
   // with no picture yet gets the suggested preset, which goes to Discord at Create like a picked one.
-  const ownName = draft.appName ?? appConnected?.name ?? appName(command);
+  const discordName = appConnected?.name ?? appName(command);
+  const ownName = draft.appName ?? discordName;
   const preset = usePresetPicture(appConnected && !appConnected.avatarUrl && draft.appPicture === undefined ? { emoji, color } : null);
   const ownPicture = draft.appPicture === null ? undefined : (draft.appPicture ?? preset ?? undefined);
   const ownLook = { emoji: ownPicture?.emoji ?? emoji, avatarUrl: ownPicture?.uri ?? appConnected?.avatarUrl };
@@ -296,7 +297,8 @@ export function CreateFlow({ me }: { me: Me }) {
           key={step}
           className={cn(
             "mx-auto grid w-full max-w-[720px] flex-none animate-in content-start gap-3 px-6 pt-[clamp(24px,7vh,80px)] pb-8 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-2.5 max-md:px-4 max-md:pt-3 max-md:pb-10",
-            wide && "min-[1100px]:max-w-[968px]",
+            // Step 2 is the tallest: on short screens it starts higher, so it fits 1280x720 in every language.
+            wide && "min-[1100px]:max-w-[968px] min-[1100px]:[@media(max-height:780px)]:pt-5",
           )}
         >
           {step === "describe" ? (
@@ -315,7 +317,7 @@ export function CreateFlow({ me }: { me: Me }) {
             />
           ) : null}
           {step === "app" ? (
-            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName} look={ownLook} emoji={emoji} connected={!!appConnected} kind={kind} me={me} nav={nav} />
+            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName.trim() || discordName} look={ownLook} emoji={emoji} connected={appConnected?.name ?? null} kind={kind} me={me} nav={nav} />
           ) : null}
           {step === "connect" ? (
             <ConnectStep

@@ -8,6 +8,9 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { DecisionAnswer, DecisionItem } from "../src/types.ts";
+import { fillTemplate } from "../templates/lib/core/text.ts";
+import { TEXT } from "../templates/lib/tickets/config.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -139,6 +142,9 @@ test("SF1. 60 transcript jobs onto the staff cards (no Transcripts channel): the
 
 // ---- SF2: each place has its own access problem ------------------------------------------------------------------
 
+/** The test server's Member role (src/app/preview.ts): Ticket staff from the setup card must be one of its roles. */
+const MEMBER_ROLE = "100000000000000012", MODERATOR_ROLE = "100000000000000011";
+
 test("SF2. the staff channel's access problem stays when a Move works, and a refused Move has its own: each clears only itself", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {
@@ -146,9 +152,10 @@ test("SF2. the staff channel's access problem stays when a Move works, and a ref
     const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
     set(rig, { staffRoles: [IDS.roleA] });
     ok(await rig.click("tickets:setup:make", { messageId: card }));
-    // Ticket staff changes to roleB, and Discord refuses: shown on the Tickets page, and roleA is still the one let in.
+    // Ticket staff changes to the Member role, and Discord refuses: shown on the Tickets page, and roleA is still the one let
+    // in. (A role of the test server: the setup card checks Ticket staff as /settings does.)
     rig.refusals.set("setPermissions", "Missing Permissions");
-    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB] }));
+    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [MEMBER_ROLE] }));
     assert.equal(problems(rig, "access").length, 1);
     rig.refusals.delete("setPermissions");
     // A channel ticket is moved to another team, and that works.
@@ -165,10 +172,87 @@ test("SF2. the staff channel's access problem stays when a Move works, and a ref
     assert.equal(problems(rig, "access").length, 1);
     // The staff channel is fixed: its own problem goes, and the Move's stays until a Move works.
     rig.refusals.delete("setPermissions");
-    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB] }));
+    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [MEMBER_ROLE] }));
     assert.deepEqual(problems(rig, "access"), []);
     assert.equal(problems(rig, "move").length, 1);
-    assert.deepEqual(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles), [IDS.roleB]);
+    assert.deepEqual(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles), [MEMBER_ROLE]);
+  } finally { rig.close(); }
+});
+
+test("a staff channel sync cut short by a busy Discord forgets no role it let in: the next change takes it out, the timer lets every staff role in again", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { run } = await panel(rig);
+    const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
+    set(rig, { staffRoles: [IDS.roleA] });
+    ok(await rig.click("tickets:setup:make", { messageId: card }));
+    const madeRoles = () => [...(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles) as string[])].sort();
+    const perms = (done: Run | undefined) => (done?.calls ?? []).filter(call => call.method === "setPermissions").map(call => [(call.args[1] as { role?: string }).role, call.args[2] === null ? "out" : "in"]);
+    const real = rig.refusals.get.bind(rig.refusals);
+    let n = 0;
+    (rig.refusals as unknown as { get: (key: string) => string | Error | undefined }).get = (key: string) => (key === "setPermissions" && ++n === 2 ? BUSY : real(key));
+    const member = await rig.click("tickets:setup:roles", { messageId: card, values: [MEMBER_ROLE] });
+    delete (rig.refusals as unknown as { get?: unknown }).get;
+    ok(member);
+    // Member went in; taking roleA out was busy: both kept as let in.
+    assert.deepEqual([perms(member), madeRoles()], [[[MEMBER_ROLE, "in"], [IDS.roleA, "out"]], [IDS.roleA, MEMBER_ROLE].sort()]);
+    const moderator = await rig.click("tickets:setup:roles", { messageId: card, values: [MODERATOR_ROLE] });
+    ok(moderator);
+    assert.deepEqual([perms(moderator), madeRoles()], [[[MODERATOR_ROLE, "in"], [IDS.roleA, "out"], [MEMBER_ROLE, "out"]], [MODERATOR_ROLE]]);
+    rig.exec("update core_timers set due = ? where module = 'tickets' and kind = 'sync'", Date.now() - 1_000);
+    rig.alarms.set("core:timer", Date.now());
+    const later = await rig.alarm();
+    ok(later);
+    assert.deepEqual([perms(later), madeRoles()], [[[MODERATOR_ROLE, "in"]], [MODERATOR_ROLE]]);
+  } finally { rig.close(); }
+});
+
+for (const gone of ["Discord refused it: 404 (10009) Unknown Overwrite", "that role isn't in this server"]) test(`Rulings 66 and 71: taking out an overwrite Discord says isn't there (a grant that was busy) counts as out: no problem line, and the role is let in when it's back (${gone})`, { skip, timeout: 60_000 }, async t => {
+  // Discord as it is: a role's overwrite exists only once a grant went through; deleting a missing one is 404 (10009).
+  const host = RecordingDiscordHost.prototype, real = host.setPermissions;
+  let busyGrant = false, memberIn = false;
+  t.mock.method(host, "setPermissions", async function (this: RecordingDiscordHost, channel: string, target: { role?: string }, access: unknown) {
+    if (target.role === MEMBER_ROLE && access && busyGrant) throw new Error(BUSY);
+    if (target.role === MEMBER_ROLE && access === null && !memberIn) throw new Error(gone);
+    await (real as (...args: unknown[]) => Promise<void>).call(this, channel, target, access);
+    if (target.role === MEMBER_ROLE) memberIn = access !== null;
+  });
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { run } = await panel(rig);
+    const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
+    set(rig, { staffRoles: [IDS.roleA] });
+    ok(await rig.click("tickets:setup:make", { messageId: card }));
+    const madeRoles = () => [...(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles) as string[])].sort();
+    busyGrant = true;
+    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleA, MEMBER_ROLE] }));
+    busyGrant = false;
+    // Taken off Ticket staff before the timer: Discord has no overwrite to delete, which is out already.
+    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleA] }));
+    assert.deepEqual([madeRoles(), problems(rig, "access")], [[IDS.roleA], []]);
+    // Back on Ticket staff: let in, as it was never in.
+    const back = await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleA, MEMBER_ROLE] });
+    ok(back);
+    assert.equal(memberIn, true);
+    assert.deepEqual(madeRoles(), [IDS.roleA, MEMBER_ROLE].sort());
+  } finally { rig.close(); }
+});
+
+test("Ruling 59: the setup card failing to redraw after Make one for me keeps the channel and says so; pressing again makes no second one", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { run } = await panel(rig);
+    const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
+    set(rig, { staffRoles: [IDS.roleA] });
+    rig.refusals.set("edit", "Unknown Message (10008)");
+    const first = await rig.click("tickets:setup:make", { messageId: card });
+    rig.refusals.delete("edit");
+    ok(first);
+    assert.equal(first.calls.filter(call => call.method === "createChannel").length, 1);
+    assert.ok(first.actions.some(action => action.type === "reply" && textOf(action.message) === TEXT.setupSaved));
+    const again = await rig.click("tickets:setup:make", { messageId: card });
+    ok(again);
+    assert.equal(again.calls.filter(call => call.method === "createChannel").length, 0);
   } finally { rig.close(); }
 });
 
@@ -296,26 +380,40 @@ test("a close asked on the bus while Discord is busy leaves the ticket open, and
   } finally { rig.close(); }
 });
 
-// ---- CLAIM_LOCKS: a busy claim leaves no lock behind --------------------------------------------------------------
+// ---- CLAIM_LOCKS: a busy announcement leaves the claim and its lock in place -------------------------------------
 
-test("CLAIM_LOCKS on: a claim whose announcement is busy is undone whole (no lock), and the next press claims and locks", { skip, timeout: 60_000 }, async () => {
+test("CLAIM_LOCKS on: a busy announcement leaves the claim locked, posts once later and the next press says it is yours", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(await bot({ "config.ts": ["export const CLAIM_LOCKS = false;", "export const CLAIM_LOCKS = true;"] }), pool);
   try {
     const { panelId } = await panel(rig);
-    set(rig, { where: "channel", category: CATEGORY, maxOpen: 5, staffRoles: [IDS.roleA] });
+    set(rig, { where: "channel", category: CATEGORY, maxOpen: 5, staffRoles: [IDS.roleA], ai: "off" });
     rig.roles.set(IDS.cy, new Set([IDS.roleA]));
     const channel = madeIn(await openSupport(rig, panelId));
     const cy = { id: IDS.cy, name: "Cy" };
-    rig.refusals.set("send", BUSY);
-    const busy = await rig.click("tickets:claim:1", { channel, user: cy });
-    assert.equal(busy.outcome.ok, false, "busy throws");
-    assert.equal(ticket(rig).claimed_by, "", "the claim is undone");
-    assert.equal(busy.calls.filter(call => call.method === "setPermissions").length, 0, "and nothing was locked");
-    rig.refusals.delete("send");
+    const send = "send:" + channel, since = Date.now();
+    rig.refusals.set(send, BUSY);
     const claimed = await rig.click("tickets:claim:1", { channel, user: cy });
     ok(claimed);
     assert.equal(ticket(rig).claimed_by, IDS.cy);
-    assert.ok(claimed.calls.filter(call => call.method === "setPermissions").length > 0, "now it is locked");
+    assert.deepEqual(claimed.calls.filter(call => call.method === "setPermissions").map(call => call.args.slice(0, 3)), [
+      [channel, { role: IDS.roleA }, { allow: ["view", "history"], deny: ["send"] }],
+      [channel, { user: IDS.cy }, { allow: ["view", "send", "history"] }],
+    ]);
+    const line = fillTemplate(TEXT.helpingNow, { opener: `<@${bo.id}>`, staff: `<@${cy.id}>` });
+    assert.deepEqual(sends(claimed, channel).map(words), [line]);
+    assert.ok(!claimed.actions.some(action => action.type === "send" && action.channel === channel));
+    const due = timerDue(rig, "1:helping", "again");
+    assert.ok(due && due >= since + 60_000 && due <= Date.now() + 60_000);
+    rig.refusals.delete(send);
+    const posted = await fire(rig, "1:helping", due, "again");
+    assert.deepEqual(posted.actions.flatMap(action => action.type === "send" && action.channel === channel ? [words(action.message)] : []), [line]);
+    assert.equal(timerDue(rig, "1:helping", "again"), undefined);
+    const again = await rig.click("tickets:claim:1", { channel, user: cy });
+    ok(again);
+    assert.deepEqual(replies(again), [TEXT.yours]);
+    assert.deepEqual(sends(again, channel), []);
+    assert.deepEqual(again.calls.filter(call => call.method === "setPermissions"), []);
+    assert.equal(timerDue(rig, "1:helping", "again"), undefined);
   } finally { rig.close(); }
 });
 

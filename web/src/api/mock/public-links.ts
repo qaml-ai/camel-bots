@@ -1,7 +1,7 @@
 import type { Api } from "../contract";
 import { ApiError, type Bot, type PublicDashboard, type PublicLink, type PublicServer, type PublicTextKind } from "../types";
 import { legalFacts, legalTextUpdatedAt, normalizePublicText, PUBLIC_TEXT_MAX, publicTextChars } from "@shared/bot-legal";
-import { mockPages } from "./pages";
+import { mockPages, mockPagesReady } from "./pages";
 
 /**
  * Links anyone can post (src/api/public-links.ts), kept in this tab. A released bot on Camel's app can turn its link
@@ -162,7 +162,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     }
     return bot;
   };
-  // As the server has it: pages on, and a released page a server's admin can open.
+  // As the server has it: pages on, and a released page a server's admin can open. Its callers await mockPagesReady.
   const hasDashboard = (bot: MockBot) => !pagesOff && mockPages.list(bot.id, "guildAdmin").length > 0;
   const publicView = (bot: MockBot, code: string) => ({
     code, ownApp: !!bot.app, dashboard: hasDashboard(bot), addUrl: `/b/${encodeURIComponent(code)}/add${bot.app ? "" : "?t=mock-page"}`,
@@ -224,6 +224,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     },
     async publicBot(code) {
       await latency();
+      await mockPagesReady();
       return publicView(publicBot(code), code);
     },
     async publicDashboard(code) {
@@ -248,6 +249,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     },
     async publicBotText(code, kind) {
       await latency();
+      await mockPagesReady();
       const bot = publicBot(code), edited = savedOf(bot)?.[kind];
       return { ...publicView(bot, code), kind, text: edited?.text ?? null, updatedAt: edited?.updatedAt ?? legalTextUpdatedAt(releasedAt),
         ...(edited ? {} : { facts: legalFacts({ storage: why === "needs_server_storage" ? "bot" : "server", history: params.get("mockPublicAsks") !== "none" }, ["message"], !!bot.app) }) };

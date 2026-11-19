@@ -689,7 +689,10 @@ export class BotAgents {
       throw new HostError(dailyLimit(dailyUsd), "day");
     }
     const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? Math.max(TURN_LIMITS.defaultBudgetUsd, dailyUsd * TURN_LIMITS.defaultBudgetShare), config.limits?.maxUsd ?? Infinity);
-    const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
+    // In a DM the turn is the person's in it: `user` names a speaker elsewhere (in a voice channel, say), never someone
+    // else in a DM, where its owner's DMs may carry what others' may not (docs/operations/camel-app-rules.md).
+    const inDm = !event.guild && !!event.channel;
+    const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: (inDm ? event.user : options.user ?? event.user) ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
     await this.followModel(bot, manifest);
     const agentId = await this.agentFor(bot, name, key, manifest);

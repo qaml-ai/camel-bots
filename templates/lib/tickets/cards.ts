@@ -35,6 +35,18 @@ export const orBusy = (work: Promise<unknown>): Promise<void> => work.then(() =>
 export const quietly = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, () => undefined);
 /** A private answer to a click or command. */
 export const tell = (ctx: Ctx, text: string) => orBusy(ctx.reply(privately(text)));
+/**
+ * The setup card drawn and shown after a setup step changed Discord (ruling 59): any failure there, busy or not, is
+ * logged and never fails the event, so a retry makes nothing twice; they're told the change is saved instead.
+ */
+export async function showAfterChange(ctx: Ctx, core: TicketsCore, show: () => Promise<unknown>): Promise<void> {
+  try {
+    await show();
+  } catch (error) {
+    core.log(`the setup card wasn't shown again: ${errorText(error)}`);
+    await ctx.reply(privately(TEXT.setupSaved)).catch(() => undefined);
+  }
+}
 /** Today, as the AI budget counts days (UTC). */
 export const today = () => new Date().toISOString().slice(0, 10);
 

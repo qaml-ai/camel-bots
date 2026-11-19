@@ -24,7 +24,7 @@ async function toConnect(page: Page, mock = "seeded") {
   await page.goto(`/new?mock=${mock}&fast`);
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked, and chat with people");
   await button(page, "Continue").click();
-  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).click();
+  await page.getByRole("radiogroup", { name: "Your bot's Discord app" }).getByText("Your own app", { exact: true }).click();
   await expect(dots(page)).toContainText("Step 2 of 4");
   await button(page, "Continue").click();
   await expect(page.getByRole("heading", { name: "Connect your Discord app" })).toBeFocused();
@@ -136,7 +136,17 @@ test("an app you connected before is one click, with no token; back on step 2 it
   await expect(page.getByText("Connected: Marble")).toBeVisible();
   await button(page, "Continue").click();
   await button(page, "Continue").click();
-  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Marble");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await expect(name).toHaveValue("Marble");
+  // Clearing the draft name leaves Marble connected, even back on the app step.
+  await name.fill("");
+  await dots(page).getByRole("button", { name: /^Step 2:/ }).click();
+  await expect(page.getByText("Connected: Marble")).toBeVisible();
+  await expect(page.getByText("Shows as Marble in DMs")).toBeVisible();
+  await button(page, "Continue").click();
+  await button(page, "Continue").click();
+  await expect(name).toHaveValue("");
+  await name.fill("Marble");
   await button(page, "Create Marble").click();
   await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
   const after = await server(page);
@@ -235,11 +245,11 @@ test("Back and the Camel card after connecting, then back to your own app, keeps
   await token(page).fill(tokenFor("1300000000000000042"));
   await expect(found(page)).toBeVisible();
   await page.getByRole("button", { name: "Back", exact: true }).click();
-  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Camel's app", { exact: true }).click();
+  await page.getByRole("radiogroup", { name: "Your bot's Discord app" }).getByText("Camel's app", { exact: true }).click();
   await button(page, "Continue").click();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("brainy");
   await page.getByRole("button", { name: "Back", exact: true }).click();
-  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).click();
+  await page.getByRole("radiogroup", { name: "Your bot's Discord app" }).getByText("Your own app", { exact: true }).click();
   await button(page, "Continue").click();
   await expect(found(page)).toBeVisible();
   await button(page, "Continue").click();

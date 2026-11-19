@@ -305,11 +305,21 @@ test("a bot from before pages is not given a module with a page: use_template sa
 test("every catalog module without a page, added to a bot on release 19's lib/core, makes a draft that builds: it needs nothing core gained since", async () => {
   // An add never writes over the lib/core a bot has, and a module without a page is added to any core (pagesProblem).
   // So such a module may import only what release 19's core exports: a newer name builds in templates/ but breaks the
-  // older bot's next check ("No matching export").
-  const catalog = readCatalog();
-  const pageless = catalog.filter(entry => entry.kind === "module" && !Object.hasOwn(templateFiles(entry.id), pagePath(entry.id))).map(entry => entry.id);
-  assert.ok(pageless.includes("verification") && !pageless.includes("moderation"), pageless.join(", "));
+  // older bot's next check ("No matching export"). A module with a page is refused on that core instead (the bot
+  // updates first), so every catalog module is one or the other here, whichever have pages by now. Every entry is
+  // offered, whatever the builder is shown at the time.
+  const catalog = readCatalog().map(({ offered: _, ...entry }): CatalogEntry => entry);
+  const modules = catalog.filter(entry => entry.kind === "module").map(entry => entry.id);
+  const pageless = modules.filter(id => !Object.hasOwn(templateFiles(id), pagePath(id)));
+  // The list shrinks as modules get pages. Once it is empty no module goes on an older core and this test checks
+  // nothing: it fails then, to be taken out on purpose rather than pass empty.
+  assert.ok(pageless.length > 0, "every catalog module has a page now: none is added to an older lib/core, so this test has nothing left to check");
   const old = onRelease19((await assembleTemplate([])).files);
+  const version = coreVersion(old["lib/core/version.ts"])!;
+  assert.ok(version < PAGES_CORE, `release 19's lib/core is version ${version}`);
+  for (const id of modules.filter(id => !pageless.includes(id))) {
+    await assert.rejects(planTemplate(old, [id], { starter: TEMPLATE, catalog }), { message: pagesProblem(version, [id])! }, id);
+  }
   for (const id of pageless) {
     const plan = await planTemplate(old, [id], { starter: TEMPLATE, catalog });
     assert.deepEqual([plan.mode, plan.added, Object.keys(plan.writes).filter(path => path.startsWith("lib/core/"))], ["add", [id], []], id);

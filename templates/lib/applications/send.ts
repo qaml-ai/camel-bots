@@ -9,7 +9,7 @@ import { freeFlags, readNotes } from "./ai.ts";
 import { pingTargets } from "./pings.ts";
 import { rereadEdits } from "./reread.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
-import { appsOf, listAnswers, listNotes, listPositions, listVotes, saveApp, waitingApps, type App, type Position } from "./store.ts";
+import { appsOf, listAnswers, listNotes, listPositions, listVotes, saveApp, cardless, type App, type Position } from "./store.ts";
 import { applicantApp, say, tell } from "./thread.ts";
 import { button, checkCard, reviewCard, row } from "./views.ts";
 
@@ -42,8 +42,8 @@ export async function postMissingCards(ctx: Ctx, core: AppsCore, guild: string):
   const settings = await core.settings(guild);
   const positions = await listPositions(ctx, guild);
   let posted = 0;
-  for (const app of await waitingApps(ctx, guild)) {
-    if (app.review_message_id || core.timeLeft() < 3_000 || core.callsLeft() < 20) break;
+  for (const app of await cardless(ctx, guild)) {
+    if (core.timeLeft() < 3_000 || core.callsLeft() < 20) break;
     if (await postCard(ctx, core, app, positions.find(position => position.id === app.position_id), settings)) posted++;
     else break;
   }
@@ -57,6 +57,13 @@ export async function sendClick(event: InteractionEvent, ctx: Ctx, core: AppsCor
   const guild = app.guild_id;
   if (app.status !== "drafting") return tell(ctx, COPY.alreadySent);
   const answers = await rereadEdits(ctx, core, app);
+  // Every Discord read before the first change: a busy Discord then undoes nothing that Discord kept (Send stays).
+  const settings = await core.settings(guild);
+  const position = (await listPositions(ctx, guild)).find(found => found.id === app.position_id);
+  const before = (await appsOf(ctx, guild, app.user_id)).filter(other => other.number !== number && other.sent_at);
+  const last = before[0];
+  const member = await core.member(guild, app.user_id);
+  const pinged = await pingTargets(ctx, core, guild, position?.reviewerRoles ?? [], settings);
   const now = Date.now();
   // Write first: a second press (or a retried event) finds it sent.
   if (!(await saveApp(ctx, app, { status: "waiting", sent_at: now, changing: -1, held: null }, ["drafting"]))) return tell(ctx, COPY.alreadySent);
@@ -65,16 +72,11 @@ export async function sendClick(event: InteractionEvent, ctx: Ctx, core: AppsCor
   if (app.check_message_id) await ctx.discord.edit(app.check_message_id, checkCard(app, answers, now), app.thread_id).catch(() => undefined);
   const sent = await say(ctx, core, app, { content: COPY.sent, components: [row(button(`applications:withdraw:${number}`, COPY.withdraw))] });
 
-  const settings = await core.settings(guild);
-  const position = (await listPositions(ctx, guild)).find(found => found.id === app.position_id);
-  const before = (await appsOf(ctx, guild, app.user_id)).filter(other => other.number !== number && other.sent_at);
-  const last = before[0];
-  const member = await core.member(guild, app.user_id);
   await saveApp(ctx, app, {
     sent_message_id: sent ?? "",
     facts: { avatar: event.user.avatar ?? "", joinedAt: member?.joinedAt ?? null, before: before.length, lastOutcome: last ? COPY.outcomes[last.status] ?? "" : "", lastAt: last?.decided_at ?? last?.sent_at ?? 0 },
     ai: { state: settings.aiNotes ? "reading" : "off", fit: {}, flags: await freeFlags(ctx, app, answers) },
-    pinged: await pingTargets(ctx, core, guild, position?.reviewerRoles ?? [], settings),
+    pinged,
   });
   await postCard(ctx, core, app, position, settings);
   if (settings.remindAfter > 0) await core.timers.set({ guild, kind: "remind", key: String(number), when: settings.remindAfter });

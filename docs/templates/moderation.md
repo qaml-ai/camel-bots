@@ -1109,8 +1109,8 @@ here: they're a list with their own fields.
 | `logChannel` | channel | Server log | empty: "No log" | |
 | `logDeletes` | toggle | Log deleted messages | on | Most wanted. |
 | `logEdits` | toggle | Log edited messages | on | |
-| `logJoins` | choice | Log joins and leaves | `new` (Only new accounts); `all` (Everyone); `off` | Low noise, raid-relevant. |
-| `logRoles` | toggle | Log role changes | on | Rare, security-relevant. |
+| `logJoins` | choice | Log joins and leaves | `new` (Joins of new accounts); `all` (Every join and leave); `off` | Low noise, raid-relevant. |
+| `logRoles` | toggle | Log roles and staff actions | on | Rare, security-relevant. |
 | `logServer` | toggle | Log server changes | on | Rare, security-relevant. |
 | `logSkip` | channels | Channels the log skips | none | |
 | `keepText` | duration (1h-3d) | Keep message text for | 24h | Help: "For logs, undo and context. Then it's deleted." 3 days at most keeps a big server's database small. |
