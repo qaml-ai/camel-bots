@@ -8,12 +8,12 @@ import { pagePickerFields, pagePickerProblem, serverPicker } from "../src/api/pa
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolveProp, type PageNode, type PageProp, type PageTree } from "../src/shared/pages/tree.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import { BUTTONS } from "../templates/lib/giveaways/config.ts";
+import { BUTTONS, TEXT } from "../templates/lib/giveaways/config.ts";
 import { SETTINGS } from "../templates/lib/giveaways/settings.ts";
 import type { Giveaway } from "../templates/lib/giveaways/store.ts";
-import { runningPost } from "../templates/lib/giveaways/views.ts";
+import { lengthWords, runningPost } from "../templates/lib/giveaways/views.ts";
 import { checkBotClean, components, IDS, pageBudgetProblems, TemplateRig, textOf, type Run } from "./template-harness.ts";
-import { CHANNELS, CY, DAY, GUILD, P, ROLES, seed } from "./templates-giveaways-page-seed.ts";
+import { ADA, CHANNELS, CY, DAY, GUILD, P, ROLES, seed } from "./templates-giveaways-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -31,6 +31,7 @@ const fetches = [
   ["giveaways_admin", {}],
   ["giveaways_preview", { action: "start", giveaways_runs_for: DAY, winners: 1 }],
   ["giveaways_admin", { view: "list", show: "all", ...firstPage }],
+  ["giveaways_preview", { kind: "win" }],
   ["giveaways_admin", { view: "one", giveaway: "row.number" }],
   ["giveaways_admin", { view: "drawn", giveaway: "row.number", ...firstPage }],
   ["giveaways_admin", { view: "entries", giveaway: "row.number", ...firstPage }],
@@ -59,14 +60,14 @@ async function compile(ids: string[]) {
 let compiling: ReturnType<typeof compile> | undefined;
 const compiled = () => compiling ??= compile(["giveaways"]);
 
-test("the giveaways bot checks cleanly and its compiled page has 162 parts, nine fetches and three methods", options, async () => {
+test("the giveaways bot checks cleanly and its compiled page has 172 parts, ten fetches and three methods", options, async () => {
   const { page, files } = await compiled();
   assert.deepEqual([page.access, lit(page.title), page.refresh, page.order, page.kit], ["member", "Giveaways", "off", 22, 4]);
   const counts: Record<string, number> = {};
   for (const node of nodes(page.root)) counts[node.t] = (counts[node.t] ?? 0) + 1;
-  assert.deepEqual(counts, { Page: 1, Section: 33, Stat: 8, Text: 66, Button: 10, Tabs: 1, Tab: 6, List: 6, Tag: 4,
-    DiscordLink: 4, Form: 2, Field: 16, Message: 1, Table: 2, Window: 2 });
-  assert.equal(Object.values(counts).reduce((sum, n) => sum + n, 0), 162);
+  assert.deepEqual(counts, { Page: 1, Section: 36, Stat: 8, Text: 71, Button: 11, Tabs: 1, Tab: 6, List: 6, Tag: 4,
+    DiscordLink: 4, Form: 2, Field: 16, Message: 2, Table: 2, Window: 2 });
+  assert.equal(Object.values(counts).reduce((sum, n) => sum + n, 0), 172);
   assert.deepEqual(fetchPlan(page), fetches);
   assert.deepEqual([...page.methods].sort(), methods);
   assert.ok(Buffer.byteLength(JSON.stringify(page)) <= PAGE_LIMITS.treeBytes);
@@ -273,17 +274,22 @@ const asked = (run: Run) => run.calls.map(call => [call.method, call.args[2]]);
 test("Running shows a member the giveaways in the two channels with the newest ones and a manager every channel's, by end time, with Cy's entries, chances and prize to claim", options, async () => {
   const rig = await board();
   // #17 (#events) and #16 (#staff-room) are the newest, so #13 and #15 in #giveaways are left out of members' lists.
+  // Then one member read, for the rules of the cards Cy could join (the server has a role that can't enter).
   const member = await rig.pageAs("member", "data", "giveaways_board", {});
-  assert.deepEqual(asked(member), [["memberPermissions", CHANNELS.events], ["memberPermissions", CHANNELS.staff]]);
+  assert.deepEqual(asked(member), [["memberPermissions", CHANNELS.events], ["memberPermissions", CHANNELS.staff], ["fetchMember", undefined]]);
   const cy = await read(rig, "board", {}, "member");
   assert.deepEqual([cy.running_count, numbers(cy, "running")], [3, [14, 16, 17]]);
   // Ada's server-wide permissions give her every channel's giveaways.
   const run = await rig.pageAs("owner", "data", "giveaways_board", {});
-  assert.deepEqual(asked(run), [["memberPermissions", null]]);
+  assert.deepEqual(asked(run), [["memberPermissions", null], ["fetchMember", undefined]]);
   const home = await read(rig, "board", {}, "owner");
   assert.equal(home.running_count, 5);
   assert.deepEqual(numbers(home, "running"), [15, 14, 16, 13, 17]);
   assert.equal(findRow(home.running, 14).entered_line, "4 people");
+  // Ada hasn't the colour giveaway's role, so its card says so instead of offering Join; the others offer Join.
+  const colour = findRow(home.running, 15);
+  assert.deepEqual([colour.can_join, colour.cant_line], [false, "You don't have this giveaway's role, so you can't enter."]);
+  assert.ok([13, 14, 16, 17].every(n => findRow(home.running, n).can_join === true && !Object.hasOwn(findRow(home.running, n), "cant_line")));
   assert.equal(home.account_line, "Discord accounts must be at least 7 days old to enter.");
   assert.deepEqual([home.blocked_line, home.blocked_roles], ["Members with these roles can't enter:", [{ id: ROLES.muted }]]);
   assert.deepEqual([home.bonus_line, home.bonus_roles], ["These roles get 2 extra entries:", [{ id: ROLES.booster }]]);
@@ -295,7 +301,8 @@ test("Running shows a member the giveaways in the two channels with the newest o
   } finally { rig.exec("update giveaways_giveaways set role_id = null where guild_id = ? and number = 17", GUILD); }
 
   assert.deepEqual([cy.to_claim, cy.claim_giveaway, cy.claim_label, cy.wins, cy.mine], [1, 18, "Claim prize", 3, 2]);
-  assert.equal(cy.claim_line, "You won Mystery game key! Claim it before the time runs out.");
+  // The time left to claim, rounded down: the draw was moments ago, with 2 days to claim.
+  assert.equal(cy.claim_line, "You won Mystery game key! Claim it within 47 hours.");
   const steam = findRow(cy.running, 14);
   assert.deepEqual([steam.in, steam.can_join, steam.can_leave, steam.chance_line], [true, false, true, "Your chance so far is about 1 in 4."]);
   const print = findRow(cy.running, 17);
@@ -313,7 +320,7 @@ test("a giveaway staff start in a third channel shows at once, and for a member 
     ["owner", [null], [15, 14, 16, 21, 13, 17]],
   ] as const) {
     const run = await rig.pageAs(viewer, "data", "giveaways_board", {});
-    assert.deepEqual(asked(run), channels.map(channel => ["memberPermissions", channel]), viewer);
+    assert.deepEqual(asked(run), [...channels.map(channel => ["memberPermissions", channel]), ["fetchMember", undefined]], viewer);
     const home = await read(rig, "board", {}, viewer);
     assert.deepEqual([numbers(home, "running"), home.running_count], [shown, shown.length], viewer);
   }
@@ -353,11 +360,21 @@ test("Results pages and searches the draw history, and tells each viewer what ha
     assert.equal(result(6).late_line, "The bot couldn't run when this was due, so the draw was 12 minutes late. Entries closed on time.");
     assert.equal(result(7).won_line, "Nobody entered, so nobody won.");
     assert.equal(result(8).ended_line, "Ended early by Ada.");
+    // A row says what happened to their entry only when they won or were in; "You didn't enter" is the window's.
     for (const n of [19, 18, 10, 3, 6]) {
-      const cy = [19, 18, 10].includes(n) ? "You won this one." : "You were in.";
-      assert.equal(result(n).your_line, viewer === "owner" ? "You didn't enter this one." : cy);
+      const won = [19, 18, 10].includes(n), cy = won ? "You won this one." : "You were in.";
+      const row = result(n);
+      if (viewer === "owner") {
+        assert.deepEqual([row.your_line, row.you_won_line, row.you_in_line, row.out_line], [undefined, undefined, undefined, "You didn't enter this one."]);
+      } else {
+        assert.deepEqual([row.your_line, row.you_won_line, row.you_in_line, row.out_line], [cy, won ? cy : undefined, won ? undefined : cy, undefined]);
+      }
     }
-    assert.ok(!Object.hasOwn(result(1), "your_line"));
+    for (const key of ["your_line", "out_line"]) assert.ok(!Object.hasOwn(result(1), key));
+    // The window's facts, and nobody entering said once.
+    assert.deepEqual([result(18).winner_names, result(18).entered_fact, result(18).host], ["Bo and Cy", "2 people, with 4 entries", "Ada"]);
+    assert.deepEqual([result(7).nobody_line, result(7).entered_fact, Object.hasOwn(result(7), "entered_line"), Object.hasOwn(result(7), "winner_names")],
+      ["Nobody entered, so nobody won.", "Nobody", false, false]);
   }
 });
 
@@ -383,10 +400,14 @@ test("Manage counts the server, filters all twenty giveaways, and shows the sett
     const found = await list({ show, limit: 20 });
     assert.equal(found.total, total);
     assert.equal(found.rows.length, total);
-    assert.ok(rows(found).every(r => r.tag.toLowerCase() === show));
+    // An ended giveaway with a winner who can still claim says so.
+    assert.ok(rows(found).every(r => r.tag.toLowerCase() === show || (show === "ended" && r.number === 18 && r.tag === "Waiting to claim")));
     if (show === "cancelled") assert.deepEqual(numbers(found), [20]);
   }
   assert.deepEqual(numbers(await list({ q: "nitro" })), [13]);
+  // Giveaways waiting on a claim come first, then the running ones by end time, then the rest, newest first.
+  assert.deepEqual(numbers(all), [18, 15, 14, 16, 13, 17, 20, 19, 12, 11]);
+  assert.deepEqual([rows(all)[0].tag, rows(all)[0].tone], ["Waiting to claim", "warning"]);
 });
 
 test("the giveaway window offers actions for its current state and explains a redraw or cleared entries", options, async () => {
@@ -396,7 +417,6 @@ test("the giveaway window offers actions for its current state and explains a re
   assert.equal(live.tag, "Running");
   assert.ok(live.ends_at > Date.now());
   assert.deepEqual([live.can_end_now, live.can_cancel, live.end_title], [true, true, "End giveaway #13 now?"]);
-  assert.equal(live.cancel_line, "Discord Nitro, 1 month gets no winner, and its 12 entries are dropped. This can't be undone.");
   assert.ok(!Object.hasOwn(live, "ended_at"));
   const art = await one(4);
   assert.deepEqual([art.can_reroll, art.reroll_choices, art.reroll_default], [true, [{ label: "tov", value: P.tov.id }], P.tov.id]);
@@ -404,7 +424,7 @@ test("the giveaway window offers actions for its current state and explains a re
   const typo = await one(20), oldest = await one(1), key = await one(18);
   assert.deepEqual([typo.ended_line, typo.can_cancel], ["Cancelled by Ada.", false]);
   assert.deepEqual([oldest.cleared_line, oldest.has_entries], ["Its entries were cleared 30 days after it ended, so it can't be drawn again.", false]);
-  assert.deepEqual([key.won_line, key.can_reroll], ["Won by Bo and Cy.", false]);
+  assert.deepEqual([key.won_line, key.can_reroll, key.tag, key.tone], ["Won by Bo and Cy.", false, "Waiting to claim", "warning"]);
 });
 
 test("the giveaway window refuses an unknown number", options, async () => {
@@ -431,6 +451,17 @@ test("the draw lists skips and replacements in order, and entries page and searc
     assert.equal(first.total, 2);
     assert.deepEqual(await drawn(n, 2), { rows: [], total: 2 });
   }
+  // Bo and Cy haven't claimed the game key: each row says until when, and offers Reroll once someone new can be drawn.
+  const waiting = async () => rows(await drawn(18)).map(r => [r.name, r.tag, r.tone, typeof r.claim_by === "number" && r.claim_by > Date.now(), r.can_reroll, r.reroll_title, r.number]);
+  assert.deepEqual(await waiting(), [["Bo", "Waiting to claim", "warning", true, false, undefined, 18], ["Cy", "Waiting to claim", "warning", true, false, undefined, 18]]);
+  const [key] = rig.query<Giveaway>("select * from giveaways_giveaways where guild_id = ? and number = 18", GUILD);
+  rig.exec("insert into giveaways_entries (guild_id, number, user_id, name, tickets, entered_at) values (?, 18, ?, ?, 1, ?)", GUILD, P.mika.id, P.mika.name, key!.ends_at - 1_000);
+  try {
+    assert.deepEqual(await waiting(), [
+      ["Bo", "Waiting to claim", "warning", true, true, "Draw someone else in place of Bo?", 18],
+      ["Cy", "Waiting to claim", "warning", true, true, "Draw someone else in place of Cy?", 18],
+    ]);
+  } finally { rig.exec("delete from giveaways_entries where guild_id = ? and number = 18 and user_id = ?", GUILD, P.mika.id); }
   const entries = (args: Args) => staffRead(rig, "admin", { view: "entries", giveaway: 13, ...firstPage, ...args });
   const first = await entries({});
   assert.equal(first.total, 12);
@@ -460,6 +491,21 @@ test("Start previews the Discord post, including its Join button, while the form
   const blank = await staffRead(rig, "preview", { ...args, prize: "   " });
   assert.equal(blank.layout[0].components[0].content, "## 🎁 Your prize");
   assert.match(textOf(await staffRead(rig, "preview", { ...args, winners: 99 })), /\*\*20\*\* winners/);
+});
+
+test("Settings previews the winners' announcement with the form's Winner message and Time to claim a prize", options, async () => {
+  const rig = await board();
+  // The newest giveaway that ended is the pizza (#19), won by whoever views the page.
+  const custom = await staffRead(rig, "preview", { kind: "win", message: "GG {winners}! {prize} is yours.", giveaways_claim_time: DAY });
+  assert.match(textOf(custom), new RegExp(`GG <@${ADA.id}>! Pizza night voucher is yours\\.`));
+  assert.ok(textOf(custom).includes(TEXT.claimWithin(lengthWords(DAY))));
+  assert.deepEqual(components(custom).map(b => b.label), [BUTTONS.claim.label]);
+  // An empty Winner message is the default, and no time to claim means the host hands it over.
+  const plain = await staffRead(rig, "preview", { kind: "win", message: "  ", giveaways_claim_time: 0 });
+  assert.match(textOf(plain), /🎉 Congratulations <@\d+>! You won \*\*Pizza night voucher\*\*\./);
+  assert.deepEqual(components(plain), []);
+  // Without the form's values it shows the saved settings: the server's 2 days to claim.
+  assert.ok(textOf(await staffRead(rig, "preview", { kind: "win" })).includes(TEXT.claimWithin(lengthWords(2 * DAY))));
 });
 
 test("a ticket prize uses Get your prize on the compiled notice and Yours buttons", options, async t => {

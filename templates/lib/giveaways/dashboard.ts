@@ -5,23 +5,26 @@
 // Anyone in the server reads `board` and presses `entry`, for themselves alone. A manager (camel's who.can, no Discord
 // call for a manager or a member) sees every channel's giveaways. Anyone else sees a giveaway only in a channel Discord
 // says they can view: the distinct channels a list would show (at most VIEW_CHANNELS, the newest giveaways' first), one
-// memberPermissions each per call, and the SQL kept to those channels, so paging and totals stay right. A Join makes its free SQL checks first and at most one Discord read of its own (that channel's view); the
-// member facts its rules need come from core's member read at the page's door, which core shares. Manage Server reads
-// `admin` and `preview` and runs `run` and `settings`.
-import type { Ctx, JsonSchema } from "camel-bots";
-import { errorText, fitText, isBusy, plural, type ModuleUi, type PageCaller } from "../core/index.ts";
+// // memberPermissions each per call, and the SQL kept to those channels, so paging and totals stay right. The running
+// cards read the person's member once more (core.member), only when a card's rules need their roles or join date, so a
+// card offers Join only when the press would pass (ruleRefusal, the rule function a Join uses). A Join makes its free
+// SQL checks first and at most one Discord read of its own (that channel's view); the member facts its rules need come
+// from core's member read, which core shares within the call. Manage Server reads `admin` and `preview` and runs `run`
+// and `settings`.
+import type { Ctx, GuildMember, JsonSchema } from "camel-bots";
+import { errorText, fitText, isBusy, joinList, plural, type ModuleUi, type PageCaller } from "../core/index.ts";
 import {
   ENTRIES_KEPT_MS, GIVEAWAYS_DM, LATE_NOTE_MS, LEVEL_RULE, MAX_ABOUT, MAX_DURATION, MAX_PRIZE, MAX_RUNNING, MAX_TRIES, MAX_WINNERS, MIN_DURATION,
   NEW_ACCOUNT_WARN_MS, NEW_MEMBER_WARN_MS, PAGE, ROLE_PINGS, TEXT,
 } from "./config.ts";
 import { SETTINGS, type GiveawaySettings, type GiveawaysCore } from "./settings.ts";
 import { getGiveaway, poolTickets, winnersOf, type Giveaway, type Winner } from "./store.ts";
-import { accountMadeAt, accountRefusal } from "./rules.ts";
+import { accountMadeAt, accountRefusal, needsRules, ruleRefusal, type JoinRefusal } from "./rules.ts";
 import { joinGiveaway, leaveGiveaway, showCount, type Joined } from "./enter.ts";
 import { claimPrize } from "./claim.ts";
 import { startGiveaway, startProblem, type StartOptions } from "./start.ts";
 import { cancelNow, drawEmptyPlaces, endGiveaway, rerollGiveaway, stoppedAtCap } from "./finish.ts";
-import { current, lengthWords, runningPost } from "./views.ts";
+import { announcement, current, lengthWords, runningPost } from "./views.ts";
 
 const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
 /**
@@ -85,6 +88,25 @@ function waitWords(ms: number): string {
   if (ms >= 2 * DAY) return plural(Math.ceil(ms / DAY), "day");
   if (ms >= HOUR) return plural(Math.ceil(ms / HOUR), "hour");
   return plural(Math.max(1, Math.ceil(ms / MINUTE)), "minute");
+}
+
+/** The time left before a deadline, rounded down so it is never later than it is: "2 days", "28 hours", "40 minutes". */
+function leftWords(ms: number): string {
+  if (ms >= 2 * DAY) return plural(Math.floor(ms / DAY), "day");
+  if (ms >= HOUR) return plural(Math.floor(ms / HOUR), "hour");
+  return plural(Math.max(1, Math.floor(ms / MINUTE)), "minute");
+}
+
+/** Why someone can't join, in the page's words: a card's line, or a Join's refusal. */
+function refusalWords(refusal: JoinRefusal, g: Pick<Giveaway, "ends_at" | "level">, s: GiveawaySettings, now: number): string {
+  switch (refusal.why) {
+    case "account": return refusal.from! > g.ends_at ? PAGE.accountThis(lengthWords(s.accountAge)) : PAGE.accountSoonIn(waitWords(refusal.from! - now));
+    case "new": return refusal.from! > g.ends_at ? PAGE.memberThis(lengthWords(s.memberAge)) : PAGE.memberSoonIn(waitWords(refusal.from! - now));
+    case "blocked": return PAGE.blocked;
+    case "role": return PAGE.needRole;
+    case "level": return PAGE.needLevel(g.level, refusal.level ?? 0);
+    default: return PAGE.unread;
+  }
 }
 
 /**
@@ -154,12 +176,13 @@ function rules(s: GiveawaySettings): Record<string, unknown> {
   };
 }
 
-function runningRow(g: Giveaway & { mine: number }, s: GiveawaySettings, who: PageCaller, now: number): Row {
-  const shut = now >= g.ends_at || g.step !== "", account = accountRefusal(g, s, who.user.id, now);
+/** `refusal`: why they can't join it (account age, or a rule their member fails), null when a Join would pass. */
+function runningRow(g: Giveaway & { mine: number }, s: GiveawaySettings, refusal: JoinRefusal | null, now: number): Row {
+  const shut = now >= g.ends_at || g.step !== "";
   const row: Row = {
     id: g.number, number: g.number, prize: prizeOf(g), winners: g.winners, entries: g.entries,
     entered_line: PAGE.entered(g.entries, g.tickets), host: nameOf(g.host_name), channel_id: g.channel_id, message_id: g.message_id,
-    in: g.mine > 0, can_join: !g.mine && !shut && !account, can_leave: g.mine > 0 && !shut,
+    in: g.mine > 0, can_join: !g.mine && !shut && !refusal, can_leave: g.mine > 0 && !shut,
     // Past its end (being drawn) it has no "Ends": closed_line says what is happening.
     ...(shut ? {} : { ends_at: g.ends_at }),
   };
@@ -168,8 +191,31 @@ function runningRow(g: Giveaway & { mine: number }, s: GiveawaySettings, who: Pa
   if (g.level > 0) row.level = g.level;
   if (shut) row.closed_line = PAGE.beingDrawn;
   else if (g.mine) row.chance_line = chanceLine(g, g.mine);
-  else if (account) row.cant_line = account.from! > g.ends_at ? PAGE.accountThis(lengthWords(s.accountAge)) : PAGE.accountSoonIn(waitWords(account.from! - now));
+  else if (refusal) row.cant_line = refusalWords(refusal, g, s, now);
   return row;
+}
+
+/**
+ * Why the person can't join each running giveaway they could press Join on: the account age (free), then the rules
+ * that need their member (ruleRefusal, as a Join checks them). Their member is read once, and only when such a rule
+ * applies to a card. A failed read leaves those cards' Join on: the press checks everything again.
+ */
+async function refusals(running: ReadonlyArray<Giveaway & { mine: number }>, s: GiveawaySettings, who: PageCaller, core: GiveawaysCore, now: number) {
+  const me = who.user.id, found = new Map<number, JoinRefusal>(), asks: Array<Giveaway & { mine: number }> = [];
+  for (const g of running) {
+    if (g.mine || now >= g.ends_at || g.step !== "") continue;
+    const account = accountRefusal(g, s, me, now);
+    if (account) found.set(g.number, account);
+    else if (needsRules(g, s)) asks.push(g);
+  }
+  const member: GuildMember | null = asks.length ? await core.member(who.guild.id, me).catch(() => null) : null;
+  if (member) {
+    for (const g of asks) {
+      const refusal = await ruleRefusal(core, g, s, me, member, now);
+      if (refusal) found.set(g.number, refusal);
+    }
+  }
+  return found;
 }
 
 /** The tiles, the prize to claim, How entering works and the running cards: what the page's top and Running read. */
@@ -189,14 +235,14 @@ async function home(who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
   const tickets = core.module("tickets") !== null;
   const mine = wins.filter(w => settled(w, { round: w.g_round, step: w.step }));
   const toClaim = mine.filter(w => claimable(w, now, tickets));
-  const first = toClaim[0];
+  const first = toClaim[0], cant = await refusals(running, s, who, core, now);
   return {
     running_count: count?.n ?? 0, mine: entered?.n ?? 0, to_claim: toClaim.length, wins: mine.length,
     ...(first ? {
       claim_giveaway: first.number, claim_label: first.claim_by === null ? PAGE.ticketLabel : PAGE.claimLabel,
-      claim_line: PAGE.claimNotice(prizeOf(first), first.claim_by === null, toClaim.length - 1),
+      claim_line: PAGE.claimNotice(prizeOf(first), first.claim_by === null, toClaim.length - 1, first.claim_by === null ? "" : leftWords(first.claim_by - now)),
     } : {}),
-    running: running.map(g => runningRow(g, s, who, now)),
+    running: running.map(g => runningRow(g, s, cant.get(g.number) ?? null, now)),
     ...rules(s),
   };
 }
@@ -237,13 +283,21 @@ async function mine(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) 
 async function resultLines(ctx: Ctx, g: Giveaway, winners: readonly Winner[], tickets: number | undefined, me: string, now: number): Promise<Row> {
   const names = new Map(winners.map(w => [w.user_id, nameOf(w.name)]));
   const won = current(winners), purged = now > g.ends_at + ENTRIES_KEPT_MS;
+  const winnerNames = won.map(w => names.get(w.user_id)!);
+  const nobody = won.length ? "" : (await stoppedAtCap(ctx, g, winners)) ? PAGE.drawStopped : g.entries ? PAGE.nobodyCould : PAGE.nobodyEntered;
   const row: Row = {
     id: g.number, number: g.number, prize: prizeOf(g), ended_at: g.ended_at ?? g.ends_at, drawn_at: g.ended_at ?? g.ends_at, channel_id: g.channel_id, message_id: g.message_id,
-    entered_line: PAGE.enteredAll(g.entries, g.tickets),
-    won_line: won.length ? PAGE.wonBy(won.map(w => names.get(w.user_id)!)) : (await stoppedAtCap(ctx, g, winners)) ? PAGE.drawStopped : g.entries ? PAGE.nobodyCould : PAGE.nobodyEntered,
+    host: nameOf(g.host_name), entered_fact: PAGE.enteredCount(g.entries, g.tickets), won_line: won.length ? PAGE.wonBy(winnerNames) : nobody,
   };
-  if (won.some(w => w.user_id === me)) row.your_line = PAGE.youWon;
-  else if (!purged) row.your_line = tickets ? PAGE.youWereIn(tickets) : PAGE.youWerent;
+  // The window's facts: who won, or the sentence that says why nobody did.
+  if (won.length) row.winner_names = joinList(winnerNames);
+  else row.nobody_line = nobody;
+  // Nobody entered: the won line says so already.
+  if (g.entries) row.entered_line = PAGE.enteredAll(g.entries, g.tickets);
+  // The list says only what happened to their own entry; "You didn't enter" is in the window alone.
+  if (won.some(w => w.user_id === me)) row.your_line = row.you_won_line = PAGE.youWon;
+  else if (!purged && tickets) row.your_line = row.you_in_line = PAGE.youWereIn(tickets);
+  else if (!purged) row.out_line = PAGE.youWerent;
   const claimed = winners.filter(w => w.status === "claimed").map(w => names.get(w.user_id)!);
   if (claimed.length) row.claimed_line = PAGE.claimedBy(claimed);
   const redraws = winners.filter(w => w.replaces).map(w => {
@@ -292,16 +346,7 @@ async function board(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore)
 // ── Joining, leaving and claiming from the page: anyone in the server, for themselves ──
 
 function joinWords(joined: Exclude<Joined, { ok: true }>, s: GiveawaySettings, now: number): string {
-  if ("refused" in joined) {
-    switch (joined.why) {
-      case "account": return joined.from! > joined.g.ends_at ? PAGE.accountThis(lengthWords(s.accountAge)) : PAGE.accountSoonIn(waitWords(joined.from! - now));
-      case "new": return joined.from! > joined.g.ends_at ? PAGE.memberThis(lengthWords(s.memberAge)) : PAGE.memberSoonIn(waitWords(joined.from! - now));
-      case "blocked": return PAGE.blocked;
-      case "role": return PAGE.needRole;
-      case "level": return PAGE.needLevel(joined.g.level, joined.level ?? 0);
-      default: return PAGE.unread;
-    }
-  }
+  if ("refused" in joined) return refusalWords(joined, joined.g, s, now);
   if (joined.why === "already") return PAGE.already;
   return joined.why === "before" ? PAGE.cantSee : PAGE.shut[joined.why];
 }
@@ -334,8 +379,13 @@ async function entry(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore)
   }
   if (action === "leave") {
     const left = await leaveGiveaway(ctx, guild, who.user.id, number, now);
-    // After the end time Leave changes nothing (the card says "ended" for one being drawn too).
-    if (!left.ok) who.refuse(left.why === "drawing" ? PAGE.shut.ended : PAGE.shut[left.why]);
+    // After the end time Leave changes nothing, and a card can still show it (the page doesn't refresh). Someone who
+    // is in it hears that it ended; anyone else hears they aren't in it, as for a running one, so a giveaway in a
+    // channel they can't see says nothing more. A cancel drops its entries, so they aren't in it any more.
+    if (!left.ok) {
+      const [entered] = await ctx.sql.query<{ tickets: number }>("select tickets from giveaways_entries where guild_id = ? and number = ? and user_id = ?", guild, number, who.user.id);
+      who.refuse(entered ? PAGE.leaveClosed : PAGE.notIn);
+    }
     if (!left.tickets) who.refuse(PAGE.notIn);
     if (left.counted) await showCount(ctx, core, left.counted, await core.settings(guild), now);
     return { done: PAGE.left(prizeOf(left.g)) };
@@ -348,11 +398,17 @@ async function entry(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore)
 
 // ── Manage: Manage Server ──
 
-function statusTag(g: Pick<Giveaway, "status" | "step" | "ends_at">, now: number): Row {
+/** `waiting`: an ended giveaway with a winner who hasn't claimed yet and still can. */
+function statusTag(g: Pick<Giveaway, "status" | "step" | "ends_at">, now: number, waiting = false): Row {
   if (g.status === "cancelled") return { tag: PAGE.status.cancelled, tone: "muted" };
   if (g.step !== "" || (g.status === "running" && now >= g.ends_at)) return { tag: PAGE.status.drawing, tone: "warning" };
-  return g.status === "running" ? { tag: PAGE.status.running, tone: "success" } : { tag: PAGE.status.ended, tone: "default" };
+  if (g.status === "running") return { tag: PAGE.status.running, tone: "success" };
+  return waiting ? { tag: PAGE.status.waiting, tone: "warning" } : { tag: PAGE.status.ended, tone: "default" };
 }
+
+/** Whether a winner is waiting to claim, as staff can still reroll them (a claim window open, the draw settled). */
+const waitingClaim = (w: Pick<Winner, "status" | "claim_by">, g: Pick<Giveaway, "status" | "step">, now: number) =>
+  g.status === "ended" && g.step === "" && w.status === "won" && w.claim_by !== null && w.claim_by >= now;
 
 async function summary(who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
   const guild = who.guild.id, now = Date.now(), s = await core.settings(guild);
@@ -381,14 +437,18 @@ async function list(args: Args, who: PageCaller, ctx: Ctx) {
   const show = choice(args.show, ["all", "running", "ended", "cancelled"] as const, who, "all"), q = search(args, who), { limit, offset } = pageOf(args, 50), now = Date.now();
   const digits = /^#?\d{1,9}$/.test(q) ? Number(q.replace("#", "")) : -1;
   const values = [who.guild.id, show, show, q, digits, like(q)];
-  const found = await ctx.sql.query<Giveaway>(
-    `select * from giveaways_giveaways where guild_id = ? and (? = 'all' or status = ?) and (? = '' or number = ? or prize like ? escape '\\' collate nocase)
-     order by status = 'running' desc, case when status = 'running' then ends_at end, number desc limit ? offset ?`, ...values, limit, offset);
+  // Giveaways with a winner waiting to claim come first, the soonest deadline first (staff may reroll them), then the
+  // running ones by end time, then the rest, newest first.
+  const found = await ctx.sql.query<Giveaway & { claim_next: number | null }>(
+    `select * from (select g.*, case when g.status = 'ended' and g.step = '' then (select min(w.claim_by) from giveaways_winners w
+       where w.guild_id = g.guild_id and w.number = g.number and w.status = 'won' and w.claim_by >= ?) end as claim_next
+     from giveaways_giveaways g where g.guild_id = ? and (? = 'all' or g.status = ?) and (? = '' or g.number = ? or g.prize like ? escape '\\' collate nocase))
+     order by claim_next is null, claim_next, status = 'running' desc, case when status = 'running' then ends_at end, number desc limit ? offset ?`, now, ...values, limit, offset);
   const [count] = await ctx.sql.query<{ n: number }>(
     "select count(*) as n from giveaways_giveaways where guild_id = ? and (? = 'all' or status = ?) and (? = '' or number = ? or prize like ? escape '\\' collate nocase)", ...values);
   return {
     rows: found.map(g => ({ id: String(g.number), number: g.number, title: PAGE.title(g.number, prizeOf(g)), prize: prizeOf(g), channel_id: g.channel_id, message_id: g.message_id,
-      ...statusTag(g, now), at: g.status === "running" ? g.ends_at : g.ended_at ?? g.ends_at, entries: g.entries })),
+      ...statusTag(g, now, g.claim_next !== null), at: g.status === "running" ? g.ends_at : g.ended_at ?? g.ends_at, entries: g.entries })),
     total: count?.n ?? 0,
   };
 }
@@ -401,7 +461,7 @@ async function one(args: Args, who: PageCaller, ctx: Ctx) {
   const pool = settledEnd && !purged && g.entries > 0 ? await poolTickets(ctx, g) : 0;
   const empty = settledEnd ? Math.max(0, g.winners - won.length) : 0;
   const row: Row = {
-    number: g.number, prize: prizeOf(g), ...statusTag(g, now), channel_id: g.channel_id, message_id: g.message_id, host: nameOf(g.host_name),
+    number: g.number, prize: prizeOf(g), ...statusTag(g, now, winners.some(w => waitingClaim(w, g, now))), channel_id: g.channel_id, message_id: g.message_id, host: nameOf(g.host_name),
     starts_at: g.starts_at, entered_line: PAGE.enteredAll(g.entries, g.tickets), winners: g.winners,
     // "Ends" while it runs; past its end (being drawn) the draw line says what is happening, and an end has ended_at.
     ...(g.status === "running" && now < g.ends_at ? { ends_at: g.ends_at } : {}),
@@ -430,29 +490,35 @@ async function one(args: Args, who: PageCaller, ctx: Ctx) {
   if (row.can_end_now) row.end_title = PAGE.endTitle(g.number);
   if (row.can_finish) row.finish_title = PAGE.finishTitle(g.number);
   if (row.can_draw_empty) Object.assign(row, { empty_title: PAGE.emptyTitle(g.number), empty_line: PAGE.emptyLine(empty) });
-  if (row.can_cancel) Object.assign(row, { cancel_title: PAGE.cancelTitle(g.number), cancel_line: PAGE.cancelLine(prizeOf(g), g.entries) });
   const choices = row.can_reroll ? won.map(w => ({ label: nameOf(w.name), value: w.user_id })) : [];
   if (row.can_reroll) Object.assign(row, { reroll_title: PAGE.rerollTitle(g.number), ...(choices.length === 1 ? { reroll_default: choices[0]!.value } : {}) });
   return { ...row, reroll_choices: choices };
 }
 
 /**
- * Who was drawn, in the order of the draw, paged: what happened to each, and a warning for new accounts. A round that
- * stopped at its skip cap drew 2,000 people or more, so the list pages (each row needs the whole draw for its names).
+ * Who was drawn, in the order of the draw, paged: what happened to each, and a warning for new accounts. A winner who
+ * hasn't claimed yet says until when, with Reroll while someone new can be drawn. A round that stopped at its skip
+ * cap drew 2,000 people or more, so the list pages (each row needs the whole draw for its names).
  */
 async function drawn(args: Args, who: PageCaller, ctx: Ctx) {
   const g = await getGiveaway(ctx, who.guild.id, numberArg(args.giveaway, who)), { limit, offset } = pageOf(args, 50);
   if (!g) return { rows: [], total: 0 };
-  const winners = await winnersOf(ctx, g), names = new Map(winners.map(w => [w.user_id, nameOf(w.name)]));
-  const rows = winners.slice(offset, offset + limit).map(w => {
+  const now = Date.now(), winners = await winnersOf(ctx, g), names = new Map(winners.map(w => [w.user_id, nameOf(w.name)]));
+  const shown = winners.slice(offset, offset + limit);
+  // Reroll on a row, as Reroll a winner offers it: entries kept, and someone never drawn left to draw.
+  const pool = shown.some(w => waitingClaim(w, g, now)) && now <= g.ends_at + ENTRIES_KEPT_MS ? await poolTickets(ctx, g) : 0;
+  const rows = shown.map(w => {
     const by = winners.find(o => o.replaces === w.user_id);
     const reason = w.status === "skipped" ? PAGE.skipReason[w.reason] ?? PAGE.skipReason.other!
       : (w.status === "replaced" || w.status === "expired") && by ? PAGE.replacedBy(names.get(by.user_id)!) : w.reason === "unchecked" ? PAGE.unchecked : "";
     const account = w.drawn_at - accountMadeAt(w.user_id), joined = w.joined_at === null ? Infinity : w.drawn_at - w.joined_at;
     const warn = (w.status === "won" || w.status === "claimed") && (account < NEW_ACCOUNT_WARN_MS || joined < NEW_MEMBER_WARN_MS)
       ? PAGE.newWinner(account < NEW_ACCOUNT_WARN_MS ? lengthWords(Math.max(0, account)) : null, joined < NEW_MEMBER_WARN_MS ? lengthWords(Math.max(0, joined)) : null) : "";
-    return { id: w.user_id, user_id: w.user_id, name: names.get(w.user_id)!, tag: PAGE.drawn[w.status] ?? w.status,
-      tone: w.status === "won" || w.status === "claimed" ? "success" : "muted", drawn_at: w.drawn_at, ...(reason ? { reason_line: reason } : {}), ...(warn ? { warn_line: warn } : {}) };
+    const waiting = waitingClaim(w, g, now), reroll = waiting && pool > 0;
+    return { id: w.user_id, user_id: w.user_id, number: g.number, name: names.get(w.user_id)!, tag: waiting ? PAGE.drawn.waiting! : PAGE.drawn[w.status] ?? w.status,
+      tone: waiting ? "warning" : w.status === "won" || w.status === "claimed" ? "success" : "muted", drawn_at: w.drawn_at,
+      ...(waiting ? { claim_by: w.claim_by! } : {}), can_reroll: reroll, ...(reroll ? { reroll_title: PAGE.rerollOne(names.get(w.user_id)!) } : {}),
+      ...(reason ? { reason_line: reason } : {}), ...(warn ? { warn_line: warn } : {}) };
   });
   return { rows, total: winners.length };
 }
@@ -478,8 +544,12 @@ async function admin(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore)
   return summary(who, ctx, core);
 }
 
-/** What Start's form would post, as Discord draws it: the post of a giveaway not saved yet. An unfinished form shows its nearest. */
+/**
+ * What Start's form would post, as Discord draws it: the post of a giveaway not saved yet. An unfinished form shows its
+ * nearest. With `kind: "win"`, Settings' form: the winners' announcement.
+ */
 async function preview(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  if (args.kind === "win") return winPreview(args, who, ctx, core);
   const guild = who.guild.id, now = Date.now(), s = await core.settings(guild);
   const text = (value: unknown, most: number) => (typeof value === "string" ? value.trim().slice(0, most) : "");
   const runs = typeof args.giveaways_runs_for === "number" && args.giveaways_runs_for >= MIN_DURATION && args.giveaways_runs_for <= MAX_DURATION ? args.giveaways_runs_for : DAY;
@@ -494,6 +564,27 @@ async function preview(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCor
     shown_entries: 0, shown_at: now, seed: "", round: 0, step: "", tries: 0, redraws: 0, round_by: "", busy_since: 0,
   };
   return { layout: runningPost(g, s).layout };
+}
+
+/**
+ * The announcement Settings' Winner message and Time to claim a prize would post, as Discord draws it: for the newest
+ * giveaway that ended (else the newest not cancelled, else "Your prize"), won by the person using the page. A field the form doesn't hold
+ * yet keeps the saved setting; an empty Winner message is the default, as saving it would be.
+ */
+async function winPreview(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const guild = who.guild.id, now = Date.now(), s = await core.settings(guild);
+  const [newest] = await ctx.sql.query<Giveaway>("select * from giveaways_giveaways where guild_id = ? and status <> 'cancelled' order by status = 'ended' desc, number desc limit 1", guild);
+  const message = typeof args.message === "string" ? meant("message", args.message.slice(0, 1_000)) as string : s.message;
+  const claim = args.giveaways_claim_time;
+  const claimTime = typeof claim === "number" && Number.isInteger(claim) && claim >= 0 && claim <= SETTINGS.claimTime.max ? claim : s.claimTime;
+  const g: Giveaway = {
+    guild_id: guild, number: newest?.number ?? 1, channel_id: newest?.channel_id ?? "", message_id: newest?.message_id ?? "", host_id: newest?.host_id ?? who.user.id,
+    host_name: newest?.host_name ?? who.user.name, prize: newest ? newest.prize : PAGE.previewPrize, about: "", winners: 1, role_id: null, level: 0, ping_role: null,
+    status: "ended", starts_at: now, ends_at: now, ended_at: now, ended_by: "", late_ms: 0, entries: newest?.entries || 1, tickets: newest?.tickets || 1,
+    shown_entries: 0, shown_at: now, seed: "", round: 1, step: "", tries: 0, redraws: 0, round_by: "", busy_since: 0,
+  };
+  const winner = { user_id: who.user.id, name: who.user.name } as Winner;
+  return { layout: announcement(g, { ...s, message, claimTime }, [winner], null, core.module("tickets") !== null, { have: 1, stopped: false }).layout };
 }
 
 // ── Running giveaways from the page: Manage Server, asked of Discord on every press ──
@@ -659,6 +750,7 @@ const roleRow = object({ id: string });
 const boardRow = object({
   ...fields(integer, "id number winners entries level"), ...fields(number, "ends_at ended_at drawn_at claim_by"),
   ...fields(string, "prize about host channel_id message_id role_id entered_line chance_line cant_line closed_line tag tone state_line claim_label won_line your_line claimed_line redraw_line skipped_line late_line ended_line"),
+  ...fields(string, "entered_fact winner_names nobody_line you_won_line you_in_line out_line"),
   ...fields(boolean, "in can_join can_leave can_claim"),
 }, ["id", "number", "prize"]);
 const boardOutput = object({
@@ -674,12 +766,12 @@ const settingsFields: Record<string, JsonSchema> = {
 };
 const settingsShape = object(settingsFields, ["account_age", "member_age", "bonus_entries", "claim_time", "message", "blocked_roles", "bonus_roles"]);
 const adminRow = object({
-  ...fields(string, "id user_id title prize channel_id message_id tag tone name reason_line warn_line"), ...fields(integer, "number entries tickets"),
-  ...fields(number, "at drawn_at entered_at"),
+  ...fields(string, "id user_id title prize channel_id message_id tag tone name reason_line warn_line reroll_title"), ...fields(integer, "number entries tickets"),
+  ...fields(number, "at drawn_at entered_at claim_by"), can_reroll: boolean,
 }, ["id"]);
 const adminOutput = object({
   ...fields(integer, "running entries ended_week waiting total number winners level"), ...fields(number, "starts_at ends_at ended_at"),
-  ...fields(string, "who_line owner_line prize about tag tone channel_id message_id host entered_line role_id ended_line won_line redraws_line draw_line cleared_line end_title finish_title reroll_title reroll_default empty_title empty_line cancel_title cancel_line dm_line"),
+  ...fields(string, "who_line owner_line prize about tag tone channel_id message_id host entered_line role_id ended_line won_line redraws_line draw_line cleared_line end_title finish_title reroll_title reroll_default empty_title empty_line dm_line"),
   ...fields(boolean, "can_end_now can_finish can_reroll can_draw_empty can_cancel has_entries has_drawn"),
   settings: settingsShape, rows: array(adminRow), reroll_choices: array(object({ label: string, value: string })),
 }, []);
@@ -691,11 +783,21 @@ const startFields = {
   prize: { type: "string", maxLength: 1_000 } as JsonSchema, about: { type: "string", maxLength: 4_000 } as JsonSchema, winners: integer,
   giveaways_runs_for: integer, giveaways_post_channel: id, giveaways_only_role: id, level: integer,
 };
+/** Settings' fields, and `was`: what the form loaded. */
+const settingsInput: Record<string, JsonSchema> = {
+  ...fields(id, "giveaways_channel giveaways_log_channel giveaways_ping_role"), ...fields(integer, "giveaways_account_age giveaways_member_age giveaways_claim_time bonus_entries"),
+  giveaways_blocked_roles: { type: "array", items: id, maxItems: 10 }, giveaways_bonus_roles: { type: "array", items: id, maxItems: 10 }, message: { type: "string", maxLength: 1_000 },
+  was: object(settingsFields, []),
+};
 /**
- * The live preview reads Start's fields as the form holds them (and the form's `action`), unfinished ones too: numbers
- * that aren't whole yet are taken, and preview shows its nearest (it refuses nothing).
+ * The live previews read their form's fields as the form holds them (and the form's args), unfinished ones too:
+ * Start's (`action`), whose numbers that aren't whole yet are taken, and preview shows its nearest (it refuses
+ * nothing); and Settings' (`kind: "win"`, the Message's own arg, and `was`).
  */
-const previewInput = object({ action: oneOf("start"), ...fields(string, "prize about giveaways_post_channel giveaways_only_role"), ...fields(number, "winners giveaways_runs_for level") }, []);
+const previewInput = object({
+  action: oneOf("start"), kind: oneOf("win"), ...fields(string, "prize about giveaways_post_channel giveaways_only_role"), ...fields(number, "winners giveaways_runs_for level"),
+  ...settingsInput,
+}, []);
 /** The post as card() lays it out (views.ts runningPost): one container of texts, a separator and the Join row. */
 const button = object({ ...fields(string, "type customId label style emoji url"), disabled: boolean }, []);
 const part = object({ ...fields(string, "type content"), divider: boolean, components: array(button) }, []);
@@ -712,11 +814,6 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   methods: {
     entry: { needs: [], output: done, run: entry, input: object({ action: oneOf("join", "leave", "claim"), giveaway }) },
     run: { needs, output: done, run, input: object({ action: oneOf("start", "end", "reroll", "cancel"), giveaway, member: id, empty: boolean, ...startFields }, ["action"]) },
-    settings: { needs, output: done, run: saveSettings,
-      input: object({
-        ...fields(id, "giveaways_channel giveaways_log_channel giveaways_ping_role"), ...fields(integer, "giveaways_account_age giveaways_member_age giveaways_claim_time bonus_entries"),
-        giveaways_blocked_roles: { type: "array", items: id, maxItems: 10 }, giveaways_bonus_roles: { type: "array", items: id, maxItems: 10 }, message: { type: "string", maxLength: 1_000 },
-        was: object(settingsFields, []),
-      }, []) },
+    settings: { needs, output: done, run: saveSettings, input: object(settingsInput, []) },
   },
 };

@@ -17,6 +17,7 @@ type Args = Record<string, unknown>;
 const A = IDS.guildA, B = IDS.guildB;
 const noSuch = "There's no giveaway with that number.";
 const gone = "That giveaway isn't open to join.";
+const notIn = "You're not in that giveaway.";
 const notWinner = "Only this giveaway's winners can claim it.";
 const notInServer = "Only people in Guild A can use this.";
 const manage = "You need Manage Server in this server to do that.";
@@ -82,7 +83,7 @@ const twoDayOldAccount = (now: number) => ({
   id: ((BigInt(now - 2 * DAY) - 1_420_070_400_000n) << 22n).toString(), name: "Newbie",
 });
 
-type Card = { number: number; prize: string; closed_line?: string; ends_at?: number; can_join?: boolean; cant_line?: string };
+type Card = { number: number; prize: string; in?: boolean; closed_line?: string; ends_at?: number; can_join?: boolean; cant_line?: string };
 type Home = { running_count: number; running: Card[] };
 type List = { total: number; rows: Card[] };
 const numbers = (rows: Card[]) => rows.map(row => row.number).sort((a, b) => a - b);
@@ -97,7 +98,9 @@ const allEnded = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 19];
 const cyMine = [4, 10, 13, 14, 18, 19];
 
 /**
- * Check the rows, totals and permission reads for each caller. Only Ada and Eve need a server-wide check.
+ * Check the rows, totals and permission reads for each caller. Only Ada and Eve need a server-wide check. Running
+ * reads the caller's member once more when a card they could join has a rule that needs it (the seed's server has a
+ * role that can't enter, so each such card does): at most 3 Discord reads for a member.
  */
 async function board(read: (args: Args) => Promise<Run>, who: PagePerson, running: number[], mine: number[], ended: number[]) {
   const { user, guild, rights } = PAGE_PEOPLE[who];
@@ -107,8 +110,12 @@ async function board(read: (args: Args) => Promise<Run>, who: PagePerson, runnin
   assert.deepEqual([yours.total, numbers(yours.rows)], [mine.length, mine], who);
   assert.deepEqual([results.total, numbers(results.rows)], [ended.length, ended], who);
   assert.deepEqual(mineRun.calls, []);
+  const joinable = guild === A && home.running.some(card => !card.in && card.ends_at !== undefined);
   for (const run of [homeRun, endedRun]) {
-    const channels = run.calls.map(call => {
+    const members = run.calls.filter(call => call.method === "fetchMember");
+    for (const call of members) assert.deepEqual(call.args.slice(0, 2), [guild, user.id], who);
+    assert.equal(members.length, run === homeRun && joinable ? 1 : 0, who);
+    const channels = run.calls.filter(call => call.method !== "fetchMember").map(call => {
       assert.equal(call.method, "memberPermissions");
       assert.deepEqual(call.args.slice(0, 2), [guild, user.id]);
       return call.args[2];
@@ -260,7 +267,7 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
     }
     for (const [user, number, channel, words] of [
       [CY, 16, CHANNELS.staff, "That giveaway isn't open to join."],
-      [CY, 15, CHANNELS.giveaways, "You need this giveaway's role to enter."],
+      [CY, 15, CHANNELS.giveaways, "You don't have this giveaway's role, so you can't enter."],
       [P.wren, 13, CHANNELS.giveaways, "You can't enter giveaways in this server."],
     ] as const) {
       const run = await entry(rig, "join", number, user);
@@ -299,6 +306,16 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
     const drawing = await entry(rig, "join", 17);
     refused(drawing, gone);
     assert.deepEqual(methods(drawing), memberRead);
+    // A Leave left on a card past its end: someone in it hears it ended; anyone else only that they aren't in it,
+    // whether it is being drawn, ended, cancelled or not there at all.
+    rig.exec("update giveaways_giveaways set ends_at = ? where guild_id = ? and number = 14", Date.now() - 1_000, A);
+    const ended = "That giveaway has ended, so you can't leave it now.";
+    for (const [number, words] of [[14, ended], [18, ended], [17, notIn], [12, notIn], [20, notIn], [999, notIn]] as const) {
+      const run = await entry(rig, "leave", number);
+      refused(run, words);
+      assert.deepEqual(methods(run), memberRead);
+    }
+    assert.deepEqual(rig.query("select count(*) as n from giveaways_entries where guild_id = ? and user_id = ? and number in (14, 18)", A, CY.id), [{ n: 2 }]);
   });
 
   test("a two-day-old account sees when it may join and pays only the gate read when it tries", options, async t => {
@@ -400,7 +417,7 @@ test("giveaways_entry acts only for the person pressing: Join, Leave and Claim c
       for (const giveaway of [13, 18, 12]) {
         for (const action of ["join", "leave", "claim"]) {
           const run = await rig.page("method", "giveaways_entry", { action, giveaway }, { guild: B, user: flo, rights: "member" });
-          refused(run, action === "claim" ? notWinner : gone);
+          refused(run, action === "claim" ? notWinner : action === "leave" ? notIn : gone);
           assert.equal(giveawaysInA(rig), before, `${storage}: Flo's ${action} on #${giveaway}`);
         }
       }

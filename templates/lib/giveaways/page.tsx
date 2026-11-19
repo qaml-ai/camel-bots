@@ -4,7 +4,7 @@ export default (
   <Page title="Giveaways" access="member" refresh="off" order={22}>
     <Section columns={4}>
       <Stat label="Running now" value={bot.data("giveaways_board").running_count} format="number" />
-      <Stat label="Your entries" value={bot.data("giveaways_board").mine} format="number" />
+      <Stat label="Giveaways you're in" value={bot.data("giveaways_board").mine} format="number" />
       <Stat label="Prizes to claim" value={bot.data("giveaways_board").to_claim} format="number" />
       <Stat label="Prizes won" value={bot.data("giveaways_board").wins} format="number" />
     </Section>
@@ -75,7 +75,7 @@ export default (
 
       <Tab title="Yours" count={bot.data("giveaways_board").to_claim}>
         <List of={bot.data("giveaways_board", { view: "mine" }).rows} paged limit={10}
-          empty="Your entries and prizes show up here.">
+          empty="You're not in a giveaway yet. Join one in Running, and your prizes show up here too.">
           {(row) => (
             <Section title={row.prize}>
               <Tag text={row.tag} tone={row.tone} />
@@ -105,11 +105,9 @@ export default (
           {(row) => (
             <Section title={row.prize}>
               <Text>{row.won_line}</Text>
-              <Text size="sm" tone="muted">{row.entered_line}</Text>
+              <Text size="sm" tone="muted" format="relative">{row.ended_at}</Text>
+              <Text size="sm" tone="muted" when={row.entered_line}>{row.entered_line}</Text>
               <Text size="sm" tone="muted" when={row.your_line}>{row.your_line}</Text>
-              <Section title="Ended" fact>
-                <Text format="relative">{row.ended_at}</Text>
-              </Section>
             </Section>
           )}
         </List>
@@ -123,7 +121,7 @@ export default (
             hint="From 1 minute to 60 days." />
           <Field name="winners" label="Winners" type="number" min={1} max={20} default={1} required />
           <Field name="giveaways_post_channel" label="Post in" type="channel" channelTypes={["text", "announcement"]}
-            default={bot.data("giveaways_admin").settings.channel} hint="Leave it empty to use the Giveaway channel from Settings." />
+            default={bot.data("giveaways_admin").settings.channel} hint="Where the giveaway is posted." />
           <Field name="giveaways_only_role" label="Only this role can enter" type="role" hint="Leave it empty to let everyone enter." />
           <Message live of={bot.data("giveaways_preview")} />
         </Form>
@@ -173,6 +171,7 @@ export default (
             default={bot.data("giveaways_admin").settings.claim_time} hint="0 means no claiming. Otherwise winners press Claim in time, or a new winner is drawn." />
           <Field name="message" label="Winner message" type="text" multiline max={300}
             default={bot.data("giveaways_admin").settings.message} hint="{winners} mentions the winners. {prize} is the prize. {host} is the host's name. Leave it empty for the default." />
+          <Message live of={bot.data("giveaways_preview", { kind: "win" })} />
         </Form>
       </Tab>
     </Tabs>
@@ -181,17 +180,27 @@ export default (
       {(row) => (
         <Section>
           <Text title>{row.prize}</Text>
-          <Text>{row.won_line}</Text>
-          <Text when={row.claimed_line}>{row.claimed_line}</Text>
-          <Text when={row.redraw_line}>{row.redraw_line}</Text>
-          <Text when={row.skipped_line}>{row.skipped_line}</Text>
-          <Text when={row.your_line}>{row.your_line}</Text>
-          <Text size="sm" tone="muted">{row.entered_line}</Text>
-          <Text size="sm" tone="muted" when={row.ended_line}>{row.ended_line}</Text>
-          <Text size="sm" tone="muted" when={row.late_line}>{row.late_line}</Text>
+          <Text tone="success" when={row.you_won_line}>{row.you_won_line}</Text>
+          <Text when={row.you_in_line}>{row.you_in_line}</Text>
+          <Text when={row.nobody_line}>{row.nobody_line}</Text>
+          <Section title="Won by" fact when={row.winner_names}>
+            <Text>{row.winner_names}</Text>
+          </Section>
+          <Section title="Entered" fact>
+            <Text>{row.entered_fact}</Text>
+          </Section>
+          <Section title="Hosted by" fact>
+            <Text>{row.host}</Text>
+          </Section>
           <Section title="Drawn" fact>
             <Text format="datetime">{row.drawn_at}</Text>
           </Section>
+          <Text size="sm" tone="muted" when={row.claimed_line}>{row.claimed_line}</Text>
+          <Text size="sm" tone="muted" when={row.redraw_line}>{row.redraw_line}</Text>
+          <Text size="sm" tone="muted" when={row.skipped_line}>{row.skipped_line}</Text>
+          <Text size="sm" tone="muted" when={row.ended_line}>{row.ended_line}</Text>
+          <Text size="sm" tone="muted" when={row.late_line}>{row.late_line}</Text>
+          <Text size="sm" tone="muted" when={row.out_line}>{row.out_line}</Text>
           <DiscordLink channel={row.channel_id} message={row.message_id} label="Go to the post" />
         </Section>
       )}
@@ -260,9 +269,8 @@ export default (
           </Button>
           <Button action={bot.method("giveaways_run")} args={{ action: "cancel", giveaway: row.number }} label="Cancel giveaway" tone="danger"
             when={bot.data("giveaways_admin", { view: "one", giveaway: row.number }).can_cancel}
-            confirm="Its post says it was cancelled." submit="Cancel giveaway">
-            <Text title>{bot.data("giveaways_admin", { view: "one", giveaway: row.number }).cancel_title}</Text>
-            <Text>{bot.data("giveaways_admin", { view: "one", giveaway: row.number }).cancel_line}</Text>
+            confirm="Nobody wins it, its entries are dropped, and its post says it was cancelled. This can't be undone." submit="Call it off">
+            <Text title>Call off this giveaway?</Text>
           </Button>
 
           <Section title="Who was drawn" when={bot.data("giveaways_admin", { view: "one", giveaway: row.number }).has_drawn}>
@@ -272,19 +280,26 @@ export default (
                 <Section>
                   <Text>{row.name}</Text>
                   <Tag text={row.tag} tone={row.tone} />
+                  <Section title="Claim by" fact when={row.claim_by}>
+                    <Text format="datetime">{row.claim_by}</Text>
+                  </Section>
                   <Text size="sm" tone="muted" when={row.reason_line}>{row.reason_line}</Text>
                   <Text size="sm" tone="warning" when={row.warn_line}>{row.warn_line}</Text>
+                  <Button action={bot.method("giveaways_run")} args={{ action: "reroll", giveaway: row.number, member: row.user_id }} label="Reroll"
+                    when={row.can_reroll} confirm="They lose the prize. A new winner is drawn at random from the people never drawn." submit="Draw someone else">
+                    <Text title>{row.reroll_title}</Text>
+                  </Button>
                 </Section>
               )}
             </List>
           </Section>
           <Section title="Entries" when={bot.data("giveaways_admin", { view: "one", giveaway: row.number }).has_entries}>
             <Table of={bot.data("giveaways_admin", { view: "entries", giveaway: row.number }).rows} paged limit={10}
-              search="Search by name or ID"
+              search="Search by name"
               columns={[
                 { key: "name", label: "Member" },
                 { key: "tickets", label: "Entries", format: "number" },
-                { key: "entered_at", label: "Entered", format: "relative" },
+                { key: "entered_at", label: "Joined", format: "relative" },
               ]}
               empty="Nobody who entered matches that." />
           </Section>

@@ -1023,7 +1023,7 @@ test("the README's recipes as camel-builder would follow them: Manage Server onl
     ["rules.ts", `import { TEXT } from "./config.ts";`, `import { EXTRA_BY_ROLE, TEXT } from "./config.ts";`],
     ["rules.ts", "  return 1 + (hasAnyRole(roles, s.bonusRoles) ? s.bonusEntries : 0);", "  return 1 + Math.max(hasAnyRole(roles, s.bonusRoles) ? s.bonusEntries : 0, ...roles.map(role => EXTRA_BY_ROLE[role] ?? 0));"],
     // The whole line, as the README tells camel-builder to find it.
-    ["rules.ts", "const needsMember = (g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || g.level > 0 || s.memberAge > 0 || s.blockedRoles.length || s.bonusRoles.length);", "const needsMember = (g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || g.level > 0 || s.memberAge > 0 || s.blockedRoles.length || s.bonusRoles.length || Object.keys(EXTRA_BY_ROLE).length);"],
+    ["rules.ts", "const needsMember = (g: Giveaway, s: GiveawaySettings) => needsRules(g, s) || s.bonusRoles.length > 0;", "const needsMember = (g: Giveaway, s: GiveawaySettings) => needsRules(g, s) || s.bonusRoles.length > 0 || Object.keys(EXTRA_BY_ROLE).length > 0;"],
   ];
   const extra = await TemplateRig.start(await files([], perRole), pool);
   try {

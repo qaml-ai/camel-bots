@@ -102,7 +102,7 @@ async function ok(run: Promise<Run | undefined>, what: string): Promise<Run> {
 
 let serial = 0;
 /** A message id made `ago` ms ago. */
-const snowflake = (ago = 0) => (((BigInt(Date.now() - ago) - 1_420_070_400_000n) << 22n) + BigInt(++serial % 4_000_000)).toString();
+export const snowflake = (ago = 0) => (((BigInt(Date.now() - ago) - 1_420_070_400_000n) << 22n) + BigInt(++serial % 4_000_000)).toString();
 
 /** Settings as /settings stores them. */
 export function setSettings(rig: TemplateRig, values: Record<string, unknown>, guild: string = GUILD): void {
@@ -119,12 +119,13 @@ export async function fireUntil(rig: TemplateRig, done: () => boolean): Promise<
   }
 }
 
-type Drawn = { who: Person; status: "won" | "claimed" | "expired" | "replaced" | "skipped"; reason?: string; round?: number; replaces?: Person; out?: number; claimBy?: number; claimedAt?: number };
-interface Old { prize: string; days: number; hostBy?: Person; channel?: string; winners?: number; entrants: Array<[Person, number]>; drawn: Drawn[]; about?: string; late?: number; endedBy?: string; redraws?: number }
+export type Drawn = { who: Person; status: "won" | "claimed" | "expired" | "replaced" | "skipped"; reason?: string; round?: number; replaces?: Person; out?: number; claimBy?: number; claimedAt?: number };
+/** `ends`: when it ended, else `days` ago (and a few minutes, by its number). */
+export interface Old { prize: string; days: number; ends?: number; hostBy?: Person; channel?: string; winners?: number; entrants: Array<[Person, number]>; drawn: Drawn[]; about?: string; late?: number; endedBy?: string; redraws?: number }
 
 /** An ended giveaway, as the module leaves one: its row, its entries (within 30 days of its end) and everyone drawn. */
-function writeEnded(rig: TemplateRig, guild: string, number: number, o: Old, now: number): void {
-  const ends = now - o.days * DAY - (number % 5) * 41 * MINUTE, starts = ends - 3 * DAY, by = o.hostBy ?? KAI;
+export function writeEnded(rig: TemplateRig, guild: string, number: number, o: Old, now: number): void {
+  const ends = o.ends ?? now - o.days * DAY - (number % 5) * 41 * MINUTE, starts = ends - 3 * DAY, by = o.hostBy ?? KAI;
   const tickets = o.entrants.reduce((sum, [, n]) => sum + n, 0), round = Math.max(1, ...o.drawn.map(d => d.round ?? 1));
   rig.execIn(guild, `insert into giveaways_giveaways (guild_id, number, channel_id, message_id, host_id, host_name, prize, about, winners, role_id, level, ping_role, status, starts_at,
     ends_at, ended_at, ended_by, late_ms, entries, tickets, shown_entries, shown_at, seed, round, step, tries, redraws, round_by, busy_since)

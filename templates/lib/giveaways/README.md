@@ -61,29 +61,37 @@ claiming), Winner message (`{winners}`, `{prize}`, `{host}`).
 
 `page.tsx` is a bot's `ui/giveaways.tsx`. Everyone in a server opens it (`access="member"`, `refresh="off"`,
 `order={22}`), including servers that added the bot through its public link. From the top: four tiles (Running now,
-Your entries, Prizes to claim, Prizes won), a notice with Claim prize (or Get your prize) while a win waits, and six
-tabs. Members get the first three; Start, Manage and Settings, and the giveaway window, need Manage Server, and every
+Giveaways you're in, Prizes to claim, Prizes won), a notice with Claim prize (or Get your prize) and the time left to
+claim while a win waits, and six tabs. Members get the first three; Start, Manage and Settings, and the giveaway window, need Manage Server, and every
 fixed word in them is bound to Manage Server's data, so a member's page has no trace of them.
 
 - **Running**: a card for each running giveaway (`List columns={2}`): prize, about (Discord markdown), Ends, Winners,
   Entered, Hosted by, Only for (a role pill) and Level, "You're in" with an estimate of their chance ("about 1 in
-  12"), or why they can't enter yet, Go to the post, Join giveaway or Leave giveaway. Then the fold How entering
+  12"), or why they can't enter (`cant_line`: the account age, then the rules a Join checks with their member, through
+  the same `ruleRefusal`: a role that can't enter, the giveaway's role missing, too new in the server, too low a
+  level), Go to the post, Join giveaway (only when a Join would pass those) or Leave giveaway. Then the fold How entering
   works: the draw, and the server's rules (account age, time in the server, roles that can't enter, extra entries,
   time to claim).
 - **Yours** (a red count of prizes to claim): their running entries and their wins, prizes to claim first, 10 a page,
-  with Claim prize or Leave giveaway.
-- **Results**: settled giveaways, newest first, 10 a page, searched by prize or number. A row opens Results, a window
-  drawn from the row alone (no fetch): winners, claims, redraws, skips, late draws and early ends, as the Results card
-  says them.
+  with Claim prize or Leave giveaway. A Leave on a card whose giveaway ended meanwhile (the page doesn't refresh) says
+  it ended to someone who is in it, and "You're not in that giveaway." to anyone else.
+- **Results**: settled giveaways, newest first, 10 a page, searched by prize or number. A row is three lines at most:
+  the prize, who won, and one small line (when it ended, how many entered, and what happened to their entry only when
+  they won or were in). A row opens Results, a window drawn from the row alone (no fetch): their own result first, the
+  facts (Won by, Entered, Hosted by, Drawn), then claims, redraws, skips, late draws, early ends and "You didn't enter
+  this one.", as the Results card says them.
 - **Start**: the start form (prize, about, Runs for, winners, Post in, Only this role can enter) beside a live preview
   of the post, drawn by `runningPost`, the code that posts it.
 - **Manage**: four tiles (Running, Entered so far, Ended this week, Waiting to be claimed) and every giveaway in a
-  table (search, a Show filter). A row opens the giveaway window: its facts, End giveaway now (Finish the draw for a
-  stuck one), Reroll a winner (a pick of the current winners), Draw for the empty places, Cancel giveaway, Who was
-  drawn (with why each was skipped and a warning for new accounts) and the entries (gone 30 days after the end, which
-  `cleared_line` says).
-- **Settings**: the module's settings, as /settings has them. Bot-wide switches (`GIVEAWAYS_DM`, `ROLE_PINGS`) are not
-  on it: `owner_line` says the bot's owner asks camel-builder.
+  table (search, a Show filter): those with a winner waiting to claim first (Waiting to claim, the soonest deadline
+  first), then the running ones by end time, then the rest, newest first. A row opens the giveaway window: its facts,
+  End giveaway now (Finish the draw for a stuck one), Reroll a winner (a pick of the current winners), Draw for the
+  empty places, Cancel giveaway (its confirm says "Call it off", as the page's own Cancel sits beside it), Who was
+  drawn (with why each was skipped, a warning for new accounts, and for a winner who hasn't claimed yet Waiting to
+  claim, Claim by and Reroll) and the entries (gone 30 days after the end, which `cleared_line` says).
+- **Settings**: the module's settings, as /settings has them, beside a live preview of the winners' announcement
+  (Winner message and Time to claim a prize as the form holds them). Bot-wide switches (`GIVEAWAYS_DM`, `ROLE_PINGS`)
+  are not on it: `owner_line` says the bot's owner asks camel-builder.
 
 Who sees what. A member sees a giveaway in Running and Results only in a channel Discord says they can view: the list
 takes the distinct channels of the giveaways it would show (2 at most, `VIEW_CHANNELS`, by their newest giveaway: the
@@ -100,8 +108,9 @@ skipped, the draw key or cancelled giveaways; Results shows winners, claims, red
 Discord Results card does. Names are the stored ones, cleaned, never `format="user"`.
 
 Discord reads, per call: Running and Results up to 2 each (one per channel; a manager's none; the bot's owner or an
-editor one more, for who.can), Yours none, the admin
-reads none. A member's Join costs one read in all when it is refused on a free check (gone, cancelled, ended, being
+editor one more, for who.can), and Running one more, their member (`core.member`), only when a card they could join
+has a rule that needs their roles or join date (a failed read leaves Join on: the press checks again), so at most 3
+for a member; Yours none, the admin reads none. A member's Join costs one read in all when it is refused on a free check (gone, cancelled, ended, being
 drawn, already in, account too new: the gate's own member read, which core shares), and two when it gets further (that
 read, then their view of the giveaway's channel; the rules use the member core already read). Leave and Claim make
 only the gate's read. Start makes one more (the presser's permissions in the picked channel), and a settings save one
@@ -123,8 +132,9 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   level? in can_join can_leave chance_line? closed_line? cant_line?`), and the rules `account_line? member_line?
   blocked_line? blocked_roles bonus_line? bonus_roles claim_rule_line?` (role lists as `{ id }` rows). Mine: `rows`
   (`id number prize tag tone state_line ends_at? claim_by? drawn_at? channel_id message_id can_leave can_claim
-  claim_label?`) and `total`. Ended: `rows` (`id number prize ended_at drawn_at channel_id message_id entered_line
-  won_line your_line? claimed_line? redraw_line? skipped_line? late_line? ended_line?`) and `total`.
+  claim_label?`) and `total`. Ended: `rows` (`id number prize ended_at drawn_at channel_id message_id host entered_fact
+  won_line winner_names? nobody_line? entered_line? your_line? you_won_line? you_in_line? out_line? claimed_line?
+  redraw_line? skipped_line? late_line? ended_line?`) and `total`.
 - `giveaways_admin` (`needs: ["manageServer"]`): `view` (summary, list, one, drawn, entries), `giveaway`, `show`
   (all, running, ended, cancelled), `page`, `limit` (50 at most), `q`. Summary (no view): `running entries ended_week
   waiting who_line owner_line? settings` (`channel? log_channel? account_age member_age blocked_roles bonus_roles
@@ -133,11 +143,16 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   role_id? level? winners entered_line`), the lines (`ended_line won_line redraws_line draw_line cleared_line
   dm_line`, each when it applies), `can_end_now can_finish can_reroll can_draw_empty can_cancel has_entries
   has_drawn`, the windows' titles and lines, and `reroll_choices` (`{ label, value }`, the current winners) with
-  `reroll_default` when there is one. Drawn: `rows` (`id user_id name tag tone drawn_at reason_line? warn_line?`).
+  `reroll_default` when there is one. Drawn: `rows` (`id user_id number name tag tone drawn_at claim_by? can_reroll
+  reroll_title? reason_line? warn_line?`; `claim_by` for a winner waiting to claim, `can_reroll` while someone new
+  can be drawn).
   Entries: `rows` (`id user_id name tickets entered_at`) and `total`, searched by name or user ID.
 - `giveaways_preview` (`needs: ["manageServer"]`): Start's fields as the form holds them (`prize about winners
   giveaways_runs_for giveaways_post_channel giveaways_only_role level`). `layout`: the post as `runningPost` draws it
-  for a giveaway not saved yet (a blank prize shows "Your prize"; numbers not whole yet show their nearest).
+  for a giveaway not saved yet (a blank prize shows "Your prize"; numbers not whole yet show their nearest). With
+  `kind: "win"`, Settings' fields as the form holds them (and `was`): the winners' announcement as `announcement`
+  draws it, for the newest giveaway that ended (else the newest not cancelled), won by the person viewing, with the form's Winner message
+  and Time to claim a prize (an empty Winner message is the default).
 
 Methods (each runs the same plain function as the button or command, which reads the giveaway again at the press; a
 refusal is `who.refuse` with `PAGE` words; done answers `{ done }`):
@@ -153,7 +168,8 @@ refusal is `who.refuse` with `PAGE` words; done answers `{ done }`):
   `startGiveaway`; Runs for from 1 minute to 60 days; Post in, else the Giveaway channel, where the presser must view
   and send); `end` is `/end` (`endGiveaway`, which also finishes a stuck draw; when the draw finds the post deleted it
   cancels the giveaway, and End answers that in done words, so the cancel stays); `reroll` is `/reroll`
-  (`rerollGiveaway`: Reroll a winner sends `member`, a current winner; Draw for the empty places sends `empty: true`
+  (`rerollGiveaway`: Reroll a winner sends `member`, a current winner, as Reroll on a waiting winner's row does; Draw
+  for the empty places sends `empty: true`
   instead, `drawEmptyPlaces`, which is refused when no place is empty any more and never replaces a winner);
   `cancel` is the confirm card's Cancel giveaway (`cancelNow`, which keeps who cancelled in `ended_by`).
 - `giveaways_settings` (`needs: ["manageServer"]`): the fields `giveaways_channel giveaways_log_channel

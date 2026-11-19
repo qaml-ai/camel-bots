@@ -323,12 +323,14 @@ export const PAGE = {
   replaced: "Staff drew a new winner in your place.",
   claimLabel: "Claim prize",
   ticketLabel: BUTTONS.getPrize.label,
-  /** The notice at the top: the prize soonest to run out, and how many more wait in Yours. */
-  claimNotice: (prize: string, ticket: boolean, more: number) =>
-    `You won ${prize}! ${ticket ? "Press Get your prize to open a ticket with the staff." : "Claim it before the time runs out."}${more ? ` You have ${more} more to claim in Yours.` : ""}`,
+  /** The notice at the top: the prize soonest to run out (`left`: the time left to claim it, in words), and how many more wait in Yours. */
+  claimNotice: (prize: string, ticket: boolean, more: number, left: string) =>
+    `You won ${prize}! ${ticket ? "Press Get your prize to open a ticket with the staff." : `Claim it within ${left}.`}${more ? ` You have ${more} more to claim in Yours.` : ""}`,
 
   // Results
   enteredAll: (n: number, tickets: number) => (n ? `${people(n)} entered${tickets !== n ? `, with ${entries(tickets)}` : ""}.` : "Nobody entered."),
+  /** The Results window's Entered fact. */
+  enteredCount: (n: number, tickets: number) => (n ? `${people(n)}${tickets !== n ? `, with ${entries(tickets)}` : ""}` : "Nobody"),
   wonBy: (names: string[]) => `Won by ${joinList(names)}.`,
   nobodyEntered: TEXT.nobodyEntered,
   nobodyCould: "Nobody who entered could win.",
@@ -360,11 +362,13 @@ export const PAGE = {
   memberSoonIn: (wait: string) => `You joined this server too recently to enter. You can enter in ${wait}.`,
   memberThis: (age: string) => `You joined this server too recently to enter this one. Members must be here for ${age} first.`,
   blocked: TEXT.blocked,
-  needRole: "You need this giveaway's role to enter.",
+  needRole: "You don't have this giveaway's role, so you can't enter.",
   needLevel: TEXT.needLevel,
   unread: TEXT.unread,
   left: (prize: string) => `You left the giveaway for ${prize}.`,
   notIn: "You're not in that giveaway.",
+  /** Leave on a card whose giveaway ended (the page doesn't refresh), said only to someone who is in it. */
+  leaveClosed: "That giveaway has ended, so you can't leave it now.",
   claimed: (prize: string, host: string) => `You claimed ${prize}. ${host} will be in touch.`,
   claimedTicket: (prize: string) => `You claimed ${prize}. Your prize ticket is open, and the staff will help you there.`,
   claimedNoTicket: (prize: string, host: string) => `You claimed ${prize}. The prize ticket couldn't open, so ${host} will be in touch.`,
@@ -372,7 +376,7 @@ export const PAGE = {
 
   // Manage
   whoLine: "On this page, people with Manage Server run giveaways. In Discord, the owner and the staff roles on the General page of /settings do.",
-  status: { running: "Running", drawing: "Drawing", ended: "Ended", cancelled: "Cancelled" },
+  status: { running: "Running", drawing: "Drawing", ended: "Ended", cancelled: "Cancelled", waiting: "Waiting to claim" },
   title: (n: number, prize: string) => `#${n} · ${prize}`,
   cancelledBy: (by: string) => `Cancelled by ${by}.`,
   cancelledOnly: "Cancelled. Nobody won.",
@@ -384,12 +388,12 @@ export const PAGE = {
   endTitle: (n: number) => `End giveaway #${n} now?`,
   finishTitle: (n: number) => `Finish giveaway #${n}'s draw?`,
   rerollTitle: (n: number) => `Draw a new winner for giveaway #${n}?`,
+  /** Reroll on one winner's row in Who was drawn (a winner who hasn't claimed yet). */
+  rerollOne: (name: string) => `Draw someone else in place of ${name}?`,
   rerollLine: "The winner you pick loses the prize. A new one is drawn at random from the people never drawn.",
   emptyTitle: (n: number) => `Draw for giveaway #${n}'s empty places?`,
   emptyLine: (n: number) => `${n === 1 ? "1 place is" : `${n} places are`} empty. The bot draws a winner for each from the people never drawn.`,
-  cancelTitle: (n: number) => `Cancel giveaway #${n}?`,
-  cancelLine: (prize: string, n: number) => `${prize} gets no winner, and its ${entries(n)} ${n === 1 ? "is" : "are"} dropped. This can't be undone.`,
-  drawn: { won: "Won", claimed: "Claimed", replaced: "Replaced", expired: "Time ran out", skipped: "Skipped" } as Readonly<Record<string, string>>,
+  drawn: { won: "Won", claimed: "Claimed", replaced: "Replaced", expired: "Time ran out", skipped: "Skipped", waiting: "Waiting to claim" } as Readonly<Record<string, string>>,
   skipReason: {
     left: "Skipped: they had left the server.", role: "Skipped: they no longer had the giveaway's role.", blocked: "Skipped: they have a role that can't enter.",
     level: "Skipped: they were below the giveaway's level.", new: "Skipped: they joined the server too recently.", other: "Skipped: they couldn't win this one.",
