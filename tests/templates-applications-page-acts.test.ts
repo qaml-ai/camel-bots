@@ -434,7 +434,7 @@ test("Needs and Reviewers refuse newly added @everyone and take a bot's or an in
     const withMember = [G, IDS.roleC, MEMBER];
     ok(await c.rig.click("applications:need:staff", { messageId, values: withMember }));
     assert.equal(doneOf(await method(p.rig, "position", {
-      action: "rules", position: "staff", applications_needs: withMember, applications_reviewers: [G, IDS.roleC], minMember: 3,
+      action: "rules", position: "staff", applications_needs: withMember, applications_reviewers: [G, IDS.roleC], minMember: 7,
     })), PAGE.done.saved);
     for (const { rig } of [c, p]) {
       const { position } = await read(rig, "setup", { position: "staff" });
