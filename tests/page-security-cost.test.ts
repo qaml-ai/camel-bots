@@ -780,7 +780,7 @@ test("security 10: content errors are cached, but load failures, timeouts and th
     const { bots } = previewBuildHarness({ "bot.ts": "export default { message() {} };" });
     const failure = summary === "unexpected" ? new Error(summary) : problem(summary, "detail without the summary");
     // Exercise Bots.bundle's classification before it discards the BundleError summary.
-    const mocked = t.mock.method(builds, "bundle", async () => { throw failure; });
+    const mocked = t.mock.method(builds, "bundleMapped", async () => { throw failure; });
     bots.bundle = Bots.prototype.bundle;
     try {
       await assert.rejects(bots.pageBuild(U, "bot", true, G));
