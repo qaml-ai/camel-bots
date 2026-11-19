@@ -150,7 +150,7 @@ const argsCache = new WeakMap<readonly PageTree[], Map<string, ReadonlySet<strin
  * - A method: its Fields, FieldLists and Switches (methodFields, a Switch's name "on" unless given), a reorder's `ids`,
  *   and the `args` of each Button, Form (for its Submits too), Switch and reorder (`reorderArgs`) that calls it.
  * - Data: the args of each of its fetches; over one a Table or List shows, its filters' names, `page`, `limit` and `q`;
- *   over one a live part of a Form reads, every name that Form sends.
+ *   over one a live part of a Form reads for its own words (livePartFetches), every name that Form sends.
  */
 export function pageOfferedArgs(trees: readonly PageTree[], op: "data" | "method", name: string): ReadonlySet<string> {
   const key = JSON.stringify([op, name]);
@@ -171,9 +171,9 @@ export function pageOfferedArgs(trees: readonly PageTree[], op: "data" | "method
     const reads = new Set(tree.data.flatMap((fetch, index) => fetch.name === name ? [index] : []));
     if (!reads.size) continue;
     for (const index of reads) for (const arg of Object.keys(tree.data[index]!.args)) names.add(arg);
-    // A live part (a Message, Modal, Text or Tag) takes its Form's names over every fetch it reads.
-    const liveReads = (node: PageNode) => literal(node.p?.live) === true
-      && [...Object.values(node.p ?? {}), ...(node.c ?? []).flatMap(child => isPageNode(child) ? [] : [child])].some(value => "data" in value && reads.has(value.data));
+    // A live part (a Message, Modal, Text or Tag) takes its Form's names over its own words' fetches only, the ones the
+    // web sends them to and the live Field checks cover (livePartFetches): never a `when`'s, an `unless`'s or a time's.
+    const liveReads = (node: PageNode) => [...livePartFetches(node)].some(index => reads.has(index));
     const visit = (node: PageNode, form?: PageNode): void => {
       if (node.t === "Form") form = node;
       const of = node.p?.of;

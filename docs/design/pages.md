@@ -291,7 +291,10 @@ gives, and a picker's value still gets its Field check (below). The names are th
   Button, Form (for its Submits too), Switch and reorder (`reorderArgs`), and a reorder's `ids`. A FieldList's row keys
   are its own check.
 - to a data handler: the args of each of its fetches (a list's first state included), `q` over a list with `search`,
-  and every name a Form sends over a fetch that a live Message, Modal, Text or Tag in it reads.
+  and every name a Form sends over a fetch that a live Message, Modal, Text or Tag in it reads for its own words (a
+  Message's or Modal's `of`, a Text's words and `zone`, a Tag's `text` and `tone`: `livePartFetches`). A read the part
+  uses only in a `when`, an `unless` or a Message's `time` takes none of the Form's names, since the web sends it none
+  and no Field checks them there.
 
 A handler's arg that no page sends (an option kept for an old page, or for a later one) can't be reached from a page
 until one sends it. Nothing else calls the page routes: the web takes every name from the tree it draws.

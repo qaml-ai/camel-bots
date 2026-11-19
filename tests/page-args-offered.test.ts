@@ -218,6 +218,30 @@ test("data takes the names its fetches, its lists' controls and its Forms' live 
   assert.ok(state.runs.every(([op]) => op === "data"));
 });
 
+test("a live part's Form names go only to its own words' reads, never to its when or a Message's time", async () => {
+  const page = ui('<Form action={bot.method("save")}><Field name="channel" label="Channel" type="channel" /><Field name="note" label="Note" type="text" />'
+    + '<Message live of={bot.data("preview")} time={bot.data("clock").at} when={bot.data("flags").show} />'
+    + '<Text live when={bot.data("shown").on}>{bot.data("answer").words}</Text></Form>', "guildAdmin");
+  const reads = { preview: "guildAdmin", clock: "guildAdmin", flags: "guildAdmin", shown: "guildAdmin", answer: "guildAdmin" } as const;
+  const { state, pages, read } = serving({ "ui/index.tsx": page }, { save: "guildAdmin" }, reads, { preview: taking("channel", "note"), answer: taking("channel", "note") });
+  for (const name of ["preview", "answer"]) assert.deepEqual([...pageOfferedArgs(pages, "data", name)].sort(), ["channel", "note"], name);
+  for (const name of ["clock", "flags", "shown"]) assert.deepEqual([...pageOfferedArgs(pages, "data", name)], [], name);
+  for (const scope of [{}, { preview: true }]) {
+    // The parts' own words: the Form's names, with the channel Field's check (another server's channel is refused).
+    for (const name of ["preview", "answer"]) {
+      assert.deepEqual(await read(name, { channel: C, note: "Hi" }, scope), { ok: true, value: null }, name);
+      const bad = await read(name, { channel: OTHER, note: "Hi" }, scope);
+      assert.deepEqual(bad.ok ? bad : [bad.error.status, bad.error.code], [400, "field_invalid"], name);
+    }
+    // Their conditions and the Message's time: no Form name, so a channel can't reach them unchecked.
+    for (const name of ["clock", "flags", "shown"]) {
+      assert.deepEqual(await read(name, {}, scope), { ok: true, value: null }, name);
+      for (const args of [{ channel: OTHER }, { note: "Hi" }]) assert.deepEqual(await read(name, args, scope), { ok: false, error: missing }, name);
+    }
+  }
+  assert.deepEqual(state.runs.map(([, name]) => name), Array(2).fill(["preview", "answer", "clock", "flags", "shown"]).flat());
+});
+
 test("a read runs only as a page fetches it: in a when, a label, a live Message and a Window only; bot-level, as methods", async () => {
   const page = ui('<Section when={bot.data("flags").on}><Text>Shown</Text></Section>'
     + '<Button action={bot.method("act")} label={bot.data("labels").act} />'
