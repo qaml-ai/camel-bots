@@ -2282,10 +2282,16 @@ export class Builder {
     const { rows: collaborators } = await this.config.db.query<{ person: string }>("select person from bot_collaborators where bot = $1", [bot]);
     // The bot is going, so close it for them even though their collaborator rows are still there.
     for (const { person } of collaborators) await this.leftBot(bot, person, "off").catch(error => failures.push(error));
-    const { rows: [found] } = await this.config.db.query("select b.owner, b.draft_volume, a.agent from app_bots b left join builder_agents a on a.owner = b.owner where b.bot = $1", [bot]);
-    if (found?.agent && found.draft_volume) {
+    const { rows: [found] } = await this.config.db.query("select owner, draft_volume from app_bots where bot = $1", [bot]);
+    if (found?.draft_volume) {
       await this.forOwner(found.owner, async sql => {
-        const mounted = await unmountDraft(this.lockedMounts, found.agent, found.draft_volume) ? null : await mountedDraft(this.lockedMounts, found.agent);
+        const route = await this.ownerRoute(found.owner, sql);
+        if (!route) return;
+        if (route.runtime === "v2") {
+          await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [found.owner, bot]);
+          return;
+        }
+        const mounted = await unmountDraft(this.lockedMounts, route.agent, found.draft_volume) ? null : await mountedDraft(this.lockedMounts, route.agent);
         await sql.query(`
           update builder_agents set open_bot = (select bot from app_bots where draft_volume = $2 and owner = $1 and bot <> $3), updated_at = now()
           where owner = $1`, [found.owner, mounted, bot]);
