@@ -2,13 +2,14 @@
 // question's row whenever it changes (rated, passed to the staff). Its buttons: That helped and That didn't help (only
 // the asker), and Ask the staff whenever the server has a way to reach them: tickets, or the help requests channel.
 import type { Button, ContentMessage, Ctx, InteractionEvent, MessageDeletedEvent, Row } from "camel-bots";
-import { escapeMarkdown, fillTemplate, fitText, idParts, isBusy, privately } from "../core/index.ts";
+import { escapeMarkdown, fillTemplate, fitText, idParts, privately } from "../core/index.ts";
 import { COPY, LIMITS, ROLE_PINGS, TICKETS_TYPE } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { aiPending, bumpDay, bumpNotes, dropFinishedDeletion, getQuestion, idList, notesById, readState, replyBlock,
   unlessBusy, updateQuestion, type Note, type Question, type QuestionChange, type State } from "./store.ts";
 import { learnWords } from "./words.ts";
 import { postCard } from "./staff.ts";
+import { agentOf, eraseReply } from "./agent.ts";
 
 /** How a member reaches the staff here: a ticket (the tickets module and TICKETS_TYPE), or the help requests channel. */
 export interface Way { tickets: boolean; channel: string | null }
@@ -145,29 +146,29 @@ export async function passToStaff(ctx: Ctx, core: HelpdeskCore, guild: string, r
 
 /** Erase a member's words, including a queued prompt. An in-flight turn then has no question left to answer. */
 export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, deleted: boolean, replyGone = false): Promise<void> {
-  if (row.prompt === "deleted") return;
+  if (row.prompt === "deleted" && !row.answer) return;
+  deleted = deleted || row.prompt === "deleted";
   const pending = aiPending(row);
-  const change: QuestionChange = { text: "", norm: "", prompt: deleted ? "deleted" : "edited",
-    ...(deleted || pending ? { answer_id: "" } : {}), ...(pending ? { status: "unknown", answer: "" } : {}) };
+  const change: QuestionChange = { text: "", norm: "", answer: "", prompt: deleted ? "deleted" : "edited",
+    ...(deleted || pending ? { answer_id: "" } : {}), ...(pending ? { status: "unknown" } : {}) };
   await updateQuestion(ctx, guild, row.id, change);
+  await agentOf(ctx, guild, row.user_id).reset();
+  await core.timers.cancel({ guild, kind: "forget", key: row.user_id });
   if (deleted) await dropFinishedDeletion(ctx, guild, { ...row, ...change }, (await core.settings(guild)).helpChannels);
-  if ((deleted || pending) && row.answer_id && !replyGone) {
-    await ctx.discord.delete(row.answer_id, row.channel_id).catch(async error => {
-      if (!isBusy(error)) return unlessBusy("answer not deleted")(error);
-      await core.timers.set({ guild, kind: "show", key: String(row.id), when: 30_000, data: { message: row.answer_id, channel: row.channel_id } });
-    });
-  }
+  if ((deleted || pending) && row.answer_id && !replyGone) await eraseReply(ctx, core, guild, row, pending);
 }
 
 /** A deleted answer still counts as a 👎 for the notes it used. */
 export async function questionsDeleted(event: MessageDeletedEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
-  const ids = JSON.stringify(event.messages);
+  const messages = event.messages?.filter(Boolean);
+  if (!messages?.length) return;
+  const ids = JSON.stringify(messages);
   const rows = await ctx.sql.query<Question>(
     "select * from helpdesk_questions where guild_id = ? and channel_id = ? and (message_id in (select value from json_each(?)) or answer_id in (select value from json_each(?)))",
     event.guild, event.channel, ids, ids);
   for (const row of rows) {
-    if (event.messages.includes(row.message_id)) {
-      await eraseQuestion(ctx, core, event.guild, row, true, event.messages.includes(row.answer_id));
+    if (messages.includes(row.message_id)) {
+      await eraseQuestion(ctx, core, event.guild, row, true, messages.includes(row.answer_id));
     } else if (row.mode) {
       await updateQuestion(ctx, event.guild, row.id, { status: "removed" });
       if (isAnswer(row.mode) && row.rating !== -1) await bumpNotes(ctx, event.guild, idList(row.notes), "unhelpful");

@@ -98,6 +98,7 @@ export const COPY = {
   // A posted answer.
   looking: "-# 🔎 Looking through the notes…",
   lookingQueued: "-# 🔎 Looking through the notes… A few questions are ahead of yours.",
+  changedWhileAnswering: "You changed your message, so ask again and I'll look.",
   sources: "-# From the notes. {titles}",
   general: "-# Not from this server's notes. I answered from what I know, so double-check it.",
   quoted: "-# This is the note as the staff wrote it.",
@@ -186,7 +187,7 @@ export const COPY = {
   weeklyTitle: "Help desk this week",
   weeklyAnswered: "I answered **{a}** questions. **{h}** people said it helped, and **{u}** said it didn't.",
   weeklyUnknown: "**{k}** questions I couldn't answer. The ones asked most are below.",
-  weeklyLine: "• “{question}” ({times})",
+  weeklyLine: "• {question} ({times})",
   seeUnanswered: "See unanswered questions",
 
   // Notes.
@@ -245,7 +246,7 @@ export const COPY = {
   // The unanswered list.
   unansweredHeading: "Questions I couldn't answer",
   unansweredSub: "-# {n} in the last 30 days. Newest first.",
-  unansweredItem: "**“{question}”**\n-# {name} · {time} · asked {times}",
+  unansweredItem: "**{question}**\n-# {name} · {time} · asked {times}",
   unansweredEmpty: "Nothing waiting. I answered everything in the last 30 days, or nobody asked.",
 
   // First-use tips on staff commands' private replies, the first that applies.

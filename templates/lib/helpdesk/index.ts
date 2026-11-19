@@ -126,16 +126,12 @@ export default defineModule({
   on: { "tickets:opened": (data, ctx, core) => ticketOpened(data.guild, data.ticket.opener, ctx, core) },
 
   async messageEdited(event, ctx, core) {
-    if (!event.guild) return;
+    if (!event.guild || !event.message?.id) return;
     const { id, content } = event.message;
     const row = await questionBy(ctx, event.guild, "message_id", id);
-    if (row && row.channel_id === event.channel) {
-      await eraseQuestion(ctx, core, event.guild, row, !asked(content, true));
-      // A staff member can also ask a question in a followed notes channel. Its edit must never become a note.
-      await syncDeleted({ guild: event.guild, channel: event.channel, messages: [id] }, ctx, core);
-      return;
-    }
-    await syncEdited(event, ctx, core);
+    const question = row?.channel_id === event.channel;
+    if (row && question) await eraseQuestion(ctx, core, event.guild, row, !asked(content, true));
+    await syncEdited(event, ctx, core, question);
   },
 
   async messageDeleted(event, ctx, core) {

@@ -36,8 +36,9 @@ export default (
               <Tag text="Check on them" tone="warning" when={row.checked} />
               <Text quote when={row.text}>{row.text}</Text>
               <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
+              <Text unless={row.said}>{row.where_line}</Text>
               <Text size="sm" tone="muted" format="channel" when={row.channel_id}>{row.channel_id}</Text>
-              <Text size="sm" tone="muted" when={row.where_line}>{row.where_line}</Text>
+              <Text size="sm" tone="muted" unless={row.channel_id}>{row.where_line}</Text>
               <DiscordLink channel={row.channel_id} message={row.message_id} label="Go to the question" when={row.message_id} />
               <Text size="sm" tone="muted" when={row.stands_line}>{row.stands_line}</Text>
               <Text size="sm" tone="muted" format="user" when={row.checked}>Marked by {row.checked_by}.</Text>
@@ -47,11 +48,12 @@ export default (
                 <Text title>Answer their question</Text>
                 <Text when={row.text}>“{row.text}”</Text>
                 <Text spoiler when={row.spoiler_text}>“{row.spoiler_text}”</Text>
+                <Text unless={row.said}>{row.where_line}</Text>
                 <Person name={row.name} time={row.at} />
                 <Field name="answer" label="Your answer" type="text" multiline max={1500} required />
                 <Field name="save" label="Save it as a note for everyone" type="boolean" default={false}
                   hint="Everyone can get a note's answer, so leave out anything private." />
-                <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }} required
+                <Field name="title" label="Note title" type="text" max={100} showIf={{ key: "save", equals: true }} required
                   hint="What the note answers, in a few words." />
               </Button>
               <Button action={bot.method("helpdesk_question")} args={{ action: "done", question: row.id }} label="Done" when={row.can_done} />
@@ -73,20 +75,22 @@ export default (
               <Tag text={row.tag} tone={row.tone} />
               <Text quote when={row.text}>{row.text}</Text>
               <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
+              <Text unless={row.said}>{row.where_line}</Text>
               <Text size="sm" tone="muted" format="channel" when={row.channel_id}>{row.channel_id}</Text>
-              <Text size="sm" tone="muted" when={row.where_line}>{row.where_line}</Text>
+              <Text size="sm" tone="muted" unless={row.channel_id}>{row.where_line}</Text>
               <Text size="sm" tone="muted" when={row.times_line}>{row.times_line}</Text>
               <Button action={bot.method("helpdesk_question")} args={{ action: "teach", question: row.id }} label="Teach me the answer" when={row.can_teach}
                 confirm="Write the answer they needed." submit="Save the answer">
                 <Text title>Teach me the answer</Text>
                 <Text when={row.text}>“{row.text}”</Text>
                 <Text spoiler when={row.spoiler_text}>“{row.spoiler_text}”</Text>
+                <Text unless={row.said}>{row.where_line}</Text>
                 <Text when={row.teach_line}>{row.teach_line}</Text>
                 <Text when={row.tell_why}>{row.tell_why}</Text>
                 <Field name="answer" label="The answer" type="text" multiline max={1500} required />
                 <Field name="save" label="Save it as a note for everyone" type="boolean" default={row.save_default}
                   hint="Everyone can get a note's answer, so leave out anything private." />
-                <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }} required
+                <Field name="title" label="Note title" type="text" max={100} showIf={{ key: "save", equals: true }} required
                   hint="What the note answers, in a few words." />
                 <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok}
                   hint="I'll mention them where they asked, and nobody else." />
@@ -183,8 +187,9 @@ export default (
               <Tag text={row.rating_tag} tone={row.rating_tone} when={row.rating_tag} />
               <Text quote when={row.text}>{row.text}</Text>
               <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
+              <Text unless={row.said}>{row.where_line}</Text>
               <Text size="sm" tone="muted" format="channel" when={row.channel_id}>{row.channel_id}</Text>
-              <Text size="sm" tone="muted" when={row.where_line}>{row.where_line}</Text>
+              <Text size="sm" tone="muted" unless={row.channel_id}>{row.where_line}</Text>
               <Text size="sm" tone="muted" format="user" when={row.checked}>Marked by {row.checked_by}.</Text>
             </Section>
           )}
@@ -255,12 +260,12 @@ export default (
       {(row) => (
         <Section>
           <Person name={row.name} time={row.at} />
-          <Tag text={row.tag} tone={row.tone} />
           <Tag text="Check on them" tone="warning" when={row.checked} />
-          <Text size="sm" tone="muted" when={row.checked}>Marked by {row.checked_by}.</Text>
+          <Text size="sm" tone="muted" when={row.can_uncheck}>Marked by {row.checked_by}.</Text>
           <Text quote when={row.text}>{row.text}</Text>
           <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
-          <Section columns={1}>
+          <Text unless={row.said}>{row.where_line}</Text>
+          <Section columns={1} when={row.said}>
             <Section title="I said" fact>
               <Text format="markdown">{row.said}</Text>
             </Section>
@@ -271,7 +276,7 @@ export default (
           <Section title="Where" fact when={row.channel_id}>
             <Text format="channel">{row.channel_id}</Text>
           </Section>
-          <Section title="Where" fact when={row.where_line}>
+          <Section title="Where" fact unless={row.channel_id}>
             <Text>{row.where_line}</Text>
           </Section>
           <DiscordLink channel={row.channel_id} message={row.message_id} label="Go to the question" when={row.message_id} />
@@ -293,11 +298,12 @@ export default (
             <Text title>Answer their question</Text>
             <Text when={row.text}>“{row.text}”</Text>
             <Text spoiler when={row.spoiler_text}>“{row.spoiler_text}”</Text>
+            <Text unless={row.said}>{row.where_line}</Text>
             <Person name={row.name} time={row.at} />
             <Field name="answer" label="Your answer" type="text" multiline max={1500} required />
             <Field name="save" label="Save it as a note for everyone" type="boolean" default={false}
               hint="Everyone can get a note's answer, so leave out anything private." />
-            <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }} required
+            <Field name="title" label="Note title" type="text" max={100} showIf={{ key: "save", equals: true }} required
               hint="What the note answers, in a few words." />
           </Button>
           <Button action={bot.method("helpdesk_question")} args={{ action: "done", question: row.id }} label="Done" when={row.can_done} />
@@ -307,12 +313,13 @@ export default (
             <Text title>Teach me the answer</Text>
             <Text when={row.text}>“{row.text}”</Text>
             <Text spoiler when={row.spoiler_text}>“{row.spoiler_text}”</Text>
+            <Text unless={row.said}>{row.where_line}</Text>
             <Text when={row.teach_line}>{row.teach_line}</Text>
             <Text when={row.tell_why}>{row.tell_why}</Text>
             <Field name="answer" label="The answer" type="text" multiline max={1500} required />
             <Field name="save" label="Save it as a note for everyone" type="boolean" default={row.save_default}
               hint="Everyone can get a note's answer, so leave out anything private." />
-            <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }} required
+            <Field name="title" label="Note title" type="text" max={100} showIf={{ key: "save", equals: true }} required
               hint="What the note answers, in a few words." />
             <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok}
               hint="I'll mention them where they asked, and nobody else." />
@@ -359,8 +366,9 @@ export default (
                   <Person name={row.name} time={row.at} />
                   <Text quote when={row.text}>{row.text}</Text>
                   <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
+                  <Text unless={row.said}>{row.where_line}</Text>
                   <Text size="sm" tone="muted" format="channel" when={row.channel_id}>{row.channel_id}</Text>
-                  <Text size="sm" tone="muted" when={row.where_line}>{row.where_line}</Text>
+                  <Text size="sm" tone="muted" unless={row.channel_id}>{row.where_line}</Text>
                 </Section>
               )}
             </List>

@@ -6,8 +6,8 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { canonicalZone, fitText, isBusy, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, DAILY_ANSWERS, LIMITS, PAGE, ROLE_PINGS, STARTER_NOTES, TICKETS_TYPE } from "./config.ts";
 import { SETTINGS, type HelpdeskCore, type HelpdeskSettings } from "./settings.ts";
-import { MARKED_ROW, NOT_PRIVATE, SHOWN, WAITING, WORDING, aiPending, askedPrivately, checkedIds, dropFinishedDeletion, getNote, getQuestion, helpRequest, idList,
-  questionChecks, questionMessage, questionWords, readState, replyBlock, setQuestionCheck, shownIn, shownRow, staffAnswered, utcDay, waiting, weekCounts, type Note, type Question } from "./store.ts";
+import { MARKED_ROW, NOT_PRIVATE, SHOWN, WAITING, WORDING, aiPending, answerHandled, askedPrivately, checkedIds, dropFinishedDeletion, erasedLine, getNote, getQuestion, helpRequest, idList,
+  questionChecks, questionMessage, readState, replyBlock, setQuestionCheck, shownIn, shownRow, staffAnswered, utcDay, waiting, weekCounts, type Note, type Question } from "./store.ts";
 import { addNotes, clean, deleteNote, editNote, ensureState } from "./notes.ts";
 import { mayStaff, recheckRequests, setPing, settingsChanged, workQuestion, type Refused } from "./staff.ts";
 import { importChannel, type Imported } from "./importer.ts";
@@ -173,26 +173,29 @@ function standsLine(q: Question, checked: boolean): string {
   return kept.length < lines.length ? ["…", ...kept].join(" ") : kept.join(" ");
 }
 
-function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: number, titles: Map<number, string>, zone: string, checkedBy: string, markWindow: boolean): Row {
+function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: number, titles: Map<number, string>, zone: string, checkedBy: string, view: string): Row {
   const isPrivate = askedPrivately(q), voice = q.channel_id === "", waits = waiting(q), unanswered = open(q);
+  const markWindow = view === "all" || view === "waiting";
   const recent = q.asked_at >= now - LIMITS.keepMs;
   const checked = !isPrivate && recent && Boolean(checkedBy);
   const followUp = checked && markWindow;
   const markedAnswer = followUp && !helpRequest(q);
-  const answered = markedAnswer ? staffAnswered(q) : q.status === "answered";
+  const answered = answerHandled(q, followUp);
+  const erased = erasedLine(q);
   const tell = tellOk(q, now), ask = `/${core.command("ask")}`;
-  const text = fitText(plainOf(questionWords(q), zone), ROW_TEXT), stands = standsLine(q, checked);
+  const text = fitText(plainOf(q.text, zone), ROW_TEXT), stands = view === "unanswered" ? "" : standsLine(q, checked);
   const tag = aiPending(q) ? "answering"
     : q.status === "answered" && q.mode !== "notes" && q.mode !== "general" ? "staffAnswered" : q.status;
   const tone = tag === "answered" || tag === "staffAnswered" ? "success" : tag === "unknown" || tag === "unsure" ? "warning"
     : tag === "removed" ? "danger" : ["answering", "staff", "limited", "dismissed"].includes(tag) ? "muted" : "default";
   const row: Row = {
     id: q.id, at: q.asked_at, name: voice ? PAGE.someoneInVoice : nameOf(q.user_name) || PAGE.someone,
-    said: fitText(tidy(q.answer || (q.quiet ? PAGE.quiet : COPY.iDidntKnow)), ROW_TEXT), tag: PAGE.tag[tag]!, tone,
+    // An erased message has neither a quote nor an "I said" block. Its where_line explains where the words went.
+    said: erased ? "" : fitText(tidy(q.answer) || (q.quiet ? PAGE.quiet : COPY.iDidntKnow), ROW_TEXT), tag: PAGE.tag[tag]!, tone,
     checked, checked_by: checked ? checkedBy : "", can_check: markWindow && !checked && !isPrivate && recent && !aiPending(q),
     can_uncheck: markWindow && checked,
     tell_ok: tell, can_take: (waits || followUp) && !q.claimed_by,
-    can_answer: (waits || markedAnswer) && !aiPending(q) && canAnswer(q) && !answered, can_done: waits,
+    can_answer: (waits || followUp) && !aiPending(q) && canAnswer(q) && !answered, can_done: waits,
     can_teach: unanswered, can_dismiss: unanswered, save_default: !isPrivate,
   };
   if (text) row[q.text.includes("||") ? "spoiler_text" : "text"] = text;
@@ -204,6 +207,7 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
   if (questionMessage(q)) row.message_id = q.message_id;
   if (isPrivate) row.where_line = PAGE.privately(ask);
   else if (voice) row.where_line = PAGE.inVoice;
+  else if (erased) row.where_line = erased;
   if (q.mode === "notes" || q.mode === "quote") {
     const sources = idList(q.notes).map(id => titles.get(id)).filter(Boolean).join(" · ");
     if (sources) row.sources_line = fitText(sources, 300);
@@ -214,9 +218,6 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
   if (times > 1) Object.assign(row, { times, times_line: PAGE.timesLine(times) });
   if (markedAnswer && answered) row.missing_line = PAGE.staffAnsweredAlready;
   else if ((waits || followUp) && !canAnswer(q)) row.missing_line = isPrivate ? PAGE.answerPrivate(ask) : PAGE.answerVoice;
-  // A question asked privately never lends its words to a note: no title from them, and Save starts off.
-  const title = isPrivate ? "" : plainOf(clean({ title: q.text, body: "" }).title, zone);
-  if (title) row.title_default = title;
   if (unanswered) {
     const asker = voice ? "" : nameOf(q.user_name);
     const teach = PAGE.teachLine(times, asker);
@@ -365,7 +366,7 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     // Times members wrote as Discord chips read in the server's own zone (one read of General's setting).
     const zone = await core.timezone(guild);
     return { rows: rows.map(row => questionRowOf(row, core, now, open(row) && row.text ? row.times ?? byWording.get(row.norm) ?? 1 : 1,
-      titles, zone, checks[row.id] ?? "", view === "all" || view === "waiting")), total: count!.total };
+      titles, zone, checks[row.id] ?? "", view)), total: count!.total };
   });
 }
 
@@ -465,7 +466,7 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     // The question's state (answered, dismissed, done, taken) is workQuestion's to check, for the cards and lists too;
     // the form's own checks below are for a question still in that state, so a stale one hears that first.
     const marked = (action === "answer" || action === "take" || action === "done") && recent && !askedPrivately(row) && Boolean((await questionChecks(ctx, guild))[id]);
-    const followUp = marked && (action === "take" || (action === "answer" && !helpRequest(row)));
+    const followUp = marked && (action === "take" || action === "answer");
     if (action === "answer" && aiPending(row)) who.refuse(PAGE.refusal.answering);
     if (action === "answer" && !helpRequest(row) && recent && !askedPrivately(row) && staffAnswered(row)) {
       who.refuse(marked ? PAGE.staffAnsweredAlready : PAGE.refusal.answeredAlready);

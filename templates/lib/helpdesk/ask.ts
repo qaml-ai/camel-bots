@@ -265,7 +265,7 @@ async function answer(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Pr
   // The placeholder was refused (shown in /settings): no turn to write into it.
   if (!q.private && !answerId) return updateQuestion(ctx, q.guild, id, { status: "unknown", mode: "" });
   const row = { id, user_id: q.user.id, user_name: q.user.name, status: "answering" };
-  const sent = await sendTurn(ctx, core, q.guild, row, { text, images: q.images }, q.private);
+  const sent = await sendTurn(ctx, core, q.guild, row, { text, images: q.images, earlierId: earlier?.id }, q.private);
   if (sent === "sent") return;
   if (q.private) {
     const said = sent === "budget" ? `${COPY.aiPaused} ${staffEnding(way)}` : COPY.answeringMany;

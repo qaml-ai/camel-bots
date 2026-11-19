@@ -10,8 +10,8 @@ import {
 import { COPY, LIMITS, PAGE, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import {
-  STAFF_POSTED, aiPending, askedPrivately, closeSameWording, dropFinishedDeletion, getQuestion, helpRequest, questionMessage, questionWords, readState, setQuestionCheck,
-  setStaffDown, shownRow, staffAnswered, teachForm, unansweredGroups, unlessBusy, updateQuestion, waiting, weekCounts, withoutClaim, type Question, type QuestionChange,
+  STAFF_POSTED, aiPending, answerHandled, askedPrivately, closeSameWording, dropFinishedDeletion, erasedLine, getQuestion, helpRequest, questionMessage, readState, setQuestionCheck,
+  setStaffDown, shownRow, teachForm, unansweredGroups, unlessBusy, updateQuestion, waiting, weekCounts, withoutClaim, type Question, type QuestionChange,
 } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
 import { saveNote, saveTicked, teachQuestion } from "./notes.ts";
@@ -92,8 +92,8 @@ function whereLine(core: HelpdeskCore, guild: string, row: Question): string {
 /** A card, from its question's row. `mentions`: the line above its heading, when it's first posted. */
 function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: CardKind, mentions = ""): LayoutMessage {
   const title = { unanswered: COPY.unansweredTitle, request: row.user_id ? COPY.requestTitle : COPY.someoneInVoice }[kind];
-  const texts = [mentions, `## ${fillTemplate(title, { name: escapeMarkdown(row.user_name) })}`, quoted(fitText(questionWords(row), 500))];
-  texts.push(`${COPY.iSaid}\n${isAnswer(row.mode) && row.answer ? fitText(row.answer, 300) : COPY.iDidntKnow}`);
+  const texts = [mentions, `## ${fillTemplate(title, { name: escapeMarkdown(row.user_name) })}`, erasedLine(row) || quoted(fitText(row.text, 500))];
+  if (!erasedLine(row)) texts.push(`${COPY.iSaid}\n${isAnswer(row.mode) && row.answer ? fitText(row.answer, 300) : COPY.iDidntKnow}`);
   texts.push(whereLine(core, guild, row), (JSON.parse(row.card_lines || "[]") as string[]).join("\n"));
   const button = (action: string, label: string, style: Button["style"], modal?: string): Button =>
     ({ type: "button", customId: `helpdesk:card:${action}`, label, style, ...(modal ? { modal } : {}) });
@@ -233,10 +233,9 @@ export async function workQuestion(
     if (action === "answer" && aiPending(row)) return finish(refuse("answering", PAGE.refusal.answering));
     if (!options.followUp && !waiting(row)) return finish(refuse("done", COPY.doneAlready));
     if (action === "take" && row.claimed_by) return finish(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
-    // A new help request starts with status "handed", even if Teach previously reached the asker.
-    if (action === "answer" && (options.followUp ? staffAnswered(row) : row.status === "answered")) return finish(refuse("handled", COPY.handledAlready));
+    if (action === "answer" && answerHandled(row, options.followUp === true)) return finish(refuse("handled", COPY.handledAlready));
   }
-  const closesUnanswered = options.followUp && action === "answer" && kind === "unanswered" && !row.card_done;
+  const closesUnanswered = options.followUp && !helpRequest(row) && action === "answer" && kind === "unanswered" && !row.card_done;
   const fits = closesUnanswered || kind === (action === "teach" || action === "dismiss" ? "unanswered" : "request");
   const staff = escapeMarkdown(actor.name);
   /** The card with more lines (and changes), saved, then shown. */
@@ -348,7 +347,9 @@ export async function weeklySummary(timer: Timer, ctx: Ctx, core: HelpdeskCore):
   const week = await weekCounts(ctx, guild, settings.helpChannels);
   if (settings.unknownToStaff !== "weekly" || !settings.staffChannel || !week.asked) return;
   const top = (await unansweredGroups(ctx, guild, Date.now() - 7 * 86_400_000, settings.helpChannels)).sort((a, b) => b.times - a.times).slice(0, 5);
-  const asked = top.map(row => fillTemplate(COPY.weeklyLine, { question: unmentioned(fitText(questionWords(row).replace(/\s+/g, " "), 100)), times: times(row.times) }));
+  const asked = top.map(row => fillTemplate(COPY.weeklyLine, {
+    question: erasedLine(row) || `“${unmentioned(fitText(row.text.replace(/\s+/g, " "), 100))}”`, times: times(row.times),
+  }));
   await core.post({ guild, channel: settings.staffChannel, purpose: "weekly" }, card({
     title: COPY.weeklyTitle,
     text: [fillTemplate(COPY.weeklyAnswered, { a: week.answered, h: week.helpful, u: week.unhelpful }), [fillTemplate(COPY.weeklyUnknown, { k: week.unanswered }), ...asked].join("\n")],

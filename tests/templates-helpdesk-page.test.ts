@@ -60,8 +60,8 @@ test("the compiled page has its tab and note-window fetches, four methods and th
   const tree = [...nodes(page.root)];
   const counts: Record<string, number> = {};
   for (const node of tree) counts[node.t] = (counts[node.t] ?? 0) + 1;
-  assert.deepEqual(counts, { Page: 1, Section: 35, Text: 81, Button: 19, Chart: 1, DiscordLink: 3, Field: 36, FieldList: 1, Form: 7,
-    List: 5, Person: 7, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 7, Window: 2 });
+  assert.deepEqual(counts, { Page: 1, Section: 35, Text: 90, Button: 19, Chart: 1, DiscordLink: 3, Field: 36, FieldList: 1, Form: 7,
+    List: 5, Person: 7, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 6, Window: 2 });
   assert.deepEqual(page.data.slice(0, -1).map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, literal(v)]))]), fetches);
   assert.deepEqual(page.data.at(-1), { name: "helpdesk_questions", args: { view: { lit: "rated" }, note: { row: ["id"] } } });
   const methods = ["helpdesk_add", "helpdesk_note", "helpdesk_question", "helpdesk_settings"];
@@ -134,12 +134,9 @@ test("follow-up buttons, warning tags and the marker's name are bound inside the
       assert.deepEqual(tags[0]?.p?.unless, { row: ["checked"] });
       assert.deepEqual(tags[2]?.p?.when, { row: ["rating_tag"] });
     }
-    if (part === question) {
-      const status = tags.find(n => n.p?.text && "row" in n.p.text)!;
-      assert.deepEqual([status.p?.text, status.p?.tone, status.p?.when, status.p?.unless], [{ row: ["tag"] }, { row: ["tone"] }, undefined, undefined]);
-    }
+    if (part === question) assert.deepEqual(tags, [tag]);
     const by = children.find(n => n.t === "Text" && n.c?.some(c => !isPageNode(c) && "row" in c && c.row[0] === "checked_by"))!;
-    assert.deepEqual(by.p?.when, { row: ["checked"] });
+    assert.deepEqual(by.p?.when, { row: [part === question ? "can_uncheck" : "checked"] });
     if (part === waiting) assert.deepEqual(children[children.indexOf(by) - 1]?.p?.when, { row: ["stands_line"] });
     assert.deepEqual(rows.map(row => by.c!.map(c => !isPageNode(c) && resolveValue(c, { row })).join("")),
       ["Marked by @Bo.", `Marked by ${IDS.cy}.`]);
@@ -210,7 +207,9 @@ test("the page binds the AI bar, staff form and question windows to their displa
   for (const button of buttons) {
     const title = [...nodes(button)].find(n => n.t === "Field" && literal(n.p?.name) === "title")!;
     assert.deepEqual([literal(title.p?.label), title.p?.default, literal(title.p?.showIf), literal(title.p?.required)],
-      ["Note title", { row: ["title_default"] }, { key: "save", equals: true }, true]);
+      ["Note title", undefined, { key: "save", equals: true }, true]);
+    const notice = button.c!.filter(isPageNode).find(n => n.p?.unless && "row" in n.p.unless && n.p.unless.row[0] === "said");
+    assert.deepEqual([notice?.t, notice?.c, notice?.p?.quote], ["Text", [{ row: ["where_line"] }], undefined]);
   }
   for (const key of ["text", "spoiler_text"]) {
     const bound = { row: [key] };
@@ -282,7 +281,7 @@ test("waiting requests start with the oldest hand-off, and private and voice req
   const raw = question(rig, seed.claimed);
   assert.deepEqual(claimed, { ...unmarked, id: raw.id, at: raw.asked_at, name: raw.user_name, text: raw.text, said: COPY.iDidntKnow, tag: PAGE.tag.handed,
     tone: "default", tell_ok: true, can_take: false, can_answer: true, can_done: true, can_teach: false, can_dismiss: false, save_default: true,
-    title_default: raw.text, channel_id: HELP, message_id: raw.message_id, stands_line: "kai is on it." });
+    channel_id: HELP, message_id: raw.message_id, stands_line: "kai is on it." });
   assert.deepEqual([privateRow!.can_take, privateRow!.can_answer, privateRow!.can_done, privateRow!.missing_line, privateRow!.where_line, privateRow!.channel_id, privateRow!.message_id],
     [true, false, true, PAGE.answerPrivate("/ask"), PAGE.privately("/ask"), undefined, undefined]);
   assert.deepEqual([voice!.name, voice!.can_answer, voice!.where_line, voice!.missing_line], [PAGE.someoneInVoice, false, PAGE.inVoice, PAGE.answerVoice]);
@@ -298,7 +297,7 @@ test("unanswered groups show their newest question, the number Teach and Dismiss
     const q = question(rig, group.at(-1)!), n = group.length;
     assert.ok(n > 1);
     // The count is the row's small line (one tag per row); Teach tells only this row's asker, and says so.
-    assert.deepEqual(rows[i], { ...unmarked, can_check: false, id: q.id, at: q.asked_at, name: q.user_name, text: q.text, title_default: q.text, tag: PAGE.tag[q.status], tone: "warning",
+    assert.deepEqual(rows[i], { ...unmarked, can_check: false, id: q.id, at: q.asked_at, name: q.user_name, text: q.text, tag: PAGE.tag[q.status], tone: "warning",
       said: PAGE.quiet, times: n, times_line: PAGE.timesLine(n), channel_id: HELP, message_id: q.message_id,
       can_take: false, can_done: false, can_answer: false, can_teach: true, can_dismiss: true, tell_ok: i !== 2, save_default: true,
       teach_line: PAGE.teachLine(n, q.user_name), dismiss_line: PAGE.dismissLine(n), ...(i === 2 ? { tell_why: PAGE.tellOld } : {}) });
@@ -330,7 +329,7 @@ test("question filters, words, names and exact user IDs find only matching visib
   const quoted = visible.find(q => q.status === "quoted" && q.rating === -1)!;
   const [row] = (await read(rig, "questions", { view: "all", what: "quoted", rating: "unhelped" })).rows;
   const source = rig.query("select title from helpdesk_notes where guild_id = ? and id = ?", guild, JSON.parse(quoted.notes)[0])[0]!;
-  assert.deepEqual(row, { ...unmarked, id: quoted.id, at: quoted.asked_at, text: quoted.text, title_default: quoted.text, name: quoted.user_name,
+  assert.deepEqual(row, { ...unmarked, id: quoted.id, at: quoted.asked_at, text: quoted.text, name: quoted.user_name,
     channel_id: quoted.channel_id, message_id: quoted.message_id, sources_line: source.title, said: quoted.answer, tag: PAGE.tag.quoted, tone: "default",
     rating_tag: PAGE.rating.unhelped, rating_tone: "danger", tell_ok: Date.now() - quoted.asked_at < 7 * DAY,
     can_take: false, can_done: false, can_answer: false, can_teach: false, can_dismiss: false, save_default: true });
@@ -469,7 +468,7 @@ test("spoilers are concealed, long questions are cut, and a question about self-
   for (const item of rows) assert.ok(!Object.hasOwn(item, "question_md"));
   assert.match(row(seed.markup).said, new RegExp(KAI.id));
   const q = question(rig, seed.distress);
-  assert.deepEqual(row(q.id), { ...unmarked, id: q.id, at: q.asked_at, name: q.user_name, text: distressWords, title_default: distressWords, said: q.answer,
+  assert.deepEqual(row(q.id), { ...unmarked, id: q.id, at: q.asked_at, name: q.user_name, text: distressWords, said: q.answer,
     tag: PAGE.tag.answered, tone: "success", channel_id: HELP, message_id: q.message_id, tell_ok: true,
     can_take: false, can_answer: false, can_done: false, can_teach: false, can_dismiss: false, save_default: true });
 });

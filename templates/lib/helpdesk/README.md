@@ -42,6 +42,8 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   receipt. Marking that question again lets staff track a follow-up in Discord. The page refuses a second Answer
   through the mark. If the member then asks for staff, the new help request has its own Answer.
   Older rows can have a card line as their only record of a direct post. Delivery on those rows is unknown.
+  A question taught before this release has no stored fact that staff told the asker. For the rest of its 30 days,
+  staff can mark it and answer it again.
   A Teach that saved a note and told nobody puts “Done by {staff}.” on the card. Staff can still follow up.
   A question the lists hide (`SHOWN`) is gone to the cards too, and Dismiss and Teach close only the shown ones
   worded the same way. Ping me puts staff on the ping list. Ping a role (off until `ROLE_PINGS`) pings a role.
@@ -97,7 +99,7 @@ The page calls the answers the AI writes "AI answers", and a note sent as writte
   Answer posts where the person asked and mentions them.
   A staff member can answer a marked question after Teach's seven-day tell limit because it is their own follow-up.
   I'll take it claims a marked question or an open request. A new request card shows the existing claim. Done finishes
-  an open request. A marked request stays in Waiting after Done. With tickets
+  an open request. A marked request stays in Waiting after Done and staff can still answer it there. With tickets
   (`TICKETS_TYPE`) most requests are tickets.
 - **Couldn't answer**: one row per wording, newest first, 30 days, how many times it was asked in the row's small
   line; Teach me the answer (the question in quotation marks, whose it is and how often it was asked; Save it as a
@@ -118,7 +120,7 @@ The page calls the answers the AI writes "AI answers", and a note sent as writte
   while it is unanswered or went to the staff; answered ones are counted, never listed. A mention in a question reads
   "someone", "a role" or "a channel", and a Discord time is written out in the server's time zone; the question
   window shows it whole, as their message. The rows open the question window. A marked row shows Check on them in
-  the status slot, followed by its rating if any, and names the marker. Its window shows the status and the mark.
+  the status slot, followed by its rating if any, and names the marker. Its window shows the mark.
   Managers can mark shown, public questions from the last 30 days in their Questions or Waiting window, once the
   AI has finished any queued or active turn. Managers can clear a mark there or on the Waiting row. Clearing it
   also releases the claim if the question never became a help request. The mark stays on the manager page.
@@ -136,15 +138,18 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
 ### Privacy on the page and cards
 
 - Answer and Teach's tell mention the asker in the original channel and post the staff's answer. The SDK's
-  `discord.send` has no reply reference, so both omit the question text. An edit erases the stored text and wording.
+  `discord.send` has no reply reference, so both omit the question text. An edit or deletion erases the stored
+  words and the bot's stored answer. It resets that member's AI conversation in the server and cancels its forget timer.
+  If the question was queued or the AI was answering it, the placeholder changes to “You changed your message, so ask
+  again and I'll look.” The result of that turn is discarded.
   The page says “They edited their message.” and links to Discord. Each erased question stands on its own in
-  Couldn't answer. Its words supply neither a note title nor other ways people ask.
-- A deletion or an edit with no words removes the question and the bot's reply. If a mark or open request still
+  Couldn't answer. If the message also supplied a synced note, that note follows its source's edits as usual.
+- A deletion or an edit with no words removes the question and the bot's finished reply. If a mark or open request still
   needs follow-up, staff keep the row, its claim and “They deleted their message.” An answer still mentions the
   asker. The row goes once they are answered, or once both the mark and open request are cleared. A card already
   in Discord can show the old words until it is drawn again.
-- Answer and Teach on the page require a title when saving a note. Staff see the suggested title before submitting
-  and can change it. Both Discord Teach forms require a title. A help request card's Answer with Save ticked and
+- Answer and Teach on the page start with an empty note title. Staff type a title when saving a note.
+  Both Discord Teach forms require a title. A help request card's Answer with Save ticked and
   an empty title sends the answer and tells staff that the note was skipped.
 - A question asked privately (`faq ask`, by its mode or its shape: `askedPrivately` in `store.ts`) is never answered
   back, told, or put in a note in its own words. Teach for it has Save it as a note off to start, no title from their
@@ -188,8 +193,9 @@ them as they will be, and Edit note or Remove note writes them first.
   privately). `rows` and `total`. Each row: `id at name said tag tone tell_ok can_take can_answer can_done can_teach
   can_dismiss checked checked_by can_check can_uncheck` (`checked_by` is the marker's user id or an empty string), and
   `text` or `spoiler_text`, `rating_tag rating_tone channel_id message_id where_line sources_line
-  stands_line staff_answer times times_line missing_line teach_line dismiss_line title_default tell_why` when they
-  apply. `said` and `staff_answer` are markdown; the rest are plain.
+  stands_line staff_answer times times_line missing_line teach_line dismiss_line tell_why` when they
+  apply. For an erased message, `where_line` holds the notice and `said` is empty. The optional `title_default`
+  field stays in the schema for older pages. `said` and `staff_answer` hold markdown.
 - `helpdesk_notes`: `page`, `limit`, `q`, `source` (all, staff, import, file, setup, tickets), `show` (all, flagged,
   unused), `order` (used: rated down first, then by uses; newest; title). `rows` (`id title tag uses helpful unhelpful
   body also_list source_line uses_line remove_line`, and `flag flag_tone also_line source_channel source_message

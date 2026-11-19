@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { Rpc } from "../src/runtime/rpc.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { cleanAnswer, parseUsed } from "../templates/lib/helpdesk/agent.ts";
@@ -29,14 +30,14 @@ const text = (action: unknown) => textOf((action as { message?: unknown }).messa
 const later = (rig: TemplateRig) => rig.exec("delete from core_cooldowns");
 
 /** A bot with the help desk (and probe modules of its own), its config.ts changed by `config`. */
-async function start(options: { more?: string[]; probes?: Record<string, string>; config?: Array<[string, string]> } = {}): Promise<TemplateRig> {
+async function start(options: { storage?: "bot" | "server"; more?: string[]; probes?: Record<string, string>; config?: Array<[string, string]> } = {}): Promise<TemplateRig> {
   const { files, modules } = await assembleTemplate(["helpdesk", ...(options.more ?? [])]);
   for (const [from, to] of options.config ?? []) {
     assert.ok(files["lib/helpdesk/config.ts"]!.includes(from), from);
     files["lib/helpdesk/config.ts"] = files["lib/helpdesk/config.ts"]!.replace(from, to);
   }
   for (const [id, code] of Object.entries(options.probes ?? {})) files[`lib/${id}/index.ts`] = code;
-  if (options.probes) files["bot.ts"] = botTs([...modules, ...Object.keys(options.probes)]);
+  if (options.probes || options.storage) files["bot.ts"] = botTs([...modules, ...Object.keys(options.probes ?? {})], Boolean(options.storage), options.storage);
   const rig = await TemplateRig.start(files, pool);
   ok(await rig.command("help"));
   return rig;
@@ -93,6 +94,104 @@ const lastQuestion = (rig: TemplateRig) => questions(rig).at(-1)!;
 const unansweredText = async (rig: TemplateRig) => textOf(lastMessage(await rig.command("faq unanswered")));
 
 const CHECKED = { asks: 0.95, answered: 0.9, best: ["n1", 0.9] as [string, number], topic: 0.9, supported: 0.9, refuses: 0.05 };
+
+for (const storage of ["server", "bot"] as const) {
+  test(`erasing a question resets only its member's conversation, cancels forget and clears the stored AI answer (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
+      await note(rig, "Bookings", "Contact the host.");
+      decide(rig, CHECKED);
+      const forget = () => rig.query<{ key: string }>("select key from core_timers where module = 'helpdesk' and guild = ? and kind = 'forget' order by key", IDS.guildA).map(r => r.key);
+      for (const user of [cy, bo]) {
+        ok(await rig.message("Can I change booking 5814?", { user }));
+        ok(await rig.agent({ text: "Ask the host about booking 5814.\nNotes: 1" }));
+      }
+      assert.deepEqual(forget(), [bo.id, cy.id].sort());
+      const row = lastQuestion(rig);
+      ok(await rig.click(`helpdesk:staff:${row.id}`, { user: bo, messageId: row.answer_id }));
+      const card = lastQuestion(rig).card_id;
+      for (const deletedNow of [false, true]) {
+        const followUp = () => rig.message("What time is the next walk?", { user: bo, mentionsBot: true });
+        if (!deletedNow) {
+          rig.refusals.set("agent.send", SERVICE_BUSY);
+          ok(await followUp());
+          assert.equal(lastQuestion(rig).status, "waiting");
+          const [{ prompt }] = rig.query<{ prompt: string }>("select prompt from helpdesk_questions where id = ?", lastQuestion(rig).id);
+          assert.doesNotMatch(prompt, /5814/);
+          rig.refusals.delete("agent.send");
+        }
+        // The rig records sends. Observe the SDK reset at the runtime bridge before the rig's no-op host receives it.
+        const received = t.mock.method(Rpc.prototype, "receive");
+        const erased = deletedNow ? await deleted(rig, row.message_id) : await raw(rig, {
+          kind: "messageEdited", user: bo, message: { id: row.message_id, content: "New words", editedAt: Date.now() },
+        });
+        ok(erased);
+        const resets = received.mock.calls.flatMap(({ arguments: [m] }) => m.type === "request" && m.params.name === "agent_reset" ? [m.params.args] : []);
+        received.mock.restore();
+        assert.deepEqual(resets, [{ key: KEY(bo.id), name: "helpdesk" }]);
+        assert.deepEqual(forget(), [cy.id]);
+        assert.deepEqual(rig.query("select text, norm, answer from helpdesk_questions where guild_id = ? and id = ?", IDS.guildA, row.id),
+          [{ text: "", norm: "", answer: "" }]);
+        const page = await rig.pageAs("owner", "data", "helpdesk_questions", { view: "waiting" });
+        ok(page);
+        const notice = deletedNow ? "They deleted their message." : "They edited their message.";
+        const [listed] = (page.outcome.result as { rows: Array<{ said: string; where_line: string; text?: string }> }).rows;
+        assert.deepEqual([listed!.said, listed!.where_line, listed!.text], ["", notice, undefined]);
+        const next = deletedNow ? await followUp() : await nextTimer(rig, "drain");
+        ok(next);
+        assert.equal(next.agentSends[0]!.key, KEY(bo.id));
+        assert.match(next.agentSends[0]!.text, /What time is the next walk\?/);
+        assert.doesNotMatch(next.agentSends[0]!.text, /5814|New words/);
+        ok(await rig.agent({ text: "Contact the host.\nNotes: 1" }));
+        assert.ok(forget().includes(bo.id));
+        if (!deletedNow) {
+          const redraw = await rig.click(`helpdesk:card:take:${row.id}`, { user: ada, channel: STAFF, messageId: card });
+          ok(redraw);
+          assert.ok(text(edits(redraw)[0]).split("\n").includes(notice));
+          assert.doesNotMatch(text(edits(redraw)[0]), /5814|> They edited/);
+        }
+      }
+    });
+
+  test(`erasing an active or queued turn edits its placeholder and discards its result (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "each" });
+      await note(rig, "Opening hours", "Open at noon.");
+      const judged = decide(rig, CHECKED);
+      for (const scenario of ["active", "queued", "queued with a busy edit"]) {
+        const queued = scenario !== "active";
+        if (queued) rig.refusals.set("agent.send", SERVICE_BUSY);
+        const asked = await rig.message("When do you open?", { user: bo, mentionsBot: true });
+        ok(asked);
+        const q = lastQuestion(rig);
+        assert.equal(q.status, queued ? "waiting" : "answering");
+        if (scenario === "queued with a busy edit") rig.refusals.set(`edit:${q.answer_id}`, "slow down: Discord is rate limiting this bot");
+        let changed = queued ? await deleted(rig, q.message_id) : await raw(rig, {
+          kind: "messageEdited", user: bo, message: { id: q.message_id, content: "Changed words", editedAt: Date.now() },
+        });
+        ok(changed);
+        if (scenario === "queued with a busy edit") {
+          assert.deepEqual(changed.actions, []);
+          rig.refusals.delete(`edit:${q.answer_id}`);
+          changed = await nextTimer(rig, "show");
+        }
+        assert.deepEqual(changed.actions.map(a => a.type), ["edit"]);
+        const [edit] = edits(changed);
+        assert.deepEqual([edit!.channel, edit!.messageId, edit!.message.content], [HELP, q.answer_id, "You changed your message, so ask again and I'll look."]);
+        assert.deepEqual(components(edit!.message), []);
+        rig.refusals.delete("agent.send");
+        const checks = judged.length;
+        const late = queued ? await nextTimer(rig, "drain") : await rig.agent({ text: "Old words from the cancelled turn.\nNotes: 1" });
+        ok(late);
+        assert.deepEqual([late.actions, late.agentSends, judged.length], [[], [], checks]);
+        const rows = rig.query("select text, answer, prompt, status from helpdesk_questions where guild_id = ? and id = ?", IDS.guildA, q.id);
+        assert.deepEqual(rows, queued ? [] : [{ text: "", answer: "", prompt: "edited", status: "unknown" }]);
+        assert.equal(rig.query("select key from core_timers where kind = 'forget'").length, 0);
+      }
+    });
+}
 
 const ROLE_ON: Array<[string, string]> = [["export const ROLE_PINGS: boolean = false;", "export const ROLE_PINGS: boolean = true;"]];
 

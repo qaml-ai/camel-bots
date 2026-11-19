@@ -98,12 +98,15 @@ export const aiPending = (q: Question) => q.status === "waiting" || q.status ===
 
 // A queued prompt is JSON. Once the words are cleared, this field records why; the message id still identifies
 // the public question on repeated events, even after its link is gone.
-export const questionWords = (q: Question) => q.prompt === "deleted" ? COPY.deletedMessage : q.prompt === "edited" ? COPY.editedMessage : q.text;
+export const erasedLine = (q: Question) => q.prompt === "deleted" ? COPY.deletedMessage : q.prompt === "edited" ? COPY.editedMessage : "";
+export const questionWords = (q: Question) => erasedLine(q) || q.text;
 export const questionMessage = (q: Question) => q.prompt === "deleted" ? "" : q.message_id;
 // staff_answer holds the block added to a bot reply, or this receipt when staff reached the asker in a separate post.
 export const STAFF_POSTED = "posted";
 export const replyBlock = (q: Pick<Question, "staff_answer">) => q.staff_answer === STAFF_POSTED ? "" : q.staff_answer;
 export const staffAnswered = (q: Question) => Boolean(q.staff_answer);
+// A new request starts with status "handed", even when Teach already reached the asker.
+export const answerHandled = (q: Question, followUp: boolean) => followUp && !helpRequest(q) ? staffAnswered(q) : q.status === "answered";
 /** Teach's form for a question: one asking for a title of the staff's own when it was asked privately (its words stay out). */
 export const teachForm = (q: Pick<Question, "mode" | "message_id" | "channel_id">) => (askedPrivately(q) ? "helpdesk-teach-private" : "helpdesk-teach");
 /** The ids in a JSON list (a question's notes). */
@@ -192,7 +195,7 @@ export async function setQuestionCheck(ctx: Ctx, guild: string, row: Question, b
   const checks = await questionChecks(ctx, guild);
   if (Boolean(checks[id]) === Boolean(by)) return true;
   delete checks[id];
-  // A channel can leave the help desk or a question can age out before the daily sweep.
+  // Fixed SQL mirrors SHOWN and NOT_PRIVATE above. A question can also age out before the daily sweep.
   const kept = await ctx.sql.query<{ id: number }>(
     `select id from helpdesk_questions where guild_id = ?
      and not (quiet = ? and channel_id not in (select value from json_each(?)))
