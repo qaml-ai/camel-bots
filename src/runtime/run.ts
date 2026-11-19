@@ -15,6 +15,7 @@ import { imageInfo } from "./image-info.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 import { EventSecrets, usesSecrets } from "./secrets.ts";
 import { EventClock } from "./event-clock.ts";
+import { mapStack } from "./source-map.ts";
 
 /** The sandbox's side of an event (prelude.js): a function expression, called with the event, script, handler and limits. */
 export const PRELUDE = readFileSync(new URL("./prelude.js", import.meta.url), "utf8");
@@ -182,7 +183,9 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   const readOnly = event.kind === "page" && event.op === "data";
   const started = performance.now();
   const logs: Log[] = [];
-  const log = (line: Log) => {
+  // A logged error's stack names the bot's files and lines, as the event's error does.
+  const log = (logged: Log) => {
+    const line = { ...logged, message: mapStack(logged.message, options.version) };
     logs.push(line);
     try { host.log(line.level, line.message); } catch {}
   };
@@ -233,7 +236,8 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
       if (words !== null) return outcome({ ok: false, reason: "refused", error: words, ...cpu });
       return outcome({ ok: false, reason: "code", error: "call.refuse was given no words to show: give it a short line of plain text", ...cpu });
     }
-    return outcome({ ok: false, reason: "code", error: [result.error.message, result.error.stack].filter(Boolean).join("\n"), ...cpu });
+    // Its stack's places in the script, said as the bot's files and lines (source-map.ts): what everyone reads of it.
+    return outcome({ ok: false, reason: "code", error: [result.error.message, mapStack(result.error.stack, options.version)].filter(Boolean).join("\n"), ...cpu });
   } catch (error) {
     const message = errorText(error);
     if (/CPU limit exceeded|SIGXCPU/.test(message)) return outcome({ ok: false, reason: "cpu", error: `CPU limit exceeded: the handler used over ${limits.cpuMs} ms of CPU`, cpuMs: limits.cpuMs });

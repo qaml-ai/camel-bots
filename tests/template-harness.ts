@@ -495,15 +495,15 @@ export class TemplateRig {
   static async start(from: string[] | Record<string, string>, pool: V8Exec): Promise<TemplateRig> {
     const files = Array.isArray(from) ? (await assembleTemplate(from)).files : from;
     const code = codeOf(files);
-    const { script, manifest } = await bundleBot(code, "bot.ts", { pool });
-    return new TemplateRig({ bot: BOT, version: 1, script, manifest, createdAt: 0 }, pool);
+    const { script, sourceMap, manifest } = await bundleBot(code, "bot.ts", { pool });
+    return new TemplateRig({ bot: BOT, version: 1, script, sourceMap, manifest, createdAt: 0 }, pool);
   }
 
   /** Run new code against the same database (a new version of the bot, released). */
   async update(files: Record<string, string>): Promise<void> {
     const code = codeOf(files);
-    const { script, manifest } = await bundleBot(code, "bot.ts", { pool: this.pool });
-    this.version = { ...this.version, version: this.version.version + 1, script, manifest };
+    const { script, sourceMap, manifest } = await bundleBot(code, "bot.ts", { pool: this.pool });
+    this.version = { ...this.version, version: this.version.version + 1, script, sourceMap, manifest };
   }
 
   close() {

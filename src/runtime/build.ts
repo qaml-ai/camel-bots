@@ -1,6 +1,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { posix } from "node:path";
 import { context, type Plugin } from "esbuild";
+import { leanSourceMap } from "./source-map.ts";
 import type { Job, Response } from "./typecheck-worker.ts";
 
 /**
@@ -103,11 +104,23 @@ export class Builds {
 
   /** The bot's files bundled to one script that sets `__bot` to the entry's exports, or a BundleError: what esbuild says, or a limit. */
   async bundle(sources: Record<string, string>, entry: string): Promise<string> {
+    return (await this.bundleMapped(sources, entry)).script;
+  }
+
+  /**
+   * `bundle`'s script and its source map. The script is the code as written less its whitespace and comments (names,
+   * syntax and code are kept): about a fifth smaller, for v8-exec's code limit. The map is esbuild's, without the
+   * sources' text and kept lean (leanSourceMap): from a place in the script to the bot's file and line. It is ours,
+   * kept beside the version and never given to bot code; the script doesn't name it.
+   */
+  async bundleMapped(sources: Record<string, string>, entry: string): Promise<{ script: string; sourceMap: string }> {
     checkSize(sources);
     if (!Object.hasOwn(sources, entry)) throw problem("No entry", `The entry ${entry} is not among the bot's files`);
     const build = await context({
       entryPoints: [entry], bundle: true, write: false, format: "iife", globalName: "__bot", platform: "neutral", target: "es2023",
       plugins: [files(sources)], logLevel: "silent", legalComments: "none", charset: "utf8",
+      // Written nowhere (write: false); esbuild names its two outputs after it.
+      outfile: "bot.js", minifyWhitespace: true, sourcemap: "external", sourcesContent: false,
     });
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -115,7 +128,8 @@ export class Builds {
         build.rebuild(),
         new Promise<never>((_, reject) => { timer = setTimeout(() => { void build.cancel(); reject(tooLong(this.limits.wallMs)); }, this.limits.wallMs); }),
       ]);
-      return built.outputFiles![0].text;
+      const outputs = built.outputFiles!;
+      return { script: outputs.find(file => !file.path.endsWith(".map"))!.text, sourceMap: leanSourceMap(outputs.find(file => file.path.endsWith(".map"))!.text) };
     } catch (error) {
       const errors = (error as { errors?: { text: string; location?: { file: string; line: number } | null }[] }).errors;
       if (!errors) throw error;

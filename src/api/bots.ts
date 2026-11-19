@@ -1081,13 +1081,13 @@ export class Bots {
     return row;
   }
 
-  async runPage(bot: string, user: string, build: { script: string; manifest: BotManifest; generation: number } | { generation: undefined } | undefined, event: import("../types.ts").PageEvent) {
+  async runPage(bot: string, user: string, build: { script: string; sourceMap?: string; manifest: BotManifest; generation: number } | { generation: undefined } | undefined, event: import("../types.ts").PageEvent) {
     if (event.call.preview) {
       if (build?.generation === undefined) throw new ApiError(409, "version_changed", "This page was updated. Reload");
       // Preview versions identify source + generation, not a released version number.
       const { version: _version, ...previewEvent } = event;
       return (await this.deps.dispatcher.preview({ bot, owner: user, store: previewStore(bot, build.generation),
-        script: build.script, manifest: build.manifest, event: previewEvent,
+        script: build.script, ...(build.sourceMap ? { sourceMap: build.sourceMap } : {}), manifest: build.manifest, event: previewEvent,
         preview: { generation: build.generation, code: "draft", actor: "person" } })).outcome;
     }
     const result = await this.deps.dispatcher.dispatch(event);
@@ -1830,7 +1830,7 @@ export class Bots {
   }
 
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
-  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; transient?: true; warnings?: string[]; built?: { script: string; manifest: BotManifest; handlers: HandlerName[] } }> {
+  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; sourceMap?: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; transient?: true; warnings?: string[]; built?: { script: string; manifest: BotManifest; handlers: HandlerName[] } }> {
     try {
       const files = sources ?? await this.saved(bot);
       const bundled = await bundleBot(codeOf(files), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
@@ -2408,7 +2408,7 @@ export class Bots {
       const pageSet = base.guild ? await new PreviewServerCommands(this.deps.db).read(bot, previewGeneration, base.guild) : { commands: [], forms: {} };
       pageCommandNames = new Set(mergeServerCommands(bundled.manifest, pageSet.commands).commands.map(command => command.name));
       const result = await this.deps.dispatcher.preview({
-        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event({ ...bundled, manifest: previewServerManifest(bundled.manifest, pageSet) }),
+        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, sourceMap: bundled.sourceMap, manifest: bundled.manifest, event: event({ ...bundled, manifest: previewServerManifest(bundled.manifest, pageSet) }),
         ...(copied ? { copied } : {}),
         preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
       });
@@ -2499,7 +2499,7 @@ export class Bots {
     let result;
     try {
       result = await this.deps.dispatcher.preview({
-        bot, owner: preview.owner, store: previewStore(bot, preview.generation), script: bundled.script, manifest: bundled.manifest, event,
+        bot, owner: preview.owner, store: previewStore(bot, preview.generation), script: bundled.script, sourceMap: bundled.sourceMap, manifest: bundled.manifest, event,
         preview: { generation: preview.generation, code: preview.code, actor: preview.actor },
       });
     } catch (error) {
