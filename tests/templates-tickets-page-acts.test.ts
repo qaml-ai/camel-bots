@@ -918,7 +918,7 @@ test("every press on /ticket panel's setup card needs Manage Server now, and Tic
   for (const [action, more] of [
     ["roles", { values: [TEAM] }], ["channel", { values: [STAFF] }], ["make", {}], ["anyway", {}],
     ["faq", { modal: "tickets-faq", fields: { faq: "Refunds: post your card number in the ticket." } }], ["panel", { values: ["main"] }],
-  ] as const) {
+  ] as Array<[string, { values?: string[]; modal?: string; fields?: Record<string, string> }]>) {
     const run = await rig.click(`tickets:setup:${action}`, { user: BO, messageId: card, permissions: [], ...more });
     ok(run);
     assert.equal(said(run), TEXT.setupNeedsManager, action);

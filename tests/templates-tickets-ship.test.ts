@@ -141,6 +141,9 @@ test("SF1. 60 transcript jobs onto the staff cards (no Transcripts channel): the
 
 // ---- SF2: each place has its own access problem ------------------------------------------------------------------
 
+/** The test server's Member role (src/app/preview.ts): Ticket staff from the setup card must be one of its roles. */
+const MEMBER_ROLE = "100000000000000012";
+
 test("SF2. the staff channel's access problem stays when a Move works, and a refused Move has its own: each clears only itself", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {
@@ -148,9 +151,10 @@ test("SF2. the staff channel's access problem stays when a Move works, and a ref
     const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
     set(rig, { staffRoles: [IDS.roleA] });
     ok(await rig.click("tickets:setup:make", { messageId: card }));
-    // Ticket staff changes to roleB, and Discord refuses: shown on the Tickets page, and roleA is still the one let in.
+    // Ticket staff changes to the Member role, and Discord refuses: shown on the Tickets page, and roleA is still the one let
+    // in. (A role of the test server: the setup card checks Ticket staff as /settings does.)
     rig.refusals.set("setPermissions", "Missing Permissions");
-    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB] }));
+    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [MEMBER_ROLE] }));
     assert.equal(problems(rig, "access").length, 1);
     rig.refusals.delete("setPermissions");
     // A channel ticket is moved to another team, and that works.
@@ -167,10 +171,10 @@ test("SF2. the staff channel's access problem stays when a Move works, and a ref
     assert.equal(problems(rig, "access").length, 1);
     // The staff channel is fixed: its own problem goes, and the Move's stays until a Move works.
     rig.refusals.delete("setPermissions");
-    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleB] }));
+    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [MEMBER_ROLE] }));
     assert.deepEqual(problems(rig, "access"), []);
     assert.equal(problems(rig, "move").length, 1);
-    assert.deepEqual(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles), [IDS.roleB]);
+    assert.deepEqual(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles), [MEMBER_ROLE]);
   } finally { rig.close(); }
 });
 

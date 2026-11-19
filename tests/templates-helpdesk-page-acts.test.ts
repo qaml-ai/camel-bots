@@ -445,7 +445,7 @@ for (const storage of ["bot", "server"] as const) test(`faq unanswered's and faq
   assert.equal(questions(rig).find(q => q.id === a.id)!.status, "dismissed");
 });
 
-test("a help requests card from before the update can't teach a hidden question, and Dismiss closes and counts only what the lists show", options, async t => {
+test("a help requests card from before the update can't teach a hidden question", options, async t => {
   const rig = await start(); t.after(() => rig.close());
   setStaff(rig, DEE);
   const { row, card } = await liveQuestion(rig, "unanswered");
@@ -458,8 +458,13 @@ test("a help requests card from before the update can't teach a hidden question,
   assert.equal(replied(taught), COPY.gone);
   assert.deepEqual(taught.actions.filter(action => action.type === "send"), []);
   assert.equal(snapshot(rig), before);
-  // A shown question worded like two hidden ones: the page's Dismiss closes and counts only the shown one.
-  const words = "Can we see who reported the account last night?";
+});
+
+test("Dismiss closes and counts only the questions worded the same way that the lists show", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  setSettings(rig, { helpChannels: [HELP], staffChannel: STAFF, whenUnknown: "quiet" });
+  // A shown question worded like two hidden ones (kept quietly in a private thread before the update).
+  const THREAD = "200000000000000077", words = "Can we see who reported the account last night?";
   const { questions: [shown, ...hidden] } = writeRows(rig, guild, {
     questions: [
       { text: words, channel_id: HELP, status: "unknown", mode: "", quiet: 1 },
