@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
 import { Agents } from "@camelai/run";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
 import { Drafts } from "../src/api/drafts.ts";
+import type { ApiError } from "../src/api/http.ts";
+import { PageRoutes } from "../src/api/page-routes.ts";
 import { Versions } from "../src/app/versions.ts";
 import type { DiscordRest } from "../src/discord/rest.ts";
 import { OwnerNotices } from "../src/ops/owner-notices.ts";
@@ -411,6 +413,59 @@ test("undo takes the page and the line out and the page is offered again; a page
   const kept = await w.service.plan(BOT, "request");
   assert.deepEqual([kept.state, kept.files], ["current", []]);
   assert.deepEqual(kept.pages?.skipped.map(skip => [skip.path, skip.reason]), [[PAGE, "deleted"]]);
+});
+
+/**
+ * The web's page routes over the bot's live release (its manifest and compiled pages, as Versions.releasedPage reads
+ * them), for its owner, with the bot's code stubbed: `runs` is each method that got past the routes' checks.
+ */
+function liveRoutes(w: Awaited<ReturnType<typeof rig>>) {
+  const guild = { id: IDS.guildA, name: "Server" };
+  const runs: string[] = [];
+  const bots = {
+    setPageAuthorizer() {}, worked: async () => ({}),
+    pageBuild: async () => ({ ...(await w.versions.releasedPage(BOT))!, config: {}, guild }),
+    runPage: async (_bot: string, _user: string, _build: unknown, event: { name: string }) => { runs.push(event.name); return { ok: true, result: null }; },
+  };
+  const access = { memberGuilds: async () => [{ id: guild.id }], pageRights: async () => ({ rights: "owner", guild, version: await w.live() }) };
+  const routes = new PageRoutes(bots as never, access as never);
+  const session = { id: "pages-update-session", user: { id: OWNER, name: "Owner", avatarUrl: null } };
+  let n = 0;
+  const call = async (method: string, args: Record<string, unknown>) => {
+    try { return await routes.call(session, BOT, { guild: guild.id, preview: false, version: await w.live(), id: `pages-update-${++n}`, method, args }); }
+    catch (error) { return { refused: [(error as ApiError).status, (error as ApiError).code] }; }
+  };
+  return { runs, call };
+}
+
+// #837: a method no page of the bot offers is refused as a missing one. So a module's methods are reachable from the
+// web only while its page is there: the page this update adds is what opens them, and taking it away closes them.
+test("the page an update adds is what makes its module's methods reachable from the web, and only while it is there", options, async t => {
+  const { files } = await without(["moderation"]);
+  const w = await rig(t, files);
+  const { runs, call } = liveRoutes(w);
+  const missing = { refused: [403, "page_forbidden"] };
+  const methods = Object.keys(readReleasedUi().moderation!.methods).map(name => `moderation_${name}`).sort();
+  // Before: no export, so no method at all.
+  assert.equal("ui" in await w.manifest(), false);
+  for (const method of methods) assert.deepEqual(await call(method, { case: 1 }), missing, method);
+
+  assert.equal((await request(w)).status, "applied");
+  // The export hands over the module's methods, and the page offers every one of them.
+  assert.deepEqual(Object.keys((await w.manifest()).ui!.methods).sort(), methods);
+  assert.deepEqual([...new Set((await w.versions.releasedPage(BOT))!.pages!.flatMap(page => page.methods))].sort(), methods);
+  assert.deepEqual(await call("moderation_undo", { case: 1 }), { ok: true, result: null });
+  assert.deepEqual(runs, ["moderation_undo"]);
+
+  // The owner deletes the page and keeps the export: the methods are in the manifest still, and missing again.
+  const { [PAGE]: _page, ...deleted } = await w.liveFiles();
+  await w.save(BOT, deleted);
+  await w.bots.release(BOT, undefined, OWNER);
+  assert.ok((await w.manifest()).ui!.methods.moderation_undo);
+  for (const method of methods) assert.deepEqual(await call(method, { case: 1 }), missing, method);
+  assert.deepEqual(runs, ["moderation_undo"]);
+  // And no update gives the page back.
+  assert.deepEqual((await w.service.plan(BOT, "request")).pages?.add, []);
 });
 
 test("a bot from before pages: a request moves lib/core and adds the page; an automatic update moves the code alone", options, async t => {
