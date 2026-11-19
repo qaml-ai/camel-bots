@@ -140,7 +140,7 @@ export default defineModule({
         const shown = await manageClick(h, event, parts);
         // What was done stays done, even when its card can't be redrawn: a Discord change (Starter shop made a role)
         // would otherwise outlive the event's undone rows, and a second press would make it again.
-        if (shown) await show(shown).catch(() => ctx.reply({ content: "Done. I couldn't update this card, so open it again to see where it stands.", ephemeral: true }).catch(() => undefined));
+        if (shown) await show(shown).catch(() => ctx.reply({ content: "I couldn't update this card, so open it again to see where it stands.", ephemeral: true }).catch(() => undefined));
       }
     }
   },
