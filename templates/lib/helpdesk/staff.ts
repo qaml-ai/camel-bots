@@ -231,6 +231,8 @@ export async function workQuestion(
   } else {
     if (!(row.handed_at > 0 && row.handoff_at === 0 && row.card_done === 0)) return say(refuse("done", COPY.doneAlready));
     if (action === "take" && row.claimed_by) return say(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
+    // Answer needs it still unanswered, as Teach and Dismiss do: no second mention or note for one question.
+    if (action === "answer" && row.status === "answered") return say(refuse("handled", COPY.handledAlready));
   }
   const fits = kind === (action === "teach" || action === "dismiss" ? "unanswered" : "request");
   const staff = escapeMarkdown(actor.name);

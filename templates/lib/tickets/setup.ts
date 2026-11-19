@@ -18,11 +18,13 @@ const everyoneDenies = (channel: ChannelInfo, guild: string, permission: string)
   channel.overwrites.some(found => "role" in found && found.role === guild && (found.deny as string[]).includes(permission));
 
 export async function setupCard(ctx: Ctx, core: TicketsCore, guild: string, user: string, view: View): Promise<LayoutMessage> {
-  const s = await core.settings(guild), owner = (await ctx.discord.getServer(guild)).owner;
+  // Drawn after a press may have changed Discord (a channel made, a staff role let in, a panel posted): a busy Discord
+  // here must not undo what Discord kept, so the owner is then only "the server's owner", not named.
+  const s = await core.settings(guild), owner = await ctx.discord.getServer(guild).then(found => found.owner, error => { if (isBusy(error)) return null; throw error; });
   const helpdesk = core.module("helpdesk"), faq = await getFaq(ctx, guild);
   const text = (content: string): LayoutComponent => ({ type: "text", content });
   const how = s.where === "thread" ? TEXT.howThread : s.category ? fill(TEXT.howChannel, { category: channelMention(s.category) }) : TEXT.howChannelTop;
-  const who = s.logChannel ? fill(TEXT.whoChannel, { channel: channelMention(s.logChannel), people: mentions(await pingList(ctx, guild, null)) || userMention(owner) }) : TEXT.whoAdded;
+  const who = s.logChannel ? fill(TEXT.whoChannel, { channel: channelMention(s.logChannel), people: mentions(await pingList(ctx, guild, null)) || (owner ? userMention(owner) : "the server's owner") }) : TEXT.whoAdded;
   const handlers = ["you", ...(user === owner ? [] : ["the server's owner"]), ...(await core.staffRoles(guild)).map(roleMention)];
   const roles = s.staffRoles.length ? TEXT.rolesSome : fill(TEXT.rolesNone, { who: joinList(handlers) });
   const faqText = helpdesk ? fill(TEXT.faqHelpdesk, { n: await helpdesk.noteCount(guild) }) : [TEXT.faqAsk,

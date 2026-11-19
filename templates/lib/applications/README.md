@@ -10,7 +10,11 @@ answer one question at a time in a private thread, and hear the result there. Re
   reviewers (`MAKE_REVIEW_CHANNEL` in `config.ts`). Whoever posted it goes on the ping list, and reviews until reviewer
   or staff roles are set. The private setup card picks the role Staff gives, who reviews (Reviewer roles, checked as
   /settings checks them: `core.checkSettingIn`), and the review channel. `/apply records`' Post again is a reviewer's
-  and never while timed out, as on the page.
+  and never while timed out, as on the page. The review channel the bot made follows who reviews (Reviewer roles, else
+  General's staff roles), from the setup card, /settings or the page (`settingsChanged`, `syncReviewChannel`): new
+  roles let in, the ones it let in that left taken out. The roles it let in are kept in the bot's kv
+  (`applications:review-roles:<server>`, no table change); a channel made before that starts from its own role
+  overwrites. A busy Discord keeps the change and the channel follows by the `sync` timer.
 - **Apply** checks who may apply (`eligibility.ts`), then opens a private thread in the panel's channel. Questions come
   one at a time (`thread.ts`). Answers save as they go. Before Send, any answer changes by replying to its question,
   pressing another choice, editing the message (read back at the check card and at Send: `reread.ts`), or Change an

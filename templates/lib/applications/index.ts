@@ -14,7 +14,7 @@ import { pingsClick, remindTimer } from "./pings.ts";
 import { recordsClick, recordsCommand, statusCommand } from "./records.ts";
 import { postMissingCards, sendClick } from "./send.ts";
 import { SETTINGS, type AppsCore } from "./settings.ts";
-import { postPanel, settingsChanged, setupPick } from "./setup.ts";
+import { postPanel, settingsChanged, setupPick, syncTimer } from "./setup.ts";
 import { KIND_NAMES } from "./positions.ts";
 import { MIGRATIONS, appInThread, saveApp } from "./store.ts";
 import { cardJob, sweep } from "./sweep.ts";
@@ -144,6 +144,7 @@ export default defineModule({
     if (timer.kind === "draft") return draftTimer(timer, ctx, core);
     if (timer.kind === "remind") return remindTimer(timer, ctx, core);
     if (timer.kind === "drop") return dropTimer(timer, core);
+    if (timer.kind === "sync") return syncTimer(timer, ctx, core);
   },
 
   async job(job, ctx, core) {
