@@ -191,8 +191,8 @@ test("use_template's description is the catalog, one line each, with when to use
 const refusal = (planned: Promise<unknown>) => planned.then(() => assert.fail("planned"), (error: Error) => error.message);
 
 /** A templates folder of the real lib/core and the fit tests' own modules, and planning against it. */
-function fitRig(t: TestContext) {
-  const from = fitTemplates();
+async function fitRig(t: TestContext) {
+  const from = await fitTemplates();
   t.after(() => from.close());
   const options = { dir: from.dir, catalog: from.catalog };
   const assemble = (ids: string[]) => assembleTemplate(ids, options);
@@ -210,7 +210,7 @@ function fitRig(t: TestContext) {
 const BULK = ["bulka", "bulkb", "bulkc"];
 
 test("modules too big to load together are refused before any write, in plain words naming the two that add the most", async t => {
-  const fit = fitRig(t);
+  const fit = await fitRig(t);
   const made = await fit.assemble(BULK);
   // Every check on the files passes (file count, each file, their total), and any two of them load: all three don't.
   assert.deepEqual(made.problems, []);
@@ -223,7 +223,7 @@ test("modules too big to load together are refused before any write, in plain wo
 });
 
 test("a set just within the load's limit plans, and one character less refuses it", async t => {
-  const fit = fitRig(t);
+  const fit = await fitRig(t);
   const size = (await loadSize((await fit.assemble(["bulka", "bulkb"])).files))!;
   assert.equal((await fit.plan({ "bot.ts": TEMPLATE }, ["bulka", "bulkb"], { limit: size })).mode, "new");
   assert.equal(await refusal(fit.plan({ "bot.ts": TEMPLATE }, ["bulka", "bulkb"], { limit: size - 1 })), "These modules are too big for one bot together, so nothing was written. Drop bulka or bulkb, the largest, or pick fewer.");
@@ -231,7 +231,7 @@ test("a set just within the load's limit plans, and one character less refuses i
 });
 
 test("the load's limit keeps room for an event: a bot v8-exec would still load, within that room of its line, is refused", async t => {
-  const fit = fitRig(t);
+  const fit = await fitRig(t);
   assert.equal(EVENT_RESERVE, 48_000);
   assert.equal(FIT_LIMITS.characters, SANDBOX_LIMITS.codeCharacters - EVENT_RESERVE);
   // A bot of its own with big strings (200,000 characters a file, within a file's limit), sized so that with plain it
@@ -251,7 +251,7 @@ test("the load's limit keeps room for an event: a bot v8-exec would still load, 
 });
 
 test("files past their total are refused in the total's own words, before the load or the forms are looked at", async t => {
-  const fit = fitRig(t);
+  const fit = await fitRig(t);
   const made = await fit.assemble(["bignotes"]);
   const total = Object.values(made.files).reduce((sum, text) => sum + Buffer.byteLength(text), 0);
   assert.ok(total > BUNDLE_LIMITS.totalBytes, `${total} bytes`);
@@ -260,7 +260,7 @@ test("files past their total are refused in the total's own words, before the lo
 });
 
 test("modules with more forms together than a bot may have are refused in words of their own; 25 is the line", async t => {
-  const fit = fitRig(t);
+  const fit = await fitRig(t);
   const all = ["formsa", "formsb", "formsc"];
   // They load (their code is small): only the forms are past the limit, 26 of 25.
   assert.ok((await loadSize((await fit.assemble(all)).files))! <= FIT_LIMITS.characters);
@@ -272,7 +272,7 @@ test("modules with more forms together than a bot may have are refused in words 
 });
 
 test("added to a bot, modules that would take it past a limit are refused too: with bot.ts generated, and with bot.ts the builder changed", async t => {
-  const fit = fitRig(t);
+  const fit = await fitRig(t);
   const base = await fit.assemble(["bulka"]);
   const words = "These modules would make the bot too big, so nothing was added. Drop bulkb or bulkc, the largest, or add fewer.";
   // Only the modules being added are named: the others are in the bot already.
@@ -287,7 +287,7 @@ test("added to a bot, modules that would take it past a limit are refused too: w
 });
 
 test("added to a bot, its own forms count with the templates': its live version's names, as liveForms reads them", async t => {
-  const fit = fitRig(t);
+  const fit = await fitRig(t);
   const base = await fit.assemble(["formsa"]);
   const theirs = (await fit.forms(base.modules))!.names;
   assert.equal(theirs.length, 15);
@@ -302,7 +302,7 @@ test("added to a bot, its own forms count with the templates': its live version'
 });
 
 test("a bot whose own code is already past the limit is told to shorten it, as dropping modules would not help", async t => {
-  const fit = fitRig(t);
+  const fit = await fitRig(t);
   const big = (n: number) => `export const data${n} = [${Array.from({ length: 9_000 }, (_, i) => `"${n}-${i}-padding-padding"`).join(", ")}];\n`;
   const own: Record<string, string> = Object.fromEntries([0, 1, 2, 3, 4].map(n => [`big${n}.ts`, big(n)]));
   own["bot.ts"] = `${[0, 1, 2, 3, 4].map(n => `import { data${n} } from "./big${n}.ts";`).join("\n")}\nexport const all = [${[0, 1, 2, 3, 4].map(n => `data${n}`).join(", ")}];\nexport default { async message() {} };\n`;

@@ -465,7 +465,7 @@ export class PageRoutes {
     // Preview dispatch needs only the bundle's execution inputs; live dispatch uses only the event.
     // Neither keeps the pruned view or request memo while it waits for a turn or runs.
     const build = scope.preview && prepared.loaded?.build.generation !== undefined ? {
-      script: prepared.loaded.build.script, manifest: prepared.loaded.build.manifest, generation: prepared.loaded.build.generation,
+      script: prepared.loaded.build.script, sourceMap: prepared.loaded.build.sourceMap, manifest: prepared.loaded.build.manifest, generation: prepared.loaded.build.generation,
     } : undefined;
     prepared.loaded = undefined;
     request?.drop?.();

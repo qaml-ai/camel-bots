@@ -279,6 +279,8 @@ export type Dispatched = { ran: false; reason: string; retry?: boolean; skipped?
  */
 export interface PreviewRequest {
   bot: string; owner?: string; store: string; script: string; manifest: BotManifest; event: BotEvent;
+  /** The script's source map (bundleBot), so the run's error and logs name the bot's files: never given to its code. */
+  sourceMap?: string;
   /** The copy already read for this event, also sent when another node runs it. */
   copied?: { source: CopySource; copy: ServerCopy | null };
   /** Which test data and code, and who ran it: what a turn its agent.send starts carries (src/app/agents.ts). */
@@ -1650,7 +1652,7 @@ export class Dispatcher {
       } } : {}),
       log: () => {},
     };
-    const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };
+    const version: BotVersion = { bot, version: 0, script: request.script, ...(request.sourceMap ? { sourceMap: request.sourceMap } : {}), manifest: request.manifest, createdAt: Date.now() };
     const asked = Date.now();
     try { await database.beginEvent(eventLane(event) === "interactive" ? "interactive" : "barrier", { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}) }); }
     catch (error) {

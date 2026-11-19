@@ -581,9 +581,14 @@
   // Only the bot's frames: the prelude's and v8-exec's say nothing to its author.
   const failure = error => {
     const message = error instanceof Error ? `${error.name}: ${error.message}` : show(error);
-    const stack = error instanceof Error && typeof error.stack === "string"
-      ? error.stack.split("\n").filter(line => line.includes("bot.js")).slice(0, 10).join("\n") : "";
-    return { ok: false, error: { message: message.slice(0, 2000), stack: stack.slice(0, 4000) } };
+    const lines = error instanceof Error && typeof error.stack === "string"
+      ? error.stack.split("\n").filter(line => line.includes("bot.js")).slice(0, 10) : [];
+    // Whole lines within 4,000 characters, so no place in the script (bot.js:LINE:COL) is cut: the host maps each one
+    // to the bot's file and line (source-map.ts). One line alone past it (a very long name) is cut with "…", which the
+    // host never reads a place through.
+    while (lines.length > 1 && lines.join("\n").length > 4000) lines.pop();
+    const stack = lines.join("\n");
+    return { ok: false, error: { message: message.slice(0, 2000), stack: stack.length > 4000 ? `${stack.slice(0, 3999)}…` : stack } };
   };
   // call.refuse(words): the bot's own "no" to a page call, in words for whoever pressed. It throws, so nothing after it
   // runs and the method's writes are rolled back as for any failure. The catch below knows a refusal by the thrown

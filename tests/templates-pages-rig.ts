@@ -8,6 +8,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writ
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assembleTemplate, botTs, TEMPLATES, type CatalogEntry } from "../src/templates/assemble.ts";
+import { FIT_LIMITS, loadSize } from "../src/templates/fit.ts";
 
 /**
  * templates/lib/pagedemo/index.ts. Three data and five methods, one for each rule a test tries:
@@ -243,19 +244,15 @@ ${modals.join("\n")}
 `;
 }
 
-/**
- * The fit tests' modules, each meeting its own precondition whatever the catalog's modules weigh:
- * - bulka, bulkb, bulkc: real code, about 560K, 500K and 440K characters bundled. lib/core with any two loads within
- *   the fit line, and with all three it's past it, within every file limit.
- * - bignotes: a little code and 2.64 MB of notes, past the files' total on its own.
- * - formsa, formsb, formsc: 15, 10 and 1 forms. a and b come to 25, the most a bot may have; all three to 26.
- * - plain: no forms and little code (PLAIN).
- */
-let fitModules: Readonly<Record<string, Record<string, string>>> | undefined;
-export const FIT_MODULES = (): Readonly<Record<string, Record<string, string>>> => fitModules ??= Object.freeze({
-  bulka: bulkModule("bulka", 4, 143_000),
-  bulkb: bulkModule("bulkb", 4, 128_000),
-  bulkc: bulkModule("bulkc", 4, 113_000),
+type FitModules = Readonly<Record<string, Record<string, string>>>;
+/** The bulk modules' bytes a part (4 parts each) at a scale of 1, in proportion 143:128:113, so bulka and bulkb are the two largest. */
+const BULK_BYTES = { bulka: 143_000, bulkb: 128_000, bulkc: 113_000 } as const;
+const BULK = Object.keys(BULK_BYTES);
+/** How far past the fit line lib/core with all three bulk modules comes: any two then stay well within it (71% and 63% of the three). */
+const BULK_PAST = 1.08;
+
+const fitModulesAt = (scale: number): FitModules => Object.freeze({
+  ...Object.fromEntries(Object.entries(BULK_BYTES).map(([id, bytes]) => [id, bulkModule(id, 4, Math.round(bytes * scale))])),
   bignotes: { "index.ts": PLAIN.replaceAll("plain", "bignotes"), ...Object.fromEntries(Array.from({ length: 11 }, (_, n) => [`notes${n}.md`, `# Notes ${n}\n\n${"Some notes. ".repeat(20_000)}\n`])) },
   formsa: { "index.ts": formsModule("formsa", 15) },
   formsb: { "index.ts": formsModule("formsb", 10) },
@@ -263,14 +260,40 @@ export const FIT_MODULES = (): Readonly<Record<string, Record<string, string>>> 
   plain: { "index.ts": PLAIN },
 });
 
+/**
+ * The fit tests' modules, each meeting its own precondition whatever the catalog's modules weigh:
+ * - bulka, bulkb, bulkc: real code, sized as the bundle measures it, so it holds however the bundle strips code. At a
+ *   scale of 1 they're measured with the load's own count (fit.ts's loadSize, bundle.ts's loadCharacters), then scaled
+ *   so lib/core with all three comes to BULK_PAST of the fit line. With any two it loads within it, and every file
+ *   limit holds (templates-draft.test.ts checks each).
+ * - bignotes: a little code and 2.64 MB of notes, past the files' total on its own.
+ * - formsa, formsb, formsc: 15, 10 and 1 forms. a and b come to 25, the most a bot may have; all three to 26.
+ * - plain: no forms and little code (PLAIN).
+ * Measured once a process.
+ */
+let fitModules: Promise<FitModules> | undefined;
+export const FIT_MODULES = (): Promise<FitModules> => fitModules ??= (async () => {
+  const probe = writeFitTemplates(fitModulesAt(1));
+  try {
+    const options = { dir: probe.dir, catalog: probe.catalog };
+    const core = (await loadSize((await assembleTemplate([], options)).files))!;
+    const all = (await loadSize((await assembleTemplate(BULK, options)).files))!;
+    return fitModulesAt((FIT_LIMITS.characters * BULK_PAST - core) / (all - core));
+  } finally { probe.close(); }
+})();
+
 /** A templates/ folder of the real lib/core and FIT_MODULES, every entry in the catalog. Close it when the test ends. */
-export function fitTemplates(): { dir: string; catalog: CatalogEntry[]; close(): void } {
+export async function fitTemplates(): Promise<{ dir: string; catalog: CatalogEntry[]; close(): void }> {
+  return writeFitTemplates(await FIT_MODULES());
+}
+
+function writeFitTemplates(modules: FitModules): { dir: string; catalog: CatalogEntry[]; close(): void } {
   const dir = mkdtempSync(join(tmpdir(), "camel-fit-templates-"));
   cpSync(join(TEMPLATES, "lib", "core"), join(dir, "lib", "core"), { recursive: true });
   mkdirSync(join(dir, "catalog"));
   writeFileSync(join(dir, "package.json"), `${JSON.stringify({ type: "module" })}\n`);
-  const catalog: CatalogEntry[] = Object.keys(FIT_MODULES()).map((id, order) => ({ id, title: id, summary: "Test-only, for the fit check.", needs: [], kind: "module", order: 10 + order }));
-  for (const [id, files] of Object.entries(FIT_MODULES())) {
+  const catalog: CatalogEntry[] = Object.keys(modules).map((id, order) => ({ id, title: id, summary: "Test-only, for the fit check.", needs: [], kind: "module", order: 10 + order }));
+  for (const [id, files] of Object.entries(modules)) {
     mkdirSync(join(dir, "lib", id), { recursive: true });
     for (const [path, text] of Object.entries(files)) writeFileSync(join(dir, "lib", id, path), text);
   }
