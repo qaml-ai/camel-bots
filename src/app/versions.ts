@@ -38,6 +38,18 @@ export type VersionMetadata = Pick<BotVersion, "version" | "handlers"> & {
   publicBlocked?: true;
 };
 
+const othersServerReaders = new WeakMap<BotVersion, boolean>();
+/**
+ * Whether a version's code names `othersServer` (ctx.othersServer): only then does the dispatcher read it for an event.
+ * Decided once per loaded bundle (Versions.shared keeps one object per version), from its text: code that only reads it
+ * by a computed name (`ctx["others" + "Server"]`) gets false.
+ */
+export function readsOthersServer(version: BotVersion): boolean {
+  let reads = othersServerReaders.get(version);
+  if (reads === undefined) othersServerReaders.set(version, reads = /\bothersServer\b/.test(version.script));
+  return reads;
+}
+
 /**
  * Bots' immutable versions (the bundle each runs), the snapshot of the sources each was built from, and which one each
  * runs, in Postgres. A rollback is a new version copied from an earlier one (src/api/bots.ts), so history only grows.

@@ -98,6 +98,8 @@ export interface ScriptRun {
   /** ctx.secrets: each name's stand-in (src/runtime/secrets.ts), never its value. */
   secrets?: Record<string, string>;
   commandPrefix?: string;
+  /** ctx.othersServer (BotHost.othersServer). */
+  othersServer?: boolean;
   config?: import("../shared/bot-config.ts").ConfigValues;
   /** A page's data handler: ctx.kv reads without creating its table (the host refuses everything but reads). */
   readOnly?: boolean;
@@ -110,7 +112,7 @@ export interface ScriptRun {
  * what SANDBOX_LIMITS.codeCharacters (codemode.ts) bounds, so a script too long for it can't load or run at all.
  */
 export function sandboxCode(run: ScriptRun): string {
-  return `return (\n${PRELUDE}\n)(${[run.event ?? null, run.script, run.handler, { ...run.limits, logLength: EVENT_LIMITS.logLength, readOnly: run.readOnly === true, separateSharedStorage: run.separateSharedStorage === true }, HANDLERS, run.secrets ?? {}, run.commandPrefix ?? "", run.config ?? {}].map(literal).join(", ")});`;
+  return `return (\n${PRELUDE}\n)(${[run.event ?? null, run.script, run.handler, { ...run.limits, logLength: EVENT_LIMITS.logLength, readOnly: run.readOnly === true, separateSharedStorage: run.separateSharedStorage === true }, HANDLERS, run.secrets ?? {}, run.commandPrefix ?? "", run.config ?? {}, run.othersServer === true].map(literal).join(", ")});`;
 }
 
 /**
@@ -200,9 +202,11 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     let commandPrefix = "";
     try { commandPrefix = await host.commandPrefix?.() ?? ""; }
     catch { log({ level: "warn", message: "Couldn't read the bot's command prefix; using an empty prefix", at: Date.now() }); }
+    // Not guessed when it can't be read: the event fails (reason "host") rather than run told it is the owner's server.
+    const othersServer = await host.othersServer?.() === true;
     const { result, cpuMs } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, clock, bridge: tools,
-      commandPrefix, readOnly, separateSharedStorage: !!host.shared && host.shared.sql !== host.sql,
+      commandPrefix, othersServer, readOnly, separateSharedStorage: !!host.shared && host.shared.sql !== host.sql,
       config: event.kind === "configChanged" ? event.newValues : host.config ? await host.config() : resolveConfig(options.version.manifest.config).values,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log,

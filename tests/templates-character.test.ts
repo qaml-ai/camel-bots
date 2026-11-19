@@ -12,6 +12,7 @@ import type { BotEvent, DecisionItem, DecisionRequest } from "../src/types.ts";
 import { BOT, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { INSTRUCTIONS, SHARED_RULES } from "../templates/lib/character/instructions.ts";
 import { rollPasses } from "../templates/lib/character/chime.ts";
+import { SAY } from "../templates/lib/character/copy.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -346,7 +347,7 @@ test("13, 29: the memories card: forget one, forget everything (here, and from D
     assert.match(text, /What I remember about you/);
     assert.match(text, /1\. Goes by Al\n2\. Has a dog named Bean/);
     assert.match(text, /We first talked on <t:\d+:D>\./);
-    assert.match(text, /I forget our conversations after 30\s+days.*The bot's owner can see what the bot keeps\./s);
+    assert.ok(text.includes(SAY.memFooter));
     assert.doesNotMatch(text, /other server|From a DM/);
     const select = components(card).find(component => component.customId === "character:forget")!;
     assert.equal((select.options as unknown[]).length, 2);
@@ -362,7 +363,7 @@ test("13, 29: the memories card: forget one, forget everything (here, and from D
     assert.deepEqual(notes(rig), []);
     assert.deepEqual(notes(rig, alex.id, IDS.guildB), ["In the other server"]);
     // Stop remembering me, and back.
-    assert.match(textOf(lastMessage(await rig.click("character:off", { messageId: id, user: alex }))), /Okay\. I won't save anything new about you here/);
+    assert.ok(textOf(lastMessage(await rig.click("character:off", { messageId: id, user: alex }))).includes(SAY.memoryOff));
     assert.equal(rig.query<{ memory_off: number }>("select memory_off from character_people where guild_id = ? and user_id = ?", IDS.guildA, alex.id)[0]!.memory_off, 1);
     assert.match(textOf(lastMessage(await rig.click("character:on", { messageId: id, user: alex }))), /Okay\. I'll remember you again\./);
 
@@ -371,7 +372,7 @@ test("13, 29: the memories card: forget one, forget everything (here, and from D
     const dmText = textOf(lastMessage(inDm));
     assert.match(dmText, /From our DMs\*\*\n1\. From a DM/);
     assert.match(dmText, /From servers\*\*\n1\. In the other server/);
-    assert.match(dmText, /Here in our DMs I use all of it\. In a server I use only what you told me there, never our DM notes\./);
+    assert.ok(dmText.includes(SAY.memDmFooter));
     assert.ok(components(lastMessage(inDm)).some(component => component.customId === "character:restart"));
     const yes = await run(rig, { kind: "interaction", guild: null, channel: DM, user: alex, customId: "character:all:yes", message: { id: rig.lastMessageId(inDm) }, interaction: { id: newId(), token: "rig" } });
     assert.match(textOf(lastMessage(yes)), /here and in servers/);

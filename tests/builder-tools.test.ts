@@ -21,6 +21,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { HEAVY_REFUSED } from "./templates-pages-rig.ts";
 
 /** bot.ts as the templates make it for a bot of dice alone (with the ui export, should dice have a page). */
 const DICE_BOT = (await assembleTemplate(["dice"])).files["bot.ts"];
@@ -710,7 +711,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
   assert.equal(made.error, false, made.value);
   const roller = made.value.bot.id;
   assert.deepEqual([made.value.opened, made.value.template.modules, made.value.template.botTs], [true, ["dice"], "bot.ts composes dice"]);
-  assert.deepEqual(made.value.template.added[0].commands, ["fun roll", "fun coinflip", "fun pick"]);
+  assert.deepEqual(made.value.template.added[0].commands, ["fun roll", "fun rolls", "fun coinflip", "fun pick"]);
   assert.ok(made.value.files.includes("lib/core/index.ts") && made.value.files.includes("lib/dice/README.md"), made.value.files.join());
   assert.match(made.value.notes, /^# Notes\n\n## Modules\n/);
   assert.equal(await text(roller, "bot.ts"), DICE_BOT);
@@ -826,28 +827,24 @@ test("use_template when camelRun refuses a file: nothing is taken after it, bot.
 });
 
 test("use_template and create_bot's templates refuse a set that wouldn't load in plain words, and write nothing", async () => {
-  // The refusals' words, and which modules they name, are proved in tests/templates-draft.test.ts: here, that they reach
-  // the builder from the tools as they are, before anything is written, and the sandbox's own words never do.
+  // Each refusal's words, and which modules they name, are proved with test-only modules in tests/templates-draft.test.ts:
+  // here, the real catalog's heaviest set through the tools, whichever limit it's past as its modules grow. The words
+  // reach the builder as they are, nothing is written, and the sandbox's own words ("Invalid or oversized code") never come.
   const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
   const text = async (bot: string, path: string) => (await volume(bot)).files.get(`/${path}`)?.content.toString();
   const bot = (await tool("create_bot", { description: "Heavy", name: "heavyweight" })).value.bot.id;
   const seq = (await volume(bot)).seq;
-  // The heaviest real set: within the files' limits and v8-exec's, with more forms (named modals) than a bot may have.
   const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
-  const forms = await tool("use_template", { bot: "heavyweight", templates: heavy }, { manager: true });
-  assert.equal(forms.error, true);
-  assert.equal(forms.value, "Error: These modules have too many forms for one bot together, so nothing was written. Drop moderation or tickets, which have the most, or pick fewer.");
-  // Real modules past v8-exec's code size (1,518,352 characters on 2026-11-18): its "Invalid or oversized code" never comes.
-  const big = ["moderation", "trivia", "roblox", "applications", "tickets", "verification", "helpdesk", "welcome"];
-  const size = await tool("use_template", { bot: "heavyweight", templates: big }, { manager: true });
-  assert.equal(size.error, true);
-  assert.match(size.value, /^Error: These modules are too big for one bot together, so nothing was written\. Drop \w+ or \w+, the largest, or pick fewer\.$/);
-  assert.doesNotMatch(size.value, /oversized|invalid/i);
+  const refused = await tool("use_template", { bot: "heavyweight", templates: heavy }, { manager: true });
+  assert.equal(refused.error, true);
+  const words = String(refused.value).replace(/^Error: /, "");
+  assert.match(words, HEAVY_REFUSED);
+  assert.doesNotMatch(words, /oversized|invalid/i);
   assert.equal((await volume(bot)).seq, seq, "nothing was written");
   // create_bot's templates: the bot is made from the starter, and the same words say why its templates aren't there.
-  const made = await tool("create_bot", { description: "Big", name: "bigger", templates: big });
+  const made = await tool("create_bot", { description: "Heavier", name: "heavier", templates: heavy });
   assert.equal(made.error, false, made.value);
-  assert.match(made.value.template.error, /^These modules are too big for one bot together, so nothing was written\. Drop \w+ or \w+, the largest, or pick fewer\. The bot is made, from the starter: call use_template once that is fixed$/);
+  assert.equal(made.value.template.error, `${words.replace(/\.$/, "")}. The bot is made, from the starter: call use_template once that is fixed`);
   assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
 });
 

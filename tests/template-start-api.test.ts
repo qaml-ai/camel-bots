@@ -72,7 +72,8 @@ test("a template page signs in, copies and saves once; copy/save failures fall b
     assert.equal(saved.saved_hash, sourceHash(plan.writes));
     assert.ok(saved.saved_snapshot);
     const copies = (await db.query("select path from bot_template_files where bot = $1 order by path", [made.body.bot.id])).rows.map(row => row.path);
-    assert.deepEqual(copies, Object.keys(plan.writes).filter(path => path.startsWith("lib/")).sort());
+    // The template's own files: its modules' code, and dice's dashboard page.
+    assert.deepEqual(copies, Object.keys(plan.writes).filter(path => path.startsWith("lib/") || path.startsWith("ui/")).sort());
     assert.equal((await db.query("select count(*)::int n from bot_versions where bot = $1", [made.body.bot.id])).rows[0].n, 0);
     assert.equal(camelRun.runs.length, 0, "no AI for creation or demo");
     const shown = (await call(ana, "GET", "/api/builder")).body.templateStart;
