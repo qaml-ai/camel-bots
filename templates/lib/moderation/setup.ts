@@ -1,7 +1,7 @@
 // /mod setup: two minutes, one private message that edits itself step by step (Back and Next on each; Next never
 // blocks, as every step has a good default). Run again, it opens on the last step with today's numbers on top.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage, Row } from "camel-bots";
-import { card, channelMention, COLORS, isBusy, joinList, privately, roleMention, userMention } from "../core/index.ts";
+import { card, channelMention, COLORS, errorText, isBusy, joinList, privately, roleMention, userMention } from "../core/index.ts";
 import { GENTLE } from "./config.ts";
 import { INTRO, PINGS, STATUS } from "./copy.ts";
 import { gentleUntil, pingList, readServer, rowOf, saveRow, type Server } from "./server.ts";
@@ -107,6 +107,18 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
     if (notice) message.layout.unshift({ type: "text", content: notice });
     return event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply({ ...message, ephemeral: true });
   };
+  // After a change (a setting saved, a channel made, staff roles every module's settingsChanged heard), a card that
+  // can't be drawn again (Discord busy, or anything) never fails the event: that would undo the save while Discord
+  // keeps what was done, such as a channel made or another module's overwrites (as /settings does). `done` says what
+  // was done, for the line the person gets instead.
+  const shown = async (n: number, notice: string | undefined, done: string = INTRO.saved) => {
+    try {
+      await show(n, notice);
+    } catch (error) {
+      core.log(`setup: done, but the card couldn't be shown again: ${errorText(error)}`);
+      await ctx.reply(privately(`${done} ${INTRO.cardNextTime}`)).catch(() => undefined);
+    }
+  };
   if (what === "go") return void (await show(Number(arg) || 1));
   if (what === "test") {
     return void (await ctx.reply(privately(await testMessage(ctx, server, settings, event.fields?.text ?? ""))));
@@ -118,7 +130,8 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
   if (what === "make") {
     if (!settings.alertChannel) {
       const made = await alertsChannel(ctx, core, server, settings);
-      return void (await show(2, made ? `✅ Made ${channelMention(made)}.` : `⚠️ ${INTRO.noChannel(slash(core, "setup"))}`));
+      const said = made ? `✅ Made ${channelMention(made)}.` : `⚠️ ${INTRO.noChannel(slash(core, "setup"))}`;
+      return void (await shown(2, said, said));
     }
     return void (await show(2));
   }
@@ -126,7 +139,7 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
     const channel = event.values?.[0] ?? null;
     await core.setSetting(guild, "alertChannel", channel);
     if (channel && channel !== settings.alertChannel) await postIntro(ctx, core, server, channel);
-    return void (await show(2));
+    return void (await shown(2, undefined));
   }
   if (what === "staff") {
     const picked = event.values ?? [];
@@ -134,7 +147,8 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
     // The private #mod-alerts the bot made was made for the staff roles of that day; these others can't see it yet.
     const made = rowOf<{ channel: string; roles?: string[] } | null>(server.rows, "alerts_made", null);
     const blind = made && made.channel === settings.alertChannel ? picked.filter(role => !(made.roles ?? []).includes(role)) : [];
-    return void (await show(2, blind.length ? `Saved. ⚠️ ${INTRO.staffCantSee(channelMention(made!.channel), joinList(blind.map(roleMention)))}` : "Saved."));
+    const warning = blind.length ? ` ⚠️ ${INTRO.staffCantSee(channelMention(made!.channel), joinList(blind.map(roleMention)))}` : "";
+    return void (await shown(2, `Saved.${warning}`, `${INTRO.saved}${warning}`));
   }
   if (what === "full") {
     await saveRow(ctx, guild, "ended_gentle", Date.now());
@@ -142,18 +156,20 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: ModCor
     return void (await show(3, "Full protection is on."));
   }
   if (what === "makelog") {
+    let channel: string;
     try {
-      const { id: channel } = await ctx.discord.createChannel({ guild, name: "server-log", private: true, roles: (await core.staffRoles(guild)).slice(0, 20), topic: "The server log from this bot. Only staff can see this channel." });
-      await core.emit("logs:use-channel", { guild, channel });
-      return void (await show(5, `✅ Made ${channelMention(channel)}.`));
+      ({ id: channel } = await ctx.discord.createChannel({ guild, name: "server-log", private: true, roles: (await core.staffRoles(guild)).slice(0, 20), topic: "The server log from this bot. Only staff can see this channel." }));
     } catch (error) {
       if (isBusy(error)) throw error;
       return void (await show(4, "⚠️ The bot couldn't make #server-log. It needs Manage Channels. Or pick a channel."));
     }
+    await core.emit("logs:use-channel", { guild, channel });
+    const said = `✅ Made ${channelMention(channel)}.`;
+    return void (await shown(5, said, said));
   }
   if (what === "log") {
     if (event.values?.[0]) await core.emit("logs:use-channel", { guild, channel: event.values[0] });
-    return void (await show(5));
+    return void (await shown(5, undefined));
   }
   await show(1);
 }

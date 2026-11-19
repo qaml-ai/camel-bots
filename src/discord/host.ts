@@ -2527,13 +2527,13 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /** A role's public details, without the roles or moderation capability. */
-  async getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null> {
+  async getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean; managed: boolean } | null> {
     const where = await this.#readable(guild, "getRole");
     const id = snowflake(role, "role");
     await this.#actionRoom(); this.#take();
     try {
       const found = await this.#call("View Channel", where, () => this.#rest.get<RawRole>(`/guilds/${where}/roles/${id}`));
-      return { id: found.id, name: found.name, mentionable: found.mentionable === true };
+      return { id: found.id, name: found.name, mentionable: found.mentionable === true, managed: found.managed === true };
     } catch (error) {
       if (error instanceof HostError && /role isn't in this server/.test(error.message)) return null;
       throw error;

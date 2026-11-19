@@ -45,14 +45,14 @@ test("preview owner DMs accept an explicit timer guild and enforce the ten-minut
 test("getRole in a preview needs no capability and returns public details or null", async () => {
   const host = new RecordingDiscordHost(event, { labels, people });
   const role = PREVIEW_ROLES[0]!;
-  assert.deepEqual(await host.getRole(GUILD, role.id), { id: role.id, name: role.name, mentionable: role.mentionable });
+  assert.deepEqual(await host.getRole(GUILD, role.id), { id: role.id, name: role.name, mentionable: role.mentionable, managed: false });
   assert.deepEqual(await host.getRole(undefined, role.id), await host.getRole(GUILD, role.id));
-  assert.deepEqual(await host.getRole(GUILD, GUILD), { id: GUILD, name: "@everyone", mentionable: false });
+  assert.deepEqual(await host.getRole(GUILD, GUILD), { id: GUILD, name: "@everyone", mentionable: false, managed: false });
   assert.equal(await host.getRole(GUILD, "400000000000000099"), null);
   await assert.rejects(host.getRole(GUILD, "bad"), refused(/role must be a Discord id/));
   const withRoles = new RecordingDiscordHost(event, { manifest: { roles: true }, labels, people });
   const made = await withRoles.createRole({ name: "Alerts", mentionable: true });
-  assert.deepEqual(await withRoles.getRole(GUILD, made.id), { id: made.id, name: "Alerts", mentionable: true });
+  assert.deepEqual(await withRoles.getRole(GUILD, made.id), { id: made.id, name: "Alerts", mentionable: true, managed: false });
 });
 
 test("a preview lists the test server's channels and those the bot made, as live: needs nothing", async () => {
@@ -190,16 +190,17 @@ test("a copied server keeps real channel fields, roles and server details alongs
   assert.deepEqual(await host.getChannel(COPY_VOICE), copy.channels[2]);
   await assert.rejects(new RecordingDiscordHost(event, { copy }).getChannel(WELCOME), refused(/getChannel needs/));
   assert.deepEqual(await host.listRoles(COPY_GUILD), copy.roles);
-  assert.deepEqual(await host.getRole(COPY_GUILD, HELPER), { id: HELPER, name: "Helper", mentionable: true });
+  assert.deepEqual(await host.getRole(COPY_GUILD, HELPER), { id: HELPER, name: "Helper", mentionable: true, managed: false });
+  assert.deepEqual(await host.getRole(COPY_GUILD, MANAGED), { id: MANAGED, name: "Integration", mentionable: false, managed: true }, "managed, as the copied server's role is");
   assert.equal(await host.getRole(COPY_GUILD, MODERATOR), null);
-  assert.deepEqual(await host.getRole(COPY_GUILD, COPY_GUILD), { id: COPY_GUILD, name: "@everyone", mentionable: false });
+  assert.deepEqual(await host.getRole(COPY_GUILD, COPY_GUILD), { id: COPY_GUILD, name: "@everyone", mentionable: false, managed: false });
   assert.deepEqual(await host.botRole(COPY_GUILD), copy.botRole);
   assert.equal(await copyHost({ botRole: null }).botRole(COPY_GUILD), null);
   assert.deepEqual(await host.getServer(COPY_GUILD), copy.server);
   const timer: ScheduleEvent = { kind: "schedule", bot: "b1", guild: null, channel: null, user: null, name: "card", at: 0, scheduledAt: 0, firedAt: 0 };
   assert.deepEqual(await new RecordingDiscordHost(timer, { copy }).getServer(null), copy.server);
   const timed = new RecordingDiscordHost(timer, { copy, manifest: { manageRoles: true } });
-  assert.deepEqual(await timed.getRole(undefined, COPY_GUILD), { id: COPY_GUILD, name: "@everyone", mentionable: false });
+  assert.deepEqual(await timed.getRole(undefined, COPY_GUILD), { id: COPY_GUILD, name: "@everyone", mentionable: false, managed: false });
   await assert.rejects(timed.editRole(COPY_GUILD, { name: "Other" }), refused(/@everyone can't be edited/));
   await assert.rejects(timed.deleteRole(COPY_GUILD), refused(/@everyone can't be edited/));
 });

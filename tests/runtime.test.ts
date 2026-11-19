@@ -115,7 +115,7 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       deleteRole: async role => record("deleteRole", role),
       listRoles: async guild => (record("listRoles", guild), [{ id: "r9", name: "Verified", color: 0, position: 1, hoist: false, mentionable: false, managed: false, permissions: [] }]),
       botRole: async guild => (record("botRole", guild), null),
-      getRole: async (guild, role) => (record("getRole", guild, role), role === "r404" ? null : { id: role, name: "Alerts", mentionable: true }),
+      getRole: async (guild, role) => (record("getRole", guild, role), role === "r404" ? null : { id: role, name: "Alerts", mentionable: true, managed: false }),
       fetchMember: async (guild, user) => (record("fetchMember", guild, user), user === "u404" ? null : { id: user, name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: ["r9"], joinedAt: 5 }),
       memberPermissions: async (guild, user, channel) => (record("memberPermissions", guild, user, channel), user === "u404" ? null : ["view", "kick"]),
       listChannels: async guild => (record("listChannels", guild), [{ id: "c1", guild: guild ?? "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]),

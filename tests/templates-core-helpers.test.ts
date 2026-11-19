@@ -1,13 +1,15 @@
-// Core's helpers for module dashboards (lib/core version 6): core.checkSetting (/settings' own checks for one of a
-// module's settings, templates/lib/core/settings.ts) and core.problems (a module's problems in a server in plain words,
-// post.ts), on their own and through a test-only module's page in both storage modes. That a module's `needs` takes no
-// manifest flag is in tests/templates-pages.test.ts.
+// Core's helpers for module dashboards (lib/core version 6, and 7's checkIdsIn): core.checkSetting (/settings' own
+// checks for one of a module's settings, templates/lib/core/settings.ts), checkSettingIn and checkIdsIn (ids read in the
+// server) and core.problems (a module's problems in a server in plain words, post.ts), on their own and through a
+// test-only module's page in both storage modes. That a module's `needs` takes no manifest flag is in
+// tests/templates-pages.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { checkSetting, parseTyped } from "../templates/lib/core/settings.ts";
+import { checkIdsIn, checkSetting, parseTyped } from "../templates/lib/core/settings.ts";
+import type { Scope } from "../templates/lib/core/scope.ts";
 import { plainText } from "../templates/lib/core/post.ts";
 import type { AnyModule, Setting } from "../templates/lib/core/module.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
@@ -98,9 +100,22 @@ test("checkSetting: each kind of setting, clean and refused, as /settings checks
   }
 });
 
+test("checkIdsIn: only `everyone: true` lets @everyone in, and more than 25 different ids are refused, both before any read", async () => {
+  // A server that answers nothing: any read here would throw.
+  const unread = new Proxy({}, { get: (_, name) => () => { throw new Error(`read ${String(name)}`); } });
+  const scope = { ctx: { discord: unread } } as unknown as Scope;
+  const guild = IDS.guildA, everyone = { ok: false, words: "@everyone can't be picked here." };
+  for (const value of [1, "yes", "false", {}, null]) assert.deepEqual(await checkIdsIn(scope, guild, "role", [guild], { everyone: value as never }), everyone, JSON.stringify(value));
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `4000000000000001${String(i).padStart(2, "0")}`);
+  assert.deepEqual(await checkIdsIn(scope, guild, "role", ids(26)), { ok: false, words: "Pick at most 25 roles." });
+  assert.deepEqual(await checkIdsIn(scope, guild, "channel", ids(30)), { ok: false, words: "Pick at most 25 channels." });
+  // Different ids count: 25 and their repeats are taken (here @everyone among them, refused with no read).
+  assert.deepEqual(await checkIdsIn(scope, guild, "role", [...ids(24), guild, ...ids(24), guild]), everyone);
+});
+
 test("plainText: a problem's words with no Discord markup, and a channel always \"the channel\", never its name", () => {
   assert.equal(plainText(`<#${B}> was deleted. Pick another channel.`), "The channel was deleted. Pick another channel.");
-  assert.equal(plainText(`The bot can't see <#${B}>: its role needs View Channel there.`), "The bot can't see the channel: its role needs View Channel there.");
+  assert.equal(plainText(`The bot can't see <#${B}>. Its role needs View Channel there.`), "The bot can't see the channel. Its role needs View Channel there.");
   // The host's "channel <id>", even with the name it gave (which may be another server's channel).
   assert.equal(plainText(`Discord refused it in <#${A}>: this bot isn't added to channel ${C} (#spam): it can only use the channels it is added to`),
     "Discord refused it in the channel: this bot isn't added to the channel: it can only use the channels it is added to");
@@ -124,7 +139,7 @@ test("plainText: a problem's words with no Discord markup, and a channel always 
 /**
  * A test-only module with a page's handlers and no roles or moderation: it posts (a page method, and on Twitch, an
  * event with no server, whose problems the shared store keeps under server storage), notes problems of its own, reads
- * them with core.problems, and changes a setting through core.checkSetting.
+ * them with core.problems, changes a setting through core.checkSetting, and checks ids of its own with core.checkIdsIn.
  */
 const PROBS = `import { defineModule } from "../core/index.ts";
 
@@ -167,6 +182,20 @@ export default defineModule({
         async run(args, who, _ctx, core) {
           await core.problem(who.guild.id, String(args.purpose), typeof args.text === "string" ? args.text : null);
           return { done: "Noted." };
+        },
+      },
+      ids: {
+        needs: ["manageServer"],
+        input: {
+          type: "object", additionalProperties: false, required: ["kind", "ids"],
+          properties: { kind: { type: "string" }, ids: { type: "array", items: { type: "string" } }, types: { type: "array", items: { type: "string" } }, everyone: { type: "boolean" }, managed: { type: "string" } },
+        },
+        async run(args, who, _ctx, core) {
+          const ids = args.ids as string[];
+          const checked = args.kind === "channel"
+            ? await core.checkIdsIn(who.guild.id, "channel", ids, args.types ? { channelTypes: args.types as never } : {})
+            : await core.checkIdsIn(who.guild.id, "role", ids, { ...(args.everyone === true ? { everyone: true } : {}), ...(args.managed === "allow" ? { managed: "allow" as const } : {}) });
+          return checked.ok ? { ok: true } : who.refuse(checked.words);
         },
       },
       limit: {
@@ -283,7 +312,7 @@ for (const storage of ["server", "bot"] as const) {
       if (storage === "server") assert.deepEqual([stored(IDS.guildA), stored(null)], [["alerts", "live", "role"], ["live"]]);
       read = await problems(rig);
       assert.deepEqual(read.rows.map(row => row.purpose).sort(), ["alerts", "live", "role"]);
-      assert.deepEqual(byPurpose(read.rows).live, ["no_permission", "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there.", IDS.general], "the newer");
+      assert.deepEqual(byPurpose(read.rows).live, ["no_permission", "The bot can't post in the channel. Its role needs Send Messages and Embed Links there.", IDS.general], "the newer");
       rig.refuse.set(IDS.general, NOT_ADDED);
 
       // The host's words kept as they are (as helpdesk's core.problem keeps them): its "channel <id> (#general)" is
@@ -345,13 +374,20 @@ const LISTED = [[IDS.general, "text"], [IDS.levels, "announcement"], [VOICE, "vo
 const THREAD = "200000000000000031", ELSEWHERE = "200000000000000032", STORED = "200000000000000033";
 const THREADS: Record<string, string> = { [THREAD]: IDS.guildA, [ELSEWHERE]: "100000000000000099" };
 const MODERATOR = PREVIEW_ROLES[0]!.id, MEMBER = PREVIEW_ROLES[1]!.id, MISSING = "400000000000000099", MISSING2 = "400000000000000098";
-/** A bot's own role in the server (Discord marks it managed): listRoles lists it, and the role picker never offers it. */
+/**
+ * A bot's own role in the server (Discord marks it managed): listRoles lists it, getRole finds it (managed), and the
+ * role picker never offers it.
+ */
 const BOTS = "100000000000000019";
 
-test("core.checkSettingIn on a page: a channel or role is saved only when it is the server's (a channel the bot can see, of the setting's types); what the setting holds is taken without a read, a new id one listing, and one not listed (a thread) is read alone, stopping at the first miss", options, async () => {
-  const { listChannels, getChannel, listRoles } = RecordingDiscordHost.prototype;
+/** The rig's server read as above (its listing, its threads, BOTS), for one test: undo with what it gives back. */
+function serverReads(): () => void {
+  const { listChannels, getChannel, listRoles, getRole } = RecordingDiscordHost.prototype;
   RecordingDiscordHost.prototype.listRoles = async function (guild) {
     return [...await listRoles.call(this, guild), { id: BOTS, name: "Other bot", color: 0, position: 3, hoist: false, mentionable: false, managed: true, permissions: [] }];
+  };
+  RecordingDiscordHost.prototype.getRole = async function (guild, role) {
+    return role === BOTS ? { id: BOTS, name: "Other bot", mentionable: false, managed: true } : getRole.call(this, guild, role);
   };
   RecordingDiscordHost.prototype.listChannels = async function (guild) {
     return LISTED.map(([id, type], position) => ({ id, guild: String(guild ?? IDS.guildA), name: `c${position}`, type, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
@@ -363,6 +399,11 @@ test("core.checkSettingIn on a page: a channel or role is saved only when it is 
     requireCapability((this as unknown as { manifest: Record<string, boolean> }).manifest, ["channels", "manageChannels"], "getChannel");
     return { id: channel, guild, name: "ops (staff) log", type: "thread", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] };
   };
+  return () => Object.assign(RecordingDiscordHost.prototype, { listChannels, getChannel, listRoles, getRole });
+}
+
+test("core.checkSettingIn on a page: a channel or role is saved only when it is the server's (a channel the bot can see, of the setting's types); what the setting holds is taken without a read, a new id one listing, and one not listed (a thread) is read alone, stopping at the first miss", options, async () => {
+  const restore = serverReads();
   try {
     for (const flags of [false, true]) {
       const files = await probsBot("server", flags);
@@ -420,15 +461,67 @@ test("core.checkSettingIn on a page: a channel or role is saved only when it is 
         await no("helpers", { ids: [MEMBER, MISSING] }, "Helper roles takes up to 2 roles of this server.", roleReads(1));
         await no("helpers", { ids: [MISSING, MISSING2] }, "Helper roles takes up to 2 roles of this server.", roleReads(1));
         await no("helpers", { ids: [MODERATOR, MEMBER, IDS.guildA] }, "Helper roles takes up to 2 roles.", []);
-        // Never @everyone (the server's id), with no read; nor a role Discord marks managed, which only listRoles says
-        // (getRole doesn't). The same words.
+        // Never @everyone (the server's id), with no read; nor a role Discord marks managed, which listRoles says, and
+        // getRole too where listRoles is refused. The same words.
         await no("helper", { id: IDS.guildA }, "Helper role takes a role of this server, or none.", []);
         await no("helpers", { ids: [MODERATOR, IDS.guildA] }, "Helper roles takes up to 2 roles of this server.", []);
-        if (flags) await no("helper", { id: BOTS }, "Helper role takes a role of this server, or none.", ["listRoles"]);
+        await no("helper", { id: BOTS }, "Helper role takes a role of this server, or none.", roleReads(1));
+        await no("helpers", { ids: [MODERATOR, BOTS] }, "Helper roles takes up to 2 roles of this server.", roleReads(1));
         assert.deepEqual(row(), { alerts: null, rooms: [], helper: MODERATOR, helpers: [MODERATOR, MEMBER], chats: flags ? [STORED, THREAD] : [STORED] }, "only what passed was saved");
       } finally { rig.close(); }
     }
-  } finally { Object.assign(RecordingDiscordHost.prototype, { listChannels, getChannel, listRoles }); }
+  } finally { restore(); }
+});
+
+test("core.checkIdsIn on a page: a module's own ids (no setting's) checked with checkSettingIn's reads and rules, every one read: one listing, then each it lacks alone, stopping at the first miss; never @everyone nor a managed role unless the options allow them; one sentence saying why", options, async () => {
+  const restore = serverReads();
+  try {
+    for (const flags of [false, true]) {
+      const rig = await TemplateRig.start(await probsBot("server", flags), pool);
+      try {
+        type Args = { kind: string; ids: string[]; types?: string[]; everyone?: boolean; managed?: string };
+        const check = (args: Args) => rig.pageAs("manager", "method", "probs_ids", args);
+        const reads = (run: Run) => discord(run).filter(method => ["listChannels", "getChannel", "getRole", ...(flags ? ["listRoles"] : [])].includes(method));
+        const yes = async (args: Args, calls: string[]) => {
+          const run = await check(args);
+          assert.deepEqual(ok(run), { ok: true }, JSON.stringify(args));
+          assert.deepEqual(reads(run), calls, `${JSON.stringify(args)}: its reads`);
+        };
+        const no = async (args: Args, words: string, calls: string[]) => {
+          const run = await check(args);
+          assert.equal(run.outcome.reason, "refused", run.outcome.error);
+          assert.equal(run.outcome.error, words, JSON.stringify(args));
+          assert.deepEqual(reads(run), calls, `${JSON.stringify(args)}: its reads`);
+        };
+        // Channels: none is nothing to read; the same ids again are read again (nothing is held).
+        await yes({ kind: "channel", ids: [] }, []);
+        await yes({ kind: "channel", ids: [IDS.general, VOICE] }, ["listChannels"]);
+        await yes({ kind: "channel", ids: [IDS.general, VOICE] }, ["listChannels"]);
+        await no({ kind: "channel", ids: [VOICE], types: ["text", "announcement"] }, "That channel isn't a text or announcement channel.", ["listChannels"]);
+        await no({ kind: "channel", ids: [IDS.general, VOICE], types: ["announcement"] }, "One of those channels isn't an announcement channel.", ["listChannels"]);
+        // Not listed: read alone, stopping at the first miss. A thread of this server needs channels or manageChannels.
+        await no({ kind: "channel", ids: [FOREIGN, FOREIGN2] }, "One of those channels isn't in this server, or the bot can't see it.", ["listChannels", "getChannel"]);
+        if (flags) await yes({ kind: "channel", ids: [IDS.levels, THREAD], types: ["announcement", "thread"] }, ["listChannels", "getChannel"]);
+        else await no({ kind: "channel", ids: [THREAD] }, "That channel isn't in this server, or the bot can't see it.", ["listChannels", "getChannel"]);
+        await no({ kind: "channel", ids: [ELSEWHERE] }, "That channel isn't in this server, or the bot can't see it.", ["listChannels", "getChannel"]);
+        await no({ kind: "channel", ids: ["general"] }, "That channel isn't in this server, or the bot can't see it.", []);
+
+        // Roles: one listRoles; without roles or moderation in the bot, one getRole each, stopping at the first miss.
+        const roleReads = (n: number) => flags ? ["listRoles"] : Array.from({ length: n }, () => "getRole");
+        await yes({ kind: "role", ids: [MODERATOR, MEMBER] }, roleReads(2));
+        await yes({ kind: "role", ids: [MODERATOR, MEMBER] }, roleReads(2));
+        await no({ kind: "role", ids: [MEMBER, MISSING, MISSING2] }, "One of those roles isn't in this server.", roleReads(2));
+        // @everyone: refused with no read, unless `everyone: true`.
+        await no({ kind: "role", ids: [MODERATOR, IDS.guildA] }, "@everyone can't be picked here.", []);
+        await yes({ kind: "role", ids: [MODERATOR, IDS.guildA], everyone: true }, roleReads(2));
+        // A bot's or an integration's own: refused (listRoles and getRole both say managed), unless `managed: "allow"`.
+        await no({ kind: "role", ids: [BOTS] }, "That role belongs to a bot or an integration, so it can't be picked here.", roleReads(1));
+        await no({ kind: "role", ids: [MEMBER, BOTS], everyone: true }, "One of those roles belongs to a bot or an integration, so it can't be picked here.", roleReads(2));
+        await yes({ kind: "role", ids: [MEMBER, BOTS], managed: "allow" }, roleReads(2));
+        await no({ kind: "role", ids: [BOTS, IDS.guildA], managed: "allow" }, "@everyone can't be picked here.", []);
+      } finally { rig.close(); }
+    }
+  } finally { restore(); }
 });
 
 /**

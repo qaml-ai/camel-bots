@@ -209,7 +209,7 @@ describe("Announcements dashboard", () => {
     const [problem] = result.problem_rows;
     assert.ok(problem && problem.id < 0);
     assert.deepEqual([result.problem_rows, result.problem_count], [[{ id: problem.id, name: "Staff alerts",
-      reason_line: "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there.", channel: IDS.spam }], 1]);
+      reason_line: "The bot can't post in the channel. Its role needs Send Messages and Embed Links there.", channel: IDS.spam }], 1]);
     const { checked, page } = await compiled();
     const ui = checked.manifest!.ui!;
     const access = { data: Object.fromEntries(Object.entries(ui.data).map(([k, v]) => [k, v.access])),
