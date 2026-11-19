@@ -135,7 +135,9 @@ export interface Core<S extends Settings = Settings> {
   /**
    * Change a General setting from a module's own setup (moderation's setup step picks staff roles, events' composer a
    * time zone): checked as /settings checks it (it throws, saying why), only one some module uses, and every other
-   * module's settingsChanged hears it. Call it only for staff (a command with `requires`, or core.isStaff).
+   * module's settingsChanged hears it. Call it only for staff (a command with `requires`, or core.isStaff). Those hooks
+   * may have changed Discord (a staff channel's overwrites), so once it returns, a redraw that throws must not fail the
+   * event: catch it and tell the person the change is saved.
    */
   setGeneral(guild: string, key: "timezone" | "staffRoles", value: string | string[]): Promise<void>;
   /**

@@ -186,7 +186,9 @@ channel and role ones may say what `empty` means.
   (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 25
   common zones, each with its time now, or type any zone or city). A module's own setup may set them with
   `await core.setGeneral(guild, "timezone" | "staffRoles", value)` (checked as /settings checks it; every other
-  module's settingsChanged hears it): call it only for staff. On a page, check the value first with
+  module's settingsChanged hears it): call it only for staff. Those hooks may have changed Discord (a staff channel's
+  overwrites), so once it returns, a card that can't be drawn again must not fail the event: catch it and say the
+  change is saved, as /settings and moderation's setup do. On a page, check the value first with
   `await core.checkSettingIn(guild, "staffRoles" | "timezone", value)`, which checks General's own setting for a
   module with `staff: true` or `timezone: true` (a module's own setting of that name is checked instead).
 - `hidden(guild, ctx, core)` on a module: the keys of its settings /settings leaves out in that server, unused there
