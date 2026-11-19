@@ -427,7 +427,7 @@ test("every agent's bucket is set as it is made: a run camelRun starts itself (n
   await credits.configure();
   const manifest = { agents: { helper: { instructions: "Answer briefly." } } } as unknown as BotManifest;
   const agents = new BotAgents({
-    db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, versions: { released: async () => ({ manifest }) } as unknown as Versions,
+    db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, versions: { releasedManifest: async () => ({ manifest }) } as unknown as Versions,
     node: "made", dailyUsd: 1,
   } as ConstructorParameters<typeof BotAgents>[0]);
   const event = { kind: "schedule", bot: "made-bot", at: Date.now(), guild: null, channel: null, user: null } as unknown as BotEvent;

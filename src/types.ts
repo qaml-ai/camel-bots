@@ -1571,6 +1571,12 @@ export interface BotVersion {
    * event loads it. Its sources, when recorded, are a pinned snapshot of its camelRun project (bot_versions.snapshot).
    */
   script: string;
+  /**
+   * The script's source map (`bundleBot`, bot_versions.source_map): how an error's place in the script reads as the
+   * bot's file and line (src/runtime/source-map.ts). Ours: never given to bot code. Absent on versions made before maps
+   * were kept, whose errors keep the script's own lines.
+   */
+  sourceMap?: string;
   manifest: BotManifest;
   /** Compiled pages; absent on versions released before pages were stored. */
   pages?: import("./shared/pages/tree.ts").PageTree[];

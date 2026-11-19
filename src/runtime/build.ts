@@ -1,6 +1,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { posix } from "node:path";
 import { context, type Plugin } from "esbuild";
+import { leanSourceMap } from "./source-map.ts";
 import type { Job, Response } from "./typecheck-worker.ts";
 
 /**
@@ -16,7 +17,8 @@ import type { Job, Response } from "./typecheck-worker.ts";
 // workers at once, every CPU busy), its cold typecheck took 7.8-10.6 s and at most 208 MB of the worker's heap, and with
 // 25% more code 8.9-11.3 s and 239 MB: inside BUILD_LIMITS, time the closer. What stops a bigger bot is v8-exec's code
 // size (SANDBOX_LIMITS.codeCharacters, bundle.ts's loadCharacters): template modules are checked against it, less an
-// event's room, before they are written (src/templates/fit.ts), and that all-in-one fits with about 16K to spare.
+// event's room, before they are written (src/templates/fit.ts). With whitespace stripped (bundleMapped, 2026-11-18),
+// that all-in-one's load is 1,166,702 characters, about 285K under fit.ts's 1,452,000 (it was about 16K under unstripped).
 export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, totalBytes: 2.5 * 1024 * 1024, scriptBytes: 4 * 1024 * 1024 });
 
 /** A bot's code, as its bundle and typecheck take it: its files but its notes (.md) and its pages (ui/, compiled apart). */
@@ -101,13 +103,34 @@ export class Builds {
     this.limits = { wallMs: options.wallMs ?? BUILD_LIMITS.wallMs, memoryMb: options.memoryMb ?? BUILD_LIMITS.memoryMb };
   }
 
-  /** The bot's files bundled to one script that sets `__bot` to the entry's exports, or a BundleError: what esbuild says, or a limit. */
+  /**
+   * The bot's files bundled to one script that sets `__bot` to the entry's exports, or a BundleError: what esbuild says,
+   * or a limit. No source map: for a size (src/templates/fit.ts, draft.ts), where none would be kept.
+   */
   async bundle(sources: Record<string, string>, entry: string): Promise<string> {
+    return (await this.esbuild(sources, entry, false)).script;
+  }
+
+  /**
+   * `bundle`'s script and its source map. The script is the code as written less its whitespace and comments (names,
+   * syntax and code are kept): about a fifth smaller, for v8-exec's code limit. The map is esbuild's, without the
+   * sources' text and kept lean (leanSourceMap): from a place in the script to the bot's file and line. It is ours,
+   * kept beside the version and never given to bot code; the script doesn't name it.
+   */
+  async bundleMapped(sources: Record<string, string>, entry: string): Promise<{ script: string; sourceMap: string }> {
+    const { script, sourceMap } = await this.esbuild(sources, entry, true);
+    return { script, sourceMap: sourceMap! };
+  }
+
+  /** esbuild's bundle, with its map when `mapped`: the script is the same either way (an external map adds no comment). */
+  private async esbuild(sources: Record<string, string>, entry: string, mapped: boolean): Promise<{ script: string; sourceMap?: string }> {
     checkSize(sources);
     if (!Object.hasOwn(sources, entry)) throw problem("No entry", `The entry ${entry} is not among the bot's files`);
     const build = await context({
       entryPoints: [entry], bundle: true, write: false, format: "iife", globalName: "__bot", platform: "neutral", target: "es2023",
       plugins: [files(sources)], logLevel: "silent", legalComments: "none", charset: "utf8",
+      // Written nowhere (write: false); esbuild names its outputs after it.
+      outfile: "bot.js", minifyWhitespace: true, ...(mapped ? { sourcemap: "external" as const, sourcesContent: false } : {}),
     });
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -115,7 +138,9 @@ export class Builds {
         build.rebuild(),
         new Promise<never>((_, reject) => { timer = setTimeout(() => { void build.cancel(); reject(tooLong(this.limits.wallMs)); }, this.limits.wallMs); }),
       ]);
-      return built.outputFiles![0].text;
+      const outputs = built.outputFiles!;
+      const script = outputs.find(file => !file.path.endsWith(".map"))!.text, map = outputs.find(file => file.path.endsWith(".map"));
+      return map ? { script, sourceMap: leanSourceMap(map.text) } : { script };
     } catch (error) {
       const errors = (error as { errors?: { text: string; location?: { file: string; line: number } | null }[] }).errors;
       if (!errors) throw error;

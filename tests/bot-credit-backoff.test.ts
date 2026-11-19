@@ -119,7 +119,7 @@ test("agent sends: refused before the turn is recorded, in the day's words, unti
   await settle();
   const manifest = { agents: { helper: { instructions: "Answer briefly." } } } as unknown as BotManifest;
   const agents = new BotAgents({
-    db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, versions: { released: async () => ({ manifest }) } as unknown as Versions,
+    db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, versions: { releasedManifest: async () => ({ manifest }) } as unknown as Versions,
     node: "backoff", dailyUsd: 1,
   } as ConstructorParameters<typeof BotAgents>[0]);
   const event = { kind: "schedule", bot: "b3", at: Date.now(), guild: null, channel: null, user: null } as unknown as BotEvent;

@@ -10,6 +10,7 @@ import { SANDBOX_LIMITS, type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
 import { BUNDLE_LIMITS, BundleError, builds as processBuilds, problem, type Builds } from "./build.ts";
 import { EVENT_LIMITS, execute, sandboxCode, type ScriptRun } from "./run.ts";
+import { mapStack } from "./source-map.ts";
 import { VoiceCharacterSchema } from "./voice-character.ts";
 import { REALTIME_ONLY, removedVoiceCalls } from "./voice-removed.ts";
 
@@ -190,36 +191,38 @@ export const loadCharacters = (script: string): number => sandboxCode(loadRun(sc
 
 /**
  * Bundle a bot's files (TypeScript or JavaScript, `entry` among them) to one script that sets `__bot` to the entry's
- * exports, compiled once (Builds.bundle, build.ts) for every event the version runs (prelude.js loads it), and read its
- * manifest (`export const manifest = {...}`) and its handlers by loading it in the sandbox: its top level is the bot's
- * code, never run here. Throws a BundleError with what is wrong: a build error, a module that does not load, or an invalid
- * manifest.
+ * exports, compiled once (Builds.bundleMapped, build.ts) for every event the version runs (prelude.js loads it), with its
+ * source map (kept beside the version, never given to bot code), and read its manifest (`export const manifest = {...}`)
+ * and its handlers by loading it in the sandbox: its top level is the bot's code, never run here. Throws a BundleError
+ * with what is wrong: a build error, a module that does not load, or an invalid manifest.
  */
-export async function bundleBot(sources: Record<string, string>, entry: string, options: { pool?: CodeExecutor; builds?: Builds } = {}): Promise<{ script: string; manifest: BotManifest; handlers: HandlerName[] }> {
-  const script = await (options.builds ?? processBuilds).bundle(sources, entry);
+export async function bundleBot(sources: Record<string, string>, entry: string, options: { pool?: CodeExecutor; builds?: Builds } = {}): Promise<{ script: string; sourceMap: string; manifest: BotManifest; handlers: HandlerName[] }> {
+  const { script, sourceMap } = await (options.builds ?? processBuilds).bundleMapped(sources, entry);
   if (Buffer.byteLength(script) > BUNDLE_LIMITS.scriptBytes) throw problem("Too large", `The bundled script is over ${BUNDLE_LIMITS.scriptBytes} bytes`);
   // Said here, in words, rather than as the sandbox's own refusal ("Invalid or oversized code") from the load.
   const characters = loadCharacters(script);
   if (characters > SANDBOX_LIMITS.codeCharacters) {
     throw problem("Too large", `The bot is too big to run. Its bundled code comes to ${characters.toLocaleString("en-US")} characters with the runtime's, and the sandbox takes ${SANDBOX_LIMITS.codeCharacters.toLocaleString("en-US")} at most. Make it smaller, with fewer modules or less code of its own.`);
   }
-  const loaded = await loadScript(script, options);
+  const loaded = await loadScript(script, { ...(options.pool ? { pool: options.pool } : {}), sourceMap });
   const removed = removedVoiceCalls(script);
   if (removed.length) throw new BundleError("Removed voice APIs", removed.map(message => ({ message })));
-  return { script, ...loaded };
+  return { script, sourceMap, ...loaded };
 }
 
 /**
  * Load a bundled script in the sandbox, as the current runtime runs it (its top level, not a handler): its manifest and
  * which of the runtime's handlers its default export has (message, command, interaction, schedule, in that order), or
  * a BundleError when it does not load, has no handlers, or its manifest is invalid. A rollback checks an old version's
- * script this way before releasing it again.
+ * script this way before releasing it again. With the script's `sourceMap`, a load's error names the bot's files and
+ * lines (source-map.ts); the map goes nowhere else.
  */
-export async function loadScript(script: string, options: { pool?: CodeExecutor } = {}): Promise<{ manifest: BotManifest; handlers: HandlerName[] }> {
+export async function loadScript(script: string, options: { pool?: CodeExecutor; sourceMap?: string } = {}): Promise<{ manifest: BotManifest; handlers: HandlerName[] }> {
   const { result } = await execute({
     ...loadRun(script), bridge: { names: [], call: async () => null }, ...(options.pool ? { pool: options.pool } : {}),
   }).catch(error => { throw problem("The bot does not load", errorText(error)); });
-  if (!result.ok) throw problem("The bot does not load", `${result.error.message}${result.error.stack ? `\n${result.error.stack}` : ""}`);
+  // The stack's places, as an event's error maps them (run.ts); the message is the bot's own words, cut with no "…".
+  if (!result.ok) throw problem("The bot does not load", `${result.error.message}${result.error.stack ? `\n${mapStack(result.error.stack, options)}` : ""}`);
   // Its other functions are the bot's own business: the runtime never calls them. (Lists, whatever the sandbox returned.)
   const listed: unknown[] = Array.isArray(result.handlers) ? result.handlers : [];
   const handlers = HANDLERS.filter(name => listed.includes(name));

@@ -632,7 +632,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     released: async bot => {
-      const version = await versions.released(bot);
+      const version = await versions.releasedManifest(bot);
       return version ? { ...(version.handlers ? { handlers: version.handlers } : {}), manifest: version.manifest } : null;
     },
     realtimeAgent: (bot, guild) => agents.voiceAgent(bot, guild),

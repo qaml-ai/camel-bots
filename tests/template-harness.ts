@@ -83,18 +83,23 @@ export type PageAs = { user?: Person; rights?: PageRights; guild?: string; guild
 const GUILD_NAMES: Record<string, string> = { [IDS.guildA]: "Guild A", [IDS.guildB]: "Guild B" };
 
 /**
- * What a bot's bundled script may weigh (src/runtime/build.ts's 4 MB, unminified), and each module's share. A bundle is
- * compiled once per version and reused by every event, so a bigger script costs memory while the version runs and a few
- * tens of milliseconds at publish, not per event: these budgets are about the bot being readable, not about a runtime wall.
+ * What a bot's bundled script may weigh (src/runtime/build.ts's 4 MB, whitespace stripped), and each module's share. A
+ * bundle is compiled once per version and reused by every event, so a bigger script costs memory while the version runs
+ * and a few tens of milliseconds at publish, not per event: these budgets are about the bot being readable, not about a
+ * runtime wall.
  *
- * Core whole (every helper kept) is 200 KB at most. A module's own code (measured with every core helper kept on both
- * sides) aims for its tier in docs/templates/seams.md, which follows how common its kind is (tier 1 200 KB, tier 2
- * 160 KB, tier 3 120 KB): `target`. Every must-have is built, so a module's ceiling is 300 KB, and moderation, the
- * flagship, has 400 KB (`module`); trivia's question bank is data on top. What binds is the commonest all-in-one
+ * Core whole (every helper kept) is 160 KB at most. A module's own code (measured with every core helper kept on both
+ * sides) aims for its tier in docs/templates/seams.md, which follows how common its kind is (tier 1 160 KB, tier 2
+ * 128 KB, tier 3 96 KB): `target`. Every must-have is built, so a module's ceiling is 240 KB, and moderation, the
+ * flagship, has 320 KB (`module`); trivia's question bank is data on top. What binds is the commonest all-in-one
  * (ALL_IN_ONE), which must leave 512 KB of the limit for the bot's own code (`ownCode`).
+ *
+ * Bundles are whitespace-stripped since 2026-11-18 (Builds.bundleMapped), about a fifth smaller, so these are 0.8 of the
+ * budgets before (core 200 KB; tiers 200/160/120 KB; ceiling 300 KB; moderation 400 KB): a module holds the same code,
+ * and the room stripping frees goes to the all-in-one. The question bank is data, which stripping barely shrinks.
  */
 const KB = 1024;
-const TIER = { 1: 200 * KB, 2: 160 * KB, 3: 120 * KB } as const;
+const TIER = { 1: 160 * KB, 2: 128 * KB, 3: 96 * KB } as const;
 const TIERS: Record<string, keyof typeof TIER> = {
   moderation: 1, welcome: 1, leveling: 1, tickets: 1, character: 1, roblox: 1, helpdesk: 1, applications: 1,
   verification: 2, economy: 2, trivia: 2, voice: 2, announce: 2, events: 2,
@@ -103,11 +108,11 @@ const TIERS: Record<string, keyof typeof TIER> = {
 const DATA: Record<string, number> = { trivia: 200 * KB };
 /** The flagship: moderation, a quarter of all published bots, built to the fullest spec (2026-10-29). */
 // Moderation keeps the extra room its fullest spec needs; the others are at the default, which now covers them.
-const FLAGSHIP: Record<string, number> = { moderation: 400 * KB };
+const FLAGSHIP: Record<string, number> = { moderation: 320 * KB };
 export const BUNDLE_BUDGET = {
-  limit: BUNDLE_LIMITS.scriptBytes, core: 200 * KB, ownCode: 512 * KB,
+  limit: BUNDLE_LIMITS.scriptBytes, core: 160 * KB, ownCode: 512 * KB,
   /** The most a module's own code may weigh: every must-have is built. */
-  module: (id: string) => (FLAGSHIP[id] ?? 300 * KB) + (DATA[id] ?? 0),
+  module: (id: string) => (FLAGSHIP[id] ?? 240 * KB) + (DATA[id] ?? 0),
   /** What it aims for: its tier, which critics hold it to when they look for code that's overbuilt. */
   target: (id: string) => FLAGSHIP[id] ?? TIER[TIERS[id] ?? 3],
 } as const;
@@ -495,15 +500,15 @@ export class TemplateRig {
   static async start(from: string[] | Record<string, string>, pool: V8Exec): Promise<TemplateRig> {
     const files = Array.isArray(from) ? (await assembleTemplate(from)).files : from;
     const code = codeOf(files);
-    const { script, manifest } = await bundleBot(code, "bot.ts", { pool });
-    return new TemplateRig({ bot: BOT, version: 1, script, manifest, createdAt: 0 }, pool);
+    const { script, sourceMap, manifest } = await bundleBot(code, "bot.ts", { pool });
+    return new TemplateRig({ bot: BOT, version: 1, script, sourceMap, manifest, createdAt: 0 }, pool);
   }
 
   /** Run new code against the same database (a new version of the bot, released). */
   async update(files: Record<string, string>): Promise<void> {
     const code = codeOf(files);
-    const { script, manifest } = await bundleBot(code, "bot.ts", { pool: this.pool });
-    this.version = { ...this.version, version: this.version.version + 1, script, manifest };
+    const { script, sourceMap, manifest } = await bundleBot(code, "bot.ts", { pool: this.pool });
+    this.version = { ...this.version, version: this.version.version + 1, script, sourceMap, manifest };
   }
 
   close() {
