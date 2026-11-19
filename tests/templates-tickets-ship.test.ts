@@ -206,6 +206,24 @@ test("a staff channel sync cut short by a busy Discord forgets no role it let in
   } finally { rig.close(); }
 });
 
+test("Ruling 59: the setup card failing to redraw after Make one for me keeps the channel and says so; pressing again makes no second one", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { run } = await panel(rig);
+    const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
+    set(rig, { staffRoles: [IDS.roleA] });
+    rig.refusals.set("edit", "Unknown Message (10008)");
+    const first = await rig.click("tickets:setup:make", { messageId: card });
+    rig.refusals.delete("edit");
+    ok(first);
+    assert.equal(first.calls.filter(call => call.method === "createChannel").length, 1);
+    assert.ok(first.actions.some(action => action.type === "reply" && textOf(action.message) === TEXT.setupSaved));
+    const again = await rig.click("tickets:setup:make", { messageId: card });
+    ok(again);
+    assert.equal(again.calls.filter(call => call.method === "createChannel").length, 0);
+  } finally { rig.close(); }
+});
+
 // ---- The new ticket's ping once, when the AI hands off before the staff card is posted ---------------------------
 
 const faq = (rig: TemplateRig) => rig.exec("insert into tickets_faq (guild_id, text) values (?, ?) on conflict (guild_id) do update set text = excluded.text", IDS.guildA, "Q: How do I get verified? A: Press Verify in #welcome.");

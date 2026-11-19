@@ -10,6 +10,42 @@ import { G, MEMBER, ada, answerAll, apply, appRow, bo, cy, discordDirectory, don
 const BUSY = "slow down: a bot can make 200 Discord actions per 10 s";
 const options = { skip, timeout: 240_000 };
 
+test("Ruling 59: the setup card failing to redraw after Who reviews changed the channel keeps the change and says so; picking it again changes nothing twice", options, async t => {
+  const { rig, posted, review } = await server();
+  discordDirectory(t, [review]);
+  try {
+    const card = rig.lastMessageId(posted);
+    const perms = (run: { calls: Array<{ method: string; args: unknown[] }> }) => run.calls.filter(call => call.method === "setPermissions").length;
+    const pick = () => rig.click("applications:setup-reviewers", { messageId: card, values: [MEMBER], user: ada });
+    rig.refusals.set("edit", "Unknown Message (10008)");
+    const first = await pick();
+    rig.refusals.delete("edit");
+    ok(first);
+    assert.equal(perms(first), 2);
+    assert.ok(said(first).includes(COPY.setupSaved), said(first));
+    const again = await pick();
+    ok(again);
+    assert.equal(perms(again), 0);
+  } finally { rig.close(); }
+});
+
+test("Ruling 59: apply post-panel's answer failing after the channel was made keeps it, so running it again makes no second channel", options, async t => {
+  const { rig } = await server();
+  discordDirectory(t);
+  try {
+    rig.exec("update core_settings set value = json_remove(value, '$.reviewChannel') where guild = ? and module = 'applications'", G);
+    rig.exec("delete from applications_state");
+    rig.refusals.set("reply", "Unknown interaction (10062)");
+    const first = await rig.command("apply post-panel", {}, { user: ada, permissions: ["manageServer"] });
+    rig.refusals.delete("reply");
+    ok(first);
+    assert.equal(first.calls.filter(call => call.method === "createChannel").length, 1);
+    const again = await rig.command("apply post-panel", {}, { user: ada, permissions: ["manageServer"] });
+    ok(again);
+    assert.equal(again.calls.filter(call => call.method === "createChannel").length, 0);
+  } finally { rig.close(); }
+});
+
 for (const storage of ["server", "bot"] as const) test(`Reopen keeps a role it couldn't take back on record, with a problem line, on the card and the page (${storage})`, options, async t => {
   const { files, modules } = await assembleTemplate(["applications"]);
   files["bot.ts"] = botTs(modules, true, storage);

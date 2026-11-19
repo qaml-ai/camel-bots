@@ -1339,3 +1339,21 @@ test("KICKS: at most 20 kicks in 10 minutes, and the rest wait on the module's o
     assert.equal(rig.query<{ n: number }>("select count(*) as n from core_timers where module = 'verification' and kind = 'kick'")[0]!.n, 5, "the rest wait on their timer");
   } finally { rig.close(); }
 });
+
+test("Ruling 59: step 1's checklist failing to redraw after the role and panel are made keeps them, says so, and pressing again makes no second role or panel", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    const asked = await rig.command("verify setup");
+    ok(asked);
+    rig.refusals.set("edit", "Unknown Message (10008)");
+    const first = await rig.click(`verification:setup:here:${IDS.ada}`, { messageId: replyId(asked) });
+    rig.refusals.delete("edit");
+    ok(first);
+    assert.deepEqual([calls(first, "createRole").length, sends(first, VERIFY).length], [1, 1]);
+    assert.equal(answer(first), TEXT.setupSaved);
+    const again = await rig.click(`verification:setup:here:${IDS.ada}`, { messageId: replyId(asked) });
+    ok(again);
+    assert.deepEqual([calls(again, "createRole").length, sends(again, VERIFY).length], [0, 0]);
+    assert.match(answer(again), /The Verify button is already here\./);
+  } finally { rig.close(); }
+});
