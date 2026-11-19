@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795114381188,
+  "recordedAt": 1795116798176,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "a47aa09d547b2231",
+    "sourceHash": "a7f3963800de381c",
     "root": {
       "t": "Page",
       "p": {
@@ -584,6 +584,23 @@
                       {
                         "t": "Text",
                         "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
                           "size": {
                             "lit": "sm"
                           },
@@ -616,9 +633,9 @@
                           "tone": {
                             "lit": "muted"
                           },
-                          "when": {
+                          "unless": {
                             "row": [
-                              "where_line"
+                              "channel_id"
                             ]
                           }
                         },
@@ -833,6 +850,23 @@
                             ]
                           },
                           {
+                            "t": "Text",
+                            "p": {
+                              "unless": {
+                                "row": [
+                                  "said"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "where_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
                             "t": "Person",
                             "p": {
                               "name": {
@@ -904,11 +938,6 @@
                               },
                               "max": {
                                 "lit": 100
-                              },
-                              "default": {
-                                "row": [
-                                  "title_default"
-                                ]
                               },
                               "showIf": {
                                 "lit": {
@@ -1146,6 +1175,23 @@
                       {
                         "t": "Text",
                         "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
                           "size": {
                             "lit": "sm"
                           },
@@ -1178,9 +1224,9 @@
                           "tone": {
                             "lit": "muted"
                           },
-                          "when": {
+                          "unless": {
                             "row": [
-                              "where_line"
+                              "channel_id"
                             ]
                           }
                         },
@@ -1314,6 +1360,23 @@
                           {
                             "t": "Text",
                             "p": {
+                              "unless": {
+                                "row": [
+                                  "said"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "where_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
                               "when": {
                                 "row": [
                                   "teach_line"
@@ -1404,11 +1467,6 @@
                               },
                               "max": {
                                 "lit": 100
-                              },
-                              "default": {
-                                "row": [
-                                  "title_default"
-                                ]
                               },
                               "showIf": {
                                 "lit": {
@@ -2351,6 +2409,23 @@
                       {
                         "t": "Text",
                         "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
                           "size": {
                             "lit": "sm"
                           },
@@ -2383,9 +2458,9 @@
                           "tone": {
                             "lit": "muted"
                           },
-                          "when": {
+                          "unless": {
                             "row": [
-                              "where_line"
+                              "channel_id"
                             ]
                           }
                         },
@@ -3161,21 +3236,6 @@
                 "t": "Tag",
                 "p": {
                   "text": {
-                    "row": [
-                      "tag"
-                    ]
-                  },
-                  "tone": {
-                    "row": [
-                      "tone"
-                    ]
-                  }
-                }
-              },
-              {
-                "t": "Tag",
-                "p": {
-                  "text": {
                     "lit": "Check on them"
                   },
                   "tone": {
@@ -3199,7 +3259,7 @@
                   },
                   "when": {
                     "row": [
-                      "checked"
+                      "can_uncheck"
                     ]
                   }
                 },
@@ -3261,10 +3321,32 @@
                 ]
               },
               {
+                "t": "Text",
+                "p": {
+                  "unless": {
+                    "row": [
+                      "said"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "where_line"
+                    ]
+                  }
+                ]
+              },
+              {
                 "t": "Section",
                 "p": {
                   "columns": {
                     "lit": 1
+                  },
+                  "when": {
+                    "row": [
+                      "said"
+                    ]
                   }
                 },
                 "c": [
@@ -3369,9 +3451,9 @@
                   "fact": {
                     "lit": true
                   },
-                  "when": {
+                  "unless": {
                     "row": [
-                      "where_line"
+                      "channel_id"
                     ]
                   }
                 },
@@ -3701,6 +3783,23 @@
                     ]
                   },
                   {
+                    "t": "Text",
+                    "p": {
+                      "unless": {
+                        "row": [
+                          "said"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "where_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
                     "t": "Person",
                     "p": {
                       "name": {
@@ -3772,11 +3871,6 @@
                       },
                       "max": {
                         "lit": 100
-                      },
-                      "default": {
-                        "row": [
-                          "title_default"
-                        ]
                       },
                       "showIf": {
                         "lit": {
@@ -3949,6 +4043,23 @@
                   {
                     "t": "Text",
                     "p": {
+                      "unless": {
+                        "row": [
+                          "said"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "where_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
                       "when": {
                         "row": [
                           "teach_line"
@@ -4039,11 +4150,6 @@
                       },
                       "max": {
                         "lit": 100
-                      },
-                      "default": {
-                        "row": [
-                          "title_default"
-                        ]
                       },
                       "showIf": {
                         "lit": {
@@ -4467,6 +4573,23 @@
                         {
                           "t": "Text",
                           "p": {
+                            "unless": {
+                              "row": [
+                                "said"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "where_line"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
                             "size": {
                               "lit": "sm"
                             },
@@ -4499,9 +4622,9 @@
                             "tone": {
                               "lit": "muted"
                             },
-                            "when": {
+                            "unless": {
                               "row": [
-                                "where_line"
+                                "channel_id"
                               ]
                             }
                           },
@@ -5185,7 +5308,7 @@
         "rows": [
           {
             "id": 108,
-            "at": 1795089181044,
+            "at": 1795091598030,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5204,12 +5327,11 @@
             "text": "I lost my sketchbook at the docks. Has anyone handed it in?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000108",
-            "stands_line": "kai is on it.",
-            "title_default": "I lost my sketchbook at the docks. Has anyone handed it in?"
+            "stands_line": "kai is on it."
           },
           {
             "id": 109,
-            "at": 1795096381044,
+            "at": 1795098798030,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5228,12 +5350,11 @@
             "text": "Is there a spare lantern at the west gate?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000109",
-            "stands_line": "Nobody has taken it yet.",
-            "title_default": "Is there a spare lantern at the west gate?"
+            "stands_line": "Nobody has taken it yet."
           },
           {
             "id": 110,
-            "at": 1795107181044,
+            "at": 1795109598030,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5252,12 +5373,11 @@
             "text": "The voice guide keeps cutting out. Is there a transcript?",
             "where_line": "Asked in a voice call.",
             "stands_line": "Nobody has taken it yet.",
-            "missing_line": "They asked in a voice call, so there's nowhere to post an answer.",
-            "title_default": "The voice guide keeps cutting out. Is there a transcript?"
+            "missing_line": "They asked in a voice call, so there's nowhere to post an answer."
           },
           {
             "id": 122,
-            "at": 1795114381085,
+            "at": 1795116798071,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5280,7 +5400,7 @@
           },
           {
             "id": 123,
-            "at": 1795114381151,
+            "at": 1795116798138,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5299,8 +5419,7 @@
             "text": "Can I bring a friend to the lantern walk?",
             "channel_id": "200000000000000001",
             "message_id": "900000000000000005",
-            "stands_line": "Nobody has taken it yet.",
-            "title_default": "Can I bring a friend to the lantern walk?"
+            "stands_line": "Nobody has taken it yet."
           }
         ],
         "total": 5
@@ -5322,7 +5441,7 @@
         "rows": [
           {
             "id": 124,
-            "at": 1795113661187,
+            "at": 1795116078175,
             "name": "dax",
             "said": "I didn't know.",
             "tag": "Didn't know",
@@ -5345,7 +5464,7 @@
           },
           {
             "id": 102,
-            "at": 1795110781044,
+            "at": 1795113198030,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -5366,13 +5485,12 @@
             "message_id": "700000000000000102",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is tov's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 107,
-            "at": 1794941581044,
+            "at": 1794943998030,
             "name": "kato",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -5393,13 +5511,12 @@
             "message_id": "700000000000000107",
             "times": 3,
             "times_line": "Asked 3 times in 30 days.",
-            "title_default": "Do the badge workshops run during half term?",
             "teach_line": "Asked 3 times like this. This one is kato's, and your answer covers all 3.",
             "dismiss_line": "The 2 other questions worded like this leave it too."
           },
           {
             "id": 104,
-            "at": 1794423181044,
+            "at": 1794425598030,
             "name": "quill",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -5420,7 +5537,6 @@
             "message_id": "700000000000000104",
             "times": 2,
             "times_line": "Asked 2 times in 30 days.",
-            "title_default": "Can someone lend me a folding easel?",
             "teach_line": "Asked 2 times like this. This one is quill's, and your answer covers all 2.",
             "dismiss_line": "The 1 other question worded like this leaves it too.",
             "tell_why": "It's over 7 days old, so I won't tell them."
@@ -5604,7 +5720,7 @@
         "rows": [
           {
             "id": 123,
-            "at": 1795114381151,
+            "at": 1795116798138,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5623,12 +5739,11 @@
             "text": "Can I bring a friend to the lantern walk?",
             "channel_id": "200000000000000001",
             "message_id": "900000000000000005",
-            "stands_line": "Nobody has taken it yet.",
-            "title_default": "Can I bring a friend to the lantern walk?"
+            "stands_line": "Nobody has taken it yet."
           },
           {
             "id": 122,
-            "at": 1795114381085,
+            "at": 1795116798071,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5651,7 +5766,7 @@
           },
           {
             "id": 124,
-            "at": 1795113661187,
+            "at": 1795116078175,
             "name": "dax",
             "said": "I didn't know.",
             "tag": "Didn't know",
@@ -5674,7 +5789,7 @@
           },
           {
             "id": 121,
-            "at": 1795113301044,
+            "at": 1795115718030,
             "name": "noor",
             "said": "I'm here with you. Is someone you trust nearby who can stay with you?",
             "tag": "AI answered",
@@ -5692,12 +5807,11 @@
             "save_default": true,
             "text": "I'm scared I might hurt myself. Can someone stay with me for a bit?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000121",
-            "title_default": "I'm scared I might hurt myself. Can someone stay with me for a bit?"
+            "message_id": "700000000000000121"
           },
           {
             "id": 119,
-            "at": 1795112941044,
+            "at": 1795115358030,
             "name": "ash",
             "said": "Yes, meet <@310000000000000011> there.",
             "tag": "AI answered",
@@ -5715,12 +5829,11 @@
             "save_default": true,
             "text": "Did someone mean a channel at 2:00 PM?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000119",
-            "title_default": "Did someone mean a channel at 2:00 PM?"
+            "message_id": "700000000000000119"
           },
           {
             "id": 118,
-            "at": 1795112581044,
+            "at": 1795114998030,
             "name": "rook",
             "said": "Yes. Keep it in a waterproof bag on the walk.",
             "tag": "AI answered",
@@ -5738,12 +5851,11 @@
             "save_default": true,
             "text": "Can I bring this sketchbook? It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a…",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000118",
-            "title_default": "Can I bring this sketchbook? It has tracing paper between each drawing and a foldout map inside…"
+            "message_id": "700000000000000118"
           },
           {
             "id": 117,
-            "at": 1795112221044,
+            "at": 1795114638030,
             "name": "kato",
             "said": "Yes, after the final walk.",
             "tag": "AI answered",
@@ -5761,12 +5873,11 @@
             "save_default": true,
             "spoiler_text": "Does the ||hidden lighthouse|| open on the last night?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000117",
-            "title_default": "Does the ||hidden lighthouse|| open on the last night?"
+            "message_id": "700000000000000117"
           },
           {
             "id": 102,
-            "at": 1795110781044,
+            "at": 1795113198030,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -5787,13 +5898,12 @@
             "message_id": "700000000000000102",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is tov's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 110,
-            "at": 1795107181044,
+            "at": 1795109598030,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5812,12 +5922,11 @@
             "text": "The voice guide keeps cutting out. Is there a transcript?",
             "where_line": "Asked in a voice call.",
             "stands_line": "Nobody has taken it yet.",
-            "missing_line": "They asked in a voice call, so there's nowhere to post an answer.",
-            "title_default": "The voice guide keeps cutting out. Is there a transcript?"
+            "missing_line": "They asked in a voice call, so there's nowhere to post an answer."
           },
           {
             "id": 101,
-            "at": 1795107181044,
+            "at": 1795109598030,
             "name": "noor",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -5838,7 +5947,6 @@
             "message_id": "700000000000000101",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is noor's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           }
@@ -7440,7 +7548,7 @@
         "rows": [
           {
             "id": 100,
-            "at": 1795103581044,
+            "at": 1795105998030,
             "name": "mika",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7461,13 +7569,12 @@
             "message_id": "700000000000000100",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is mika's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 99,
-            "at": 1795099981044,
+            "at": 1795102398030,
             "name": "ash",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7488,13 +7595,12 @@
             "message_id": "700000000000000099",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is ash's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 109,
-            "at": 1795096381044,
+            "at": 1795098798030,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -7513,12 +7619,11 @@
             "text": "Is there a spare lantern at the west gate?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000109",
-            "stands_line": "Nobody has taken it yet.",
-            "title_default": "Is there a spare lantern at the west gate?"
+            "stands_line": "Nobody has taken it yet."
           },
           {
             "id": 98,
-            "at": 1795096381044,
+            "at": 1795098798030,
             "name": "rook",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7539,13 +7644,12 @@
             "message_id": "700000000000000098",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is rook's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 108,
-            "at": 1795089181044,
+            "at": 1795091598030,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -7564,12 +7668,11 @@
             "text": "I lost my sketchbook at the docks. Has anyone handed it in?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000108",
-            "stands_line": "kai is on it.",
-            "title_default": "I lost my sketchbook at the docks. Has anyone handed it in?"
+            "stands_line": "kai is on it."
           },
           {
             "id": 120,
-            "at": 1795085581044,
+            "at": 1795087998030,
             "name": "mika",
             "said": "Choose the Welcome hosts role.",
             "tag": "AI answered",
@@ -7587,12 +7690,11 @@
             "save_default": true,
             "text": "Is this the role ID I should pick?\tan ID",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000120",
-            "title_default": "Is this the role ID I should pick? an ID"
+            "message_id": "700000000000000120"
           },
           {
             "id": 97,
-            "at": 1795054897630,
+            "at": 1795055199753,
             "name": "kato",
             "said": "Use the jukebox room and take turns choosing tracks.",
             "tag": "AI answered",
@@ -7613,8 +7715,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000097",
-            "sources_line": "Music in voice",
-            "title_default": "Which room is for playing music?"
+            "sources_line": "Music in voice"
           },
           {
             "id": 96,
@@ -7637,12 +7738,11 @@
             "text": "Can I post a group photo from the meetup?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000096",
-            "sources_line": "Photos at events",
-            "title_default": "Can I post a group photo from the meetup?"
+            "sources_line": "Photos at events"
           },
           {
             "id": 115,
-            "at": 1795027981044,
+            "at": 1795030398030,
             "name": "sable",
             "said": "I didn't know.",
             "tag": "Over the daily limit",
@@ -7660,12 +7760,11 @@
             "save_default": true,
             "text": "Can I see next week's timetable?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000115",
-            "title_default": "Can I see next week's timetable?"
+            "message_id": "700000000000000115"
           },
           {
             "id": 114,
-            "at": 1795027981044,
+            "at": 1795030398030,
             "name": "quill",
             "said": "I didn't know.",
             "tag": "Answer deleted",
@@ -7683,8 +7782,7 @@
             "save_default": true,
             "text": "Where did the old badge list go?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000114",
-            "title_default": "Where did the old badge list go?"
+            "message_id": "700000000000000114"
           }
         ],
         "total": 123
@@ -7709,7 +7807,7 @@
         "rows": [
           {
             "id": 121,
-            "at": 1795113301044,
+            "at": 1795115718030,
             "name": "noor",
             "said": "I'm here with you. Is someone you trust nearby who can stay with you?",
             "tag": "AI answered",
@@ -7727,12 +7825,11 @@
             "save_default": true,
             "text": "I'm scared I might hurt myself. Can someone stay with me for a bit?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000121",
-            "title_default": "I'm scared I might hurt myself. Can someone stay with me for a bit?"
+            "message_id": "700000000000000121"
           },
           {
             "id": 119,
-            "at": 1795112941044,
+            "at": 1795115358030,
             "name": "ash",
             "said": "Yes, meet <@310000000000000011> there.",
             "tag": "AI answered",
@@ -7750,12 +7847,11 @@
             "save_default": true,
             "text": "Did someone mean a channel at 2:00 PM?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000119",
-            "title_default": "Did someone mean a channel at 2:00 PM?"
+            "message_id": "700000000000000119"
           },
           {
             "id": 118,
-            "at": 1795112581044,
+            "at": 1795114998030,
             "name": "rook",
             "said": "Yes. Keep it in a waterproof bag on the walk.",
             "tag": "AI answered",
@@ -7773,12 +7869,11 @@
             "save_default": true,
             "text": "Can I bring this sketchbook? It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a…",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000118",
-            "title_default": "Can I bring this sketchbook? It has tracing paper between each drawing and a foldout map inside…"
+            "message_id": "700000000000000118"
           },
           {
             "id": 117,
-            "at": 1795112221044,
+            "at": 1795114638030,
             "name": "kato",
             "said": "Yes, after the final walk.",
             "tag": "AI answered",
@@ -7796,12 +7891,11 @@
             "save_default": true,
             "spoiler_text": "Does the ||hidden lighthouse|| open on the last night?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000117",
-            "title_default": "Does the ||hidden lighthouse|| open on the last night?"
+            "message_id": "700000000000000117"
           },
           {
             "id": 120,
-            "at": 1795085581044,
+            "at": 1795087998030,
             "name": "mika",
             "said": "Choose the Welcome hosts role.",
             "tag": "AI answered",
@@ -7819,12 +7913,11 @@
             "save_default": true,
             "text": "Is this the role ID I should pick?\tan ID",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000120",
-            "title_default": "Is this the role ID I should pick? an ID"
+            "message_id": "700000000000000120"
           },
           {
             "id": 97,
-            "at": 1795054897630,
+            "at": 1795055199753,
             "name": "kato",
             "said": "Use the jukebox room and take turns choosing tracks.",
             "tag": "AI answered",
@@ -7845,8 +7938,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000097",
-            "sources_line": "Music in voice",
-            "title_default": "Which room is for playing music?"
+            "sources_line": "Music in voice"
           },
           {
             "id": 96,
@@ -7869,8 +7961,7 @@
             "text": "Can I post a group photo from the meetup?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000096",
-            "sources_line": "Photos at events",
-            "title_default": "Can I post a group photo from the meetup?"
+            "sources_line": "Photos at events"
           },
           {
             "id": 95,
@@ -7893,8 +7984,7 @@
             "text": "Do I need a link to the artist?",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000095",
-            "sources_line": "Giving credit",
-            "title_default": "Do I need a link to the artist?"
+            "sources_line": "Giving credit"
           },
           {
             "id": 94,
@@ -7917,8 +8007,7 @@
             "text": "Where do we confirm a trade?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000094",
-            "sources_line": "Trading",
-            "title_default": "Where do we confirm a trade?"
+            "sources_line": "Trading"
           },
           {
             "id": 93,
@@ -7941,8 +8030,7 @@
             "text": "How long should I hide spoilers?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000093",
-            "sources_line": "Spoilers",
-            "title_default": "How long should I hide spoilers?"
+            "sources_line": "Spoilers"
           }
         ],
         "total": 90
@@ -7989,8 +8077,7 @@
             "save_default": true,
             "text": "How can I sketch the skyline in fading light?",
             "channel_id": "200000000000000031",
-            "message_id": "700000000000000092",
-            "title_default": "How can I sketch the skyline in fading light?"
+            "message_id": "700000000000000092"
           },
           {
             "id": 91,
@@ -8015,8 +8102,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000091",
-            "sources_line": "Archive access",
-            "title_default": "Can I read the notes from last spring?"
+            "sources_line": "Archive access"
           },
           {
             "id": 90,
@@ -8039,8 +8125,7 @@
             "text": "Does the Saturday walk have a step-free route?",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000090",
-            "sources_line": "Accessibility",
-            "title_default": "Does the Saturday walk have a step-free route?"
+            "sources_line": "Accessibility"
           },
           {
             "id": 89,
@@ -8063,8 +8148,7 @@
             "text": "How do I find the studio on mobile?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000089",
-            "sources_line": "Playing on mobile",
-            "title_default": "How do I find the studio on mobile?"
+            "sources_line": "Playing on mobile"
           },
           {
             "id": 88,
@@ -8087,8 +8171,7 @@
             "text": "Where is the calendar for next month?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000088",
-            "sources_line": "Community calendar",
-            "title_default": "Where is the calendar for next month?"
+            "sources_line": "Community calendar"
           },
           {
             "id": 87,
@@ -8111,8 +8194,7 @@
             "text": "Who has the visitor key?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000087",
-            "sources_line": "Studio keys",
-            "title_default": "Who has the visitor key?"
+            "sources_line": "Studio keys"
           },
           {
             "id": 85,
@@ -8137,8 +8219,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000085",
-            "sources_line": "Map downloads",
-            "title_default": "Where can I download the trail map?"
+            "sources_line": "Map downloads"
           },
           {
             "id": 84,
@@ -8160,8 +8241,7 @@
             "save_default": true,
             "text": "How can I sketch the skyline in fading light?",
             "channel_id": "200000000000000031",
-            "message_id": "700000000000000084",
-            "title_default": "How can I sketch the skyline in fading light?"
+            "message_id": "700000000000000084"
           },
           {
             "id": 83,
@@ -8186,8 +8266,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000083",
-            "sources_line": "Supporter perks",
-            "title_default": "When does my supporter role arrive?"
+            "sources_line": "Supporter perks"
           },
           {
             "id": 82,
@@ -8210,8 +8289,7 @@
             "text": "Where can I share a work in progress?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000082",
-            "sources_line": "Posting artwork",
-            "title_default": "Where can I share a work in progress?"
+            "sources_line": "Posting artwork"
           }
         ],
         "total": 90
@@ -8256,8 +8334,7 @@
             "text": "How can I ask for a decision to be reviewed?",
             "channel_id": "200000000000000033",
             "message_id": "700000000000000086",
-            "sources_line": "Appealing a decision",
-            "title_default": "How can I ask for a decision to be reviewed?"
+            "sources_line": "Appealing a decision"
           },
           {
             "id": 80,
@@ -8280,8 +8357,7 @@
             "text": "Is that start time already local to me?",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000080",
-            "sources_line": "Time zones",
-            "title_default": "Is that start time already local to me?"
+            "sources_line": "Time zones"
           },
           {
             "id": 74,
@@ -8304,8 +8380,7 @@
             "text": "Can I reserve a stall for Saturday?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000074",
-            "sources_line": "Market stalls",
-            "title_default": "Can I reserve a stall for Saturday?"
+            "sources_line": "Market stalls"
           },
           {
             "id": 62,
@@ -8328,8 +8403,7 @@
             "text": "Which room is for playing music?",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000062",
-            "sources_line": "Music in voice",
-            "title_default": "Which room is for playing music?"
+            "sources_line": "Music in voice"
           },
           {
             "id": 56,
@@ -8352,8 +8426,7 @@
             "text": "Can I read the notes from last spring?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000056",
-            "sources_line": "Archive access",
-            "title_default": "Can I read the notes from last spring?"
+            "sources_line": "Archive access"
           },
           {
             "id": 50,
@@ -8376,8 +8449,7 @@
             "text": "Where can I download the trail map?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000050",
-            "sources_line": "Map downloads",
-            "title_default": "Where can I download the trail map?"
+            "sources_line": "Map downloads"
           },
           {
             "id": 38,
@@ -8400,8 +8472,7 @@
             "text": "How do I change my nickname colour?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000038",
-            "sources_line": "Changing your nickname colour",
-            "title_default": "How do I change my nickname colour?"
+            "sources_line": "Changing your nickname colour"
           },
           {
             "id": 32,
@@ -8424,8 +8495,7 @@
             "text": "How many people fit in a walking group?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000032",
-            "sources_line": "Group sizes",
-            "title_default": "How many people fit in a walking group?"
+            "sources_line": "Group sizes"
           },
           {
             "id": 26,
@@ -8448,8 +8518,7 @@
             "text": "Can I post a group photo from the meetup?",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000026",
-            "sources_line": "Photos at events",
-            "title_default": "Can I post a group photo from the meetup?"
+            "sources_line": "Photos at events"
           },
           {
             "id": 14,
@@ -8474,8 +8543,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000014",
-            "sources_line": "Event reminders",
-            "title_default": "Can I get a reminder before the walk?"
+            "sources_line": "Event reminders"
           }
         ],
         "total": 12
@@ -8521,8 +8589,7 @@
             "text": "Can my friend visit the open studio?",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000008",
-            "sources_line": "Guest passes",
-            "title_default": "Can my friend visit the open studio?"
+            "sources_line": "Guest passes"
           },
           {
             "id": 2,
@@ -8547,8 +8614,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000002",
-            "sources_line": "Refunds",
-            "title_default": "How long does a refund take?"
+            "sources_line": "Refunds"
           }
         ],
         "total": 12
@@ -8573,7 +8639,7 @@
         "rows": [
           {
             "id": 124,
-            "at": 1795113661187,
+            "at": 1795116078175,
             "name": "dax",
             "said": "I didn't know.",
             "tag": "Didn't know",
@@ -8596,7 +8662,7 @@
           },
           {
             "id": 102,
-            "at": 1795110781044,
+            "at": 1795113198030,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8617,13 +8683,12 @@
             "message_id": "700000000000000102",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is tov's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 101,
-            "at": 1795107181044,
+            "at": 1795109598030,
             "name": "noor",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8644,13 +8709,12 @@
             "message_id": "700000000000000101",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is noor's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 100,
-            "at": 1795103581044,
+            "at": 1795105998030,
             "name": "mika",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8671,13 +8735,12 @@
             "message_id": "700000000000000100",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is mika's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 99,
-            "at": 1795099981044,
+            "at": 1795102398030,
             "name": "ash",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8698,13 +8761,12 @@
             "message_id": "700000000000000099",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is ash's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 98,
-            "at": 1795096381044,
+            "at": 1795098798030,
             "name": "rook",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8725,13 +8787,12 @@
             "message_id": "700000000000000098",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is rook's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 107,
-            "at": 1794941581044,
+            "at": 1794943998030,
             "name": "kato",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -8752,13 +8813,12 @@
             "message_id": "700000000000000107",
             "times": 3,
             "times_line": "Asked 3 times in 30 days.",
-            "title_default": "Do the badge workshops run during half term?",
             "teach_line": "Asked 3 times like this. This one is kato's, and your answer covers all 3.",
             "dismiss_line": "The 2 other questions worded like this leave it too."
           },
           {
             "id": 106,
-            "at": 1794937981044,
+            "at": 1794940398030,
             "name": "wren",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -8779,13 +8839,12 @@
             "message_id": "700000000000000106",
             "times": 3,
             "times_line": "Asked 3 times in 30 days.",
-            "title_default": "Do the badge workshops run during half term?",
             "teach_line": "Asked 3 times like this. This one is wren's, and your answer covers all 3.",
             "dismiss_line": "The 2 other questions worded like this leave it too."
           },
           {
             "id": 105,
-            "at": 1794934381044,
+            "at": 1794936798030,
             "name": "sable",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -8806,13 +8865,12 @@
             "message_id": "700000000000000105",
             "times": 3,
             "times_line": "Asked 3 times in 30 days.",
-            "title_default": "Do the badge workshops run during half term?",
             "teach_line": "Asked 3 times like this. This one is sable's, and your answer covers all 3.",
             "dismiss_line": "The 2 other questions worded like this leave it too."
           },
           {
             "id": 104,
-            "at": 1794423181044,
+            "at": 1794425598030,
             "name": "quill",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8833,7 +8891,6 @@
             "message_id": "700000000000000104",
             "times": 2,
             "times_line": "Asked 2 times in 30 days.",
-            "title_default": "Can someone lend me a folding easel?",
             "teach_line": "Asked 2 times like this. This one is quill's, and your answer covers all 2.",
             "dismiss_line": "The 1 other question worded like this leaves it too.",
             "tell_why": "It's over 7 days old, so I won't tell them."
@@ -8860,7 +8917,7 @@
         "rows": [
           {
             "id": 103,
-            "at": 1794419581044,
+            "at": 1794421998030,
             "name": "dax",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8881,7 +8938,6 @@
             "message_id": "700000000000000103",
             "times": 2,
             "times_line": "Asked 2 times in 30 days.",
-            "title_default": "Can someone lend me a folding easel?",
             "teach_line": "Asked 2 times like this. This one is dax's, and your answer covers all 2.",
             "dismiss_line": "The 1 other question worded like this leaves it too.",
             "tell_why": "It's over 7 days old, so I won't tell them."
@@ -8908,7 +8964,7 @@
         "rows": [
           {
             "id": 123,
-            "at": 1795114381151,
+            "at": 1795116798138,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -8927,12 +8983,11 @@
             "text": "Can I bring a friend to the lantern walk?",
             "channel_id": "200000000000000001",
             "message_id": "900000000000000005",
-            "stands_line": "Nobody has taken it yet.",
-            "title_default": "Can I bring a friend to the lantern walk?"
+            "stands_line": "Nobody has taken it yet."
           },
           {
             "id": 122,
-            "at": 1795114381085,
+            "at": 1795116798071,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -8955,7 +9010,7 @@
           },
           {
             "id": 110,
-            "at": 1795107181044,
+            "at": 1795109598030,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -8974,12 +9029,11 @@
             "text": "The voice guide keeps cutting out. Is there a transcript?",
             "where_line": "Asked in a voice call.",
             "stands_line": "Nobody has taken it yet.",
-            "missing_line": "They asked in a voice call, so there's nowhere to post an answer.",
-            "title_default": "The voice guide keeps cutting out. Is there a transcript?"
+            "missing_line": "They asked in a voice call, so there's nowhere to post an answer."
           },
           {
             "id": 109,
-            "at": 1795096381044,
+            "at": 1795098798030,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -8998,12 +9052,11 @@
             "text": "Is there a spare lantern at the west gate?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000109",
-            "stands_line": "Nobody has taken it yet.",
-            "title_default": "Is there a spare lantern at the west gate?"
+            "stands_line": "Nobody has taken it yet."
           },
           {
             "id": 108,
-            "at": 1795089181044,
+            "at": 1795091598030,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -9022,12 +9075,11 @@
             "text": "I lost my sketchbook at the docks. Has anyone handed it in?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000108",
-            "stands_line": "kai is on it.",
-            "title_default": "I lost my sketchbook at the docks. Has anyone handed it in?"
+            "stands_line": "kai is on it."
           },
           {
             "id": 112,
-            "at": 1794937981044,
+            "at": 1794940398030,
             "name": "tov",
             "said": "I didn't know.",
             "tag": "Staff answered",
@@ -9046,12 +9098,11 @@
             "text": "Can I collect my ticket at the door?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000112",
-            "staff_answer": "Yes. Ask for kai at the welcome desk.",
-            "title_default": "Can I collect my ticket at the door?"
+            "staff_answer": "Yes. Ask for kai at the welcome desk."
           },
           {
             "id": 111,
-            "at": 1794851581044,
+            "at": 1794853998030,
             "name": "noor",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -9070,8 +9121,7 @@
             "text": "Who can unlock the supply cupboard?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000111",
-            "stands_line": "Done by kai.",
-            "title_default": "Who can unlock the supply cupboard?"
+            "stands_line": "Done by kai."
           }
         ],
         "total": 7
@@ -9095,7 +9145,7 @@
         "rows": [
           {
             "id": 114,
-            "at": 1795027981044,
+            "at": 1795030398030,
             "name": "quill",
             "said": "I didn't know.",
             "tag": "Answer deleted",
@@ -9113,8 +9163,7 @@
             "save_default": true,
             "text": "Where did the old badge list go?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000114",
-            "title_default": "Where did the old badge list go?"
+            "message_id": "700000000000000114"
           }
         ],
         "total": 1
@@ -9138,7 +9187,7 @@
         "rows": [
           {
             "id": 97,
-            "at": 1795054897630,
+            "at": 1795055199753,
             "name": "kato",
             "said": "Use the jukebox room and take turns choosing tracks.",
             "tag": "AI answered",
@@ -9159,8 +9208,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000097",
-            "sources_line": "Music in voice",
-            "title_default": "Which room is for playing music?"
+            "sources_line": "Music in voice"
           },
           {
             "id": 91,
@@ -9185,8 +9233,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000091",
-            "sources_line": "Archive access",
-            "title_default": "Can I read the notes from last spring?"
+            "sources_line": "Archive access"
           },
           {
             "id": 85,
@@ -9211,8 +9258,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000085",
-            "sources_line": "Map downloads",
-            "title_default": "Where can I download the trail map?"
+            "sources_line": "Map downloads"
           },
           {
             "id": 79,
@@ -9237,8 +9283,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000079",
-            "sources_line": "Workshop supplies",
-            "title_default": "What should I bring to the workshop?"
+            "sources_line": "Workshop supplies"
           },
           {
             "id": 73,
@@ -9263,8 +9308,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000073",
-            "sources_line": "Changing your nickname colour",
-            "title_default": "How do I change my nickname colour?"
+            "sources_line": "Changing your nickname colour"
           },
           {
             "id": 67,
@@ -9289,8 +9333,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000067",
-            "sources_line": "Group sizes",
-            "title_default": "How many people fit in a walking group?"
+            "sources_line": "Group sizes"
           },
           {
             "id": 61,
@@ -9315,8 +9358,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000061",
-            "sources_line": "Photos at events",
-            "title_default": "Can I post a group photo from the meetup?"
+            "sources_line": "Photos at events"
           },
           {
             "id": 55,
@@ -9341,8 +9383,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000055",
-            "sources_line": "Accessibility",
-            "title_default": "Does the Saturday walk have a step-free route?"
+            "sources_line": "Accessibility"
           },
           {
             "id": 49,
@@ -9367,8 +9408,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000049",
-            "sources_line": "Event reminders",
-            "title_default": "Can I get a reminder before the walk?"
+            "sources_line": "Event reminders"
           },
           {
             "id": 43,
@@ -9393,8 +9433,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000043",
-            "sources_line": "Guest passes",
-            "title_default": "Can my friend visit the open studio?"
+            "sources_line": "Guest passes"
           }
         ],
         "total": 17
@@ -9441,8 +9480,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000037",
-            "sources_line": "Refunds",
-            "title_default": "How long does a refund take?"
+            "sources_line": "Refunds"
           },
           {
             "id": 31,
@@ -9467,8 +9505,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000031",
-            "sources_line": "Announcements",
-            "title_default": "Can I reply to an announcement?"
+            "sources_line": "Announcements"
           },
           {
             "id": 25,
@@ -9493,8 +9530,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000025",
-            "sources_line": "Giving credit",
-            "title_default": "Do I need a link to the artist?"
+            "sources_line": "Giving credit"
           },
           {
             "id": 19,
@@ -9519,8 +9555,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000019",
-            "sources_line": "Playing on mobile",
-            "title_default": "How do I find the studio on mobile?"
+            "sources_line": "Playing on mobile"
           },
           {
             "id": 13,
@@ -9545,8 +9580,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000013",
-            "sources_line": "Supporter perks",
-            "title_default": "When does my supporter role arrive?"
+            "sources_line": "Supporter perks"
           },
           {
             "id": 7,
@@ -9571,8 +9605,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000007",
-            "sources_line": "Joining voice",
-            "title_default": "Do I need a microphone at the campfire?"
+            "sources_line": "Joining voice"
           },
           {
             "id": 1,
@@ -9597,8 +9630,7 @@
             "rating_tone": "success",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000001",
-            "sources_line": "How do I verify?",
-            "title_default": "I read the welcome screen. How do I get verified?"
+            "sources_line": "How do I verify?"
           }
         ],
         "total": 17
@@ -9645,8 +9677,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000083",
-            "sources_line": "Supporter perks",
-            "title_default": "When does my supporter role arrive?"
+            "sources_line": "Supporter perks"
           },
           {
             "id": 72,
@@ -9671,8 +9702,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000072",
-            "sources_line": "Refunds",
-            "title_default": "How long does a refund take?"
+            "sources_line": "Refunds"
           },
           {
             "id": 58,
@@ -9697,8 +9727,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000033",
             "message_id": "700000000000000058",
-            "sources_line": "Spoilers",
-            "title_default": "How long should I hide spoilers?"
+            "sources_line": "Spoilers"
           },
           {
             "id": 48,
@@ -9723,8 +9752,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000048",
-            "sources_line": "Supporter perks",
-            "title_default": "When does my supporter role arrive?"
+            "sources_line": "Supporter perks"
           },
           {
             "id": 47,
@@ -9749,8 +9777,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000047",
-            "sources_line": "Posting artwork",
-            "title_default": "Where can I share a work in progress?"
+            "sources_line": "Posting artwork"
           },
           {
             "id": 14,
@@ -9775,8 +9802,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000014",
-            "sources_line": "Event reminders",
-            "title_default": "Can I get a reminder before the walk?"
+            "sources_line": "Event reminders"
           },
           {
             "id": 3,
@@ -9801,8 +9827,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000003",
-            "sources_line": "Changing your nickname colour",
-            "title_default": "How do I change my nickname colour?"
+            "sources_line": "Changing your nickname colour"
           },
           {
             "id": 2,
@@ -9827,8 +9852,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000002",
-            "sources_line": "Refunds",
-            "title_default": "How long does a refund take?"
+            "sources_line": "Refunds"
           }
         ],
         "total": 8
@@ -9855,7 +9879,7 @@
         "rows": [
           {
             "id": 123,
-            "at": 1795114381151,
+            "at": 1795116798138,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -9874,12 +9898,11 @@
             "text": "Can I bring a friend to the lantern walk?",
             "channel_id": "200000000000000001",
             "message_id": "900000000000000005",
-            "stands_line": "Nobody has taken it yet.",
-            "title_default": "Can I bring a friend to the lantern walk?"
+            "stands_line": "Nobody has taken it yet."
           },
           {
             "id": 122,
-            "at": 1795114381085,
+            "at": 1795116798071,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -9902,7 +9925,7 @@
           },
           {
             "id": 124,
-            "at": 1795113661187,
+            "at": 1795116078175,
             "name": "dax",
             "said": "I didn't know.",
             "tag": "Didn't know",
@@ -9925,7 +9948,7 @@
           },
           {
             "id": 121,
-            "at": 1795113301044,
+            "at": 1795115718030,
             "name": "noor",
             "said": "I'm here with you. Is someone you trust nearby who can stay with you?",
             "tag": "AI answered",
@@ -9943,12 +9966,11 @@
             "save_default": true,
             "text": "I'm scared I might hurt myself. Can someone stay with me for a bit?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000121",
-            "title_default": "I'm scared I might hurt myself. Can someone stay with me for a bit?"
+            "message_id": "700000000000000121"
           },
           {
             "id": 119,
-            "at": 1795112941044,
+            "at": 1795115358030,
             "name": "ash",
             "said": "Yes, meet <@310000000000000011> there.",
             "tag": "AI answered",
@@ -9966,12 +9988,11 @@
             "save_default": true,
             "text": "Did someone mean a channel at 2:00 PM?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000119",
-            "title_default": "Did someone mean a channel at 2:00 PM?"
+            "message_id": "700000000000000119"
           },
           {
             "id": 118,
-            "at": 1795112581044,
+            "at": 1795114998030,
             "name": "rook",
             "said": "Yes. Keep it in a waterproof bag on the walk.",
             "tag": "AI answered",
@@ -9989,12 +10010,11 @@
             "save_default": true,
             "text": "Can I bring this sketchbook? It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a foldout map inside the back cover. It has tracing paper between each drawing and a…",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000118",
-            "title_default": "Can I bring this sketchbook? It has tracing paper between each drawing and a foldout map inside…"
+            "message_id": "700000000000000118"
           },
           {
             "id": 117,
-            "at": 1795112221044,
+            "at": 1795114638030,
             "name": "kato",
             "said": "Yes, after the final walk.",
             "tag": "AI answered",
@@ -10012,12 +10032,11 @@
             "save_default": true,
             "spoiler_text": "Does the ||hidden lighthouse|| open on the last night?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000117",
-            "title_default": "Does the ||hidden lighthouse|| open on the last night?"
+            "message_id": "700000000000000117"
           },
           {
             "id": 102,
-            "at": 1795110781044,
+            "at": 1795113198030,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10038,13 +10057,12 @@
             "message_id": "700000000000000102",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is tov's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 110,
-            "at": 1795107181044,
+            "at": 1795109598030,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -10063,12 +10081,11 @@
             "text": "The voice guide keeps cutting out. Is there a transcript?",
             "where_line": "Asked in a voice call.",
             "stands_line": "Nobody has taken it yet.",
-            "missing_line": "They asked in a voice call, so there's nowhere to post an answer.",
-            "title_default": "The voice guide keeps cutting out. Is there a transcript?"
+            "missing_line": "They asked in a voice call, so there's nowhere to post an answer."
           },
           {
             "id": 101,
-            "at": 1795107181044,
+            "at": 1795109598030,
             "name": "noor",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10089,7 +10106,6 @@
             "message_id": "700000000000000101",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is noor's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           }
@@ -10118,7 +10134,7 @@
         "rows": [
           {
             "id": 100,
-            "at": 1795103581044,
+            "at": 1795105998030,
             "name": "mika",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10139,13 +10155,12 @@
             "message_id": "700000000000000100",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is mika's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 99,
-            "at": 1795099981044,
+            "at": 1795102398030,
             "name": "ash",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10166,13 +10181,12 @@
             "message_id": "700000000000000099",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is ash's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 109,
-            "at": 1795096381044,
+            "at": 1795098798030,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -10191,12 +10205,11 @@
             "text": "Is there a spare lantern at the west gate?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000109",
-            "stands_line": "Nobody has taken it yet.",
-            "title_default": "Is there a spare lantern at the west gate?"
+            "stands_line": "Nobody has taken it yet."
           },
           {
             "id": 98,
-            "at": 1795096381044,
+            "at": 1795098798030,
             "name": "rook",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10217,13 +10230,12 @@
             "message_id": "700000000000000098",
             "times": 5,
             "times_line": "Asked 5 times in 30 days.",
-            "title_default": "Will there be a late ferry after the walk?",
             "teach_line": "Asked 5 times like this. This one is rook's, and your answer covers all 5.",
             "dismiss_line": "The 4 other questions worded like this leave it too."
           },
           {
             "id": 108,
-            "at": 1795089181044,
+            "at": 1795091598030,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -10242,12 +10254,11 @@
             "text": "I lost my sketchbook at the docks. Has anyone handed it in?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000108",
-            "stands_line": "kai is on it.",
-            "title_default": "I lost my sketchbook at the docks. Has anyone handed it in?"
+            "stands_line": "kai is on it."
           },
           {
             "id": 120,
-            "at": 1795085581044,
+            "at": 1795087998030,
             "name": "mika",
             "said": "Choose the Welcome hosts role.",
             "tag": "AI answered",
@@ -10265,8 +10276,7 @@
             "save_default": true,
             "text": "Is this the role ID I should pick?\tan ID",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000120",
-            "title_default": "Is this the role ID I should pick? an ID"
+            "message_id": "700000000000000120"
           },
           {
             "id": 96,
@@ -10289,12 +10299,11 @@
             "text": "Can I post a group photo from the meetup?",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000096",
-            "sources_line": "Photos at events",
-            "title_default": "Can I post a group photo from the meetup?"
+            "sources_line": "Photos at events"
           },
           {
             "id": 115,
-            "at": 1795027981044,
+            "at": 1795030398030,
             "name": "sable",
             "said": "I didn't know.",
             "tag": "Over the daily limit",
@@ -10312,12 +10321,11 @@
             "save_default": true,
             "text": "Can I see next week's timetable?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000115",
-            "title_default": "Can I see next week's timetable?"
+            "message_id": "700000000000000115"
           },
           {
             "id": 114,
-            "at": 1795027981044,
+            "at": 1795030398030,
             "name": "quill",
             "said": "I didn't know.",
             "tag": "Answer deleted",
@@ -10335,8 +10343,7 @@
             "save_default": true,
             "text": "Where did the old badge list go?",
             "channel_id": "200000000000000001",
-            "message_id": "700000000000000114",
-            "title_default": "Where did the old badge list go?"
+            "message_id": "700000000000000114"
           },
           {
             "id": 95,
@@ -10359,8 +10366,7 @@
             "text": "Do I need a link to the artist?",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000095",
-            "sources_line": "Giving credit",
-            "title_default": "Do I need a link to the artist?"
+            "sources_line": "Giving credit"
           }
         ],
         "total": 98
@@ -10403,8 +10409,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000072",
-            "sources_line": "Refunds",
-            "title_default": "How long does a refund take?"
+            "sources_line": "Refunds"
           },
           {
             "id": 2,
@@ -10429,8 +10434,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000002",
-            "sources_line": "Refunds",
-            "title_default": "How long does a refund take?"
+            "sources_line": "Refunds"
           }
         ],
         "total": 2
@@ -10473,8 +10477,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000083",
-            "sources_line": "Supporter perks",
-            "title_default": "When does my supporter role arrive?"
+            "sources_line": "Supporter perks"
           },
           {
             "id": 48,
@@ -10499,8 +10502,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000048",
-            "sources_line": "Supporter perks",
-            "title_default": "When does my supporter role arrive?"
+            "sources_line": "Supporter perks"
           }
         ],
         "total": 2
@@ -10554,8 +10556,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000032",
             "message_id": "700000000000000003",
-            "sources_line": "Changing your nickname colour",
-            "title_default": "How do I change my nickname colour?"
+            "sources_line": "Changing your nickname colour"
           }
         ],
         "total": 1
@@ -10685,8 +10686,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000047",
-            "sources_line": "Posting artwork",
-            "title_default": "Where can I share a work in progress?"
+            "sources_line": "Posting artwork"
           }
         ],
         "total": 1
@@ -10728,8 +10728,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000001",
             "message_id": "700000000000000014",
-            "sources_line": "Event reminders",
-            "title_default": "Can I get a reminder before the walk?"
+            "sources_line": "Event reminders"
           }
         ],
         "total": 1
@@ -10848,8 +10847,7 @@
             "rating_tone": "danger",
             "channel_id": "200000000000000033",
             "message_id": "700000000000000058",
-            "sources_line": "Spoilers",
-            "title_default": "How long should I hide spoilers?"
+            "sources_line": "Spoilers"
           }
         ],
         "total": 1
