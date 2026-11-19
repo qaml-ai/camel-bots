@@ -107,9 +107,13 @@ const capital = (text: string) => text ? text[0]!.toUpperCase() + text.slice(1) 
 /** Settings' Ticket types row. Types and panels are code, so a new server's page shows them too. */
 const typeRow = (type: (typeof TICKET_TYPES)[number], handledBy: string, team: string[]) =>
   ({ id: type.id, type: words(`${type.emoji} ${type.name}`, 120), form_line: PAGE.formLine(type.questions?.length ?? 0), handled_by: handledBy, team });
-/** Who's pinged for a type: the people a new ticket pings, else the server's owner, else nobody (the staff channel has it). */
-const pingedRow = (type: (typeof TICKET_TYPES)[number], pinged: { ids: string[]; owner: boolean }) =>
-  ({ id: type.id, type: words(`${type.emoji} ${type.name}`, 120), pinged: pinged.ids.length ? pinged.ids.map(userMention).join(" ") : pinged.owner ? PAGE.ownerPinged : PAGE.nobodyPinged });
+/**
+ * Who's pinged for a type: the people a new ticket pings, and how many more on the list weren't checked; else the
+ * server's owner, else nobody (the staff channel has it).
+ */
+const pingedRow = (type: (typeof TICKET_TYPES)[number], pinged: { ids: string[]; owner: boolean; more: number }) =>
+  ({ id: type.id, type: words(`${type.emoji} ${type.name}`, 120), pinged: pinged.more ? PAGE.pingedMore(pinged.ids.map(userMention).join(" "), pinged.more)
+    : pinged.ids.length ? pinged.ids.map(userMention).join(" ") : pinged.owner ? PAGE.ownerPinged : PAGE.nobodyPinged });
 const panelRow = (panel: Panel) => ({ id: panel.id, title: words(panel.title, 200), offers_line: PAGE.offers(namesOf(panel.types)) });
 /**
  * A problem's line: core's own words for the kinds of a post's refusal it words itself (the bot isn't added, may not
@@ -690,7 +694,7 @@ const NEW_SERVER = {
   problems: [], staffRoles: [], ...defaults, role_pings: ROLE_PINGS, faq_here: true, can_ping: false, pinged: false,
   types: TICKET_TYPES.map(type => typeRow(type, PAGE.noRoles, [])),
   // Nobody is staff yet and there's no staff channel, so a new ticket pings the server's owner (never PING_USERS unchecked).
-  pinged_types: TICKET_TYPES.map(type => pingedRow(type, { ids: [], owner: true })),
+  pinged_types: TICKET_TYPES.map(type => pingedRow(type, { ids: [], owner: true, more: 0 })),
   // The AI answers by default, and there's no FAQ yet.
   ...(defaults.ai === "answer" ? { faq_empty_line: PAGE.faqEmpty } : {}),
   panels: PANELS.map(panelRow), posted: [],

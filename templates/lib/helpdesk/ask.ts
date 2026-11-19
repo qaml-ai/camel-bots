@@ -48,7 +48,9 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: HelpdeskCor
   if (!guild || message.fromBot) return;
   const settings = await core.settings(guild);
   if (following(settings, event.channel)) await syncPosted(event, ctx);
-  const inHelp = !ADDRESSED_ONLY && [event.channel, event.parent].some(channel => settings.helpChannels.includes(channel ?? ""));
+  // A help channel's thread counts as the help channel only when the bot is addressed there. The event doesn't say
+  // whether a thread is private, and a private one's quiet questions would be kept and shown to staff who can't see it.
+  const inHelp = !ADDRESSED_ONLY && [event.channel, message.mentionsBot ? event.parent : null].some(channel => settings.helpChannels.includes(channel ?? ""));
   if (message.forOtherBot) return;
   if (!message.mentionsBot) {
     if (!inHelp) return;

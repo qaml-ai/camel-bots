@@ -430,6 +430,8 @@ export const PAGE = {
     number: (label: string) => `Write a number for ${label}.`,
     zone: "I don't know that time zone. Write one like Europe/London or America/New_York.",
     roles: "Those staff roles didn't save. Pick them again, then save.",
+    /** Verification's Verified role picked as a staff role (verification's page refuses it in the same words). */
+    verifiedStaff: "Staff roles can't include the Verified role, or everyone who verifies would count as staff. Pick staff roles of their own. Nothing was saved.",
     /** A help channel the person can't read in Discord: the help desk would show them what people ask there. */
     cantSeeHelpChannel: "You can't read one of those channels in Discord, so you can't make it a help channel. Ask someone who can read it.",
   },

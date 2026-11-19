@@ -28,7 +28,7 @@ const listRow = object({
 const appRow = object({ ...fields(string, "id question fit_line flags_line answer files_line thread_id message_id user_id text"), at: number, skipped: boolean }, ["id"]);
 const appOutput = object({
   rows: array(appRow), total: integer, number: integer, ...fields(number, "sent_at account_at joined_at"),
-  ...fields(string, "user_id tag tone position about_line ai_line ai_summary deleted_line votes_line my_vote_line vote_for_label vote_against_label decided_line decided_by reason again_line roles_line problem_line records_line others_line thread_id review_channel review_message_id missing_line accept_line deny_line interview_line reopen_line forget_line roles_label again_default"),
+  ...fields(string, "user_id tag tone position about_line ai_line ai_summary deleted_line votes_line my_vote_line vote_for_label vote_against_label decided_line decided_by reason again_line roles_line problem_line records_line others_line thread_id review_channel review_message_id missing_line accept_line accept_role_line deny_line interview_line reopen_line forget_line roles_label again_default"),
   ...fields(boolean, "ai_done has_answers has_review has_notes can_accept can_deny can_interview can_vote can_note can_join can_reopen can_roles can_retry_ai can_forget"),
   voters: array(object(fields(string, "id user_id tag tone"))), again_choices: options,
 }, []);

@@ -90,8 +90,8 @@ don't get the page: they keep the staff cards and `/ticket` commands.
   page counts a removed type's tickets too, the card only the types the viewer handles), tickets a day for 30 days in
   the server's time zone, open now by type (waiting on staff, unclaimed), and the staff for 30 days. **Settings**: what
   needs fixing (`core.problems`), Ping me, every Tickets setting from /settings, the types' teams, posting and updating
-  panels, the FAQ, and Who's pinged (a fold: whom a new ticket of each type pings, read only while it's open, as it
-asks Discord about each person on a ping list). A ticket of a type taken out of `config.ts` shows with "(type removed)" and can still be closed.
+  panels, the FAQ, and Who's pinged (a fold: whom a new ticket of each type pings, read only once it's opened, as it
+asks Discord about the first 3 people on each type's ping list, then "and N more on the list"). A ticket of a type taken out of `config.ts` shows with "(type removed)" and can still be closed.
 - **Ticket** window (a click on a row): where an open one stands, its priority, who has it, the first answer, how a
   closed one ended (reason, outcome, rating, the member's comment, the AI's summary, the transcript), the form's
   answers, staff notes (the newest 15, and Add a note), the newest 50 messages in a fold (read from Discord only while
@@ -126,8 +126,10 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
     Server while Ticket staff is empty, and a listRoles while Ping a role is set.
   - `pinged`: `pinged_types` (`id type pinged`; `pinged`, Discord markdown of user mentions, is whom a new ticket of
     the type pings now, as the ping finds them: people on its ping list or `PING_USERS` who are staff for the type
-    right now, else the server's owner, or nobody with `OWNER_FALLBACK` "no-staff-channel" and a staff channel). One
-    fetchMember for each person on a ping list (each read once), so only Who's pinged's fold reads it, while open.
+    right now, else the server's owner, or nobody with `OWNER_FALLBACK` "no-staff-channel" and a staff channel). Only
+    the first 3 on each type's list are checked, then "and N more on the list" (the owner is said only when the whole
+    list was checked): one fetchMember for each of those (each read once), at most 3 a type. Only Who's pinged's fold
+    reads it, and a fold keeps its data once opened, so a live page reads it again on every refresh after that.
 - `tickets_tickets`: `view` (open, closed, member), `page` (1,000 at most), `limit` (25 at most), `q`, `show`, `type`,
   `when`, `rating`, `member`, `except`. `rows`, `total`, `type_choices`. Each row has `id number ref title type_name
   name avatar opener_id opened_at removed`; open rows `stands stands_tone priority priority_tone claimer_id?`; closed

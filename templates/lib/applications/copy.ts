@@ -411,7 +411,9 @@ export const PAGE = {
     lock ? "The thread is locked." : "The thread is archived, so they can still say thanks.",
     welcome ? "A welcome post goes up too." : "",
   ].filter(Boolean).join(" "),
-  denyLine: (lock: boolean) => `Your reason goes with it if you write one. The thread is ${lock ? "locked" : "archived"}.`,
+  /** A role the position gives that's at or above the bot's own role (the role's name, cleaned). */
+  cantGiveYet: (role: string) => `The bot can't give the ${role} role yet. Move the bot's role above it in Server Settings, then accept.`,
+  denyLine:(lock: boolean) => `Your reason goes with it if you write one. The thread is ${lock ? "locked" : "archived"}.`,
   interviewLine: "Nobody decides yet. It stays open until someone accepts or denies.",
   /** `gave` and `took`: role names joined ("Moderator and Helper"), `many` when more than one. */
   reopenLine: (name: string, gave: string, gaveMany: boolean, took: string, tookMany: boolean, welcome: boolean) => [
