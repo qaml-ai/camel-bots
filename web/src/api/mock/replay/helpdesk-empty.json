@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795116794731,
+  "recordedAt": 1795118725832,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "a7f3963800de381c",
+    "sourceHash": "6799355f3b5d1119",
     "root": {
       "t": "Page",
       "p": {
@@ -3259,7 +3259,7 @@
                   },
                   "when": {
                     "row": [
-                      "can_uncheck"
+                      "checked"
                     ]
                   }
                 },

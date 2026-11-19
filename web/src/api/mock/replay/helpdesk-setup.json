@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795116803257,
+  "recordedAt": 1795118734354,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "a7f3963800de381c",
+    "sourceHash": "6799355f3b5d1119",
     "root": {
       "t": "Page",
       "p": {
@@ -3259,7 +3259,7 @@
                   },
                   "when": {
                     "row": [
-                      "can_uncheck"
+                      "checked"
                     ]
                   }
                 },
@@ -5403,7 +5403,7 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795106003255,
+            "at": 1795107934351,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
@@ -5426,7 +5426,7 @@
           },
           {
             "id": 2,
-            "at": 1795034003255,
+            "at": 1795035934351,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
@@ -5449,7 +5449,7 @@
           },
           {
             "id": 3,
-            "at": 1794962003255,
+            "at": 1794963934351,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
@@ -5472,7 +5472,7 @@
           },
           {
             "id": 4,
-            "at": 1794890003255,
+            "at": 1794891934351,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
@@ -5853,7 +5853,7 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795106003255,
+            "at": 1795107934351,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
@@ -5876,7 +5876,7 @@
           },
           {
             "id": 2,
-            "at": 1795034003255,
+            "at": 1795035934351,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
@@ -5899,7 +5899,7 @@
           },
           {
             "id": 3,
-            "at": 1794962003255,
+            "at": 1794963934351,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
@@ -5922,7 +5922,7 @@
           },
           {
             "id": 4,
-            "at": 1794890003255,
+            "at": 1794891934351,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
@@ -6035,7 +6035,7 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795106003255,
+            "at": 1795107934351,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
@@ -6058,7 +6058,7 @@
           },
           {
             "id": 2,
-            "at": 1795034003255,
+            "at": 1795035934351,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
@@ -6081,7 +6081,7 @@
           },
           {
             "id": 3,
-            "at": 1794962003255,
+            "at": 1794963934351,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
@@ -6104,7 +6104,7 @@
           },
           {
             "id": 4,
-            "at": 1794890003255,
+            "at": 1794891934351,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",

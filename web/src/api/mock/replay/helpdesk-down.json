@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795116798176,
+  "recordedAt": 1795118729205,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "a7f3963800de381c",
+    "sourceHash": "6799355f3b5d1119",
     "root": {
       "t": "Page",
       "p": {
@@ -3259,7 +3259,7 @@
                   },
                   "when": {
                     "row": [
-                      "can_uncheck"
+                      "checked"
                     ]
                   }
                 },
@@ -5308,7 +5308,7 @@
         "rows": [
           {
             "id": 108,
-            "at": 1795091598030,
+            "at": 1795093529062,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5331,7 +5331,7 @@
           },
           {
             "id": 109,
-            "at": 1795098798030,
+            "at": 1795100729062,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5354,7 +5354,7 @@
           },
           {
             "id": 110,
-            "at": 1795109598030,
+            "at": 1795111529062,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5377,7 +5377,7 @@
           },
           {
             "id": 122,
-            "at": 1795116798071,
+            "at": 1795118729103,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5400,7 +5400,7 @@
           },
           {
             "id": 123,
-            "at": 1795116798138,
+            "at": 1795118729168,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5441,7 +5441,7 @@
         "rows": [
           {
             "id": 124,
-            "at": 1795116078175,
+            "at": 1795118009204,
             "name": "dax",
             "said": "I didn't know.",
             "tag": "Didn't know",
@@ -5464,7 +5464,7 @@
           },
           {
             "id": 102,
-            "at": 1795113198030,
+            "at": 1795115129062,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -5490,7 +5490,7 @@
           },
           {
             "id": 107,
-            "at": 1794943998030,
+            "at": 1794945929062,
             "name": "kato",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -5516,7 +5516,7 @@
           },
           {
             "id": 104,
-            "at": 1794425598030,
+            "at": 1794427529062,
             "name": "quill",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -5720,7 +5720,7 @@
         "rows": [
           {
             "id": 123,
-            "at": 1795116798138,
+            "at": 1795118729168,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5743,7 +5743,7 @@
           },
           {
             "id": 122,
-            "at": 1795116798071,
+            "at": 1795118729103,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -5766,7 +5766,7 @@
           },
           {
             "id": 124,
-            "at": 1795116078175,
+            "at": 1795118009204,
             "name": "dax",
             "said": "I didn't know.",
             "tag": "Didn't know",
@@ -5789,7 +5789,7 @@
           },
           {
             "id": 121,
-            "at": 1795115718030,
+            "at": 1795117649062,
             "name": "noor",
             "said": "I'm here with you. Is someone you trust nearby who can stay with you?",
             "tag": "AI answered",
@@ -5811,7 +5811,7 @@
           },
           {
             "id": 119,
-            "at": 1795115358030,
+            "at": 1795117289062,
             "name": "ash",
             "said": "Yes, meet <@310000000000000011> there.",
             "tag": "AI answered",
@@ -5833,7 +5833,7 @@
           },
           {
             "id": 118,
-            "at": 1795114998030,
+            "at": 1795116929062,
             "name": "rook",
             "said": "Yes. Keep it in a waterproof bag on the walk.",
             "tag": "AI answered",
@@ -5855,7 +5855,7 @@
           },
           {
             "id": 117,
-            "at": 1795114638030,
+            "at": 1795116569062,
             "name": "kato",
             "said": "Yes, after the final walk.",
             "tag": "AI answered",
@@ -5877,7 +5877,7 @@
           },
           {
             "id": 102,
-            "at": 1795113198030,
+            "at": 1795115129062,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -5903,7 +5903,7 @@
           },
           {
             "id": 110,
-            "at": 1795109598030,
+            "at": 1795111529062,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -5926,7 +5926,7 @@
           },
           {
             "id": 101,
-            "at": 1795109598030,
+            "at": 1795111529062,
             "name": "noor",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7548,7 +7548,7 @@
         "rows": [
           {
             "id": 100,
-            "at": 1795105998030,
+            "at": 1795107929062,
             "name": "mika",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7574,7 +7574,7 @@
           },
           {
             "id": 99,
-            "at": 1795102398030,
+            "at": 1795104329062,
             "name": "ash",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7600,7 +7600,7 @@
           },
           {
             "id": 109,
-            "at": 1795098798030,
+            "at": 1795100729062,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -7623,7 +7623,7 @@
           },
           {
             "id": 98,
-            "at": 1795098798030,
+            "at": 1795100729062,
             "name": "rook",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -7649,7 +7649,7 @@
           },
           {
             "id": 108,
-            "at": 1795091598030,
+            "at": 1795093529062,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -7672,7 +7672,7 @@
           },
           {
             "id": 120,
-            "at": 1795087998030,
+            "at": 1795089929062,
             "name": "mika",
             "said": "Choose the Welcome hosts role.",
             "tag": "AI answered",
@@ -7694,7 +7694,7 @@
           },
           {
             "id": 97,
-            "at": 1795055199753,
+            "at": 1795055441132,
             "name": "kato",
             "said": "Use the jukebox room and take turns choosing tracks.",
             "tag": "AI answered",
@@ -7742,7 +7742,7 @@
           },
           {
             "id": 115,
-            "at": 1795030398030,
+            "at": 1795032329062,
             "name": "sable",
             "said": "I didn't know.",
             "tag": "Over the daily limit",
@@ -7764,7 +7764,7 @@
           },
           {
             "id": 114,
-            "at": 1795030398030,
+            "at": 1795032329062,
             "name": "quill",
             "said": "I didn't know.",
             "tag": "Answer deleted",
@@ -7807,7 +7807,7 @@
         "rows": [
           {
             "id": 121,
-            "at": 1795115718030,
+            "at": 1795117649062,
             "name": "noor",
             "said": "I'm here with you. Is someone you trust nearby who can stay with you?",
             "tag": "AI answered",
@@ -7829,7 +7829,7 @@
           },
           {
             "id": 119,
-            "at": 1795115358030,
+            "at": 1795117289062,
             "name": "ash",
             "said": "Yes, meet <@310000000000000011> there.",
             "tag": "AI answered",
@@ -7851,7 +7851,7 @@
           },
           {
             "id": 118,
-            "at": 1795114998030,
+            "at": 1795116929062,
             "name": "rook",
             "said": "Yes. Keep it in a waterproof bag on the walk.",
             "tag": "AI answered",
@@ -7873,7 +7873,7 @@
           },
           {
             "id": 117,
-            "at": 1795114638030,
+            "at": 1795116569062,
             "name": "kato",
             "said": "Yes, after the final walk.",
             "tag": "AI answered",
@@ -7895,7 +7895,7 @@
           },
           {
             "id": 120,
-            "at": 1795087998030,
+            "at": 1795089929062,
             "name": "mika",
             "said": "Choose the Welcome hosts role.",
             "tag": "AI answered",
@@ -7917,7 +7917,7 @@
           },
           {
             "id": 97,
-            "at": 1795055199753,
+            "at": 1795055441132,
             "name": "kato",
             "said": "Use the jukebox room and take turns choosing tracks.",
             "tag": "AI answered",
@@ -8639,7 +8639,7 @@
         "rows": [
           {
             "id": 124,
-            "at": 1795116078175,
+            "at": 1795118009204,
             "name": "dax",
             "said": "I didn't know.",
             "tag": "Didn't know",
@@ -8662,7 +8662,7 @@
           },
           {
             "id": 102,
-            "at": 1795113198030,
+            "at": 1795115129062,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8688,7 +8688,7 @@
           },
           {
             "id": 101,
-            "at": 1795109598030,
+            "at": 1795111529062,
             "name": "noor",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8714,7 +8714,7 @@
           },
           {
             "id": 100,
-            "at": 1795105998030,
+            "at": 1795107929062,
             "name": "mika",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8740,7 +8740,7 @@
           },
           {
             "id": 99,
-            "at": 1795102398030,
+            "at": 1795104329062,
             "name": "ash",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8766,7 +8766,7 @@
           },
           {
             "id": 98,
-            "at": 1795098798030,
+            "at": 1795100729062,
             "name": "rook",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8792,7 +8792,7 @@
           },
           {
             "id": 107,
-            "at": 1794943998030,
+            "at": 1794945929062,
             "name": "kato",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -8818,7 +8818,7 @@
           },
           {
             "id": 106,
-            "at": 1794940398030,
+            "at": 1794942329062,
             "name": "wren",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -8844,7 +8844,7 @@
           },
           {
             "id": 105,
-            "at": 1794936798030,
+            "at": 1794938729062,
             "name": "sable",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Not sure",
@@ -8870,7 +8870,7 @@
           },
           {
             "id": 104,
-            "at": 1794425598030,
+            "at": 1794427529062,
             "name": "quill",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8917,7 +8917,7 @@
         "rows": [
           {
             "id": 103,
-            "at": 1794421998030,
+            "at": 1794423929062,
             "name": "dax",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -8964,7 +8964,7 @@
         "rows": [
           {
             "id": 123,
-            "at": 1795116798138,
+            "at": 1795118729168,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -8987,7 +8987,7 @@
           },
           {
             "id": 122,
-            "at": 1795116798071,
+            "at": 1795118729103,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -9010,7 +9010,7 @@
           },
           {
             "id": 110,
-            "at": 1795109598030,
+            "at": 1795111529062,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -9033,7 +9033,7 @@
           },
           {
             "id": 109,
-            "at": 1795098798030,
+            "at": 1795100729062,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -9056,7 +9056,7 @@
           },
           {
             "id": 108,
-            "at": 1795091598030,
+            "at": 1795093529062,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -9079,7 +9079,7 @@
           },
           {
             "id": 112,
-            "at": 1794940398030,
+            "at": 1794942329062,
             "name": "tov",
             "said": "I didn't know.",
             "tag": "Staff answered",
@@ -9102,7 +9102,7 @@
           },
           {
             "id": 111,
-            "at": 1794853998030,
+            "at": 1794855929062,
             "name": "noor",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -9145,7 +9145,7 @@
         "rows": [
           {
             "id": 114,
-            "at": 1795030398030,
+            "at": 1795032329062,
             "name": "quill",
             "said": "I didn't know.",
             "tag": "Answer deleted",
@@ -9187,7 +9187,7 @@
         "rows": [
           {
             "id": 97,
-            "at": 1795055199753,
+            "at": 1795055441132,
             "name": "kato",
             "said": "Use the jukebox room and take turns choosing tracks.",
             "tag": "AI answered",
@@ -9879,7 +9879,7 @@
         "rows": [
           {
             "id": 123,
-            "at": 1795116798138,
+            "at": 1795118729168,
             "name": "mika",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -9902,7 +9902,7 @@
           },
           {
             "id": 122,
-            "at": 1795116798071,
+            "at": 1795118729103,
             "name": "quill",
             "said": "I don't have anything about that in my notes yet. The staff can help you.\n-# I've saved your question so the staff can add an answer.",
             "tag": "Passed to staff",
@@ -9925,7 +9925,7 @@
           },
           {
             "id": 124,
-            "at": 1795116078175,
+            "at": 1795118009204,
             "name": "dax",
             "said": "I didn't know.",
             "tag": "Didn't know",
@@ -9948,7 +9948,7 @@
           },
           {
             "id": 121,
-            "at": 1795115718030,
+            "at": 1795117649062,
             "name": "noor",
             "said": "I'm here with you. Is someone you trust nearby who can stay with you?",
             "tag": "AI answered",
@@ -9970,7 +9970,7 @@
           },
           {
             "id": 119,
-            "at": 1795115358030,
+            "at": 1795117289062,
             "name": "ash",
             "said": "Yes, meet <@310000000000000011> there.",
             "tag": "AI answered",
@@ -9992,7 +9992,7 @@
           },
           {
             "id": 118,
-            "at": 1795114998030,
+            "at": 1795116929062,
             "name": "rook",
             "said": "Yes. Keep it in a waterproof bag on the walk.",
             "tag": "AI answered",
@@ -10014,7 +10014,7 @@
           },
           {
             "id": 117,
-            "at": 1795114638030,
+            "at": 1795116569062,
             "name": "kato",
             "said": "Yes, after the final walk.",
             "tag": "AI answered",
@@ -10036,7 +10036,7 @@
           },
           {
             "id": 102,
-            "at": 1795113198030,
+            "at": 1795115129062,
             "name": "tov",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10062,7 +10062,7 @@
           },
           {
             "id": 110,
-            "at": 1795109598030,
+            "at": 1795111529062,
             "name": "Someone in a voice call",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -10085,7 +10085,7 @@
           },
           {
             "id": 101,
-            "at": 1795109598030,
+            "at": 1795111529062,
             "name": "noor",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10134,7 +10134,7 @@
         "rows": [
           {
             "id": 100,
-            "at": 1795105998030,
+            "at": 1795107929062,
             "name": "mika",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10160,7 +10160,7 @@
           },
           {
             "id": 99,
-            "at": 1795102398030,
+            "at": 1795104329062,
             "name": "ash",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10186,7 +10186,7 @@
           },
           {
             "id": 109,
-            "at": 1795098798030,
+            "at": 1795100729062,
             "name": "ash",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -10209,7 +10209,7 @@
           },
           {
             "id": 98,
-            "at": 1795098798030,
+            "at": 1795100729062,
             "name": "rook",
             "said": "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
             "tag": "Didn't know",
@@ -10235,7 +10235,7 @@
           },
           {
             "id": 108,
-            "at": 1795091598030,
+            "at": 1795093529062,
             "name": "rook",
             "said": "I didn't know.",
             "tag": "Passed to staff",
@@ -10258,7 +10258,7 @@
           },
           {
             "id": 120,
-            "at": 1795087998030,
+            "at": 1795089929062,
             "name": "mika",
             "said": "Choose the Welcome hosts role.",
             "tag": "AI answered",
@@ -10303,7 +10303,7 @@
           },
           {
             "id": 115,
-            "at": 1795030398030,
+            "at": 1795032329062,
             "name": "sable",
             "said": "I didn't know.",
             "tag": "Over the daily limit",
@@ -10325,7 +10325,7 @@
           },
           {
             "id": 114,
-            "at": 1795030398030,
+            "at": 1795032329062,
             "name": "quill",
             "said": "I didn't know.",
             "tag": "Answer deleted",
