@@ -71,11 +71,18 @@ locals {
     # Twitch for bots: the three together; without them a node runs with Twitch off.
     var.inject_twitch ? { for name in local.twitch_secrets : name => aws_secretsmanager_secret.optional[name].arn } : {},
     var.builder_canary_secret_arn != "" ? { BUILDER_V2_CANARY = var.builder_canary_secret_arn } : {},
+    var.builder_v2_tenant_secret_arn != "" ? { BUILDER_V2_TENANT = var.builder_v2_tenant_secret_arn } : {},
   )
 }
 
 variable "builder_canary_secret_arn" {
   description = "Secrets Manager ARN for one isolated builder v2 config. Empty keeps the canary disabled."
+  type        = string
+  default     = ""
+}
+
+variable "builder_v2_tenant_secret_arn" {
+  description = "Secrets Manager ARN for the shared Camel Bots v2 tenant configuration."
   type        = string
   default     = ""
 }

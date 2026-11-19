@@ -5,16 +5,31 @@ import type { RuntimeIdentity } from "@camelai/run/server";
 import { AGENT_FILE_PATH, CamelRunError, type EventFrame, type RequestRecord } from "./camelrun.ts";
 
 /** One isolated builder. Values come from the server's deployment secret. */
-export interface BuilderV2Config {
-  owner: string;
+export interface BuilderV2Tenant {
   tenantId: string;
-  agentId: string;
   apiKey: string;
+}
+
+export interface BuilderV2Config extends BuilderV2Tenant {
+  owner: string;
+  agentId: string;
+  /** The ID already used by this app for its builder. */
+  legacyAgentId?: string;
 }
 
 export const BUILDER_V2_RUNTIME = "https://run.camelai.com/v2";
 export const BUILDER_V2_TOOLS_PATH = "/builder/mcp/v2";
 export const BUILDER_V2_CHAT_ORIGIN = "https://builder-v2.invalid";
+
+export function builderV2TenantFromEnv(value: string | undefined): BuilderV2Tenant | undefined {
+  if (value === undefined) return undefined;
+  const invalid = () => new Error("Invalid BUILDER_V2_TENANT configuration");
+  let parsed: Partial<BuilderV2Tenant> | null;
+  try { parsed = JSON.parse(value); } catch { throw invalid(); }
+  if (!parsed || typeof parsed.tenantId !== "string" || !parsed.tenantId.trim() ||
+      typeof parsed.apiKey !== "string" || !parsed.apiKey.trim()) throw invalid();
+  return { tenantId: parsed.tenantId, apiKey: parsed.apiKey };
+}
 
 export function builderV2FromEnv(value: string | undefined): BuilderV2Config[] | undefined {
   if (value === undefined) return undefined;
@@ -179,35 +194,50 @@ function projectMessage(row: V2Message, requestId?: string): Message {
   return { role: "assistant", content, provider: "camelRun", model: "v2", stopReason: row.content.toolCalls?.length ? "toolUse" : "stop", timestamp };
 }
 
+async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetcher(BUILDER_V2_RUNTIME + path, {
+    method,
+    headers: {
+      authorization: "Bearer " + apiKey,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
+    redirect: "error",
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
+    throw new CamelRunError(response.status, payload?.error?.message ?? "Builder v2 returned HTTP " + response.status, payload?.error?.code);
+  }
+  return response.json() as Promise<T>;
+}
+
 /** The server-side client for the one builder. The v2 tenant key stays here. */
 export class BuilderV2 {
   readonly config: BuilderV2Config;
+  readonly publicAgentId: string;
   private readonly fetcher: typeof fetch;
   private readonly agentPath: string;
   private readonly runKeys = new Map<string, string>();
 
   constructor(config: BuilderV2Config, fetcher: typeof fetch = fetch) {
     this.config = config;
+    this.publicAgentId = config.legacyAgentId ?? config.agentId;
     this.fetcher = fetcher;
     this.agentPath = "/agents/" + encodeURIComponent(config.agentId);
   }
 
-  private async call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    const response = await this.fetcher(BUILDER_V2_RUNTIME + path, {
-      method: body === undefined ? "GET" : "POST",
-      headers: {
-        authorization: "Bearer " + this.config.apiKey,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
-      redirect: "error",
-    });
-    if (!response.ok) {
-      const payload = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
-      throw new CamelRunError(response.status, payload?.error?.message ?? "Builder v2 returned HTTP " + response.status, payload?.error?.code);
-    }
-    return response.json() as Promise<T>;
+  /** Provision by stable owner key. The repository must be ready before the app admits the first turn. */
+  static async provision(tenant: BuilderV2Tenant, key: string, setup: Record<string, unknown>, fetcher = fetch): Promise<string> {
+    const { id } = await builderRequest<{ id: string }>(fetcher, tenant.apiKey, "PUT", "/agents/" + encodeURIComponent(key), setup);
+    if (typeof id !== "string" || !id) throw new Error("Builder v2 did not return an agent ID");
+    const { repoId } = await builderRequest<{ repoId?: string }>(fetcher, tenant.apiKey, "PUT", `/agents/${encodeURIComponent(id)}/repo`);
+    if (!repoId) throw new Error("Builder v2 did not return a workspace repository");
+    return id;
+  }
+
+  private call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    return builderRequest(this.fetcher, this.config.apiKey, body === undefined ? "GET" : "POST", path, body, signal);
   }
 
   private state(signal?: AbortSignal) {
@@ -253,7 +283,7 @@ export class BuilderV2 {
     const status = input.status === "denied" ? "declined" : input.status;
     const question = input.kind === "question" && !prompt.elicitation ? prompt.question : undefined;
     return {
-      id: input.id, agent: this.config.agentId, requestId, toolCallId: input.toolCallId,
+      id: input.id, agent: this.publicAgentId, requestId, toolCallId: input.toolCallId,
       kind: input.kind === "approval" ? "approval" : prompt.elicitation?.mode ?? "question",
       message: prompt.message ?? prompt.question ?? "",
       detail: {
@@ -524,13 +554,13 @@ export class BuilderV2 {
   readonly chatFetch: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
-    const path = "/v1/agents/" + encodeURIComponent(this.config.agentId);
+    const path = "/v1/agents/" + encodeURIComponent(this.publicAgentId);
     const signal = request.signal;
     const cursor = request.headers.get("last-event-id");
     try {
       if (url.origin !== BUILDER_V2_CHAT_ORIGIN) throw new CamelRunError(403, "Unexpected builder chat origin");
       if (request.method === "GET" && url.pathname === path + "/credentials") {
-        return Response.json({ id: this.config.agentId, token: "builder-v2-proxy" });
+        return Response.json({ id: this.publicAgentId, token: "builder-v2-proxy" });
       }
       if (request.method === "POST" && url.pathname === path + "/browser-tokens") {
         return Response.json({ token: "builder-v2-proxy", expiresAt: Date.now() + 900_000 });
@@ -547,7 +577,7 @@ export class BuilderV2 {
         }
         return this.chatEvents(cursor, signal);
       }
-      const fileLink = "/clients/" + encodeURIComponent(this.config.agentId) + "/links";
+      const fileLink = "/clients/" + encodeURIComponent(this.publicAgentId) + "/links";
       if (request.method === "POST" && url.pathname === fileLink) {
         const body = await request.json() as { path: string };
         workspacePath(body.path);

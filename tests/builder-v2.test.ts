@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
-import { Builder } from "../src/api/builder.ts";
-import { BuilderV2, builderV2FromEnv, BUILDER_V2_RUNTIME } from "../src/app/builder-v2.ts";
+import { Builder, userAgentKey } from "../src/api/builder.ts";
+import { BuilderV2, builderV2FromEnv, builderV2TenantFromEnv, BUILDER_V2_RUNTIME } from "../src/app/builder-v2.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
+import { testDatabase } from "./storage-helpers.ts";
 
 const config = {
   owner: "300000000000000001", tenantId: "test", agentId: "agt_v2", apiKey: "test-v2-key",
@@ -22,6 +23,8 @@ test("the deployment secret accepts the original entry and rejects conflicting c
   }
   assert.throws(() => builderV2FromEnv(JSON.stringify({ ...config, additional: other })), /Invalid BUILDER_V2_CANARY/);
   assert.throws(() => builderV2FromEnv("invalid"), /Invalid BUILDER_V2_CANARY/);
+  assert.deepEqual(builderV2TenantFromEnv(JSON.stringify(config)), { tenantId: config.tenantId, apiKey: config.apiKey });
+  assert.throws(() => builderV2TenantFromEnv('{"tenantId":"test","apiKey":" "}'), /Invalid BUILDER_V2_TENANT/);
 });
 
 test("the app routes two isolated builders and verifies their signed tools", async () => {
@@ -31,7 +34,7 @@ test("the app routes two isolated builders and verifies their signed tools", asy
   const builder = new Builder({
     db: { query: async (sql: string, params: string[]) => {
       if (sql.includes("select runtime")) return { rows: [{ runtime: params[0] === config.owner ? route : "v2" }] };
-      if (sql.includes("select a.agent")) return { rows: [{ agent: "v1-ag", banned_at: null }] };
+      if (sql.includes("select a.agent")) return { rows: [{ agent: "v1-ag", banned_at: null, runtime: params[0] === config.owner ? route : "v2" }] };
       if (sql.includes("select banned_at")) return { rows: [{ banned_at: null }] };
       throw new Error("Unexpected query");
     } } as never,
@@ -79,6 +82,117 @@ test("the app routes two isolated builders and verifies their signed tools", asy
   await assert.rejects(() => builder.ensureAgent("300000000000000003"), { status: 503, code: "builder_unavailable" });
 });
 
+test("a prepared builder switches new turns to v2 under the same agent ID on every app node", async () => {
+  const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
+  const legacyAgent = "client_v1";
+  const route = { owner: config.owner, agent: legacyAgent, v2_agent: config.agentId, runtime: "v1", banned_at: null };
+  const calls: string[] = [];
+  const fetchV2: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (init?.method !== "POST") return runtime.fetch(input, init);
+    calls.push(url.pathname);
+    const inputBody = JSON.parse(String(init.body));
+    if (url.pathname === `/v1/agents/${legacyAgent}/prompt`) {
+      assert.equal(new Headers(init.headers).get("authorization"), "Bearer v1-key");
+      return Response.json({ id: inputBody.requestId, state: "running" });
+    }
+    assert.equal(url.pathname, `/v2/agents/${config.agentId}/runs`);
+    assert.equal(new Headers(init.headers).get("authorization"), "Bearer " + config.apiKey);
+    return Response.json({ id: "run_v2", idempotencyKey: inputBody.idempotencyKey, status: "queued" });
+  };
+  const app = () => new Builder({
+    db: { query: async (sql: string, [key]: string[]) => {
+      if (sql.includes("select banned_at")) return { rows: [{ banned_at: null }] };
+      if (sql.includes("where agent = $1")) return { rows: key === legacyAgent && route.runtime === "v2" ? [route] : [] };
+      assert.match(sql, /from builder_agents/);
+      return { rows: key === config.owner ? [route] : [] };
+    } } as never,
+    bots: {} as never,
+    auth: { session: async () => ({ user: { id: config.owner, name: "Test owner" } }) } as never,
+    credits: {} as never,
+    publicUrl,
+    camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2 },
+    v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey },
+  });
+  const first = app(), second = app();
+  const client = new CamelRun({ url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2, builderV2: agent => second.v2ForAgent(agent) });
+  await client.prompt(legacyAgent, { text: "First", requestId: "first" });
+  route.runtime = "hold";
+  await assert.rejects(() => first.ensureAgent(config.owner), { code: "builder_moving" });
+  await assert.rejects(() => second.assertCurrentRuntime(config.owner, legacyAgent), { code: "builder_moving" });
+  route.runtime = "v2";
+  assert.equal(await first.ensureAgent(config.owner), legacyAgent);
+  assert.equal((await second.session(config.owner)).agentId, legacyAgent);
+  assert.equal((await client.prompt(legacyAgent, { text: "Second", requestId: "second" })).id, "second");
+  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`, `/v2/agents/${config.agentId}/runs`]);
+  const list = (agent: string) => runtime.request(toolsUrl, { jsonrpc: "2.0", id: 1, method: "tools/list" }, {
+    subject: config.owner, agent, tenant: config.tenantId, context: { builder: "user" },
+  }).then(request => second.toolServerV2(request));
+  const result = await (await list(config.agentId)).json();
+  assert.ok(result.result.tools.some(({ name }: { name: string }) => name === "create_bot"));
+  await assert.rejects(() => list(legacyAgent), { status: 403 });
+  route.runtime = "hold";
+  await assert.rejects(() => list(config.agentId), { status: 403 });
+});
+
+test("two app nodes use one ready v2 placement for a new builder, including after a workspace setup failure", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ($1, 'New owner')", [config.owner]);
+  let repoFailed = true;
+  let setups = 0;
+  const submitted: string[] = [];
+  const fetchV2: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin + "/v2", BUILDER_V2_RUNTIME);
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + config.apiKey);
+    switch (url.pathname) {
+      case "/v2/agents/" + userAgentKey(publicUrl, config.owner): {
+        assert.equal(init?.method, "PUT");
+        setups++;
+        const body = JSON.parse(String(init?.body));
+        assert.equal(body.model, "openrouter/meta/muse-ember");
+        assert.deepEqual(body.toolIdentity, { subject: config.owner, context: { builder: "user" } });
+        assert.equal(body.prompt, undefined);
+        return Response.json({ id: config.agentId });
+      }
+      case `/v2/agents/${config.agentId}/repo`:
+        assert.equal(init?.method, "PUT");
+        return repoFailed ? new Response(null, { status: 503 }) : Response.json({ repoId: "repo_v2" });
+      case `/v2/agents/${config.agentId}/runs`: {
+        const { idempotencyKey } = JSON.parse(String(init?.body));
+        submitted.push(idempotencyKey);
+        return Response.json({ id: `run_${idempotencyKey}`, idempotencyKey, status: "queued" });
+      }
+      default:
+        assert.fail(`Unexpected request ${url.pathname}`);
+    }
+  };
+  const app = () => new Builder({
+    db: pool(), bots: {} as never, auth: {} as never, credits: {} as never,
+    publicUrl, model: "openrouter/meta/muse-ember",
+    camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2 },
+    v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey }, v2New: true,
+  });
+  const first = app(), second = app();
+  await assert.rejects(() => first.ensureAgent(config.owner), { status: 503 });
+  assert.equal((await db.query("select 1 from builder_agents")).rowCount, 0);
+  repoFailed = false;
+  const turn = async (builder: Builder, requestId: string) => {
+    const agent = await builder.ensureAgent(config.owner);
+    assert.equal(agent, config.agentId);
+    const client = new CamelRun({ url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2, builderV2: id => builder.v2ForAgent(id) });
+    return client.prompt(agent, { text: "hello", requestId });
+  };
+  await Promise.all([turn(first, "first"), turn(second, "second")]);
+  assert.deepEqual(submitted.sort(), ["first", "second"]);
+  assert.deepEqual((await db.query("select owner, runtime, agent, v2_agent from builder_agents")).rows,
+    [{ owner: config.owner, runtime: "v2", agent: config.agentId, v2_agent: config.agentId }]);
+  const prepared = setups;
+  assert.equal(await second.ensureAgent(config.owner), config.agentId);
+  assert.equal(setups, prepared);
+});
+
 test("the shared Camel Bots client sends the selected builder to v2 and keeps other agents on v1", async () => {
   const requestId = "dm_b90349226";
   const run = {
@@ -109,7 +223,8 @@ test("the shared Camel Bots client sends the selected builder to v2 and keeps ot
     assert.equal(new URL(String(input)).pathname, "/v2/agents/agt_other/runs");
     return Response.json({ ...run, agentId: other.agentId });
   });
-  const client = new CamelRun({ url: "https://v1.example", apiKey: "v1-key", fetch: v1, builderV2: new Map([[config.agentId, v2], [other.agentId, second]]) });
+  const entries = new Map([[config.agentId, v2], [other.agentId, second]]);
+  const client = new CamelRun({ url: "https://v1.example", apiKey: "v1-key", fetch: v1, builderV2: async agent => entries.get(agent) });
   assert.equal((await client.prompt(config.agentId, { text: "hello", requestId })).id, requestId);
   assert.equal((await client.request(config.agentId, requestId)).outcome?.result?.reply, "reply");
   assert.equal((await client.prompt(other.agentId, { text: "hello", requestId })).id, requestId);
