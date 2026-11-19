@@ -3,7 +3,7 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { fitText, roleMention, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { BLOCK_MS, LIMITS, MEMBERS_START_ON, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import { SETTINGS, type StreamsCore, type StreamsSettings } from "./settings.ts";
-import { getRow, newRow, saveRow, serverRows, type Channel, type Platform } from "./store.ts";
+import { getRow, newRow, noteOwn, saveRow, serverRows, type Channel, type Platform } from "./store.ts";
 import { readLog, readTested, type LogEntry, type LogKind } from "./history.ts";
 import type { FeedState } from "./youtube.ts";
 import { joinRole, notifyRole } from "./pings.ts";
@@ -458,6 +458,9 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
   }
   // In an others' server, Shorts count against others' half (setup.ts shortsOverShare): refused past it, before a save.
   if (changed.includes("shorts") && values.shorts === true && await shortsOverShare(ctx, guild)) who.refuse(PAGE.shortsOver);
+  // Each Shorts change watches or lets go of a feed per YouTube channel: a presser waits between them.
+  if (changed.includes("shorts") && await core.cooldown(guild, who.user.id, "shorts", 30_000)) who.refuse(PAGE.shortsWait);
+  await noteOwn(ctx, guild);
   for (const key of changed) {
     try { await core.setSetting(guild, key, values[key] as StreamsSettings[SettingKey]); }
     catch { who.refuse(PAGE.settingBad(SETTINGS[key].label)); }

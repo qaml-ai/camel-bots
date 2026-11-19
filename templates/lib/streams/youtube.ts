@@ -113,6 +113,9 @@ export async function startWatching(ctx: Ctx, id: string, spend?: () => Promise<
     items = await ctx.feeds.read(feedUrl(id, "uploads"));
   } catch (error) {
     if (!/HTTP 404|last fetch failed/.test(errorText(error))) return { refused: youtubeDown(error) };
+    // The channel feed is a second read: counted too.
+    const again = spend ? await spend() : null;
+    if (again) return { refused: again };
     try {
       items = await ctx.feeds.read(feedUrl(id, "all"));
       feed = "all";

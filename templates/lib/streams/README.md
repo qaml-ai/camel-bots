@@ -102,21 +102,28 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   day. Without it, Add channels asks for the channel's ID (YouTube's Share channel → Copy channel ID). A key YouTube
   refuses (400/401/403) answers "The YouTube API key on this bot's page was refused"; the owner replaces it, and the
   channel ID works meanwhile. A 403 for the day's quota (`quotaExceeded`) says the key's lookups for today are used up
-  instead, since the key is fine. A server may look up 100 @names a day (20 in others' servers, `HANDLES`).
-- **Add channels' lookups** (a Twitch name, a new YouTube channel's feeds, an @name) spend the bot's Twitch reads and
-  the owner's feed reads, shared by every server: a server may make 20 a minute (5 in others' servers, `LOOKUPS`,
-  `streams:lookups:<guild>` in shared kv), each counted and checked before it's made, card and page: "Wait a minute
-  before adding more channels." An @name is checked against a full list and others' half before its lookup. The page's
-  Add answers in done words once a lookup ran (a refusal would undo the count).
+  instead, since the key is fine. Each of the owner's servers may look up 100 @names a day, and servers the owner
+  doesn't run 20 a day all together (`HANDLES`).
+- **Add channels' lookups** (a Twitch name, a YouTube channel's feed read, an @name) spend the bot's Twitch reads and
+  the owner's feed reads, shared by every server. Each of the owner's servers may make 20 a minute
+  (`streams:lookups:<guild>` in shared kv); servers the owner doesn't run share 5 a minute all together
+  (`streams:lookups:others`, `LOOKUPS`), so more of them don't add up to more. A new YouTube id is one lookup, or two
+  when its uploads feed 404s and the channel feed is read too. Each is counted and checked before it's made, card and
+  page: "Wait a minute before adding more channels." An @name is checked against a full list and others' half before
+  its lookup. The page's Add answers in done words once a lookup ran (a refusal would undo the count).
 - **Servers the owner doesn't run** (`ctx.othersServer === true`: a public link's server, or a stranger's on the owner's
   own app) all together may use at most half of the bot's lists: 10 YouTube feeds (a channel is 1, or 2 with Shorts)
-  and 50 Twitch channels (`OTHERS_SHARE`). Each such server is noted when it adds a follow (`streams:others:<guild>`
-  in shared kv), and one query counts the follows of all of them. A new follow past it (Add channels, card and page; a
-  member's link and its Check; a blocked member's row taken over), and turning Shorts on past it, say "The bot's owner
-  has set how many channels other servers can follow, and that's reached." (Shorts: refused on the page; through
-  /settings the rows stay without Shorts and a `shorts` problem says why.) camel's own limits are said there without the
-  owner's counts: "The bot can't follow more channels right now. Ask its owner." The owner's own servers are as before
-  and always keep the other half.
+  and 50 Twitch channels (`OTHERS_SHARE`). The owner's servers are the ones noted (`streams:own:<guild>` in shared kv,
+  when camel says a server is the owner's at an Add, the setup card, the page's settings or a member's link); every
+  other server's rows are counted, so a stranger's server from before this release counts at once, and a server not
+  seen since the update counts as others' until it is (it fails closed). FEATURED rows (the manifest's own) aren't
+  counted. One query counts them, each channel once. A new follow past it (Add channels, card and page; a member's
+  link and its Check; a blocked member's row taken over), and turning Shorts on past it, say "The bot's owner has set
+  how many channels other servers can follow, and that's reached." (Shorts: refused on the page; through /settings the
+  rows stay without Shorts and a `shorts` problem says why.) camel's own limits are said there without the owner's
+  counts: "The bot can't follow more channels right now. Ask its owner." The owner's own adds are never counted or
+  refused by it. The page's Shorts switch waits 30 seconds a presser between changes, as each one watches or lets go
+  of a feed per YouTube channel: "You just changed YouTube Shorts. Try again in half a minute."
 - **Per event**: 30 seconds and 1,000 platform calls (core keeps 100 back). The fan-out posts in 10 servers in the
   event; the sweep's loops stop with 150 to 300 calls left and go on in the next hour's or next day's sweep.
 - **What a member's link costs**: 1 Twitch read at Check (capped at 20 codes a server an hour, 60 seconds a member),
@@ -273,9 +280,10 @@ Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`
   the server's line is saved as none. Not on a member's channel.
 - `streams_remove`: `id`. The card's Remove a channel: a member's channel stays blocked for them.
 - `streams_run`: `action` test (the card's Test alert, 10 seconds apart a person) or make_role (Make a ping role;
-  refused while the role it made is still in the server, which the card would make twice, and when the server's roles
-  can't be read, so it never makes a second one; a role Discord or camel won't make is refused by cause: busy, the
-  server not allowing roles, the bot's role limit, Manage Roles). A test that didn't post is
+  refused while the role it made is still in the server, and when the server's roles can't be read, so it never makes
+  a second one; a role Discord or camel won't make is refused by cause: busy, the server not allowing roles, the bot's
+  role limit, Manage Roles. The card's Make a ping role does the same, in its own voice, never with Discord's or
+  camel's words). A test that didn't post is
   answered in done words (what failed, where to fix it), never refused: a refusal would undo the wait, core.post's
   count of refusals and the test's problem, and what a good members' post cleared. Only the wait is refused. A good
   test clears what it proved: the live problem (and the members', when they post in the alerts channel), when it's
