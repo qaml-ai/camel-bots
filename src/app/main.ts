@@ -26,10 +26,12 @@ import { createNode } from "./node.ts";
 import { parseCreditSkus } from "./credit-skus.ts";
 import { twitchFromEnv } from "./twitch.ts";
 import { releaseSha } from "./release.ts";
-import { builderV2FromEnv } from "./builder-v2.ts";
+import { builderV2FromEnv, builderV2TenantFromEnv } from "./builder-v2.ts";
 
 const env = process.env;
 const builderV2Canary = builderV2FromEnv(env.BUILDER_V2_CANARY);
+const builderV2Tenant = builderV2TenantFromEnv(env.BUILDER_V2_TENANT);
+const builderV2New = env.BUILDER_V2_NEW === "on";
 const required = (name: string) => {
   const value = env[name];
   if (!value) throw new Error(`Set ${name} (see the README's "Run locally")`);
@@ -182,6 +184,8 @@ const node = await createNode({
   ...(internalUrl ? { internalUrl } : {}),
   internalSecret: required("INTERNAL_SECRET"),
   ...(builderV2Canary ? { builderV2Canary } : {}),
+  ...(builderV2Tenant ? { builderV2Tenant } : {}),
+  ...(builderV2New ? { builderV2New } : {}),
   discord: {
     token: required("DISCORD_TOKEN"), applicationId: required("DISCORD_APPLICATION_ID"), publicKey: required("DISCORD_PUBLIC_KEY"),
     ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),

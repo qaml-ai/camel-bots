@@ -71,6 +71,10 @@ variables.tf by PR, never in prod.tfvars, where it would replace the whole map. 
 the task definitions, and `apply.sh` rolls them out. The Postgres instance, the snapshots bucket and
 the generated secrets have `prevent_destroy`. The ALB and the instance also have deletion protection in AWS.
 
+Set the shared v2 builder secret with `infra/apply.sh builder_v2_tenant_secret_arn="$arn"`. Once every task is on the
+version that can serve v2 builder routes and the new builder flow passes its smoke test, use
+`infra/apply.sh builder_v2_new=true` to create new builders on v2. Existing builders use their recorded runtime.
+
 ## Architecture
 
 ```text
