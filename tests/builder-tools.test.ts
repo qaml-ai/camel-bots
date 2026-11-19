@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { Builder, resumeId, TEMPLATE_OWNER_ONLY, TEMPLATE_PAGES_THEN, TEMPLATE_PAGES_WHAT, TEMPLATE_UNDO_WHAT } from "../src/api/builder.ts";
+import { Builder, resumeId, TEMPLATE_OWNER_ONLY, TEMPLATE_PAGE_ONLY, TEMPLATE_PAGES_THEN, TEMPLATE_PAGES_WHAT, TEMPLATE_UNDO_WHAT } from "../src/api/builder.ts";
 import { Bots, TEMPLATE, type BotsDeps } from "../src/api/bots.ts";
 import { assembleTemplate, readCatalog, templateFiles } from "../src/templates/assemble.ts";
 import { DASHBOARD_NEXT } from "../src/templates/draft.ts";
@@ -993,6 +993,9 @@ test("template update tools say which module pages an update adds, why any isn't
   assert.equal(undone.mock.callCount(), 1);
   assert.equal(undo.value.whatHappened, `The bot went back to the code from version 3, live at version 7. ${TEMPLATE_UNDO_WHAT}`);
   assert.match(TEMPLATE_UNDO_WHAT, /^The whole update goes, its fixes too, and any page it added\. The fixes come back only when the owner asks/);
+  // And the way to take a page out alone, which keeps the fixes (code review finding 3), in both places.
+  for (const words of [TEMPLATE_UNDO_WHAT, TEMPLATE_PAGES_WHAT]) assert.ok(words.endsWith(TEMPLATE_PAGE_ONLY), words);
+  assert.match(TEMPLATE_PAGE_ONLY, /^To take only a page out, the owner asks camel-builder to remove that page: .* and the fixes stay\.$/);
 
   // The check refused the page, so the fixes went alone: no dashboard line, and the page says why.
   const dropped = { add: [], botTs: null, skipped: [{ path: "ui/moderation.tsx", reason: "check", why: "The update didn't pass the check with the page, so the fixes went without it: ui/moderation.tsx:3: Unknown part" }] };

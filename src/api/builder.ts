@@ -366,11 +366,13 @@ const WHAT_HAPPENS: Record<UpdateFile["action"], string> = {
   update: "will change", add: "will change", edited: "you edited it", deleted: "you deleted it", removed: "the templates removed it",
   page: "adds its module's dashboard page", export: "gets the two lines its dashboard page needs (Ui in the type import, and the ui export)",
 };
+/** How a page an update added goes again without its fixes: never by an undo, which takes the whole update out. */
+export const TEMPLATE_PAGE_ONLY = "To take only a page out, the owner asks camel-builder to remove that page: it deletes ui/<module>.tsx (and bot.ts's two lines once no module page is left) and publishes, and the fixes stay.";
 /**
  * The template tools' `pages`: module pages the bot never had, by module id, added with the owner's yes, and why any
- * other isn't. The owner may say no to them and still get every fix (update_templates' `pages: []`).
+ * other isn't. The owner may say no to them and still get every fix: update_templates adds only the pages it names.
  */
-export const TEMPLATE_PAGES_WHAT = "Each is its module's dashboard on the bot's page on the web, where it shows the module's data to the people the page lets in (server managers, or members too, as the module's README says), and lets them act on it as its buttons do. bot.ts's ui export hands the pages every composed module's page handlers, a module of the bot's own included. Where the data is kept doesn't change. A page goes in only when its module id is in update_templates' pages, with the owner's yes: left out or [], the fixes go alone. undo_template_update takes the whole update out, its fixes too, and those come back only when the owner asks for the update again.";
+export const TEMPLATE_PAGES_WHAT = `Each is its module's dashboard on the bot's page on the web, where it shows the module's data to the people the page lets in (server managers, or members too, as the module's README says), and lets them act on it as its buttons do. bot.ts's ui export hands the pages every composed module's page handlers, a module of the bot's own included. Where the data is kept doesn't change. A page goes in only when its module id is in update_templates' pages, with the owner's yes: left out or [], the fixes go alone. undo_template_update takes the whole update out, its fixes too, and those come back only when the owner asks for the update again. ${TEMPLATE_PAGE_ONLY}`;
 export const TEMPLATE_PAGES_THEN = "With the owner's yes, put that in bot.ts and publish; then update_templates adds the page.";
 /** Each page not added, and why. `then` (update_templates adds it) only for the owner, the one who can call it. */
 const notAddedPages = (pages: PagePlan, owner = true) => pages.skipped.map(skip => ({ module: templateModule(skip.path) ?? skip.path, why: skip.why,
@@ -379,7 +381,7 @@ const notAddedPages = (pages: PagePlan, owner = true) => pages.skipped.map(skip 
 export const TEMPLATE_OWNER_ONLY = "Only the bot's owner can apply template updates: ask them to ask camel-builder.";
 const pageModules = (paths: readonly string[]) => paths.map(path => templateModule(path) ?? path);
 /** undo_template_update's words: an undo is the whole update, never only its page. */
-export const TEMPLATE_UNDO_WHAT = "The whole update goes, its fixes too, and any page it added. The fixes come back only when the owner asks for the update again (template_updates, then update_templates).";
+export const TEMPLATE_UNDO_WHAT = `The whole update goes, its fixes too, and any page it added. The fixes come back only when the owner asks for the update again (template_updates, then update_templates). ${TEMPLATE_PAGE_ONLY}`;
 /** A message that only asks to publish: "publish", "release it", "make it live", "update it now please", "publish @dice". */
 export const PUBLISH_ASK = /^\s*(?:(?:ok(?:ay)?|yes|yeah|sure|now|please|pls|go|can you|could you)[\s,!.]+)*(?:publish|release|deploy|ship|go live|push|make it (?:live|update)|update (?:it|the bot|the live (?:bot|version))|put it live)(?:\s+(?:it|this|that|the bot|the changes|them|@?[\w-]+))?(?:\s+(?:now|live|again|please|pls|to discord))*\s*[.!?]*\s*$/i;
 /** A message saying a change didn't show: "it didn't change", "still the old one", "nothing updated", "not working". */
