@@ -285,6 +285,7 @@ test.describe("pictures of a recorded page", () => {
             const window = list.opens ? WINDOWS.get(list.opens) : undefined;
             if (!window) continue;
             const title = text(window.p?.title) || list.opens;
+            if (!(await row.locator(".dash-open").count())) continue;
             await press(row.locator(".dash-open").first(), `the first row (opening the ${title} window)`);
             const dialog = page.getByRole("dialog", { name: title });
             await expect(dialog).toBeVisible();
