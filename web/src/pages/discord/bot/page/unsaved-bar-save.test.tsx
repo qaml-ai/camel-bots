@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { hidesSave, UnsavedBar } from "./unsaved-bar";
 import { UnsavedGuarded, unsavedGuard, watchSave } from "./unsaved-guard";
 
-vi.mock("@/i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock("@/i18n", () => ({ useI18n: () => ({ t: (key: string, values: Record<string, string> = {}) => key.replace(/\{(\w+)\}/g, (_, name: string) => values[name] ?? "") }) }));
 
 /** An IntersectionObserver the test drives: `see(on)` is what the browser would report. */
 function fakeObserver() {
