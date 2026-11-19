@@ -174,7 +174,10 @@ export async function setQuestionCheck(ctx: Ctx, guild: string, id: number, by: 
   delete checks[id];
   // A channel can leave the help desk or a question can age out before the daily sweep.
   const kept = await ctx.sql.query<{ id: number }>(
-    `select id from helpdesk_questions where guild_id = ? and ${SHOWN} and ${MARKED_ROW}`,
+    `select id from helpdesk_questions where guild_id = ?
+     and not (quiet = 1 and channel_id not in (select value from json_each(?)))
+     and id in (select value from json_each(?)) and asked_at >= ?
+     and mode != 'private' and not (message_id = '' and mode != 'agent' and channel_id != '')`,
     guild, shownIn(helpChannels), checkedIds(checks), Date.now() - LIMITS.keepMs);
   if (by && kept.length >= LIMITS.markedQuestions) return false;
   const next = Object.fromEntries(kept.map(row => [row.id, checks[row.id]!]));

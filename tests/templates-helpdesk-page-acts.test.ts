@@ -25,8 +25,13 @@ const done = async (rig: TemplateRig, name: string, args: Args, words: string) =
   return run;
 };
 const writes = (run: Run) => run.sql.filter(s => /^\s*(insert|update|replace|delete)\b/i.test(s));
+function kvRows(rig: TemplateRig, server: string) {
+  // ctx.kv creates its table on first use in the event's database.
+  if (!rig.queryIn(server, "select name from sqlite_schema where type = 'table' and name = 'kv'").length) return [];
+  return rig.queryIn<{ key: string; value: string }>(server, "select key, value from kv order by key");
+}
 function snapshot(rig: TemplateRig, server: string = guild) {
-  return JSON.stringify([tableSnapshot(rig, server), rig.queryIn(server, "select * from kv order by key")]);
+  return JSON.stringify([tableSnapshot(rig, server), kvRows(rig, server)]);
 }
 async function no(rig: TemplateRig, name: string, args: Args, words: string) {
   const before = snapshot(rig);
@@ -43,7 +48,7 @@ const notes = (rig: TemplateRig) => rig.query<{ id: number; title: string; body:
 const posted = (run: Run) => run.actions.filter(a => a.type === "send");
 const edits = (run: Run) => run.actions.filter(a => a.type === "edit");
 function storedChecks(rig: TemplateRig, server: string = guild): Record<string, string> {
-  const [record] = rig.queryIn<{ value: string }>(server, "select value from kv where key = ?", `helpdesk:checks:${server}`);
+  const record = kvRows(rig, server).find(row => row.key === `helpdesk:checks:${server}`);
   return JSON.parse(record?.value ?? "{}");
 }
 function postInHelp(run: Run) {
@@ -376,7 +381,7 @@ for (const storage of ["bot", "server"] as const) {
     const check = (question: number) => done(rig, "question", { action: "check", question }, PAGE.done.check);
     await check(ids[0]);
     const first199 = Object.fromEntries(ids.slice(0, 199).map(id => [id, ADA.id]));
-    rig.exec("update kv set value = ? where key = ?", JSON.stringify(first199), `helpdesk:checks:${guild}`);
+    rig.execIn(guild, "update kv set value = ? where key = ?", JSON.stringify(first199), `helpdesk:checks:${guild}`);
     await check(ids[199]);
     await no(rig, "question", { action: "check", question: ids[200] }, "Too many questions are marked already. Clear some first.");
     assert.equal(Object.keys(storedChecks(rig)).length, 200);
