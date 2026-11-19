@@ -329,6 +329,8 @@ export const TEXT = {
   testRefused: (role: string) => `I couldn't give you ${role}. In Server Settings > Roles, drag the bot's role above ${role}, and check it has Manage Roles.`,
   panelPosted: "Posted the Verify button here.",
   panelAlready: "The Verify button is already here.",
+  /** I've done it, when Discord said wait before the check: nothing is ticked yet. */
+  cantCheckNow: "I couldn't check the channels just now. Press it again to check.",
   panelRefused: "I couldn't post the Verify button here. Add the bot to this channel, then press the button again.",
   notYourSetup: "This setup card is someone else's. Run setup to get your own.",
   setupNeedsManager: "You need Manage Server to use this setup card. Ask someone who has it.",

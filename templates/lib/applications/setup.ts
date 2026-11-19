@@ -8,6 +8,7 @@ import { MAKE_REVIEW_CHANNEL } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { keepPanel, panelMessage, panelVersion, refreshPanels } from "./panel.ts";
 import { refuse, type Actor, type Result } from "./reviewers.ts";
+import { raise, raiseReviewAccess } from "./problems.ts";
 import { postMissingCards } from "./send.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
 import { getState, listPositions, savePosition, setPing, setState } from "./store.ts";
@@ -51,25 +52,30 @@ async function threadsClosed(ctx: Ctx, guild: string, channel: string): Promise<
 
 /**
  * A private #staff-applications for the reviewer roles (else the staff roles, else whoever ran the command). The one the
- * bot made before, while it's there, takes reviews again (and still follows who reviews): never a second one.
+ * bot made before takes reviews again (and still follows who reviews) only while it's as the bot left it (ruling 61):
+ * @everyone denied View, and no role with View there that the bot didn't let in. Otherwise a new private one, as ever.
  */
 async function makeReviewChannel(ctx: Ctx, core: AppsCore, guild: string, user: string, settings: AppsSettings): Promise<Notes> {
   const before = (await getState(ctx, guild)).made_channel;
   // The panel is posted already, so a busy Discord here makes nothing: the card asks for a channel.
-  const there = before ? await ctx.discord.getChannel(before).then(() => true, error => (isBusy(error) ? null : false)) : false;
-  if (there === null) return {};
+  const channel = before ? await ctx.discord.getChannel(before).catch(error => (isBusy(error) ? null : undefined)) : undefined;
+  if (channel === null) return {};
+  const letIn = channel ? (await ctx.kv.get<string[]>(reviewRolesKey(guild))) ?? [] : [];
+  const there = !!channel && channel.overwrites.some(entry => "role" in entry && entry.role === guild && entry.deny.includes("view"))
+    && channel.overwrites.every(entry => !("role" in entry) || entry.role === guild || !entry.allow.includes("view") || letIn.includes(entry.role));
   if (there) {
     await core.setSetting(guild, "reviewChannel", before);
     await settingsChanged(guild, ["reviewChannel"], ctx, core);
     return {};
   }
+  // Opened, reused or gone: no longer the bot's to follow.
+  if (before) await forgetReviewChannel(ctx, core, guild);
   const roles = (settings.reviewerRoles.length ? settings.reviewerRoles : await core.staffRoles(guild)).slice(0, 24);
   try {
     const made = await ctx.discord.createChannel({ guild, name: "staff-applications", roles, members: roles.length ? [] : [user] });
     await core.setSetting(guild, "reviewChannel", made.id);
     await setState(ctx, guild, { made_channel: made.id });
     await ctx.kv.set(reviewRolesKey(guild), roles);
-    await core.problem(guild, "review-access", null);
     return { made: true };
   } catch (error) {
     return { failed: fitText(errorText(error), 200) };
@@ -153,19 +159,31 @@ export async function syncReviewChannel(ctx: Ctx, core: AppsCore, guild: string,
     if (done) now.delete(role);
   }
   await ctx.kv.set(key, [...now]);
-  await core.problem(guild, "review-access", notIn.length || stillIn.length ? COPY.reviewAccess(channelMention(made), roleList(notIn), roleList(stillIn)) : null);
+  await raiseReviewAccess(ctx, core, guild, channelMention(made), notIn, stillIn);
 }
 
-/** For the page's problem line: who reviews but isn't let in, and who was let in but doesn't review, by the record. */
-export async function reviewAccessRoles(ctx: Ctx, core: AppsCore, guild: string): Promise<{ notIn: string[]; stillIn: string[] }> {
-  const had = (await ctx.kv.get<string[]>(reviewRolesKey(guild))) ?? [], wanted = await whoReviews(core, guild);
-  return { notIn: wanted.filter(role => !had.includes(role)), stillIn: had.filter(role => !wanted.includes(role)) };
+/**
+ * /settings' Recheck on the review channel's line (ruling 63): the sync again, whole. Core cleared the line first, so it
+ * comes back while Discord still refuses or is busy (then from the record, and the `sync` timer follows).
+ */
+export async function recheckReviewChannel(ctx: Ctx, core: AppsCore, guild: string): Promise<string> {
+  try {
+    await syncReviewChannel(ctx, core, guild, { full: true });
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    await core.timers.set({ guild, kind: "sync", key: guild, when: 60_000 });
+    const made = (await getState(ctx, guild)).made_channel;
+    const had = (await ctx.kv.get<string[]>(reviewRolesKey(guild))) ?? [], wanted = await whoReviews(core, guild);
+    await raiseReviewAccess(ctx, core, guild, channelMention(made), wanted.filter(role => !had.includes(role)), had.filter(role => !wanted.includes(role)));
+    return COPY.reviewAccessBusy;
+  }
+  return (await core.problems(guild)).some(problem => problem.purpose === "review-access") ? COPY.reviewAccessStill : COPY.reviewAccessFixed;
 }
 
 async function forgetReviewChannel(ctx: Ctx, core: AppsCore, guild: string): Promise<void> {
   await setState(ctx, guild, { made_channel: "" });
   await ctx.kv.delete(reviewRolesKey(guild));
-  await core.problem(guild, "review-access", null);
+  await raise(ctx, core, guild, "review-access", null);
 }
 
 /** The `sync` timer: the review channel follows who reviews after a busy Discord, every role wanted let in again. */

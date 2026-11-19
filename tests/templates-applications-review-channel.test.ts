@@ -6,10 +6,12 @@ import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { IDS, type TemplateRig, type Run } from "./template-harness.ts";
-import { PAGE } from "../templates/lib/applications/copy.ts";
-import { G, MEMBER, MODERATOR, ada, discordDirectory, fire, ok, pageAs, read, server, skip } from "./templates-applications-rig.ts";
+import { COPY, PAGE } from "../templates/lib/applications/copy.ts";
+import { G, MEMBER, MODERATOR, ada, answerAll, apply, appRow, discordDirectory, fire, ok, pageAs, read, said, sendIt, server, skip } from "./templates-applications-rig.ts";
 
 const BUSY = "slow down: a bot can make 200 Discord actions per 10 s";
+/** The made channel as the bot left it: @everyone denied View, and the staff role (roleA) it let in. */
+const AS_LEFT = [{ role: G, allow: [], deny: ["view"] }, { role: IDS.roleA, allow: ["view", "send", "history"], deny: [] }];
 const options = { skip, timeout: 240_000 };
 const KEY = `applications:review-roles:${G}`;
 const STORAGES = ["server", "bot"] as const;
@@ -124,12 +126,81 @@ for (const storage of STORAGES) test(`A refused change is a problem line on the 
     ok(refused);
     // Moderator couldn't be let in; Member couldn't be taken out, so it stays on record and is tried again.
     assert.deepEqual(record(rig), [MEMBER]);
-    const line = (await problems(rig)).find(problem => problem.id === "review-access");
+    // The page's words carry the names from when it was raised: the overview reads no Discord (ruling 67).
+    const overview = await pageAs(rig, "owner", "data", "overview");
+    ok(overview);
+    assert.deepEqual(overview.calls.map(call => call.method), []);
+    const line = (overview.outcome.result as { problems: Array<{ id: string; text: string; channel?: string }> }).problems.find(problem => problem.id === "review-access");
     assert.deepEqual(line && { text: line.text, channel: line.channel }, { text: PAGE.problem.reviewAccess("Moderator", "Member"), channel: review });
     const again = await pick([MODERATOR]);
     ok(again);
     assert.deepEqual(perms(again), [[MODERATOR, "in"], [MEMBER, "out"]]);
     assert.deepEqual([record(rig), (await problems(rig)).filter(problem => problem.id === "review-access")], [[MODERATOR], []]);
+  } finally { rig.close(); }
+});
+
+for (const storage of STORAGES) test(`Recheck on the review channel's line runs the sync again: the line comes back while Discord refuses, and goes once it's whole (${storage})`, options, async t => {
+  const { rig, pick, card } = await start(t, storage);
+  try {
+    const recheck = () => rig.click("core:s:recheck:applications:review-access", { messageId: card, user: ada, permissions: ["manageServer"] });
+    const line = async () => (await problems(rig)).some(problem => problem.id === "review-access");
+    ok(await pick([MEMBER]));
+    rig.refusals.set("setPermissions", "Missing Permissions (50013)");
+    ok(await pick([MODERATOR]));
+    assert.equal(await line(), true);
+    // Still refused: tried again, and the line is back.
+    const still = await recheck();
+    rig.refusals.delete("setPermissions");
+    ok(still);
+    assert.ok(said(still).includes(COPY.reviewAccessStill), said(still));
+    assert.deepEqual([perms(still), await line(), record(rig)], [[[MODERATOR, "in"], [MEMBER, "out"]], true, [MEMBER]]);
+    // The bot's role fixed: the sync is whole, Member is out, and the line goes.
+    const fixed = await recheck();
+    ok(fixed);
+    assert.ok(said(fixed).includes(COPY.reviewAccessFixed), said(fixed));
+    assert.deepEqual([perms(fixed), await line(), record(rig)], [[[MODERATOR, "in"], [MEMBER, "out"]], false, [MODERATOR]]);
+  } finally { rig.close(); }
+});
+
+/** The made channel as `overwrites` say it is now (a later preview event can't read it otherwise). */
+function madeChannelIs(t: TestContext, made: string, overwrites: unknown[]) {
+  const host = RecordingDiscordHost.prototype, get = host.getChannel;
+  t.mock.method(host, "getChannel", async function (this: RecordingDiscordHost, channel: string) {
+    if (channel !== made) return get.call(this, channel);
+    return { id: channel, guild: G, name: "staff-applications", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 9, overwrites };
+  });
+}
+
+for (const door of ["command", "page"] as const) test(`post-panel takes back the made channel only while it's as the bot left it: opened to everyone, or a role let in by hand, makes a new private one (${door})`, options, async t => {
+  const { rig, review, panel, where } = await start(t, "server");
+  try {
+    ok(await where(IDS.levels));
+    const again = () => door === "command"
+      ? rig.command("apply post-panel", {}, { user: ada, permissions: ["manageServer"] })
+      : pageAs(rig, "owner", "method", "position", { action: "panel", applications_panelChannel: IDS.general });
+    const clear = () => rig.exec("update core_settings set value = json_remove(value, '$.reviewChannel') where guild = ? and module = 'applications'", G);
+    // Opened to everyone (no @everyone deny), and an application waits with nowhere for its card.
+    madeChannelIs(t, review, []);
+    clear();
+    const { thread } = await apply(rig, panel);
+    await answerAll(rig, thread);
+    await sendIt(rig, thread);
+    assert.equal(appRow(rig).review_message_id, "");
+    const opened = await again();
+    ok(opened);
+    const fresh = madeChannel(rig);
+    assert.deepEqual([opened.calls.filter(call => call.method === "createChannel").length, settings(rig).reviewChannel === review, fresh === review], [1, false, false]);
+    // The waiting card never went into the opened channel, and the record is the new channel's.
+    assert.deepEqual([appRow(rig).review_channel === review, record(rig)], [false, [IDS.roleA]]);
+    // Still private, but a role the bot never let in sees it now: a new one again.
+    t.mock.restoreAll();
+    discordDirectory(t, [review, fresh]);
+    madeChannelIs(t, fresh, [{ role: G, allow: [], deny: ["view"] }, { role: IDS.roleA, allow: ["view", "send", "history"], deny: [] }, { role: IDS.roleB, allow: ["view"], deny: [] }]);
+    clear();
+    const handAdded = await again();
+    ok(handAdded);
+    assert.equal(handAdded.calls.filter(call => call.method === "createChannel").length, 1);
+    assert.notEqual(madeChannel(rig), fresh);
   } finally { rig.close(); }
 });
 
@@ -178,7 +249,7 @@ for (const storage of STORAGES) test(`post-panel with no review channel set take
   const host = RecordingDiscordHost.prototype, get = host.getChannel;
   t.mock.method(host, "getChannel", async function (this: RecordingDiscordHost, channel: string) {
     if (channel !== review) return get.call(this, channel);
-    return { id: channel, guild: G, name: "staff-applications", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 9, overwrites: [] };
+    return { id: channel, guild: G, name: "staff-applications", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 9, overwrites: AS_LEFT };
   });
   try {
     const clear = () => rig.exec("update core_settings set value = json_remove(value, '$.reviewChannel') where guild = ? and module = 'applications'", G);

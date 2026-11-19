@@ -7,6 +7,7 @@ import { notesTimer, retryNotes } from "./ai.ts";
 import { applyClick } from "./apply.ts";
 import { builderClick, canBuild, positionsCommand } from "./builder.ts";
 import { COPY } from "./copy.ts";
+import { ROLES_BACK } from "./problems.ts";
 import { decide, giveRoleAgain, interview, reopen } from "./decide.ts";
 import { cancelClick, cancelYes, draftTimer, dropJob, dropTimer, kept, withdrawClick, withdrawYes } from "./end.ts";
 import { dashboardUi } from "./dashboard.ts";
@@ -14,7 +15,7 @@ import { pingsClick, remindTimer } from "./pings.ts";
 import { recordsClick, recordsCommand, statusCommand } from "./records.ts";
 import { postMissingCards, sendClick } from "./send.ts";
 import { SETTINGS, type AppsCore } from "./settings.ts";
-import { postPanel, settingsChanged, setupPick, syncTimer } from "./setup.ts";
+import { postPanel, recheckReviewChannel, settingsChanged, setupPick, syncTimer } from "./setup.ts";
 import { KIND_NAMES } from "./positions.ts";
 import { MIGRATIONS, appInThread, saveApp } from "./store.ts";
 import { cardJob, sweep } from "./sweep.ts";
@@ -158,6 +159,8 @@ export default defineModule({
 
   async recheck(guild, purpose, ctx, core) {
     if (purpose === "review") return COPY.postedAgain(await postMissingCards(ctx, core, guild));
+    if (purpose === "review-access") return recheckReviewChannel(ctx, core, guild);
+    if (purpose === ROLES_BACK) return COPY.rolesBackRecheck;
   },
 
   async panelText(guild, ctx, core) {

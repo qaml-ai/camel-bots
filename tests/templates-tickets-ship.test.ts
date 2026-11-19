@@ -10,6 +10,7 @@ import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { DecisionAnswer, DecisionItem } from "../src/types.ts";
 import { fillTemplate } from "../templates/lib/core/text.ts";
 import { TEXT } from "../templates/lib/tickets/config.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -203,6 +204,37 @@ test("a staff channel sync cut short by a busy Discord forgets no role it let in
     const later = await rig.alarm();
     ok(later);
     assert.deepEqual([perms(later), madeRoles()], [[[MODERATOR_ROLE, "in"]], [MODERATOR_ROLE]]);
+  } finally { rig.close(); }
+});
+
+test("Ruling 66: taking out an overwrite Discord says isn't there (a grant that was busy) counts as out: no problem line, and the role is let in when it's back", { skip, timeout: 60_000 }, async t => {
+  // Discord as it is: a role's overwrite exists only once a grant went through; deleting a missing one is 404 (10009).
+  const host = RecordingDiscordHost.prototype, real = host.setPermissions;
+  let busyGrant = false, memberIn = false;
+  t.mock.method(host, "setPermissions", async function (this: RecordingDiscordHost, channel: string, target: { role?: string }, access: unknown) {
+    if (target.role === MEMBER_ROLE && access && busyGrant) throw new Error(BUSY);
+    if (target.role === MEMBER_ROLE && access === null && !memberIn) throw new Error("Discord refused it: 404 (10009) Unknown Overwrite");
+    await (real as (...args: unknown[]) => Promise<void>).call(this, channel, target, access);
+    if (target.role === MEMBER_ROLE) memberIn = access !== null;
+  });
+  const rig = await TemplateRig.start(["tickets"], pool);
+  try {
+    const { run } = await panel(rig);
+    const card = (run.actions.find(action => action.type === "reply") as { id: string }).id;
+    set(rig, { staffRoles: [IDS.roleA] });
+    ok(await rig.click("tickets:setup:make", { messageId: card }));
+    const madeRoles = () => [...(JSON.parse(rig.query<{ made_roles: string }>("select made_roles from tickets_state")[0]!.made_roles) as string[])].sort();
+    busyGrant = true;
+    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleA, MEMBER_ROLE] }));
+    busyGrant = false;
+    // Taken off Ticket staff before the timer: Discord has no overwrite to delete, which is out already.
+    ok(await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleA] }));
+    assert.deepEqual([madeRoles(), problems(rig, "access")], [[IDS.roleA], []]);
+    // Back on Ticket staff: let in, as it was never in.
+    const back = await rig.click("tickets:setup:roles", { messageId: card, values: [IDS.roleA, MEMBER_ROLE] });
+    ok(back);
+    assert.equal(memberIn, true);
+    assert.deepEqual(madeRoles(), [IDS.roleA, MEMBER_ROLE].sort());
   } finally { rig.close(); }
 });
 

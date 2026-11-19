@@ -242,7 +242,9 @@ export async function setAccess(ctx: Ctx, core: TicketsCore, guild: string, chan
       done.push(role);
     } catch (error) {
       if (isBusy(error)) throw error;
-      refused.push(`${roleMention(role)}: ${errorText(error)}`);
+      // Taking out an overwrite Discord says isn't there (or a deleted role's): it's out already, as applications counts it.
+      if (!access && /Unknown Overwrite|\b10009\b|Unknown Role|\b10011\b/i.test(errorText(error))) done.push(role);
+      else refused.push(`${roleMention(role)}: ${errorText(error)}`);
     }
   }
   await core.problem(guild, purpose, refused.length ? fill(TEXT.accessProblem, { channel: channelMention(channel), why: refused.join(" ") }) : null);

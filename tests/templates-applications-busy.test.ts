@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { COPY, PAGE } from "../templates/lib/applications/copy.ts";
-import { G, MEMBER, ada, answerAll, apply, appRow, bo, cy, discordDirectory, doneOf, ok, onCard, pageAs, read, said, sendIt, sentApplication, server, skip } from "./templates-applications-rig.ts";
+import { G, MEMBER, MODERATOR, ada, answerAll, apply, appRow, bo, cy, dee, discordDirectory, doneOf, ok, onCard, pageAs, read, said, sendIt, sentApplication, server, skip } from "./templates-applications-rig.ts";
 
 const BUSY = "slow down: a bot can make 200 Discord actions per 10 s";
 const options = { skip, timeout: 240_000 };
@@ -46,6 +46,54 @@ test("Ruling 59: apply post-panel's answer failing after the channel was made ke
   } finally { rig.close(); }
 });
 
+const rolesBack = async (rig: Parameters<typeof appRow>[0]) => ((await read(rig, "overview")).problems as Array<{ id: string; text: string }>).filter(problem => problem.id.startsWith("roles-back"));
+
+test("Ruling 64: the roles-back line is one for the module, naming each member; Delete their records takes them off it", options, async t => {
+  const { rig, review, panel } = await sentApplication();
+  discordDirectory(t, [review]);
+  try {
+    rig.exec("update applications_positions set give_roles = ? where guild_id = ? and id = 'staff'", JSON.stringify([MEMBER]), G);
+    // Dee applies too (application 2); both are accepted, and both Reopens can't take Member back.
+    const second = await apply(rig, panel, dee);
+    await answerAll(rig, second.thread, dee, 2);
+    await sendIt(rig, second.thread, dee, 2);
+    for (const n of [1, 2]) ok(await pageAs(rig, "owner", "method", "decide", { app: n, action: "accept" }));
+    rig.refuseRoles.set(MEMBER, "Missing Permissions");
+    for (const n of [1, 2]) ok(await pageAs(rig, "owner", "method", "decide", { app: n, action: "reopen" }));
+    rig.refuseRoles.clear();
+    const both = await rolesBack(rig);
+    assert.equal(both.length, 1, JSON.stringify(both));
+    assert.deepEqual([both[0]!.id, /\bBo\b/.test(both[0]!.text), /\bDee\b/.test(both[0]!.text)], ["roles-back", true, true]);
+    // Delete Bo's records: the line names Dee alone.
+    ok(await pageAs(rig, "owner", "method", "review", { app: 1, action: "forget" }));
+    assert.deepEqual((await rolesBack(rig)).map(problem => problem.text), [PAGE.problem.reopenRoles("Dee", "Member", "", "Member")]);
+    ok(await pageAs(rig, "owner", "method", "review", { app: 2, action: "forget" }));
+    assert.deepEqual([await rolesBack(rig), rig.query("select purpose from core_problems where module = 'applications' and purpose like 'roles-back%'")], [[], []]);
+
+  } finally { rig.close(); }
+});
+
+test("Ruling 65: Accept keeps on record a kept role the position no longer gives, and its line stays", options, async t => {
+  const { rig, card, review } = await sentApplication();
+  discordDirectory(t, [review]);
+  try {
+    rig.exec("update applications_positions set give_roles = ? where guild_id = ? and id = 'staff'", JSON.stringify([MEMBER]), G);
+    ok(await onCard(rig, review, card, "applications:accept:1", ada));
+    rig.refuseRoles.set(MEMBER, "Missing Permissions");
+    ok(await onCard(rig, review, card, "applications:reopen:1", ada));
+    rig.refuseRoles.clear();
+    // The position gives Moderator now; Accept again.
+    rig.exec("update applications_positions set give_roles = ? where guild_id = ? and id = 'staff'", JSON.stringify([MODERATOR]), G);
+    ok(await pageAs(rig, "owner", "method", "decide", { app: 1, action: "accept" }));
+    const row = appRow(rig);
+    assert.deepEqual([JSON.parse(row.given_roles), JSON.parse(row.outcome).kept, rig.roles.get(bo.id)?.has(MEMBER)], [[MODERATOR, MEMBER], [MEMBER], true]);
+    assert.deepEqual((await rolesBack(rig)).map(problem => problem.text), [PAGE.problem.reopenRoles("Bo", "Member", "", "Member")]);
+    // A Reopen that works takes both back, and the line goes.
+    ok(await onCard(rig, review, card, "applications:reopen:1", ada));
+    assert.deepEqual([JSON.parse(appRow(rig).given_roles), rig.roles.get(bo.id)?.has(MEMBER), await rolesBack(rig)], [[], false, []]);
+  } finally { rig.close(); }
+});
+
 for (const storage of ["server", "bot"] as const) test(`Reopen keeps a role it couldn't take back on record, with a problem line, on the card and the page (${storage})`, options, async t => {
   const { files, modules } = await assembleTemplate(["applications"]);
   files["bot.ts"] = botTs(modules, true, storage);
@@ -54,7 +102,7 @@ for (const storage of ["server", "bot"] as const) test(`Reopen keeps a role it c
   try {
     rig.exec("update applications_positions set give_roles = ? where guild_id = ? and id = 'staff'", JSON.stringify([MEMBER]), G);
     const given = () => JSON.parse(appRow(rig).given_roles) as string[];
-    const line = async () => ((await read(rig, "overview")).problems as Array<{ id: string; text: string }>).find(problem => problem.id === "roles-back:1")?.text;
+    const line = async () => ((await read(rig, "overview")).problems as Array<{ id: string; text: string }>).find(problem => problem.id === "roles-back")?.text;
     const page = (action: string) => pageAs(rig, "owner", "method", "decide", { app: 1, action });
     ok(await onCard(rig, review, card, "applications:accept:1", ada));
     assert.deepEqual([given(), rig.roles.get(bo.id)?.has(MEMBER)], [[MEMBER], true]);
