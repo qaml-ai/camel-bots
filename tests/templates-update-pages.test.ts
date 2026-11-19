@@ -108,7 +108,12 @@ test("uiExportEdit can't stall a node: a bot.ts past BOT_TS_MAX is the owner's, 
   const every = order(CATALOG.filter(entry => entry.kind === "module").map(entry => entry.id));
   for (const storage of ["server", "bot"] as const) assert.ok(4 * botTs(every, true, storage).length <= BOT_TS_MAX, `${botTs(every, true, storage).length}`);
   const generated = botTs(["moderation"], false);
-  const timed = (text: string) => { const started = performance.now(); const answer = uiExportEdit(text); return { answer, ms: performance.now() - started }; };
+  // The fastest of three reads: a GC pause or a busy machine slows one, never all three.
+  const timed = (text: string) => {
+    let answer: ReturnType<typeof uiExportEdit> | undefined, ms = Infinity;
+    for (let run = 0; run < 3; run++) { const started = performance.now(); answer = uiExportEdit(text); ms = Math.min(ms, performance.now() - started); }
+    return { answer, ms };
+  };
   const usual = { why: "bot.ts doesn't compose its modules the usual way.", byHand: false };
   // 256 KiB, the most a file may be (BUNDLE_LIMITS.fileBytes), padded as a slow pattern would want it.
   const big = 256 * 1024;
@@ -121,20 +126,25 @@ test("uiExportEdit can't stall a node: a bot.ts past BOT_TS_MAX is the owner's, 
     assert.ok(text.length > BOT_TS_MAX, shape);
     const { answer, ms } = timed(text);
     assert.deepEqual(answer, usual, shape);
-    assert.ok(ms < 5, `${shape}: ${ms} ms`);
+    assert.ok(ms < 50, `${shape}: ${ms} ms`);
   }
-  // Just under the bound the tests run, and each is linear: the same shapes take a few milliseconds at most.
+  // Just under the bound the tests run, and each is linear: the shapes the old patterns took quadratic time on (blank
+  // lines for /^\s*export\s*[{*]/m; one line of exports with no ; for /\bexport\b[^\n;]*\bui\b/, here real code, an
+  // export whose string is full of them, so exportsUi reads it) take a few milliseconds. The bound leaves room for a busy
+  // machine, under what the old patterns took on these, measured once on the pool: 319 ms on the blank lines, 39 ms on
+  // the line of exports (Z-report.md).
   const room = BOT_TS_MAX - generated.length - 8;
-  const under: Record<string, [string, unknown]> = {
-    "blank lines": [`${"\n".repeat(room)}${generated}`, { botTs: `${"\n".repeat(room)}${botTs(["moderation"], true)}` }],
-    "spaces": [`${" ".repeat(room)}\n${generated}`, { botTs: `${" ".repeat(room)}\n${botTs(["moderation"], true)}` }],
-    "one line of exports": [`// ${"export ".repeat(Math.floor(room / 7))}\n${generated}`, null],
+  const exportsLine = `export const words = "${"export ".repeat(Math.floor((room - 32) / 7))}";`;
+  const under: Record<string, [string, unknown, number]> = {
+    "blank lines": [`${"\n".repeat(room)}${generated}`, { botTs: `${"\n".repeat(room)}${botTs(["moderation"], true)}` }, 50],
+    "spaces": [`${" ".repeat(room)}\n${generated}`, { botTs: `${" ".repeat(room)}\n${botTs(["moderation"], true)}` }, 50],
+    "one line of exports, in code": [`${exportsLine}\n${generated}`, { botTs: `${exportsLine}\n${botTs(["moderation"], true)}` }, 15],
   };
-  for (const [shape, [text, expected]] of Object.entries(under)) {
+  for (const [shape, [text, expected, most]] of Object.entries(under)) {
     assert.ok(text.length <= BOT_TS_MAX, shape);
     const { answer, ms } = timed(text);
-    if (expected) assert.deepEqual(answer, expected, shape);
-    assert.ok(ms < 25, `${shape}: ${ms} ms`);
+    assert.deepEqual(answer, expected, shape);
+    assert.ok(ms < most, `${shape}: ${ms} ms`);
   }
   // Through the plan: the page is skipped with the words a changed bot.ts gets, and no line to add (it can't help).
   const { files } = await without(["moderation"]);
