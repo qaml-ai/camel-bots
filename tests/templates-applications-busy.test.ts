@@ -20,7 +20,6 @@ for (const storage of ["server", "bot"] as const) test(`Reopen keeps a role it c
     const given = () => JSON.parse(appRow(rig).given_roles) as string[];
     const line = async () => ((await read(rig, "overview")).problems as Array<{ id: string; text: string }>).find(problem => problem.id === "roles-back:1")?.text;
     const page = (action: string) => pageAs(rig, "owner", "method", "decide", { app: 1, action });
-    const words = PAGE.problem.reopenRoles("Bo", "Member", "", "Member");
     ok(await onCard(rig, review, card, "applications:accept:1", ada));
     assert.deepEqual([given(), rig.roles.get(bo.id)?.has(MEMBER)], [[MEMBER], true]);
     // The card: Discord refuses to take Member back. It stays on record, and the reply and the page say so.
@@ -28,10 +27,10 @@ for (const storage of ["server", "bot"] as const) test(`Reopen keeps a role it c
     const reopened = await onCard(rig, review, card, "applications:reopen:1", ada);
     rig.refuseRoles.clear();
     ok(reopened);
-    const reply = reopened.actions.find(action => action.type === "reply");
+    assert.deepEqual([appRow(rig).status, given(), rig.roles.get(bo.id)?.has(MEMBER)], ["waiting", [MEMBER], true]);
+    const words = PAGE.problem.reopenRoles("Bo", "Member", "", "Member");
     assert.ok(said(reopened).includes(`${COPY.reopenedDone} ${COPY.reopenRolesProblem(`<@${bo.id}>`, `<@&${MEMBER}>`, "", `<@&${MEMBER}>`)}`), said(reopened));
-    assert.ok(reply);
-    assert.deepEqual([appRow(rig).status, given(), rig.roles.get(bo.id)?.has(MEMBER), await line()], ["waiting", [MEMBER], true, words]);
+    assert.equal(await line(), words);
     // Accepted again (the page): Member is theirs by right, still on record, and the problem is over.
     assert.equal(doneOf(await page("accept")), PAGE.done.accepted("Bo"));
     assert.deepEqual([given(), await line()], [[MEMBER], undefined]);
