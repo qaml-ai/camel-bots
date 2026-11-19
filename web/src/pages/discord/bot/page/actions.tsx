@@ -1269,6 +1269,14 @@ export function FormBlock({ node, at, props, place = "page", draw }: {
   useEffect(() => () => report(false), [report]);
   const saveButton = useRef<HTMLButtonElement>(null);
   useWatchSave(saveButton, dirty && !footed, report);
+  // What names this Form in its bar (while more than one shows): the title of the Section it is in (its `aria-label`, render.tsx), else its window's title.
+  const [formName, setFormName] = useState<string>();
+  useEffect(() => {
+    if (!dirty) return;
+    const own = form.current;
+    const titled = own?.closest("section[aria-label]")?.getAttribute("aria-label") || own?.closest('[role="dialog"]')?.querySelector("h2")?.textContent;
+    setFormName(titled?.trim() || undefined);
+  }, [dirty]);
   const formId = `${base}-form`;
   /** The bar's Reset: the form as it opened (or was last saved), with nothing said under its fields. */
   const reset = () => { setValues({}); setRows({}); setProblems({}); setRefused(null); };
@@ -1414,7 +1422,7 @@ export function FormBlock({ node, at, props, place = "page", draw }: {
     {footed && (foot.main ?? foot.slot) ? createPortal(<>{problemLine}{drawButton(own)}</>, (foot.main ?? foot.slot)!) : null}
     {asked?.confirm ? <Confirm question={asked.confirm} action={asked.label} tone="default" busy={running === asked.key} onCancel={() => setAsking(null)}
       onConfirm={() => void run(asked).then(ran => { if (ran) setAsking(null); }, () => setAsking(null))} /> : null}
-    {dirty ? <UnsavedBar form={formId} saving={running === own.key} waiting={busy && running !== own.key} save={!footed} alert={refused ?? undefined} onReset={reset} /> : null}
+    {dirty ? <UnsavedBar form={formId} who={report.who} name={formName ?? t("This form")} saving={running === own.key} waiting={busy && running !== own.key} save={!footed} alert={refused ?? undefined} onReset={reset} /> : null}
   </form>;
 }
 

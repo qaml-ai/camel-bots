@@ -24,8 +24,8 @@ function changedForm(guard: ReturnType<typeof unsavedGuard>) {
   return { who, stop: watchSave({} as Element, on => guard.sight(who, on)) };
 }
 
-const bar = (guard: ReturnType<typeof unsavedGuard>) => renderToStaticMarkup(
-  <UnsavedGuarded guard={guard}><UnsavedBar form="f" onReset={() => {}} /></UnsavedGuarded>,
+const bar = (guard: ReturnType<typeof unsavedGuard>, who?: object, name?: string) => renderToStaticMarkup(
+  <UnsavedGuarded guard={guard}><UnsavedBar form="f" who={who} name={name} onReset={() => {}} /></UnsavedGuarded>,
 );
 const saveHidden = (html: string) => /<button[^>]*invisible[^>]*aria-hidden="true"[^>]*>/.test(html) && html.includes("Save changes");
 
@@ -34,56 +34,70 @@ afterEach(() => vi.unstubAllGlobals());
 describe("the bar's Save changes beside a Form's own Save", () => {
   it("leaves it out of sight (keeping its place) while the one changed Form's Save is on screen", () => {
     const seen = fakeObserver(), guard = unsavedGuard();
-    changedForm(guard);
+    const { who } = changedForm(guard);
     seen.see(true);
-    expect(saveHidden(bar(guard))).toBe(true);
-    expect(bar(guard)).toContain(">Reset<");
-    expect(bar(guard)).toContain("You have unsaved changes.");
+    expect(saveHidden(bar(guard, who))).toBe(true);
+    expect(bar(guard, who)).toContain(">Reset<");
+    expect(bar(guard, who)).toContain("You have unsaved changes.");
   });
   it("shows it once that Save is scrolled out", () => {
     const seen = fakeObserver(), guard = unsavedGuard();
-    changedForm(guard);
+    const { who } = changedForm(guard);
     seen.see(true);
     seen.see(false);
-    expect(saveHidden(bar(guard))).toBe(false);
-    expect(bar(guard)).toContain("Save changes");
+    expect(saveHidden(bar(guard, who))).toBe(false);
+    expect(bar(guard, who)).toContain("Save changes");
   });
-  it("shows it when one of two changed Forms has its Save off screen", () => {
+  it("hides each bar's Save by its own Form's Save alone, and names the bars while more than one shows", () => {
     const guard = unsavedGuard();
     const first = fakeObserver();
-    changedForm(guard);
+    const one = changedForm(guard);
     first.see(true);
     const second = fakeObserver();
-    changedForm(guard);
+    const two = changedForm(guard);
     second.see(false);
-    expect(saveHidden(bar(guard))).toBe(false);
+    expect(saveHidden(bar(guard, one.who, "Welcome card"))).toBe(true);
+    expect(saveHidden(bar(guard, two.who, "Goodbye card"))).toBe(false);
+    expect(bar(guard, one.who, "Welcome card")).toContain("Welcome card has unsaved changes.");
+    expect(bar(guard, one.who, "Welcome card")).toContain("Welcome card changed.");
+    expect(bar(guard, two.who, "Goodbye card")).toContain("Goodbye card has unsaved changes.");
+  });
+  it("keeps today's words for a single bar", () => {
+    fakeObserver();
+    const guard = unsavedGuard();
+    const { who } = changedForm(guard);
+    expect(bar(guard, who, "Welcome card")).toContain("You have unsaved changes.");
+    expect(bar(guard, who, "Welcome card")).not.toContain("Welcome card");
   });
   it("shows it where there is no IntersectionObserver", () => {
     vi.stubGlobal("IntersectionObserver", undefined);
     const guard = unsavedGuard();
-    changedForm(guard);
-    expect(saveHidden(bar(guard))).toBe(false);
+    const { who } = changedForm(guard);
+    expect(saveHidden(bar(guard, who))).toBe(false);
   });
   it("keeps the room under the bar out of what counts as on screen, and lets go on unmount", () => {
     const seen = fakeObserver(), guard = unsavedGuard();
     const { who, stop } = changedForm(guard);
     expect(seen.options).toEqual([{ rootMargin: "0px 0px -0px 0px", threshold: 1 }]);
     seen.see(true);
-    expect(guard.covered()).toBe(true);
+    expect(guard.covered(who)).toBe(true);
     stop();
-    expect(guard.covered()).toBe(false);
+    expect(guard.covered(who)).toBe(false);
     guard.report(who, false);
   });
   it("counts a Save cut by the page edge as off screen (the whole button must be in view)", () => {
     const seen = fakeObserver(), guard = unsavedGuard();
-    changedForm(guard);
+    const { who } = changedForm(guard);
     expect((seen.options[0] as { threshold: number }).threshold).toBe(1);
     seen.see(false); // the browser reports a partly visible button as not intersecting at threshold 1
-    expect(saveHidden(bar(guard))).toBe(false);
+    expect(saveHidden(bar(guard, who))).toBe(false);
   });
   it("never hides the bar's Save while it has the keyboard focus", () => {
     expect(hidesSave(true, false)).toBe(true);
     expect(hidesSave(true, true)).toBe(false);
     expect(hidesSave(false, false)).toBe(false);
+  });
+  it("always shows it while the bar is red (a press held back)", () => {
+    expect(hidesSave(true, false, true)).toBe(false);
   });
 });

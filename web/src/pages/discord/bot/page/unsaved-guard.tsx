@@ -17,8 +17,12 @@ export interface UnsavedGuard {
   unsaved: () => boolean;
   /** A Settings block with unsaved changes says whether its own Save button is on screen (`undefined`: not known). */
   sight: (who: object, on: boolean | undefined) => void;
-  /** True while every block with unsaved changes has its own Save button on screen: the bar then leaves out its Save. */
-  covered: () => boolean;
+  /** True while this block's own Save button is on screen: its bar then leaves out its Save. */
+  covered: (who: object) => boolean;
+  /** How many blocks have unsaved changes (so how many bars show). */
+  count: () => number;
+  /** Hears each change of what blocks have unsaved and of what is on screen (not the presses held back: `subscribe`). */
+  watch: (listener: () => void) => () => void;
   /** Counts one more press held back. */
   ask: () => void;
   /** How many presses were held back so far. The bar plays its look each time this moves. */
@@ -35,6 +39,8 @@ export function unsavedGuard(above?: UnsavedGuard): UnsavedGuard {
   const unsaved = new Set<object>();
   const seen = new Map<object, boolean>();
   const listeners = new Set<() => void>();
+  const watchers = new Set<() => void>();
+  const changed = () => { for (const watcher of [...watchers]) watcher(); };
   let asked = 0;
   const ask = above ? above.ask : () => {
     asked++;
@@ -47,7 +53,8 @@ export function unsavedGuard(above?: UnsavedGuard): UnsavedGuard {
         unsaved.delete(who);
         seen.delete(who);
       }
-      above?.report(who, dirty);
+      if (above) above.report(who, dirty);
+      else changed();
     },
     leave: go => {
       if (unsaved.size) ask();
@@ -58,9 +65,14 @@ export function unsavedGuard(above?: UnsavedGuard): UnsavedGuard {
       if (on === undefined) seen.delete(who);
       else seen.set(who, on);
       if (above) above.sight(who, on);
-      else for (const listener of [...listeners]) listener();
+      else changed();
     },
-    covered: () => unsaved.size > 0 && [...unsaved].every(who => seen.get(who) === true),
+    covered: who => seen.get(who) === true,
+    count: () => unsaved.size,
+    watch: above ? above.watch : listener => {
+      watchers.add(listener);
+      return () => void watchers.delete(listener);
+    },
     ask,
     asked: above ? above.asked : () => asked,
     subscribe: above ? above.subscribe : listener => {
@@ -86,10 +98,10 @@ export function UnsavedGuarded({ guard, children }: { guard: UnsavedGuard; child
  * For a Settings block: tells the guard around it whether the block has unsaved changes. It is the same function on
  * every render, so an effect can depend on it. Where nothing guards, it does nothing.
  */
-export function useUnsavedReport(): ((dirty: boolean) => void) & { sight: (on: boolean | undefined) => void } {
+export function useUnsavedReport(): ((dirty: boolean) => void) & { who: object; sight: (on: boolean | undefined) => void } {
   const guard = useContext(Guard);
   const [who] = useState(() => ({}));
-  return useMemo(() => Object.assign((dirty: boolean) => guard?.report(who, dirty), { sight: (on: boolean | undefined) => guard?.sight(who, on) }), [guard, who]);
+  return useMemo(() => Object.assign((dirty: boolean) => guard?.report(who, dirty), { who, sight: (on: boolean | undefined) => guard?.sight(who, on) }), [guard, who]);
 }
 
 /** For a press drawn under a guard: that guard's `leave`. Where nothing guards, the press just runs. */
@@ -135,10 +147,13 @@ export function watchSave(button: Element, tell: (on: boolean | undefined) => vo
   };
 }
 
-/** For the bar: whether every Form with unsaved changes under the guard has its own Save on screen. */
-export function useSaveCovered(): boolean {
+/** For a bar: whether its own Form's Save is on screen (`who`: its Form's `useUnsavedReport().who`), and whether more than one bar shows. */
+export function useSaveState(who: object | undefined): { covered: boolean; many: boolean } {
   const guard = useContext(Guard);
-  return useSyncExternalStore(guard?.subscribe ?? NEVER, guard?.covered ?? (() => false), guard?.covered ?? (() => false));
+  const subscribe = guard?.watch ?? NEVER;
+  const covered = useSyncExternalStore(subscribe, () => (guard && who ? guard.covered(who) : false), () => (guard && who ? guard.covered(who) : false));
+  const many = useSyncExternalStore(subscribe, () => (guard?.count() ?? 0) > 1, () => (guard?.count() ?? 0) > 1);
+  return { covered, many };
 }
 
 /** For a Form: starts `watchSave` on its own Save button while it has unsaved changes (`report`: its `useUnsavedReport`). */

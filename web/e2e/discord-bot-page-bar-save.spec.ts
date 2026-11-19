@@ -89,4 +89,9 @@ test("shots: one and two changed Forms, their Saves on screen and scrolled away"
   // 3: the same, scrolled so one of the two Saves is out of view.
   await scrollTo(own(1), "away");
   await shot("3", "two-forms-one-save-away");
+
+  // 7: both bars named, the page scrolled to the end.
+  await scrollTo(own(1), "centre");
+  await expect(page.locator(".dash-save-box")).toHaveCount(2);
+  await shot("7", "two-bars-named");
 });

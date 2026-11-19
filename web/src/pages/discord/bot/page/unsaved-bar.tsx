@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { GREY, Words } from "./actions";
-import { useSaveCovered, useUnsavedAsked } from "./unsaved-guard";
+import { useSaveState, useUnsavedAsked } from "./unsaved-guard";
 
 /**
  * The unsaved changes bar (the Game night board): it floats at the bottom of the page area only while something has
@@ -61,12 +61,16 @@ function useKeepFocusInView(room: HTMLElement | null) {
   }, [room]);
 }
 
-/** The bar's Save leaves out of sight only while every changed Form's own Save is on screen, and never while it has the keyboard focus. */
-export const hidesSave = (covered: boolean, focused: boolean) => covered && !focused;
+/** The bar's Save leaves out of sight only while its own Form's Save is on screen, never while it has the keyboard focus, and never while the bar is red (a press held back). */
+export const hidesSave = (covered: boolean, focused: boolean, held = false) => covered && !focused && !held;
 
-export function UnsavedBar({ form, saving = false, waiting = false, save = true, alert, again, onReset }: {
+export function UnsavedBar({ form, who, name, saving = false, waiting = false, save = true, alert, again, onReset }: {
   /** The id of the form "Save changes" sends, so Enter in one of its fields saves too. */
   form?: string;
+  /** The Form's `useUnsavedReport().who`: its bar hides its Save by this Form's own Save being on screen. */
+  who?: object;
+  /** What names the Form (its Section's or window's title), said in the bar while more than one bar shows. */
+  name?: string;
   saving?: boolean;
   /** Kit 5: another of the form's calls runs (a Submit's): Reset and "Save changes" wait, without the dots. */
   waiting?: boolean;
@@ -88,7 +92,7 @@ export function UnsavedBar({ form, saving = false, waiting = false, save = true,
   const asked = useUnsavedAsked();
   // Kit 5: every changed Form's own Save is on screen, so the bar keeps its place and size but leaves out its Save.
   const [focused, setFocused] = useState(false);
-  const covered = hidesSave(useSaveCovered(), focused);
+  const sight = useSaveState(who);
   const [first] = useState(asked);
   const [calm, setCalm] = useState(asked);
   const box = useRef<HTMLDivElement>(null);
@@ -98,13 +102,15 @@ export function UnsavedBar({ form, saving = false, waiting = false, save = true,
     const timer = setTimeout(() => setCalm(asked), SHAKE_MS + HOLD_MS);
     return () => clearTimeout(timer);
   }, [asked, calm]);
+  const hide = hidesSave(sight.covered, focused, asked !== calm);
+  const named = sight.many && name !== undefined;
   const bar = <div className="dash-save">
     <div ref={box} className="dash-save-box" data-asked={asked === calm ? undefined : ""}>
       {alert ? <div className="dash-save-alert" role="alert">{alert}</div> : null}
       <div className="dash-save-bar">
         <p className="dash-save-text" role="status">
-          <span className="dash-save-long">{t("You have unsaved changes.")}</span>
-          <span className="dash-save-short">{t("Unsaved changes.")}</span>
+          <span className="dash-save-long">{named ? t("{form} has unsaved changes.", { form: name }) : t("You have unsaved changes.")}</span>
+          <span className="dash-save-short">{named ? t("{form} changed.", { form: name }) : t("Unsaved changes.")}</span>
         </p>
         <div className="dash-save-acts">
           {again
@@ -112,7 +118,7 @@ export function UnsavedBar({ form, saving = false, waiting = false, save = true,
             : <>
               <button type="button" className="dash-save-reset dash-focus" disabled={saving || waiting} onClick={onReset}>{t("Reset")}</button>
               {/* While it saves the button stays green at its own width and shows the dots; a second press does nothing. */}
-              {save ? <Button type={form && !saving && !waiting ? "submit" : "button"} form={form} size="sm" variant="green" className={cn(DO, covered && "invisible")} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} aria-hidden={covered || undefined} tabIndex={covered ? -1 : undefined} aria-disabled={saving || waiting || undefined} aria-busy={saving || undefined}>
+              {save ? <Button type={form && !saving && !waiting ? "submit" : "button"} form={form} size="sm" variant="green" className={cn(DO, hide && "invisible")} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} aria-hidden={hide || undefined} tabIndex={hide ? -1 : undefined} aria-disabled={saving || waiting || undefined} aria-busy={saving || undefined}>
                 <Words busy={saving}>{t("Save changes")}</Words>
               </Button> : null}
             </>}
