@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planUpdate, autoUpdatesFromEnv, type PlanInput } from "../src/templates/update.ts";
 import { fileHash } from "../src/templates/record.ts";
-import type { CatalogEntry } from "../src/templates/assemble.ts";
+import { botTs, PAGES_CORE, type CatalogEntry } from "../src/templates/assemble.ts";
 
 const module = (id: string): CatalogEntry => ({ id, kind: "module", title: id, summary: id, needs: [], offered: false });
 const hashes = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([path, text]) => [path, fileHash(text)]));
@@ -226,12 +226,39 @@ test("a page the owner changed never blocks: the module's code updates and the p
   assert.equal(blocked.files.some(file => file.path === "ui/extra.tsx"), false);
 });
 
-test("a page the bot deleted or never had is not added", () => {
-  for (const records of PAGE_RECORDS) {
+test("a page the bot deleted or never had is not added automatically; a request adds only the one it never had", () => {
+  // A lib/core that can hold pages, and bot.ts as generated (planPages, tests/templates-update-pages.test.ts): what a
+  // request needs to add the page and bot.ts's one line.
+  const core = { "lib/core/version.ts": `export const CORE_VERSION = ${PAGES_CORE};\n` };
+  const able = (records: PlanInput["records"]) => {
     const given = paged(undefined, records);
-    assert.equal(planUpdate(given).state, "ready");
-    assert.deepEqual(moves(given), CODE);
+    given.latest = { ...given.latest, ...core };
+    given.released.versions = { 1: { ...given.released.versions[1], ...hashes(core) }, 2: hashes(given.latest) };
+    given.sources = { ...given.sources!, ...core, "bot.ts": botTs(["extra"]) };
+    return given;
+  };
+  for (const records of PAGE_RECORDS) {
+    for (const given of [paged(undefined, records), able(records)]) {
+      const plan = planUpdate(given);
+      assert.equal(plan.state, "ready");
+      assert.deepEqual(moves(given), CODE, "an automatic plan adds no page");
+    }
   }
+  // Never had: the request adds it and the export, held for that request (one release with the fixes).
+  const never = planUpdate({ ...able([]), pages: true });
+  assert.equal(never.state, "held");
+  assert.deepEqual(never.files.map(file => [file.path, file.action, file.baseVersion]),
+    [["bot.ts", "export", 2], ...CODE, ["ui/extra.tsx", "page", 2]]);
+  assert.equal(never.files[0].after, botTs(["extra"], true));
+  assert.deepEqual(never.files.at(-1), { path: "ui/extra.tsx", action: "page", baseVersion: 2, after: "new page" });
+  assert.deepEqual(never.pages, { add: ["ui/extra.tsx"], botTs: "added", generated: true, skipped: [] });
+  // Deleted (a record and no file): it stays deleted, on request too.
+  const deleted = planUpdate({ ...able([PAGE_RECORD]), pages: true });
+  assert.equal(deleted.state, "ready");
+  assert.deepEqual(deleted.files.map(file => [file.path, file.action, file.baseVersion]), CODE);
+  assert.deepEqual(deleted.pages?.skipped.map(skip => [skip.path, skip.reason]), [["ui/extra.tsx", "deleted"]]);
+  // A lib/core from before pages (none recorded here is version 1): the request reports the page and adds nothing.
+  assert.deepEqual(planUpdate({ ...paged(undefined, []), pages: true }).pages?.skipped.map(skip => skip.reason), ["core"]);
 });
 
 test("a page that matches no release moves while it is still the copy recorded for the bot", () => {
