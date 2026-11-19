@@ -9,7 +9,7 @@ import { aiPending, bumpDay, bumpNotes, dropFinishedDeletion, erasedLine, getQue
   unlessBusy, updateQuestion, type Note, type Question, type QuestionChange, type State } from "./store.ts";
 import { learnWords } from "./words.ts";
 import { postCard } from "./staff.ts";
-import { eraseReply, forgetAfterErase } from "./agent.ts";
+import { eraseReply } from "./agent.ts";
 
 /** How a member reaches the staff here: a ticket (the tickets module and TICKETS_TYPE), or the help requests channel. */
 export interface Way { tickets: boolean; channel: string | null }
@@ -154,7 +154,6 @@ export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string,
   await updateQuestion(ctx, guild, row.id, change);
   if (deleted) await dropFinishedDeletion(ctx, guild, { ...row, ...change }, (await core.settings(guild)).helpChannels);
   if ((deleted || pending) && row.answer_id && !replyGone) await eraseReply(ctx, core, guild, row, !deleted);
-  await forgetAfterErase(ctx, core, guild, row.user_id);
 }
 
 /** A deleted answer still counts as a 👎 for the notes it used. */

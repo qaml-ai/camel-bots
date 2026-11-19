@@ -6,7 +6,7 @@ import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEvent } from
 import { STOP, channelMention, isDayBudget, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, type Stop } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { addQuestion, askedPrivately, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
+import { addQuestion, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
 import { normalize, search, strongMatch } from "./words.ts";
 import { notesForCheck, runCheck, type Verdict } from "./check.ts";
 import { aiPaused, fallback, isBudget, pauseAi, quoteText, sendTurn, turnText } from "./agent.ts";
@@ -100,7 +100,7 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     return true;
   }
   const now = Date.now();
-  const today = await askerToday(ctx, q.guild, q.user.id, now - LIMITS.followUpMs);
+  const today = await askerToday(ctx, q, now - LIMITS.followUpMs);
   const checksUsed = today.checks >= LIMITS.checksPerPerson || (quiet && state.checked >= LIMITS.checksPerServer);
   if (today.replied >= settings.perPerson) {
     // Past their answers for today: told once when they ask the bot, silent (and left to others) in a help channel.
@@ -112,9 +112,7 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     if (q.private) await say(ctx, core, q, COPY.limit);
     return false;
   }
-  const replied = q.replyTo ? await questionBy(ctx, q.guild, "answer_id", q.replyTo) : null;
-  const previous = replied?.user_id === q.user.id && !askedPrivately(replied) ? replied : today.lastPublic;
-  const earlier = q.private ? null : previous;
+  const earlier = today.earlier;
   // Someone else is helping them: wait until they address the bot.
   if (quiet && earlier && earlier.people_at > now - LIMITS.stepBackMs) return false;
   // No check when the AI is paused (the checks are what costs).

@@ -144,9 +144,9 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   it, asks for staff or thanks the bot. If a staff answer can't be posted, the page reports that it couldn't reach
   the asker. For a queued or active question, an edit changes the placeholder to “You changed your message, so
   ask again and I'll look.” A deletion removes the placeholder. Both discard the turn's result.
-  After handling the row and reply, the bot resets that member's public AI conversation and cancels its forget
-  timer. If camelRun refuses the reset, the timer is due immediately. The next turn can reuse the conversation
-  only after a reset succeeds.
+  Erasure updates the question and its Discord reply without calling camelRun.
+  Each new question starts a fresh AI conversation keyed by its server and question number.
+  Ratings, thanks, handoffs and staff replies act on the original question's row.
   The page says “They edited their message.” and links to Discord. Each erased question stands on its own in
   Couldn't answer. If the message also supplied a synced note, that note follows its source's edits as usual.
 - A deletion or an edit with no words removes the question and the bot's finished reply. If a mark or open request still
@@ -161,8 +161,11 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   words, no "other ways people ask", and nobody told; with Save off, or no title of the staff's own, it is refused and
   says so. On a card it opens its own form, `helpdesk-teach-private` (Save unticked, a title of their own); a card
   posted before that form opens the old one, whose empty title is refused the same way. Private asks have their
-  own AI conversation per member and server. A public question's check and answer take earlier wording only
-  from a public question, including when an answer waits in the queue.
+  own conversation keys. For “Earlier, they asked”, the check and the answer read the member's stored wording
+  from the last 30 minutes in the same channel or thread. A public ask uses a public question and a private ask
+  uses a private one. An explicit reply selects the matching question first. A queued turn rechecks its source
+  before sending. Erasing the source keeps its words out of future prompts. A different turn that already
+  received those words can still repeat them in its answer.
 - Import a channel and Import again read the channel only for someone who may read it in Discord themselves: View
   Channel and Read Message History there, asked fresh (`memberPermissions` with the channel), since Manage Server
   doesn't show every channel. Otherwise refused in the page's words, before anything is read. A help channel saved
@@ -261,8 +264,8 @@ today, and when they were told they had asked too much; swept daily), `helpdesk_
 `helpdesk:sync:<guild>:<channel>` (who is trusted in a synced channel) and `helpdesk:checks:<guild>` (question id to
 the user id of the manager who marked it, up to 200 per server). Each write counts only rows that still exist,
 are shown, were asked publicly and are within 30 days. A retained row for a deleted message can still hold a mark.
-If a conversation reset fails during erasure, `helpdesk:reset:<conversation key>` holds a flag until reset succeeds.
-Timers: `forget` (a public or private conversation idle 30 minutes, or a reset due after erasure),
+The `forget` timer resets a question's camelRun conversation 30 minutes after its turn ends, including a discarded
+turn. Previously scheduled idle timers still clean up the older member conversations. Other timers include
 `late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
 answer's last edit or delete Discord was too busy for), `drain` (the waiting line), `card` (a help request or "couldn't
 answer" card Discord was too busy for: `<question>-<kind>`), `redraw` (a card whose edit Discord was too busy for after an

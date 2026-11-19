@@ -3,6 +3,7 @@
 import type { Ctx } from "camel-bots";
 import { errorText, escapeMarkdown, fillTemplate, isBusy } from "../core/index.ts";
 import { COPY, LIMITS } from "./config.ts";
+import type { Asking } from "./ask.ts";
 
 export const MIGRATIONS = [
   `create table if not exists helpdesk_notes (guild_id text not null, id integer not null, title text not null, body text not null,
@@ -252,21 +253,35 @@ export interface Asker {
   replied: number;
   /** Checks run for them today (checksPerPerson), and whether they were told today that they had asked too much. */
   checks: number; told: boolean;
-  /** Their newest public question since `since`. The daily limits still count private questions. */
-  lastPublic: Question | null;
+  /** The answer they replied to, or their latest question for context. */
+  earlier: Question | null;
 }
 
+const RECENT_QUESTION = `guild_id = ? and user_id = ? and channel_id = ? and asked_at >= ? and (${NOT_PRIVATE}) = ?`;
+// An explicit reply can still thank the bot for an edited question. Its text is already empty.
 const ASKER_TODAY = `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied,
   coalesce((select checks from helpdesk_people where guild_id = ? and user_id = ? and day = ?), 0) as checks,
   coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told, q.*
-  from (select 1) left join (select * from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and ${NOT_PRIVATE}
-    order by asked_at desc, id desc limit 1) q`;
+  from (select 1) left join (select * from helpdesk_questions where ${RECENT_QUESTION} and (text != '' or answer_id = ?)
+    order by (answer_id = ?) desc, asked_at desc, id desc limit 1) q`;
 
-/** Who is asking, in one query. */
-export async function askerToday(ctx: Ctx, guild: string, user: string, since: number): Promise<Asker> {
+/** Daily limits count all of the member's questions in this server. Context stays in the channel and visibility of this ask. */
+export async function askerToday(ctx: Ctx, q: Pick<Asking, "guild" | "user" | "channel" | "private" | "replyTo">, since: number): Promise<Asker> {
+  const guild = q.guild, user = q.user.id;
   const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number }>(ASKER_TODAY,
-    guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user, guild, user, since);
-  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, lastPublic: row!.id === null ? null : row! };
+    guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user,
+    guild, user, q.channel, since, q.private ? 0 : 1, q.replyTo, q.replyTo);
+  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, earlier: row!.id === null ? null : row! };
+}
+
+const QUEUED_EARLIER = `select text from helpdesk_questions where ${RECENT_QUESTION} and id = ? and text != ''`;
+
+/** A public question getting its place in line re-reads the earlier words, including for rows queued before this rule. */
+export async function queuedEarlier(ctx: Ctx, q: Question & { guild_id: string }, id?: number): Promise<string | null> {
+  if (!id || id >= q.id) return null;
+  const [row] = await ctx.sql.query<{ text: string }>(QUEUED_EARLIER,
+    q.guild_id, q.user_id, q.channel_id, Date.now() - LIMITS.followUpMs, 1, id);
+  return row?.text ?? null;
 }
 
 /** One more check run for them today. */

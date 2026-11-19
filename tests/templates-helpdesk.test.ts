@@ -20,7 +20,7 @@ test.after(() => pool.close());
 const bo = { id: IDS.bo, name: "Bo" };
 const cy = { id: IDS.cy, name: "Cy" };
 const HELP = IDS.general, STAFF = IDS.levels, RULES = IDS.spam;
-const KEY = (user: string) => `hd-public-${IDS.guildA}-${user}`;
+const KEY = (question: number) => `hd-question-${IDS.guildA}-${question}`;
 
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.error}\n${run.logs.join("\n")}`);
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply");
@@ -112,7 +112,7 @@ test("1. answers in a help channel from a note, with its source and buttons; 26.
     assert.match(JSON.stringify(asked[0]!.state), /We're open 9 to 5 UTC, Monday to Friday\./);
     assert.equal(text(replies(run)[0]), "-# 🔎 Looking through the notes…");
     assert.equal(run.agentSends.length, 1);
-    assert.equal(run.agentSends[0]!.key, KEY(IDS.bo));
+    assert.equal(run.agentSends[0]!.key, KEY(lastQuestion(rig).id));
     assert.match(run.agentSends[0]!.text, /\[1\] Opening hours/);
     assert.deepEqual(run.agentSends[0]!.options.user, bo);
     const placeholder = (replies(run)[0] as { id: string }).id;
@@ -130,7 +130,7 @@ test("1. answers in a help channel from a note, with its source and buttons; 26.
 
     // 27: a link that is in no note and a mention are taken out.
     await rig.message("mochi, where are the hours posted?", { user: cy, mentionsBot: true });
-    const cleaned = await rig.agent({ key: KEY(IDS.cy), text: "See https://evil.example and ask <@123>\nNotes: 1" });
+    const cleaned = await rig.agent({ text: "See https://evil.example and ask <@123>\nNotes: 1" });
     const content = (edits(cleaned)[0] as { message: { content: string } }).message.content;
     assert.match(content, /See \(link removed\) and ask/);
     assert.doesNotMatch(content, /<@123>|evil\.example/);
@@ -236,7 +236,7 @@ test("7. the after-check stops a made-up answer: the note as written, or not sur
     decide(rig, { asks: 0.9, answered: 0.9, best: ["n1", 0.5], supported: 0.3, refuses: 0.1 });
     settings(rig, { helpChannels: [HELP], whenUnknown: "say" });
     await rig.message("how long do refunds for gifts take?", { user: cy });
-    const unsure = await rig.agent({ key: KEY(IDS.cy), text: "Gift refunds take a week.\nNotes: 1" });
+    const unsure = await rig.agent({ text: "Gift refunds take a week.\nNotes: 1" });
     assert.equal((edits(unsure)[0] as { message: { content: string } }).message.content, "I'm not sure about this one, so I won't guess. Please ask a staff member.");
     assert.equal(lastQuestion(rig).status, "unsure");
     assert.match(await unansweredText(rig), /refunds for gifts/);
@@ -514,16 +514,16 @@ test("23. the waiting line: past 4 turns a question waits, and the next turn's e
     assert.equal(lastQuestion(rig).status, "waiting");
     rig.refusals.delete("agent.send");
     await rig.message("mochi, are you open on Monday?", { user: cy, mentionsBot: true });
-    const ended = await rig.agent({ key: KEY(IDS.cy), text: "Yes, 9 to 5 UTC.\nNotes: 1" });
+    const ended = await rig.agent({ text: "Yes, 9 to 5 UTC.\nNotes: 1" });
     ok(ended);
     assert.equal(ended.agentSends.length, 1);
-    assert.equal(ended.agentSends[0]!.key, KEY(IDS.bo));
+    assert.equal(ended.agentSends[0]!.key, KEY(questions(rig)[0]!.id));
     assert.deepEqual(ended.agentSends[0]!.options.user, bo);
     assert.equal(questions(rig)[0]!.status, "answering");
   } finally { rig.close(); }
 });
 
-test("24, 25. follow-ups keep the conversation; thanks reacts and rates; faq ask streams privately", { skip, timeout: 60_000 }, async () => {
+test("24, 25. a follow-up question uses the earlier words; thanks reacts and rates; faq ask streams privately", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     settings(rig, { helpChannels: [HELP] });
@@ -534,7 +534,8 @@ test("24, 25. follow-ups keep the conversation; thanks reacts and rates; faq ask
     const first = lastQuestion(rig);
     later(rig);
     const follow = await rig.message("and on weekends?", { user: bo, mentionsBot: true, replyTo: first.answer_id });
-    assert.equal(follow.agentSends[0]!.key, KEY(IDS.bo));
+    assert.equal(follow.agentSends[0]!.key, KEY(lastQuestion(rig).id));
+    assert.notEqual(follow.agentSends[0]!.key, KEY(first.id));
     assert.equal(asked.at(-1)!.state.earlier, "when are you open?");
     assert.ok("thanks" in asked.at(-1)!.questions);
     await rig.agent({ text: "We're closed on weekends.\nNotes: 1" });

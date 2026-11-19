@@ -6,7 +6,7 @@ import type { AgentConfig, AgentEvent, Attachment, Ctx } from "camel-bots";
 import { isDayBudget, errorText, escapeMarkdown, fitText, isBusy, type Timer } from "../core/index.ts";
 import { COPY, LIMITS, PERSONA, ROLE_PINGS, THRESHOLDS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { askedPrivately, bumpDay, bumpNotes, getNote, getQuestion, idList, notesById, oldestWaiting, readState, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
+import { bumpDay, bumpNotes, getNote, getQuestion, idList, notesById, oldestWaiting, queuedEarlier, readState, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
 import { answerMessage, refreshAnswer, staffEnding, staffWay, withoutRoleMentions } from "./answers.ts";
 import { postCard } from "./staff.ts";
 
@@ -28,25 +28,8 @@ export const INSTRUCTIONS = [...RULES, ...(PERSONA ? [PERSONA] : [])].map(line =
 /** The manifest's agent. No tools: one model call an answer, and it works the same in previews. */
 export const AGENT: AgentConfig = { instructions: INSTRUCTIONS, thinking: "minimal", limits: { maxSeconds: 60, maxUsd: 0.02 } };
 
-/** Neither conversation reuses the old key, whose history could include both kinds of question. */
-export const agentKey = (guild: string, user: string, privately = false) => `hd-${privately ? "private" : "public"}-${guild}-${user}`;
-const resetPending = (key: string) => `helpdesk:reset:${key}`;
-
-/** Local erasure is complete. Retry a refused reset before this public conversation can be used again. */
-export async function forgetAfterErase(ctx: Ctx, core: HelpdeskCore, guild: string, user: string): Promise<boolean> {
-  const key = agentKey(guild, user);
-  const timer = { guild, kind: "forget", key };
-  try {
-    await ctx.agent(key, AGENT_NAME).reset();
-  } catch {
-    await ctx.kv.set(resetPending(key), true);
-    await core.timers.set({ ...timer, when: 0 });
-    return false;
-  }
-  await ctx.kv.delete(resetPending(key));
-  await core.timers.cancel(timer);
-  return true;
-}
+export const agentKey = (guild: string, question: number, privately = false) =>
+  `hd-${privately ? "private-question" : "question"}-${guild}-${question}`;
 
 const END = 'How to end: on a last line of its own, write "Notes:" and the numbers of the notes you used, like "Notes: 1, 3", or "Notes: none".';
 const PRIVATE_END = 'How to end: on a last line of its own, write "-# From the notes." and the titles of the notes you used, separated by " · ".';
@@ -91,10 +74,7 @@ export async function pauseAi(ctx: Ctx): Promise<void> {
  * LIMITS.waiting); "budget" (the AI is paused now); "failed". A queued turn keeps its place until the send succeeds.
  */
 export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id" | "user_id" | "user_name" | "status">, prompt: Prompt, privateAsk = false): Promise<"sent" | "waiting" | "full" | "budget" | "failed"> {
-  const key = agentKey(guild, row.user_id, privateAsk);
-  if (!privateAsk && await ctx.kv.get(resetPending(key))) {
-    if (!(await forgetAfterErase(ctx, core, guild, row.user_id))) return "failed";
-  }
+  const key = agentKey(guild, row.id, privateAsk);
   const late = { guild, kind: "late", key: String(row.id) };
   await core.timers.set({ ...late, when: LIMITS.lateMs, data: key });
   try {
@@ -242,11 +222,10 @@ export async function onAgentEnd(event: AgentEvent, ctx: Ctx, core: HelpdeskCore
 }
 
 async function finishTurn(event: AgentEvent, ctx: Ctx, core: HelpdeskCore, guild: string, id: number): Promise<void> {
+  // Even a discarded turn has remote history to clean up after 30 minutes.
+  await core.timers.set({ guild, kind: "forget", key: event.agent.key, when: LIMITS.followUpMs });
   const row = await getQuestion(ctx, guild, id);
   if (!row || row.status !== "answering") return;
-  // The conversation has history now: forgotten 30 minutes after their last question.
-  const key = event.agent.key;
-  if (!(await ctx.kv.get(resetPending(key)))) await core.timers.set({ guild, kind: "forget", key, when: LIMITS.followUpMs });
   if ((event.error?.limit === undefined ? event.error?.code === "budget" : event.error.limit === "day")
     || (event.stoppedBy === undefined ? event.stopped === "budget" : event.stoppedBy === "day")) await pauseAi(ctx);
   if (event.phase === "error" || event.stopped || !event.text.trim()) {
@@ -298,12 +277,12 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
   // Older queued rows contain a prebuilt prompt with a copy of the earlier question. Rebuild those too.
   const queued = JSON.parse(next.prompt || "{}") as Partial<Prompt>;
   const guild = next.guild_id;
-  const earlier = queued.earlierId ? await getQuestion(ctx, guild, queued.earlierId) : null;
+  const earlier = await queuedEarlier(ctx, next, queued.earlierId);
   const notes = await notesById(ctx, guild, idList(next.notes));
   const { text, ids } = turnText({
     server: (await readState(ctx, guild))?.server_name || COPY.thisServer, topic: (await core.settings(guild)).topic,
     mode: next.mode === "general" ? "general" : "notes", name: next.user_name, question: next.text, notes,
-    earlier: earlier?.user_id === next.user_id && !askedPrivately(earlier) ? earlier.text : null, private: false,
+    earlier, private: false,
   });
   if (next.notes !== JSON.stringify(ids)) await updateQuestion(ctx, guild, next.id, { notes: JSON.stringify(ids) });
   const sent = await sendTurn(ctx, core, guild, next, { text, images: queued.images ?? [] });
@@ -316,9 +295,7 @@ export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
   if (timer.kind === "forget") {
     // Older forget timers kept just the member id and still own the old conversation.
     const key = timer.key.startsWith("hd-") ? timer.key : `hd-${timer.guild}-${timer.key}`;
-    await ctx.agent(key, AGENT_NAME).reset();
-    await ctx.kv.delete(resetPending(key));
-    return;
+    return ctx.agent(key, AGENT_NAME).reset();
   }
   if (timer.kind === "show") {
     // An answer's last step Discord was too busy for: the row says what it shows. Busy again, core runs this once more.
