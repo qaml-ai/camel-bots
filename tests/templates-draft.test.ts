@@ -155,7 +155,8 @@ test("the answer: each module's commands with their group and its settings, conf
   // A file changed while it was written (412) is a conflict, and NOTES.md isn't said to be updated.
   assert.deepEqual(answer.conflicts?.files, ["NOTES.md"]);
   assert.equal(answer.notes, undefined);
-  assert.match(answer.next, /^Read lib\/<module>\/README\.md before changing a module, and make what the person asked there \(settings\.ts defaults, its code\), not in lib\/core\. Then check, preview the main paths \(a grouped command by its name alone: command "rank"\), and save\.$/);
+  assert.match(answer.next, /^Read lib\/<module>\/README\.md before changing a module, and make what the person asked there \(settings\.ts defaults, its code\), not in lib\/core\. Then check, preview the main paths \(a grouped command by its name alone: command "rank"\), and save\. The bot has a dashboard too: look at it with preview_ui and ask the person what to change on it\.$/);
+  // Leveling has a dashboard page, so the answer ends with the line about it.
 });
 
 test("NOTES.md: the Modules section replaced in place, the rest kept; added when it has none", () => {
