@@ -45,6 +45,7 @@ export const PAGE = {
     everyone: "You need Mention Everyone in the welcome channel to use @everyone or @here in these words. Take it out, or ask someone who has that permission.",
     everyoneGoodbye: "You need Mention Everyone in the goodbye channel to use @everyone or @here in this message. Take it out, or ask someone who has that permission.",
     everyoneNotes: "You need Mention Everyone in the welcome channel to use @everyone or @here in these notes. Take it out, or ask someone who has that permission.",
+    everyoneMoved: "Goodbyes go to the welcome channel too, and the goodbye message uses @everyone or @here. You need Mention Everyone there, or take it out of the goodbye message.",
     everyoneStart: "You need Mention Everyone in the Start here channel to use @everyone or @here in its words, rules or notes. Take it out, or ask someone who has that permission.",
     rolesRead: "The bot couldn't check your roles. Try again in a moment.",
     manageRoles: "You need Manage Roles to give a role. Ask the server's owner or someone who has it.",

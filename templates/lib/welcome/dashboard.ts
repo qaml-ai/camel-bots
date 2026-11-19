@@ -392,9 +392,12 @@ async function save(args: Args, who: PageCaller, ctx: Ctx, core: WelcomeCore): P
     const notes = moved ? Object.values((await getState(ctx, guild)).notes).map(entry => entry.note) : [];
     // Goodbyes with no channel of their own go to the welcome channel, so they move with it.
     const goodbye = moved && before.goodbye && !before.goodbyeChannel && pingsEveryone(before.goodbyeMessage);
-    const words = pingsEveryone(title) && (moved || title !== before.title) || pingsEveryone(message) && (moved || message !== before.message) || notes.some(pingsEveryone);
-    // When only the goodbye message pings, the refusal names it, not this form's words.
-    if ((words || goodbye) && !(target && await view.mentions(target))) who.refuse(words ? PAGE.refuse.everyone : PAGE.refuse.everyoneGoodbye);
+    const words = pingsEveryone(title) && (moved || title !== before.title) || pingsEveryone(message) && (moved || message !== before.message);
+    const notesPing = notes.some(pingsEveryone);
+    // The refusal names what pings: this form's words first, then the guide notes, then the goodbye message that follows.
+    if ((words || notesPing || goodbye) && !(target && await view.mentions(target))) {
+      who.refuse(words ? PAGE.refuse.everyone : notesPing ? PAGE.refuse.everyoneNotes : PAGE.refuse.everyoneMoved);
+    }
     await put(who, core, guild, "channel", channel);
     await put(who, core, guild, "title", title);
     await put(who, core, guild, "emoji", emoji);
