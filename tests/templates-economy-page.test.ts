@@ -53,7 +53,7 @@ test("the economy page checks and compiles with its four reads and five actions"
   assert.deepEqual([page.access, lit(page.title), page.refresh], ["member", "Economy", "off"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 48, Text: 72, Stat: 8, Tabs: 1, Tab: 7, Table: 5, List: 7, Chart: 1,
+  assert.deepEqual(parts, { Page: 1, Section: 46, Text: 72, Stat: 8, Tabs: 1, Tab: 7, Table: 5, List: 7, Chart: 1,
     Form: 14, Field: 64, Button: 14, Switch: 5, Person: 2, Tag: 4, DiscordLink: 2, Window: 3 });
   const fetches = page.data.map(({ name, args }) => [name, Object.fromEntries(Object.entries(args).map(([key, v]) =>
     [key, "lit" in v ? v.lit : "row" in v ? `row.${v.row.join(".")}` : v]))]);

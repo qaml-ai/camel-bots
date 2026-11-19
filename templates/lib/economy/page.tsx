@@ -424,12 +424,10 @@ export default (
             <Field name="stock" label="Stock" type="number" min={0} max={1000000} default={bot.data("economy_records", { view: "item", item: row.item_id }).stock} hint="How many are left. Leave empty for no limit." />
             <Field name="economy_only_for" label="Only members with this role can buy" type="role" default={bot.data("economy_records", { view: "item", item: row.item_id }).economy_only_for} hint="Leave empty for anyone." />
           </Form>
-          <Section title="Delete this item" fold>
-            <Button action={bot.method("economy_shop")} args={{ item: row.item_id, what: "delete" }} label="Delete item" tone="danger"
-              confirm="It leaves the shop for good. Members keep what they bought.">
-              <Text title>Delete {row.name}?</Text>
-            </Button>
-          </Section>
+          <Button action={bot.method("economy_shop")} args={{ item: row.item_id, what: "delete" }} label="Delete item" tone="danger"
+            confirm="It leaves the shop for good. Members keep what they bought.">
+            <Text title>Delete {row.name}?</Text>
+          </Button>
         </Section>
       )}
     </Window>
@@ -446,12 +444,10 @@ export default (
             <Field name="high" label="Most pay" type="number" min={0} max={1000000} required default={bot.data("economy_records", { view: "job", job: row.job_id }).high} />
             <Field name="lines" label="What they do" type="text" multiline max={1000} default={bot.data("economy_records", { view: "job", job: row.job_id }).lines} hint="One line each. Write {coins} where the pay goes." />
           </Form>
-          <Section title="Delete this job" fold>
-            <Button action={bot.method("economy_staff")} args={{ what: "delete_job", job: row.job_id }} label="Delete job" tone="danger"
-              confirm="Members who worked it get their next best job, or Odd jobs.">
-              <Text title>Delete {row.name}?</Text>
-            </Button>
-          </Section>
+          <Button action={bot.method("economy_staff")} args={{ what: "delete_job", job: row.job_id }} label="Delete job" tone="danger"
+            confirm="Members who worked it get their next best job, or Odd jobs.">
+            <Text title>Delete {row.name}?</Text>
+          </Button>
         </Section>
       )}
     </Window>
