@@ -19,8 +19,8 @@ import { SHARED_SKIP, TemplateUpdates, type TemplateUpdatesOptions } from "../sr
 import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-import { ALL_IN_ONE, IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
-import { PLAIN } from "./templates-pages-rig.ts";
+import { IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
+import { formsModule, PLAIN } from "./templates-pages-rig.ts";
 import { currentRelease } from "../scripts/templates-released.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
@@ -463,14 +463,25 @@ test("a bot of a module that gets a page later: an automatic update moves the mo
   assert.deepEqual(live, { ...files, "lib/plain/index.ts": LATER });
 });
 
+/**
+ * A tree whose test-only module (`plain`, tests/templates-pages-rig.ts's formsModule) has `before` forms (named modals)
+ * in release 1 and `after` in release 2, by a changelog entry of `kind`; and a bot of lib/core and that module at release
+ * 1. Its forms are the test's own, whatever the catalog's modules have.
+ */
+async function formsRelease(before: number, after: number, kind: "safety" | "normal") {
+  const dir = treeWithPlain({ "lib/plain/index.ts": formsModule("plain", before) });
+  const one = currentRelease(dir);
+  writeFileSync(join(dir, "lib", "plain", "index.ts"), formsModule("plain", after));
+  const changelog: Changelog = { baseline: 1, entries: [{ version: 2, kind, data: false, files: ["lib/plain/index.ts"], summary: "Plain gets one more form." }] };
+  const files = { ...(await assembleTemplate([])).files, "lib/plain/index.ts": formsModule("plain", before), "bot.ts": botTs(["plain"]) };
+  return { files, config: { dir, changelog, released: { versions: { 1: one, 2: currentRelease(dir) } } } satisfies Config };
+}
+
 test("an update that would take a bot past 25 forms waits whole, held: its safety fix stays pending, its row is recorded, and the sweep isn't done with it", options, async t => {
-  // The all-in-one template has exactly 25 forms (named modals), the most a bot may have. Release 2 is a safety fix to
-  // moderation that adds one more: applied, the bot would fail its check, so the update waits whole (src/templates/fit.ts).
-  const index = templateFiles("moderation")["lib/moderation/index.ts"]!;
-  const more = index.replace("const MODALS: Record<string, Modal> = {", 'const MODALS: Record<string, Modal> = {\n  "moderation-extra": { title: "One more form", fields: [reason] },');
-  assert.notEqual(more, index);
-  const { files } = await assembleTemplate(ALL_IN_ONE);
-  const w = await rig(t, { files, config: synthetic({ "lib/moderation/index.ts": more }) });
+  // A bot at 25 forms, the most a bot may have, and a safety release that adds one more: applied, the bot would fail its
+  // check, so the update waits whole (src/templates/fit.ts).
+  const { files, config } = await formsRelease(25, 26, "safety");
+  const w = await rig(t, { files, config });
   assert.equal(Object.keys((await w.db.query("select manifest from bot_versions where bot = $1", [BOT])).rows[0].manifest.modals).length, 25);
 
   const preview = await w.service.preview(BOT);
@@ -486,10 +497,10 @@ test("an update that would take a bot past 25 forms waits whole, held: its safet
   assert.equal(swept!.status, "held");
   assert.equal(swept!.reasonCode, "too_big");
   assert.equal(await w.live(), 1, "nothing moved");
-  assert.equal((await w.liveFiles())["lib/moderation/index.ts"], index);
+  assert.equal((await w.liveFiles())["lib/plain/index.ts"], files["lib/plain/index.ts"]);
   const [row] = await w.rows();
   assert.deepEqual([row.mode, row.status, row.fixes, row.reason, row.detail.reasonCode, row.detail.limit], ["auto", "held", [2], UPDATE_WAITS.forms, "too_big", "forms"]);
-  assert.ok(row.files.includes("lib/moderation/index.ts"));
+  assert.ok(row.files.includes("lib/plain/index.ts"));
   // What owner-notices tells from (tests/templates-update-notices.test.ts): an automatic held row with a safety fix.
   assert.equal(row.notified_at, null);
   // The sweep marks it waiting, not current, and the fix is still pending for the owner's request.
@@ -506,10 +517,8 @@ test("an update that would take a bot past 25 forms waits whole, held: its safet
 test("an automatic update that won't fit is held, never failed: normal fixes alone stay held for the owner, and a request says why", options, async t => {
   // The same 26th form, in a normal release: the automatic sweep holds it for the owner as any normal fix, before the
   // size of it is looked at, and the owner's request is held as too big, in the same words.
-  const index = templateFiles("moderation")["lib/moderation/index.ts"]!;
-  const more = index.replace("const MODALS: Record<string, Modal> = {", 'const MODALS: Record<string, Modal> = {\n  "moderation-extra": { title: "One more form", fields: [reason] },');
-  const { files } = await assembleTemplate(ALL_IN_ONE);
-  const w = await rig(t, { files, config: synthetic({ "lib/moderation/index.ts": more }, "normal") });
+  const { files, config } = await formsRelease(25, 26, "normal");
+  const w = await rig(t, { files, config });
   const auto = await w.service.apply(BOT, { mode: "auto" });
   assert.deepEqual([auto.status, auto.reasonCode], ["held", "normal_fix"]);
   const asked = await w.service.apply(BOT, { mode: "request", user: OWNER });
