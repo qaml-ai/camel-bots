@@ -53,7 +53,7 @@ export async function command(event: CommandEvent, ctx: Ctx, core: CharacterCore
     await answer(choice ? fillTemplate(SAY.quieted, { for: choice.words }) : SAY.unquieted);
   } else if (event.name === "say") {
     const what = clean(String(event.options.what ?? ""), 500);
-    const said = await say(ctx, core, { guild, channel, prompt: fillTemplate(BOT.staffSay, { what }), kind: "say" });
+    const said = await say(ctx, core, { guild, channel, prompt: fillTemplate(BOT.staffSay, { what }), kind: "say", own: true });
     if (said.result === "sent") await answer(SAY.saying);
     else if (said.result === "queued") await answer(SAY.sayQueued);
     else if (said.result === "resting") await answer(fillTemplate(SAY.sayResting, { time: timestamp(said.until ?? Date.now()) }));

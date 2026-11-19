@@ -21,8 +21,12 @@ const bare = (text: string) => text.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u
 const unmark = (text: string) => text.replace(/<@(?:!|&)?\d+>|<#\d+>|<t:\d+(?::[a-zA-Z])?>|<\/[^<>:]+:\d+>/g, "");
 function shown(text: string, max: number): string {
   text = bare(cleanText(text));
-  for (let next = unmark(text); next !== text; next = unmark(text)) text = next;
-  return fitText(text.replace(/(?<!\d)\d{15,}(?!\d)/g, "").replace(/[ \t]+/g, " ").trim(), max);
+  let before = "";
+  while (text !== before) {
+    before = text;
+    text = unmark(text).replace(/(?<!\d)\d{15,}(?!\d)/g, "");
+  }
+  return fitText(text.replace(/[ \t]+/g, " ").trim(), max);
 }
 const sentence = (text: string) => text ? text[0]!.toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".") : "";
 

@@ -310,6 +310,10 @@ test("persona and log text lose Discord markup and invisible controls; malformed
       { n: 6, at: 13, by: "<<#1>t:1700000000:R>", what: "Changed a setting." },
       { n: 7, at: 14, by: "123456789012345678", what: "Changed a setting." },
       { n: 8, at: 15, by: "\u061c\u200b\u200cAda\u200d\u2060\ufeff", what: "Changed a setting." },
+      { n: 9, at: 16, by: "<123456789012345@&99>", what: "Changed a setting." },
+      { n: 10, at: 17, by: "<123456789012345t:1700000000:R>", what: "Changed a setting." },
+      { n: 11, at: 18, by: "x<1234567890123456/ban:1>", what: "Changed a setting." },
+      { n: 12, at: 19, by: "<1234567890123456#99>", what: "Changed a setting." },
     ];
     rig.exec("create table if not exists kv (key text primary key not null, value text not null)");
     rig.exec("insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", `character:log:${IDS.guildA}`, JSON.stringify(rows));
@@ -322,6 +326,10 @@ test("persona and log text lose Discord markup and invisible controls; malformed
       { id: 6, at: 13, by: PAGE.log.someone, what: "Changed a setting." },
       { id: 7, at: 14, by: PAGE.log.someone, what: "Changed a setting." },
       { id: 8, at: 15, by: "Ada", what: "Changed a setting." },
+      { id: 9, at: 16, by: PAGE.log.someone, what: "Changed a setting." },
+      { id: 10, at: 17, by: PAGE.log.someone, what: "Changed a setting." },
+      { id: 11, at: 18, by: "x", what: "Changed a setting." },
+      { id: 12, at: 19, by: PAGE.log.someone, what: "Changed a setting." },
     ]);
     rig.exec("update kv set value = ? where key = ?", JSON.stringify({ invalid: true }), `character:log:${IDS.guildA}`);
     assert.deepEqual((await read(rig, "overview")).changes, []);
