@@ -54,6 +54,8 @@ import { READ_TOKEN_EXCLUDED, type OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import { managesGuild } from "./signup-context.ts";
 import type { GuildAccess } from "./guild-access.ts";
+import { logPictureRefusal, type PagePictures, type PictureScope } from "./page-pictures.ts";
+import { readPictureUpload } from "./picture-upload.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import * as S from "./schemas.ts";
 import { TIPS_STOP_PATH, helloChannelOf, tipsUserOf, type FirstUsers } from "./first-users.ts";
@@ -124,6 +126,7 @@ export interface ApiConfig {
   guildAccess?: GuildAccess;
   pagesEnabled?: boolean;
   pageImageHost?: string;
+  pagePictures?: PagePictures;
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -1326,8 +1329,52 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // Channel and role settings' pickers: the bot's view of the server, for its owner while in that server, or its managers.
   route("GET", "/api/servers/:guild/bots/:bot/channels", async (_request, params, context) =>
     ok(S.ConfigChannels, await guildAccess().channels(signedIn(context), params.guild, params.bot)));
+  route("GET", "/api/servers/:guild/bots/:bot/threads", async (_request, params, context) =>
+    ok(S.ConfigThreads, await guildAccess().threads(signedIn(context), params.guild, params.bot)));
   route("GET", "/api/servers/:guild/bots/:bot/roles", async (_request, params, context) =>
     ok(S.ConfigRoles, await guildAccess().roles(signedIn(context), params.guild, params.bot)));
+  const picturesOn = () => {
+    if (config.pagesEnabled === false) throw new ApiError(404, "pages_off", "Pages are disabled");
+    if (!config.pagePictures) throw new ApiError(503, "pictures_off", "Picture upload isn't on yet.");
+    return config.pagePictures;
+  };
+  const pictureScope = (request: Request, params: Params): PictureScope => {
+    const preview = new URL(request.url).searchParams.get("preview");
+    if (preview !== null && preview !== "true" && preview !== "false") throw badRequest("Choose a valid preview");
+    return { bot: params.bot, guild: params.guild, preview: preview === "true" };
+  };
+  const authorizePictures = async (session: Session, scope: PictureScope) => {
+    if (scope.preview) {
+      if (await bots.pagePictureGuild(session.user.id, scope.bot) !== scope.guild) throw notFound("Choose the test server");
+    } else {
+      // Picker membership plus open, unblocked page rights for non-owners.
+      await guildAccess().pictureAccess(session, scope.guild, scope.bot);
+    }
+  };
+  route("POST", "/api/servers/:guild/bots/:bot/pictures", async (request, params, context) => {
+    const session = signedIn(context);
+    const initial = { bot: params.bot, guild: params.guild, preview: new URL(request.url).searchParams.get("preview") === "true" };
+    const allowed = await (async () => {
+      try {
+        const pictures = picturesOn(), scope = pictureScope(request, params);
+        await authorizePictures(session, scope);
+        return { pictures, scope };
+      } catch (error) { logPictureRefusal(initial, session.user.id, error); throw error; }
+    })();
+    const { pictures, scope } = allowed;
+    return json(await pictures.upload(scope, session.user.id, () => readPictureUpload(request), () => authorizePictures(session, scope)));
+  });
+  route("GET", "/api/servers/:guild/bots/:bot/pictures", async (request, params, context) => {
+    const session = signedIn(context), pictures = picturesOn(), scope = pictureScope(request, params);
+    await authorizePictures(session, scope);
+    return json(await pictures.list(scope));
+  });
+  route("DELETE", "/api/servers/:guild/bots/:bot/pictures/:id", async (request, params, context) => {
+    const session = signedIn(context), pictures = picturesOn(), scope = pictureScope(request, params);
+    await authorizePictures(session, scope);
+    await pictures.remove(scope, params.id, session.user.id);
+    return json({ ok: true });
+  });
   route("GET", "/api/servers/:guild/bots/:bot/emojis", async (_request, params, context) =>
     ok(ConfigEmojis, await pageApi().emojis(signedIn(context), params.guild, params.bot)));
   route("GET", "/api/guilds/:guild/channels", async (request, params, context) => {
@@ -1459,7 +1506,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.BotConfig, await bots.setConfig(session.user.id, params.id, patch, preview, guild, inServer));
   });
 
-  const pages = config.guildAccess ? new PageRoutes(bots, config.guildAccess) : null;
+  const pages = config.guildAccess ? new PageRoutes(bots, config.guildAccess, config.pagePictures) : null;
   const pageApi = () => {
     if (config.pagesEnabled === false) throw new ApiError(404, "pages_off", "Pages are disabled");
     if (!pages) throw new ApiError(503, "pages_unavailable", "Pages are not configured on this server");
@@ -1949,7 +1996,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 }
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
+const PictureUpload = z.object({ id: z.string(), width: z.number(), height: z.number(), url: z.string() }).meta({ id: "PictureUpload" });
+const PictureList = z.object({ pictures: PictureUpload.extend({ bytes: z.number(), at: z.string() }).array(), used: z.number(), max: z.number() }).meta({ id: "PictureList" });
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string | string[] }> = [
+  { method: "POST", path: "/api/servers/{guildId}/bots/{botId}/pictures", summary: "Upload a raw PNG, JPEG, WebP or GIF, at most 10 MB; redrawn and checked before storage. Live rights as for roles: owner or editor in that server, or server manager. 503 pictures_off without a bucket; uploads fail closed when image moderation is unavailable", query: { preview: "true for the owner's or editor's selected test server" }, response: PictureUpload },
+  { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/pictures", summary: "This server's pictures and quota use, newest first, with fresh 10-minute private links; previews count and list only their own test server. The same rights as uploading", query: { preview: "true for the selected test server" }, response: PictureList },
+  { method: "DELETE", path: "/api/servers/{guildId}/bots/{botId}/pictures/{id}", summary: "Remove a picture and delete its stored object immediately; posted Discord copies remain. The same rights as uploading", query: { preview: "true for the selected test server" }, response: S.Ok },
   { method: "GET", path: "/api/creators/me", summary: "Creator eligibility, application, limits, growth and 10 newest videos", response: S.CreatorMe },
   { method: "GET", path: "/api/creators/code", summary: "Check a creator code while typing; 30 a minute per user", query: { code: "The creator code to check; trimmed and upper-cased" }, response: S.CreatorCodeCheck },
   { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account or edit a pending application; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },
@@ -2011,6 +2063,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
   { method: "GET", path: "/api/servers/{guildId}/bots", summary: "The bots installed in a server whose settings for that server the caller may change: every one when they manage it (owner, Administrator or Manage Server, as Discord says now), else the ones they own. 403 not_a_manager when none; 503 discord_unavailable (with Retry-After) when Discord can't say", response: S.ServerBots },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/channels", summary: "The server's channels a channel setting of the bot may offer, as its Discord app sees them (every kind but threads; ones it can't view left out). For the server's managers, and the bot's owner while a member of that server (403 not_in_server: paste an id instead, checked at save). 409 app_not_installed, 429, 503 discord_unavailable when Discord can't say", response: S.ConfigChannels },
+  { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/threads", summary: "The server's active threads a page's channel field that takes threads may offer, each with its parent channel: only threads whose channel the channels list offers, no archived ones, a private one only when the bot's app is in it. Rights and failures as for channels", response: S.ConfigThreads },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/roles", summary: "The server's roles a role setting of the bot may offer, highest first: not @everyone, nor bots' or integrations' own roles. Rights and failures as for channels", response: S.ConfigRoles },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/emojis", summary: "The server's custom emojis as the bot's app sees them. Rights and failures as for roles", response: ConfigEmojis },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/members", summary: "Find people in the server through the bot's Discord app. At most 25; the same words in the same server are answered again from a copy for 10 seconds. Rights and failures as for channels; 429 page_rate_limited (with retryAfterMs) past the person's page budget for the bot (300 a minute, 60 at once, shared with its page reads and calls); 404 pages_off when pages are off", query: { q: "Name to find, or a Discord id (17 to 20 digits) for that one member if they are in the server (else an empty list). Required. 1 to 100 characters." }, response: S.ConfigMembers },

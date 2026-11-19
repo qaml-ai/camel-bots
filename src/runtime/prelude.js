@@ -287,6 +287,8 @@
       authorizeLink: options => call("discord_authorize_link", { options }),
       addToServer: (guild, user, options) => call("discord_add_to_server", { guild, user, options }),
       leaveServer: guild => call("discord_leave_server", { guild }),
+      setServerCommands: commands => call("discord_set_server_commands", { commands }),
+      setServerForms: forms => call("discord_set_server_forms", { forms }),
       moveMember: (guild, user, channel, options) => call("discord_move_member", { guild, user, channel: channel ?? null, options }),
       pin: (messageId, channel, options) => call("discord_pin", { messageId, channel, options }),
       unpin: (messageId, channel, options) => call("discord_unpin", { messageId, channel, options }),

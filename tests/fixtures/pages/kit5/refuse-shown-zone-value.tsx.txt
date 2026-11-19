@@ -1,0 +1,4 @@
+import { Page, Section, Text, Stat, List, Table, Window, Form, Field, FieldList, Submit, Button, Switch, Tag, Message, Modal, bot, config } from "@camel/ui";
+export default <Page title="Kit 5">
+<Text format="date" zone={bot.data("server")}>{bot.data("server").at}</Text>
+</Page>;

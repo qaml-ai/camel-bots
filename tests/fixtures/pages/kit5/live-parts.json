@@ -1,0 +1,174 @@
+{
+  "v": 1,
+  "kit": 5,
+  "id": "live-parts",
+  "title": {
+    "lit": "Kit 5"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "preview",
+      "args": {}
+    },
+    {
+      "name": "preview",
+      "args": {
+        "on": {
+          "lit": true
+        }
+      }
+    },
+    {
+      "name": "dialog",
+      "args": {
+        "on": {
+          "lit": true
+        }
+      }
+    }
+  ],
+  "methods": [
+    "save",
+    "test"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 5"
+      }
+    },
+    "c": [
+      {
+        "t": "Text",
+        "p": {},
+        "c": [
+          {
+            "data": 0,
+            "path": [
+              "answer"
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "on"
+              },
+              "label": {
+                "lit": "On"
+              },
+              "type": {
+                "lit": "boolean"
+              },
+              "default": {
+                "lit": true
+              }
+            }
+          },
+          {
+            "t": "Text",
+            "p": {
+              "live": {
+                "lit": true
+              }
+            },
+            "c": [
+              {
+                "data": 1,
+                "path": [
+                  "answer"
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Tag",
+            "p": {
+              "live": {
+                "lit": true
+              },
+              "text": {
+                "data": 1,
+                "path": [
+                  "label"
+                ]
+              },
+              "tone": {
+                "data": 1,
+                "path": [
+                  "tone"
+                ]
+              }
+            }
+          },
+          {
+            "t": "Message",
+            "p": {
+              "live": {
+                "lit": true
+              },
+              "of": {
+                "data": 1,
+                "path": [
+                  "message"
+                ]
+              },
+              "showIf": {
+                "lit": {
+                  "key": "on",
+                  "equals": true
+                }
+              }
+            }
+          },
+          {
+            "t": "Modal",
+            "p": {
+              "live": {
+                "lit": true
+              },
+              "of": {
+                "data": 2,
+                "path": []
+              },
+              "showIf": {
+                "lit": {
+                  "key": "on",
+                  "equals": true
+                }
+              }
+            }
+          },
+          {
+            "t": "Submit",
+            "p": {
+              "action": {
+                "lit": "test"
+              },
+              "label": {
+                "lit": "Try it"
+              },
+              "keep": {
+                "lit": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

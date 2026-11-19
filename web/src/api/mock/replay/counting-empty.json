@@ -1,0 +1,1458 @@
+{
+  "module": "counting",
+  "recordedAt": 1795047251212,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "counting",
+    "title": {
+      "lit": "Counting"
+    },
+    "order": 31,
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "counting_overview",
+        "args": {}
+      },
+      {
+        "name": "counting_people",
+        "args": {
+          "order": {
+            "lit": "counts"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      }
+    ],
+    "methods": [
+      "counting_channel",
+      "counting_rule",
+      "counting_set"
+    ],
+    "configKeys": [],
+    "sourceHash": "c6ff4dcf17c8344e",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Counting"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 31
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Start counting"
+            },
+            "icon": {
+              "lit": "hash"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "setup"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "lit": "Pick the channel where members count. The bot posts how it works there. A channel with no count starts from 1."
+                }
+              ]
+            },
+            {
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "counting_channel"
+                },
+                "submit": {
+                  "lit": "Start counting"
+                }
+              },
+              "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "counting_channel"
+                    },
+                    "label": {
+                      "lit": "Counting channel"
+                    },
+                    "type": {
+                      "lit": "channel"
+                    },
+                    "channelTypes": {
+                      "lit": [
+                        "text"
+                      ]
+                    },
+                    "required": {
+                      "lit": true
+                    },
+                    "hint": {
+                      "lit": "The bot must be able to see the channel, send messages and add reactions there."
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            },
+            "unless": {
+              "data": 0,
+              "path": [
+                "setup"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "The count"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "current"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "hash"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "next_line"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Best run"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "best"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "trophy"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "best_line"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Saves"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "saves"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "shield"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "saves_line"
+                  ]
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "saves_on"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Counters"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "people"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "users"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "people_line"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Progress",
+          "p": {
+            "label": {
+              "lit": "To the best run"
+            },
+            "value": {
+              "data": 0,
+              "path": [
+                "current"
+              ]
+            },
+            "max": {
+              "data": 0,
+              "path": [
+                "best"
+              ]
+            },
+            "hint": {
+              "data": 0,
+              "path": [
+                "record_line"
+              ]
+            },
+            "icon": {
+              "lit": "target"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "chasing"
+              ]
+            }
+          }
+        },
+        {
+          "t": "Tabs",
+          "p": {
+            "unless": {
+              "data": 0,
+              "path": [
+                "setup"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Rules"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Something needs fixing"
+                    },
+                    "tone": {
+                      "lit": "warning"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "problem_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "problem_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Where people count"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "format": {
+                          "lit": "channel"
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "channel"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "last_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "last_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Rules"
+                    },
+                    "icon": {
+                      "lit": "scroll-text"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Take turns"
+                        },
+                        "hint": {
+                          "lit": "Nobody counts twice in a row. Someone else has to count in between."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "turns"
+                          ]
+                        },
+                        "action": {
+                          "lit": "counting_rule"
+                        },
+                        "args": {
+                          "args": {
+                            "rule": {
+                              "lit": "turns"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "A wrong number starts again from 1"
+                        },
+                        "hint": {
+                          "lit": "Turn it off and wrong numbers are ignored. The count stays."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "resets"
+                          ]
+                        },
+                        "action": {
+                          "lit": "counting_rule"
+                        },
+                        "args": {
+                          "args": {
+                            "rule": {
+                              "lit": "resets"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Saves"
+                        },
+                        "hint": {
+                          "data": 0,
+                          "path": [
+                            "saves_hint"
+                          ]
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "saves_setting"
+                          ]
+                        },
+                        "disabled": {
+                          "data": 0,
+                          "path": [
+                            "saves_locked"
+                          ]
+                        },
+                        "action": {
+                          "lit": "counting_rule"
+                        },
+                        "args": {
+                          "args": {
+                            "rule": {
+                              "lit": "saves"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "React to right numbers"
+                        },
+                        "hint": {
+                          "lit": "A check mark on each right number. Records and mistakes always get one."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "react"
+                          ]
+                        },
+                        "action": {
+                          "lit": "counting_rule"
+                        },
+                        "args": {
+                          "args": {
+                            "rule": {
+                              "lit": "react"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Move counting"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Each channel keeps its own count. A channel with no count starts from 1. Everyone keeps their numbers on the leaderboard."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "counting_channel"
+                        },
+                        "submit": {
+                          "lit": "Move counting"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "counting_channel"
+                            },
+                            "label": {
+                              "lit": "New counting channel"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text"
+                              ]
+                            },
+                            "required": {
+                              "lit": true
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Stop counting"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "counting_channel"
+                        },
+                        "args": {
+                          "args": {
+                            "off": {
+                              "lit": true
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Turn counting off"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "confirm": {
+                          "lit": "Members can't count until you pick a channel again. The count and leaderboard are kept."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Turn counting off?"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Counters"
+                }
+              },
+              "c": [
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "search": {
+                      "lit": "Search by name"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "order",
+                          "label": "Sort by",
+                          "choices": [
+                            {
+                              "label": "Most numbers",
+                              "value": "counts"
+                            },
+                            {
+                              "label": "Most mistakes",
+                              "value": "mistakes"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "place",
+                          "label": "#",
+                          "format": "number"
+                        },
+                        {
+                          "key": "name",
+                          "label": "Member",
+                          "avatar": "avatar"
+                        },
+                        {
+                          "key": "counts",
+                          "label": "Numbers",
+                          "format": "number"
+                        },
+                        {
+                          "key": "mistakes",
+                          "label": "Mistakes",
+                          "format": "number"
+                        },
+                        {
+                          "key": "right",
+                          "label": "Right answers",
+                          "format": "percent"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No counters match this view. Numbers members type in the counting channel show up here."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Fix the count"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "lit": "Use this when the count is wrong, like after the bot was offline. Anyone can count next."
+                    }
+                  ]
+                },
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "counting_set"
+                    },
+                    "label": {
+                      "lit": "Set the count"
+                    },
+                    "confirm": {
+                      "lit": "The best run never goes down. A number above it becomes the new best."
+                    },
+                    "submit": {
+                      "lit": "Set the count"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "title": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Set the count"
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "set_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "number"
+                        },
+                        "label": {
+                          "lit": "The last number counted"
+                        },
+                        "type": {
+                          "lit": "number"
+                        },
+                        "min": {
+                          "lit": 0
+                        },
+                        "max": {
+                          "lit": 10000000
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "current"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Start over"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "counting_set"
+                        },
+                        "args": {
+                          "args": {
+                            "number": {
+                              "lit": 0
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Start again from 1"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "confirm": {
+                          "lit": "The count goes back to 0, so the next number is 1. The best run and the leaderboard stay."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Start the count again?"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "search": [
+    "mika",
+    "zzzz"
+  ],
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000041",
+        "name": "rules",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000042",
+        "name": "games",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000043",
+        "name": "announcements",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000044",
+        "name": "events",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000045",
+        "name": "clips",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000046",
+        "name": "town-hall",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000047",
+        "name": "staff-lounge",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000048",
+        "name": "counting",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000049",
+        "name": "join-log",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000021",
+        "name": "Lounge",
+        "kind": "voice",
+        "category": null
+      },
+      {
+        "id": "200000000000000050",
+        "name": "Game night",
+        "kind": "voice",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      },
+      {
+        "id": "400000000000000951",
+        "name": "Server Booster",
+        "color": 16023551
+      },
+      {
+        "id": "400000000000000952",
+        "name": "Giveaway Host",
+        "color": 3066993
+      },
+      {
+        "id": "400000000000000956",
+        "name": "VIP",
+        "color": 15844367
+      }
+    ],
+    "members": [
+      {
+        "id": "218340561972840000",
+        "name": "Mika",
+        "username": "mika",
+        "avatar": null
+      },
+      {
+        "id": "218340561972847919",
+        "name": "Rowan",
+        "username": "rowan",
+        "avatar": null
+      },
+      {
+        "id": "218340561972855838",
+        "name": "Ada Lin",
+        "username": "ada_lin",
+        "avatar": null
+      },
+      {
+        "id": "218340561972863757",
+        "name": "Noor",
+        "username": "noor",
+        "avatar": null
+      },
+      {
+        "id": "218340561972871676",
+        "name": "Kai",
+        "username": "kai",
+        "avatar": null
+      },
+      {
+        "id": "218340561972879595",
+        "name": "Jun Park",
+        "username": "jun_park",
+        "avatar": null
+      },
+      {
+        "id": "218340561972887514",
+        "name": "Priya",
+        "username": "priya",
+        "avatar": null
+      },
+      {
+        "id": "218340561972895433",
+        "name": "Theo",
+        "username": "theo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972903352",
+        "name": "Lena",
+        "username": "lena",
+        "avatar": null
+      },
+      {
+        "id": "218340561972911271",
+        "name": "Sam",
+        "username": "sam",
+        "avatar": null
+      },
+      {
+        "id": "218340561972919190",
+        "name": "Yuki",
+        "username": "yuki",
+        "avatar": null
+      },
+      {
+        "id": "218340561972927109",
+        "name": "Ezra",
+        "username": "ezra",
+        "avatar": null
+      },
+      {
+        "id": "218340561972935028",
+        "name": "Mateo",
+        "username": "mateo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972942947",
+        "name": "Inès",
+        "username": "inès",
+        "avatar": null
+      },
+      {
+        "id": "218340561972950866",
+        "name": "Oskar",
+        "username": "oskar",
+        "avatar": null
+      },
+      {
+        "id": "218340561972958785",
+        "name": "Hana",
+        "username": "hana",
+        "avatar": null
+      },
+      {
+        "id": "218340561972966704",
+        "name": "Felix",
+        "username": "felix",
+        "avatar": null
+      },
+      {
+        "id": "218340561972974623",
+        "name": "Zoë",
+        "username": "zoë",
+        "avatar": null
+      },
+      {
+        "id": "218340561972982542",
+        "name": "Ravi",
+        "username": "ravi",
+        "avatar": null
+      },
+      {
+        "id": "218340561972990461",
+        "name": "Nia",
+        "username": "nia",
+        "avatar": null
+      },
+      {
+        "id": "218340561972998380",
+        "name": "Ola",
+        "username": "ola",
+        "avatar": null
+      },
+      {
+        "id": "218340561973006299",
+        "name": "Bea",
+        "username": "bea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973014218",
+        "name": "Leo",
+        "username": "leo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973022137",
+        "name": "Iris",
+        "username": "iris",
+        "avatar": null
+      },
+      {
+        "id": "218340561973030056",
+        "name": "Tomás",
+        "username": "tomás",
+        "avatar": null
+      },
+      {
+        "id": "218340561973037975",
+        "name": "Amara",
+        "username": "amara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973045894",
+        "name": "Finn",
+        "username": "finn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973053813",
+        "name": "Sora",
+        "username": "sora",
+        "avatar": null
+      },
+      {
+        "id": "218340561973061732",
+        "name": "Dax",
+        "username": "dax",
+        "avatar": null
+      },
+      {
+        "id": "218340561973069651",
+        "name": "Elif",
+        "username": "elif",
+        "avatar": null
+      },
+      {
+        "id": "218340561973077570",
+        "name": "Bianca",
+        "username": "bianca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973085489",
+        "name": "Cole",
+        "username": "cole",
+        "avatar": null
+      },
+      {
+        "id": "218340561973093408",
+        "name": "Dina",
+        "username": "dina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973101327",
+        "name": "Emeka",
+        "username": "emeka",
+        "avatar": null
+      },
+      {
+        "id": "218340561973109246",
+        "name": "Freya",
+        "username": "freya",
+        "avatar": null
+      },
+      {
+        "id": "218340561973117165",
+        "name": "Gus",
+        "username": "gus",
+        "avatar": null
+      },
+      {
+        "id": "218340561973125084",
+        "name": "Hiro",
+        "username": "hiro",
+        "avatar": null
+      },
+      {
+        "id": "218340561973133003",
+        "name": "Isla",
+        "username": "isla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973140922",
+        "name": "Jonas",
+        "username": "jonas",
+        "avatar": null
+      },
+      {
+        "id": "218340561973148841",
+        "name": "Kira",
+        "username": "kira",
+        "avatar": null
+      },
+      {
+        "id": "218340561973156760",
+        "name": "Luca",
+        "username": "luca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973164679",
+        "name": "Mina",
+        "username": "mina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973172598",
+        "name": "Nate",
+        "username": "nate",
+        "avatar": null
+      },
+      {
+        "id": "218340561973180517",
+        "name": "Orla",
+        "username": "orla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973188436",
+        "name": "Pia",
+        "username": "pia",
+        "avatar": null
+      },
+      {
+        "id": "218340561973196355",
+        "name": "Quinn",
+        "username": "quinn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973204274",
+        "name": "Rhea",
+        "username": "rhea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973212193",
+        "name": "Soren",
+        "username": "soren",
+        "avatar": null
+      },
+      {
+        "id": "218340561973220112",
+        "name": "Tess",
+        "username": "tess",
+        "avatar": null
+      },
+      {
+        "id": "218340561973228031",
+        "name": "Uri",
+        "username": "uri",
+        "avatar": null
+      },
+      {
+        "id": "218340561973235950",
+        "name": "Vera",
+        "username": "vera",
+        "avatar": null
+      },
+      {
+        "id": "218340561973243869",
+        "name": "Wes",
+        "username": "wes",
+        "avatar": null
+      },
+      {
+        "id": "218340561973251788",
+        "name": "Xena",
+        "username": "xena",
+        "avatar": null
+      },
+      {
+        "id": "218340561973259707",
+        "name": "Yara",
+        "username": "yara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973267626",
+        "name": "Zed",
+        "username": "zed",
+        "avatar": null
+      },
+      {
+        "id": "218340561973275545",
+        "name": "Alma",
+        "username": "alma",
+        "avatar": null
+      },
+      {
+        "id": "218340561973283464",
+        "name": "Bruno",
+        "username": "bruno",
+        "avatar": null
+      },
+      {
+        "id": "218340561973291383",
+        "name": "Cleo",
+        "username": "cleo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973299302",
+        "name": "Dev",
+        "username": "dev",
+        "avatar": null
+      },
+      {
+        "id": "218340561973307221",
+        "name": "Eden",
+        "username": "eden",
+        "avatar": null
+      }
+    ],
+    "emojis": [
+      {
+        "id": "500000000000000001",
+        "name": "camel",
+        "animated": false
+      },
+      {
+        "id": "500000000000000002",
+        "name": "gg",
+        "animated": false
+      },
+      {
+        "id": "500000000000000003",
+        "name": "party",
+        "animated": true
+      }
+    ]
+  },
+  "access": {
+    "data": {
+      "counting_overview": "guildAdmin",
+      "counting_people": "guildAdmin"
+    },
+    "methods": {
+      "counting_channel": "guildAdmin",
+      "counting_rule": "guildAdmin",
+      "counting_set": "guildAdmin"
+    }
+  },
+  "empty": {
+    "counting_overview": {
+      "setup": true,
+      "current": 0,
+      "best": 0,
+      "saves": 0,
+      "people": 0,
+      "runs": 0,
+      "chasing": false,
+      "turns": true,
+      "resets": true,
+      "saves_setting": true,
+      "saves_locked": false,
+      "react": true,
+      "saves_on": true,
+      "next_line": "1 is next.",
+      "best_line": "Nobody has counted yet.",
+      "saves_line": "One per 100 numbers.",
+      "people_line": "Counted at least once.",
+      "record_line": "1 more to beat it.",
+      "saves_hint": "Every 100 numbers earns a save, 3 at most. A mistake uses one instead of starting again.",
+      "set_line": "It's at 0 now, so the next number is 1."
+    },
+    "counting_people": {
+      "rows": [],
+      "total": 0
+    }
+  },
+  "answers": [
+    {
+      "name": "counting_overview",
+      "args": {},
+      "value": {
+        "setup": true,
+        "current": 0,
+        "best": 0,
+        "saves": 0,
+        "people": 0,
+        "runs": 0,
+        "next_line": "1 is next.",
+        "best_line": "Nobody has counted yet.",
+        "saves_line": "One per 100 numbers.",
+        "people_line": "Counted at least once.",
+        "record_line": "1 more to beat it.",
+        "chasing": false,
+        "turns": true,
+        "resets": true,
+        "saves_setting": true,
+        "react": true,
+        "saves_on": true,
+        "saves_locked": false,
+        "saves_hint": "Every 100 numbers earns a save, 3 at most. A mistake uses one instead of starting again.",
+        "set_line": "It's at 0 now, so the next number is 1."
+      }
+    },
+    {
+      "name": "counting_people",
+      "args": {
+        "limit": 25,
+        "order": "counts",
+        "page": 1
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "counting_people",
+      "args": {
+        "limit": 25,
+        "order": "mistakes",
+        "page": 1
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "counting_people",
+      "args": {
+        "limit": 25,
+        "order": "counts",
+        "page": 1,
+        "q": "mika"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "counting_people",
+      "args": {
+        "limit": 25,
+        "order": "counts",
+        "page": 1,
+        "q": "zzzz"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    }
+  ],
+  "done": []
+}

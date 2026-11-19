@@ -133,13 +133,17 @@ export async function moveBot(admin: DiscordAdmin, bot: string, app: Snowflake |
  */
 export async function bindBot(admin: DiscordAdmin, bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS, options: BindOptions = {}): Promise<SyncResult | null> {
   await admin.directory.bind(bot, guild, channels, options);
-  return (await admin.directory.bot(bot))?.app ? null : admin.registrar.syncGuild(guild, bot);
+  const app = (await admin.directory.bot(bot))?.app;
+  if (app) return null;
+  return admin.registrar.syncGuild(guild, bot);
 }
 
 /** Returns null for a bot under its own app (its global commands don't depend on its guilds). */
 export async function unbindBot(admin: DiscordAdmin, bot: string, guild: Snowflake): Promise<SyncResult | null> {
   await admin.directory.unbind(bot, guild);
-  return (await admin.directory.bot(bot))?.app ? null : admin.registrar.syncGuild(guild, bot);
+  const app = (await admin.directory.bot(bot))?.app;
+  if (app) return null;
+  return admin.registrar.syncGuild(guild, bot);
 }
 
 /**
@@ -158,8 +162,8 @@ export async function leaveGuild(admin: DiscordAdmin, bot: string, guild: Snowfl
       // Gone already (Unknown Guild): as good.
       if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
     }
-  }
-  await unbindBot(admin, bot, guild);
+    await admin.directory.unbind(bot, guild);
+  } else await unbindBot(admin, bot, guild);
 }
 
 /** Delete a bot: its bindings go, and its commands leave every guild it was in (or its own app). */

@@ -267,6 +267,13 @@ viewer's rights is removed, along with any `Tab` or `Section` that ends up empty
 manager. The browser never learns the names of methods it cannot call. Each call is still authorized again on the
 server.
 
+**A method runs only as a page offers it.** A method that no page of the version names (no Button, Form, Switch or
+reorder in any of its trees: `tree.methods`) is refused as a missing one, 403 `page_forbidden` "You no longer have
+access", before anything runs. A bot can have one: an update never adds a module's page the bot never had, and an owner
+can delete a page. So every method that runs gets the Field checks of the pages that offer it (below). Which pages offer it is the bot's,
+not the caller's: who may call it is the access check's, and a Field the caller's own pages don't offer takes nothing
+from them. Data handlers only read, and stay callable without a page.
+
 **Reads cannot write.** A data handler runs with `beginEvent(…, { readOnly: true })`, as #677 does in
 `src/storage/bot-database.ts`. The host refuses these in reads:
 - mutating `ctx.discord` calls;
@@ -748,7 +755,16 @@ those limits and rejects 70,000-character results. Chunked returns are deferred.
 
 
 Page admission permits at most 2,000 queued or running page calls per bot per node, shared by live and preview calls.
-Excess calls return `page_calls_queued` and record `limitHit`. The image proxy requires sign-in, charges the viewer's
+Excess calls return `page_calls_queued` and record `limitHit`. Page calls waiting for the bot's turn are counted apart
+from its own events (`pages` in `StorageTurns` and `BotDatabase`, since 2026-11-18): only the bot's own waits
+(`ownBacklog`) decide its shedding (`BACKLOG_CAP`, `ADDRESSED_CAP`, and the `bot_overloads` notice), `BACKLOGGED` and
+its moderation waits. So however many page calls wait, the bot's own addressed messages and background events are
+never dropped for them, and its own waits aren't cut short. The order in the turn doesn't change: a page read still
+passes the bot's background work, as a click does, and a method keeps its place. Page calls are bounded by their own
+limits: each viewer's 300 a minute per bot (burst 60, `PageGuard`, on each web node), at most 30 fetches a request,
+these 2,000 per bot per node, and each call's 30 s deadline, at which a call still waiting leaves the line.
+
+The image proxy requires sign-in, charges the viewer's
 300/minute guard (burst 60), and permits four concurrent fetches per viewer within 16 per node. Image responses are cached privately.
 
 ## 9. Kit 2
@@ -868,7 +884,7 @@ per page because the compiler named one problem at a time.
 | On | Prop | What it does, and what an old tab does |
 | --- | --- | --- |
 | `Field` | `type`: `channel`, `role`, `member`, `date`, `datetime`, `duration` | Pickers (see "Pickers"). Old tab: a text box; the server checks what comes back. |
-| `Field` | `multiple` (bare), `max`, `channelTypes` | Pick several (select, channel, role, member), at most `max` (25); which kinds of channel. Old tab: one value, any kind; the server refuses what doesn't fit. |
+| `Field` | `multiple` (bare), `max`, `channelTypes` | Pick several (select, channel, role, member), at most `max` (25); which kinds of channel, `"thread"` among them to take threads (see "Pickers"). Old tab: one value, any kind; the server refuses what doesn't fit. |
 | `Chart` | `kind="donut"`, `stacked` (bare, on bars) | A donut of one `y` over the `x` names; bars stacked from 2 to 4 `y`. Old tab: bars side by side. |
 | `Button` | `disabled: V` | The button stays in its place, faded, and can't be pressed while the value is true (a full giveaway's Enter). For looks: the method still checks. Old tab: a button that can be pressed. |
 | `Text` | `spoiler` (bare) | Words hidden until pressed, as Discord's spoilers (a flagged message's words). Old tab: the words. |
@@ -906,7 +922,7 @@ uses the test server's. Then the server checks what comes back, before the metho
 fields in the version's trees (a picker, date or duration Field, or one with `multiple`, has one type under its name across a bot's pages, and no
 `args` of that method may use its name: `compilePages` refuses both, so the server never checks an arg as a Field;
 plain text, number, boolean and select Fields may differ, as before), and a
-channel must be in the server as the bot's app sees it (and of a kind `channelTypes` allows), a role one the role
+channel must be in the server as the bot's app sees it (and of a kind `channelTypes` allows; threads: below), a role one the role
 picker offers, a member someone in the server, a list without repeats and no longer than `max`, a `select multiple`'s
 values among its choices (of their own type: a choice `1` is the number 1, not "1"), dates well formed, a duration
 within the widest range its Forms give. Which arguments are checked comes from all the version's trees; what each may
@@ -926,6 +942,45 @@ once every 5 seconds per server however many ask, so made-up ids can't make each
 most 1.5 seconds on a rate limit and is done within 3; past that, or when Discord fails to answer, the call is 503
 `page_unavailable` ("Couldn't check that. Try again shortly."), never a pass. Each Discord request it sends costs the
 viewer who made it one of their page budget. A save in Settings still reads the server fresh each time.
+
+Threads (2026-11-18). A server's channel list has no threads, and Discord's own /settings offers them, so a setting can
+hold one. A channel Field takes threads only when its `channelTypes` names `"thread"`; without `channelTypes` it takes
+every kind but threads, as before, and a bot config setting's kinds never include threads. Where a Field takes them:
+
+- **The check.** A channel id the list doesn't have is read by itself (`GET /channels/{id}`, through the bot's app or
+  the shared one, as the list is) and passes when Discord says it is a thread, archived or not, whose `guild_id` is the
+  page's server. Anything else (gone, another server's, a channel of another kind, one the app can't see) is refused
+  with the usual words. The read keeps the list's rule: at most once per id, app and server every 5 seconds however many
+  ask, a read under way or one that ended in that time answering the others, its failure too; the same waits. A call's
+  thread fields may name at most 25 ids the list lacks between them (all one Field's `multiple` holds; past it, the
+  field that passed 25 has the usual refusal and nothing is read, `limit_hit` `page_thread_checks`). Each one the
+  check can't answer from memory (a read of the last 5 seconds, or a refusal kept a minute) costs the viewer one of
+  their page budget, taken before any is read (security review of threads, M1); one it can is free, as a person already
+  found is, so a live preview read again every half second doesn't run the budget out (code review, M1). The ids are
+  read one at a time, and the first that isn't a thread stops the check. A preview checks against the test server's
+  channels only.
+- **Its refusals** (security review of threads, H1). Another server's channel, or a thread under a channel the app
+  can't view, is Discord's 403 Missing Access (code 50001): the usual refusal, and it counts against the node's
+  address (`src/discord/invalid-requests.ts`). The read is the bot's page traffic (`<bot>:page`, as the host's page
+  lookups are), so the guard holds that bot's checks (1,000 refused in 10 minutes, or 50 near the node's ceiling) long
+  before every bot on the node stops; a check that bot's own count holds is the usual refusal. One held at the node's
+  or the address's ceiling is the page's busy answer, as a member check past the bot's share for pages is: 429
+  `page_calls_queued`, "The bot is busy. Try again in a moment.", Retry-After 5 s. A hold is no answer of Discord's, so
+  neither is kept for the next asker (code review, L1). And the
+  read goes through `lookupChannel`, which remembers a 403 or 404 for a minute whoever asks, so cycling refused ids
+  asks Discord about each once a minute.
+- **The picker.** Its list adds the server's active threads, each under its channel, from
+  `GET /api/servers/:guild/bots/:bot/threads` (the channel list's rights): only threads whose channel the channel list
+  has, so none under a channel the bot can't see; no archived ones (one saved before still passes the check); a private
+  thread only when Discord says the bot's app is in it, else whether it can see it isn't known and it is left out, as a
+  channel whose view check couldn't be made is. As with private channels, whoever may open the list (the server's
+  managers, the owner while in it) sees those names, names only. One read of Discord's active threads per bot app and
+  server, kept 30 seconds and shared while under way, as the channel list is, and at most once every 5 seconds however
+  many ask, a refusal too (security review of threads, L1), as the picker check's lists are; the page asks for it only
+  for a Field that takes threads. The page sets each thread in under its own channel, and offers it only when the
+  Field offers that channel too (its kind is in `channelTypes`), so a thread never sits under another channel: a
+  forum's posts need `"forum"`, an announcement channel's threads `"announcement"`, and `channelTypes={["thread"]}`
+  alone offers none (code review, M2). A thread saved before still passes the check.
 
 People cost a Discord lookup each, so a call names at most 25 people across all its member fields (more is
 `field_invalid` on the field that passed 25, "Pick at most 25 people.", and `limit_hit` `page_picked_people`), and
@@ -948,6 +1003,53 @@ so however many people use pages at once, the bot's own events always have at le
 is one for all of a public bot's public servers on the node, not one per server: someone picking many people in one of
 them can make names and picks wait a few seconds in the others. The lookups of one call or fetch read the bot's public
 servers once between them.
+
+A page call's own Discord actions (a data handler's reads, a method's posts, edits and role grants) are held to the same
+half (since 2026-11-18; `limit_hit` `page_actions`). An action takes room only while the window, the bot's own actions
+included, holds fewer than 100. The share holds per node, since each node has its own windows. Calls run on the node
+that owns the bot, in the same window as its own events, with the lookups that node serves. A page's lookups count on
+the node that serves the page, which need not own the bot: there they are held to half of that node's window, and they
+never reach the owner's. So a bot's pages can ask Discord up to 100 times per 10 s on its owner and 100 more on each
+other web node serving them, and the bot's own events always keep at least 100 actions per 10 s on their node. That is
+the action window. The bot's other caps are held the same way (below), and page calls waiting for its turn never shed
+its events (§8, page admission). Three things a page can still do are outside the share. What a method starts (an
+alarm, an agent turn) runs later as the bot's own event, with the whole window. Every bot on Camel's app shares one
+Discord token, whose global rate (50 a second) is below what several bots' shares add up to. And a page read still
+passes the bot's background work in its turn, as a click does. The action past the
+share throws "slow down: the bot's own Discord actions come first. Try again in a few seconds" in the handler, without
+asking Discord. A handler that catches it goes on with what it has (moderation's dashboard shows fewer details). One
+that fails with it, uncaught (its error is those words, `PAGE_BUSY`, after the host refused one of its actions:
+`pageBusy` in `src/app/dispatcher.ts`), is the page's busy answer, as when too many page calls wait: 429
+`page_calls_queued`. Its Retry-After is the time until what refused has room again (the host's `busyMs`: the oldest
+slot in the way ageing out of its window), held to 1 to 10 s, since the share and the slice are 10 s windows; a full
+page queue's stays a second. A fetch asks once more by itself after that wait. If that fails too, it says "Too many
+updates. Try again in N s." next to its Retry button, promising no try of its own. A method, which is never tried again
+by itself, says "The bot is busy. Try again in a moment." (any 429 of a method's), and its kept record says busy too
+(`BUSY`, as `REFUSED` is), so a retry with its call id is told busy again. A member field whose check (its lookup) is
+refused for the share or the slice gets the same busy answer, with the same wait (`PageBusyError`, in `present`), not
+"Couldn't check that".
+It is not the bot failing, so it leaves no event row. A handler that catches the refusal and then fails for a bug of its
+own is that bug, with its row, as are the same words thrown when nothing was refused. A method's writes are rolled
+back as for any failure; what it did in Discord before the refusal stays done.
+
+Each viewer gets a slice of that share: a third, 33 per 10 s, for their lookups and calls together (`PAGE_VIEWER_SLICE`,
+`#shareRoom` in `src/discord/host.ts`, since 2026-11-18). A slot is taken first under `<key>:viewer:<call.user.id>` (the
+call's own viewer, never what the page sent) in the same limiter, then in the share, and the viewer's slot goes back when
+the share is full. So it takes three people to fill the share, and one person looping a page leaves the rest of it for
+everyone else's. Past the slice, the same busy refusal as past the share, logged as its own limit (`limit_hit`
+`page_viewer_slice`, at 33). A third, not a quarter: on moderation's dashboard a load, a member's window, a timeout
+and the refetch after it take an owner about 22 actions, and clearing open cases at one every 3 s about 30, which a
+quarter (25) can't hold. A page that names many people at once (over about 30 with `format="user"`) shows the rest as
+ids for up to a minute, as past the share: a name refused is kept as its id in the viewer's names, which last 60 s
+(`userNames` in `src/api/page-routes.ts`), and it spends one of their 100 name lookups a minute, so a reload within that
+minute shows the ids again.
+
+A page call's other caps are held to half the same way (`#pageRoom` in `src/discord/host.ts`): its creates (100 per
+20 s), moderation and role actions (the bot's rate, 120 a minute unless its owner changed it), deletes of others'
+messages (60 a minute), DMs (10 a minute) and people added to servers (10 a minute). Each takes room only while that
+cap's window, the bot's own uses included, holds fewer than half, and never waits for room. Past it the call gets the
+same busy refusal at once, so a page call never holds the bot's turn waiting on a cap its own events need. Camel's
+app's lasting counts (kicks and bans 10 an hour and 30 a day, DMs 20 an hour per bot) stay bot-wide, as they were.
 
 ### Message
 
@@ -1202,3 +1304,162 @@ bot's own agent keys). The guide still says to check `args`. Each server's own S
 before.
 
 **Rolling back** needs no migration. A rolled-back API lets page handlers reach other servers again.
+
+## 12. Kit 5
+
+Status: built (2026-11-18). The fifth set: a second button on a form, windows opened from windows, live test answers,
+times in a server's zone, a highlighted row, a Discord form preview, picture upload, and slash commands and Discord
+forms a page sets. Section 9's rule for the tree holds unchanged: `v` is 1, every new thing is a new node type or a new
+optional prop holding a value shape that exists, and a page that uses nothing new compiles to the same bytes as before.
+`PAGE_KIT` is 5; the compiler writes `kit: 5` only when a page uses something below, and a kit 4 page still says
+`kit: 4`. Fixtures are in `tests/fixtures/pages/kit5/`.
+
+What led here: kit 4's probe (the same eight editing dashboards) scored 6.25 out of 10. Its critic ranked what was
+missing: a second action on a form ("Save and post", "Send a test"), picture upload (Discord's copied links stop
+working in about a day), a window opened from a window (a ticket panel, its categories, their questions), and commands
+and forms the page defines (`/rules` made on the page; ticket questions as a Discord form). The founder asked for those
+four (2026-11-12). The lead added six small parts and a renderer fault list.
+
+### The new parts
+
+| Part | Props | What it is, and what an old tab does |
+| --- | --- | --- |
+| `Submit` | `action`, `label` (fixed words, 1 to 40), `confirm?` (a sentence), `keep` (bare) | A Form's second button, directly in the Form, at most 2. Its method gets exactly what the Form's own action gets. After it works the form resets as after Save, unless `keep` (a test). The buttons sit at the form's end: Submits in grey in source order, the Form's own button last in blurple. One call at a time per Form; Enter and the unsaved bar's "Save changes" send the Form's own action. Old tab: nothing; the Form's own button works. |
+| `Modal` | `of: V`, `live` (bare) | A `Modal` (the manifest's form shape) drawn as Discord draws a form: title, labelled fields, text in Discord markdown (mentions as pills with no names), Cancel and Submit that do nothing. Inside a Form with `live` it follows the typing, as `<Message live>`. Outside a Form its `of` reads a Window's row or a fetch another part already reads, so an old tab never fetches for it (`modal_source`, `modal_fetch`). Old tab: nothing. |
+
+### The new props
+
+| On | Prop | What it does, and what an old tab does |
+| --- | --- | --- |
+| List, Table inside a Window | `opens` | Opens another Window over this one. Written `opens`, stored as `opensOver` (an old tab honours `opens` in a Window and would replace the window, losing its edits; it ignores `opensOver`, so its rows don't open). The inner Window is still a Page child and counts in the 8. A Window opened from a Window can't open a third (`inner_window_opens`), which also rules out cycles. The inner Window's `row` is the inner list's row; the outer row is out of scope, so what it needs comes through the inner list's rows. Its window has a back arrow ("Back to Panel"); Escape, the cross, an outside press and a phone's back close only the top window, and the outer keeps its edits. |
+| `Field` | `type="picture"` | A picture this server uploaded (see "Pictures"). The method gets `pic_…`. Refused on member methods (`picker_access`). Old tab: a text box; the server refuses what it sends. |
+| `Field` | `zone` from data or the row | As kit 4's `zone`, from a fetch the Form already reads or a Window's row (`zone_fetch`). An unknown name falls back to the viewer's zone. |
+| `Text`, `Stat`, Table column | `zone` | Shows a `date`, `datetime` or `relative` time in that zone; a column names the zone after its label. A column's zone is stored on the Table as `columnZones: {args: {<index>: V}}`, so column literals keep their old bytes. Old tab: the viewer's zone. |
+| `Text`, `Tag` in a Form | `live` | Re-reads its own words with the form's values, as a live Message (a test answer: "This message matches Rule 2"). A Form's live parts read at most 2 fetches between them, with one live Message and one live Modal at most (`live_fetches`). Only a part's own words are live: a live Message's `time` and `when` are not. Old tab: nothing. |
+| `Text` in a Form | | A Form may hold Text (fixed words or `config`). Old tab: not drawn. |
+| `Text` and live parts in a Form | `showIf` | As a Field's: shows only while an earlier Field matches. Display only. |
+| `Button`, `Switch` | `disabled={!row.x}` | Stored as `disabledUnless`. Old tab: not disabled; the method checks. |
+| `List`, `Table` | `highlight="isMe"` | Names a field of the row; rows where it is true are tinted (the viewer's own row on a leaderboard). Old tab: no tint. |
+
+### Rules the server keeps
+
+- **A Form offers its fields to every action in it.** `methodFields` takes a Form's actions (its `action` and its
+  Submits') and records every Field and FieldList cell under each, so a Submit's method gets the same picker, colour,
+  emoji, picture, chip and row checks, hidden-field dropping and member refusals as the Form's own. The one-kind-of-
+  caller rule passes a Submit in a Form that holds the list and still refuses a Button. A live fetch is checked with its
+  Form's own action only, so a viewer who can't call a Submit still gets previews.
+- **Name paths stay linear.** An opener inside a Window counts once, not once per opener of its Window: a List's `of`
+  is always `bot.data(…)`, so the inner prefix doesn't depend on the outer row. The 64-field cap holds. preview_ui runs a
+  third pass for windows opened from windows, with the first row of the inner list.
+- **FieldList stays at 25 rows.** Kit 5 first allowed 50; an old tab keeps the first 25 and saves them, so the rest
+  would be deleted without a word.
+
+### Pictures
+
+Approved by the founder ("Yes, as recommended", 2026-11-12), then simplified ("a little complicated": no PhotoDNA, no
+block list, no daily cap, no node cache). The design and its reasons: the kit 5 notes, `upload-design.md`.
+
+- **No public address.** A picture the bot posts goes to Discord as a file (`attachment://`), so Discord keeps its own
+  copy and scans it as any attachment. On a dashboard it shows through a 10-minute presigned link on the bucket's own
+  Amazon host, made for a viewer only where that viewer may read the fetch that names it: the owner, editors and that
+  server's managers, and members on a member page that shows it (they see it in the server anyway). `pictureHost` is in
+  the page view, and the renderer loads links from that host only. Our copies are private.
+  Picture paths are cached with that view and deduplicated by data name, path and Image/Message use. Each page keeps
+  at most 256 paths and spends at most 4,096 node visits finding them; repeated Window openers are walked once per
+  binding and depth. Past either budget, pictures stay unsigned ("Image unavailable"). Use fewer distinct picture
+  positions or split the page to show the rest. Hits log `page_picture_paths` or `page_picture_nodes` through `limitHit`.
+- **Storage.** A private, unversioned bucket (`PAGES_PICTURE_BUCKET`, `camel-bots-pictures-<account>`, Terraform in
+  `infra/terraform/s3.tf`, applied by the operator), so a removed picture is gone at once. Rows in `page_pictures`
+  (bot, server, uploader, size, sha256, the moderation answer).
+- **Redrawn, always.** The browser shrinks a picture to 2,048 px first. The server takes at most 10 MB and 2048 by
+  2048 pixels, sniffs PNG, JPEG, WebP or GIF, and redraws it with sharp in the image's `parse` sandbox (its own user, no
+  environment, seccomp; one at a time per node, a queue of 4, 10 s, restarted on a crash), from pixels only: a GIF's
+  first frame, rotated by EXIF, every bit of metadata dropped, at most 2,048 px and 2 MB, always as JPEG. See-through
+  parts are flattened onto Discord's dark embed colour first, so what is checked is exactly what is stored and shown.
+  The decoder lowers its CPU priority to 19 when supported, so the node's event loop gets priority.
+  An unconfirmed exit or socket error pauses new jobs for 30 seconds and logs why; a confirmed late exit can end its
+  pause early, but a socket error always waits the full 30 seconds.
+- **Checked.** camelRun's image moderation (qaml-ai/run#867) with a 5-second deadline. Refused when `sexual` is flagged
+  or scores 0.2 or more (`PICTURE_SEXUAL_MAX`), well under OpenAI's own line: OpenAI's `sexual/minors` is a text-only
+  category and isn't run on pictures, so it is never read as checked. This is content moderation, not matching against
+  known abuse images. Any error, timeout, 404, 429 or unexpected answer refuses the upload ("Couldn't check this
+  picture. Try again in a few minutes."). Until camelRun's endpoint is live, every upload is refused this way.
+- **Who.** Managers of that server (including servers that added a public bot by link), the owner and editors who are
+  in it, by the page rights (`pageRights`), so a server under the team's link block or a closed one can't; in a
+  preview, the owner and editors into the test server. Never members.
+- **Limits.** 50 pictures and 100 MB per bot per server (a list to reuse or remove them, "12 of 50"); 5 upload attempts
+  a rolling minute and 30 a rolling hour per person, refused ones included, counted before the redraw. Refusals say
+  "You've uploaded a lot of pictures. Try again in a minute." or "You've uploaded a lot of pictures. Try again in an hour."
+  and log `pictures_person_minute` or `pictures_person_hour` through `limitHit`. At most 60 admitted redraws per
+  minute per node (including failed decodes). Past that, 503: "Lots of uploads right now. Try again in a moment."
+  (`pictures_node_rate` in `limitHit`). A bot's pictures in a server go 30 days after it leaves (a removed picture's
+  row stays 90 days). Each limit logs `limitHit`; each signed-in caller's refusal is a log line with its reason and,
+  for the check, the moderation id and score.
+- **Posting.** A `pic_…` id where an image URL goes in `send`, `edit`, `reply` or `dm` is attached when it is this bot's
+  and the message goes to the picture's own server (a DM: the event's server), read after the send's rate checks, at
+  most 10 an event. Another server's, a removed or an unknown one is left out; the message still goes and the activity
+  says why.
+- **Off until ready.** With no bucket, the route answers 503 `pictures_off` and the field says "Picture upload isn't on
+  yet." A Form holding it still saves its other fields.
+- **Takedown.** `scripts/ops.ts pictures <bot|server|user>` lists rows; `scripts/ops.ts picture remove <id> [reason]`
+  deletes the file. Uploads and removals are lines in the bot's change log.
+
+### Commands and forms a page sets
+
+A dashboard action (a `ui.methods` handler whose `call.rights` is owner or manager) can call
+`ctx.discord.setServerCommands([{ name, description, form?, ephemeral? }])` and `ctx.discord.setServerForms({ name:
+Modal })`, always for `call.guild.id`. They replace that server's set: at most 10 of each, no command options, names as
+manifest commands' and never one of them. Elsewhere both throw with words. Miguel reviewed the design (2026-11-12) and
+his five requirements are built in.
+
+- **Stored** per bot and server in `bot_server_commands`, with a revision number from a sequence. Each change is a line
+  in the bot's change log. The row goes when the bot leaves the server.
+- **Registered** through a durable queue (`server_command_syncs`): on Camel's app as subcommands of the bot's own
+  command in that server (`/mochi rules`, an edit, no new command slot), on an own app as that server's guild commands
+  (`/rules`). Every guild-command write takes one Postgres advisory lock per app and server on a pinned connection,
+  released in `finally`; the desired state is read after the lock; a job never overwrites a newer revision.
+  `canonical()`'s comparison applies, so an unchanged set sends nothing.
+- **Lifecycle operations never wait on it.** Release, rollback, move, token change, bind, unbind, delete, join and the
+  own-app audit only queue a sync, and only for servers with page commands. A failure is kept on the row and retried;
+  an app that isn't in the server any more counts as done. One server's page commands can't fail a publish.
+- **The manifest always wins.** A page command with a manifest command's or group's name, or one past Discord's room
+  (25 at the top, 100 in all, 8,000 characters, on the merged list per server), is left out in that server, last ones
+  first, and the row says why. A sync Discord refuses is tried once more without that bot's page commands.
+- **Limits.** 20 changes an hour per bot and server (an unchanged set costs nothing); on own apps 50 new names a day
+  per server; on Camel's app at most 5 creations of `/<bot>` a day per server. Invisible characters are stripped before
+  the checks, and control characters are refused.
+- **Routing.** Forms are read stored-first (`stored[guild][name] ?? manifest.modals[name]`) through a 10-second
+  per-node cache of commands and forms only; rights are never cached. A stored form's custom id carries the revision,
+  so a form replaced while it was open is refused ("This form changed while it was open. Open it again."). A form a
+  command opens can't be removed until the command changes.
+- **Camel's app's rules (#819) apply unchanged.** A page command or form used by someone counts as using the bot
+  (`bot_choosers`, written at dispatch); a stale-form refusal doesn't. A handler run from a page command gets the same
+  DM, invite and kick refusals as any.
+
+### Renderer fixes
+
+No tree change, every kit's pages: a window's footer holds its single Form's buttons (right, primary last; other
+Buttons on the left); the actions column stays pinned at 390 while it takes a third of the table or less; short tables
+on phones wrap; FieldList cells are sized by their Fields' `max`, so short fields share a line; a closed filter shows
+its choice; facts in a window line up as a label column and a value column.
+
+### Teaching camel-builder
+
+No new guide topic and no characters in the always-loaded prompts: the lean worker prompt was at 5,991 of 6,000. The
+Pages guide gained Submit, Modal, windows over windows, `highlight`, `zone` and `disabled={!row.x}`; `pages-forms`
+gained Submit, picture fields, live Text and Tag, and a line pointing to the `channels` topic, whose new section
+"Commands and forms a page sets" holds the SDK calls and a ticket example. The `channels` index line names page
+commands (13 characters).
+
+### Versions and rolling back
+
+As in section 9, nothing is migrated and rolling the web back is the old tab. An API rolled back to kit 4 after bots
+saved kit 5 pages serves their trees, but:
+- a Submit's method and a live Text or Tag fetch get no field checks, so a kit 5 bot's methods must check their own
+  fields;
+- page commands stay registered on Discord until the next sync of that server, which drops them from `/mochi`; an own
+  app's guild page commands stay registered and are refused as foreign;
+- a bot's `send` naming a `pic_…` id fails, since the old API only knows image URLs.
+
+Rolling back is safe before bots save kit 5 pages or picture ids (none can be saved while camelRun's image check isn't
+live); after that, roll forward.

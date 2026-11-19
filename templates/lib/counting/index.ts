@@ -1,13 +1,14 @@
 // Counting: a channel where members count up together, one number a message, taking turns. Saves soften a slip, ties
 // aren't mistakes, and before calling one the bot reads back once (it may have missed, lost or misread a number).
 // `count stats` shows the count and top counters; `count restore` fixes it. README.md says what to change where.
-import type { Command, Ctx } from "camel-bots";
+import type { Command } from "camel-bots";
 import { card, channelMention, defineModule, escapeMarkdown, privately, timestamp } from "../core/index.ts";
 import { COPY } from "./copy.ts";
-import { introText, onCountingMessage } from "./count.ts";
+import { INTRO_TRIES, onCountingMessage, postIntro, restoreCount, settingsChanged } from "./count.ts";
+import { countingUi } from "./dashboard.ts";
 import { nextNumber } from "./rules.ts";
 import { SETTINGS, type CountingCore } from "./settings.ts";
-import { MIGRATIONS, findChannel, getChannel, saveChannel, topCounters } from "./store.ts";
+import { MIGRATIONS, findChannel, topCounters } from "./store.ts";
 
 const COMMANDS: Command[] = [
   { name: "stats", group: "count", description: "The count, best run and top counters" },
@@ -16,17 +17,6 @@ const COMMANDS: Command[] = [
     options: [{ name: "number", description: "The last number counted", type: "integer", required: true }],
   },
 ];
-const RESTORE_MAX = 10_000_000;
-const INTRO_TRIES = 6;
-const INTRO_AGAIN_MS = 30_000;
-
-/** How counting works, posted in the channel; Discord saying "slow down" posts it again soon. */
-async function postIntro(ctx: Ctx, core: CountingCore, guild: string, channel: string, tries: number): Promise<void> {
-  const settings = await core.settings(guild);
-  const row = await getChannel(ctx, guild, channel);
-  const posted = await core.post({ guild, channel, purpose: "counting-intro" }, card({ title: COPY.intro.title, text: introText(settings, row.current) }));
-  if (!posted.ok && posted.problem === "busy" && tries < INTRO_TRIES) await core.timers.set({ guild, kind: "intro", key: channel, when: INTRO_AGAIN_MS, data: { tries: tries + 1 } });
-}
 const TOP = 10;
 
 async function statsCard(ctx: Parameters<typeof findChannel>[0], core: CountingCore, guild: string) {
@@ -54,6 +44,7 @@ export default defineModule({
   settings: SETTINGS,
   // `history`: the look-back reads the counting channel's last messages before calling a mistake.
   manifest: { history: true, commands: COMMANDS },
+  ui: countingUi,
 
   async message(event, ctx, core) {
     // Only the counting channel, and only people: everything else costs nothing (the settings are read already).
@@ -68,25 +59,15 @@ export default defineModule({
     if (!guild) return ctx.reply(privately(COPY.inServers));
     if (event.name === "stats") return ctx.reply(await statsCard(ctx, core, guild));
     if (event.name === "restore") {
-      const number = Number(event.options.number);
-      const channel = (await core.settings(guild)).channel;
-      if (!channel) return ctx.reply(privately(COPY.restoreNoChannel));
-      if (!Number.isInteger(number) || number < 0 || number > RESTORE_MAX) return ctx.reply(privately(COPY.restoreRange));
-      const row = await getChannel(ctx, guild, channel);
-      // Anyone may count next: nobody is "the last counter" after a fix.
-      await saveChannel(ctx, guild, channel, {
-        ...row, current: number, last_user_id: "", last_name: "", last_message_id: "", guard_id: "", last_at: event.at,
-        best: Math.max(row.best, number), best_at: number > row.best ? event.at : row.best_at, beaten: number >= row.best ? 1 : 0,
-      });
-      return ctx.reply(privately(COPY.restored(channelMention(channel), number, nextNumber(number))));
+      const result = await restoreCount(ctx, core, guild, Number(event.options.number), event.at);
+      if (!result.ok) return ctx.reply(privately(result.why === "channel" ? COPY.restoreNoChannel : COPY.restoreRange));
+      return ctx.reply(privately(COPY.restored(channelMention(result.channel), result.number, result.next)));
     }
   },
 
   // A new counting channel: say how it works there (its sentences follow the settings) and where the count is.
   async settingsChanged(guild, changed, ctx, core) {
-    if (!changed.includes("channel")) return;
-    const settings = await core.settings(guild);
-    if (settings.channel) await postIntro(ctx, core, guild, settings.channel, 0);
+    await settingsChanged(guild, changed, ctx, core);
   },
 
   // The intro Discord said "slow down" to, posted again (up to INTRO_TRIES times) if the channel is still the one.

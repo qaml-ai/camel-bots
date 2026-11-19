@@ -249,6 +249,7 @@ export const MEMBER_METHODS: Readonly<Record<string, Readonly<Record<string, str
   economy: { item: "tests/templates-economy-page-who.test.ts: economy_item touches only the caller's rows: a member's buy and use change their own wallet, items, log and request, never anyone else's, it takes no one else's id, and another server's item ids act on nothing" },
   giveaways: { entry: "tests/templates-giveaways-page-who.test.ts: giveaways_entry acts only for the person pressing: Join, Leave and Claim change only their own rows, and another server's numbers act on nothing" },
   trivia: { notify: "tests/templates-trivia-page-who.test.ts: trivia_notify, the one method members may call, changes only the presser's own notify flag in this server" },
+  events: { signup: "tests/templates-events-page-who.test.ts: signup takes no member, user or guild, so it answers only for the caller, and changes nothing in a channel they can't see" },
 };
 
 /** uiWarnings' own warning for a member method, by the name compose gives it (`<module>_<method>`). */
@@ -286,6 +287,15 @@ export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, stri
     leveling_ignoredRoles: "ignoredRoles", leveling_role: null,
   },
   trivia: { trivia_channels: "channels", trivia_dailyChannel: "dailyChannel" },
+  welcome: {
+    welcome_channel: "channel", welcome_goodbye_channel: "goodbyeChannel", welcome_log_channel: "logChannel",
+    welcome_roles: "autoRoles", welcome_bot_roles: "botRoles", welcome_agree_role: "agreeRole",
+    "welcome_guide[].channel": "guide", welcome_post_channel: null,
+  },
+  announce: { announce_post_channel: "postChannel", announce_alert_channel: "alertChannel", announce_reminder_channel: "reminderChannel", announce_channel: null },
+  counting: { counting_channel: "channel" },
+  events: { events_event_channel: "eventChannel", events_alert_channel: "alertChannel", events_channel: null },
+  voice: { voice_notes_channel: "notesChannel" },
 };
 
 /** A setting as pickerFieldProblems compares it: templates/lib/core/module.ts's Setting, its kinds as plain strings. */
@@ -300,18 +310,23 @@ export async function pickerModule(id: string): Promise<PickerModule> {
   return (await import(pathToFileURL(join(TEMPLATES, "lib", id, "index.ts")).href)).default as PickerModule;
 }
 
-/** Every channel and role picker Field on a module's page (ui/<id>.tsx), each as the page API checks it for its method. */
+/**
+ * Every channel and role picker Field on a module's page (ui/<id>.tsx), each as the page API checks it for its method,
+ * and each FieldList (type "list", its `max` the most rows), which pickerFieldProblems reads for its cells.
+ */
 export function pickerFieldsOf(pages: readonly PageTree[], module: string): PagePickerField[] {
   const page = pages.filter(tree => tree.id === module);
   return [...new Set(page.flatMap(tree => tree.methods))].flatMap(method => pagePickerFields(page, method))
-    .filter(field => field.type === "channel" || field.type === "role");
+    .filter(field => field.type === "channel" || field.type === "role" || field.type === "list");
 }
 
 /**
  * What is wrong between a module's picker Fields (pickerFieldsOf) and `listed` (PICKER_FIELDS): a Field it doesn't list,
  * an entry whose Field is gone, and for an entry with a setting a Field that takes another kind of setting, one id where
  * the setting takes a list or the other way, a bigger `max`, or a channel kind the setting doesn't take. A Field with no
- * channelTypes offers every kind but threads; a setting with none takes every kind. Each problem is one sentence.
+ * channelTypes offers every kind but threads; a setting with none takes every kind. A FieldList's cell ("list[].key") is
+ * one id a row, so it isn't `multiple`, its setting takes a list, and the FieldList's own `max` (its rows) is held to
+ * the setting's. Each problem is one sentence.
  */
 export function pickerFieldProblems(module: string, fields: readonly PagePickerField[], declared: PickerModule, listed: Readonly<Record<string, Readonly<Record<string, string | null>>>> = PICKER_FIELDS): string[] {
   const entries = listed[module] ?? {};
@@ -319,7 +334,9 @@ export function pickerFieldProblems(module: string, fields: readonly PagePickerF
   const problems = new Set<string>();
   const quoted = (kinds: readonly string[]) => `[${kinds.map(kind => `"${kind}"`).join(", ")}]`;
   const words = (kinds: readonly string[]) => kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} or ${kinds.at(-1)}` : kinds[0];
+  const lists = new Map(fields.filter(field => field.type === "list").map(field => [field.name, field]));
   for (const field of fields) {
+    if (field.type === "list") continue;
     const what = `${module}'s ${field.type} Field "${field.name}"`;
     if (!Object.hasOwn(entries, field.name)) {
       problems.add(`List ${what} in PICKER_FIELDS (tests/template-harness.ts) with the setting it saves, or null if it saves none.`);
@@ -338,12 +355,22 @@ export function pickerFieldProblems(module: string, fields: readonly PagePickerF
       continue;
     }
     const many = setting.kind === "channels" || setting.kind === "roles";
-    if (field.multiple !== many) {
+    const most = Math.min(setting.max ?? 25, 25);
+    if (field.list !== undefined) {
+      if (field.multiple) {
+        problems.add(`Take multiple off ${what}, since a FieldList's cell is one ${field.type} a row.`);
+        continue;
+      }
+      if (!many) {
+        problems.add(`Match ${what} to a ${field.type} list setting, since a FieldList's cells save a list and "${key}" takes one.`);
+        continue;
+      }
+      const rows = lists.get(field.list)?.max ?? 25;
+      if (rows > most) problems.add(`Give ${module}'s FieldList "${field.list}" max={${most}} or less, since "${key}" takes ${most} at most.`);
+    } else if (field.multiple !== many) {
       problems.add(many ? `Give ${what} multiple, since "${key}" takes a list.` : `Take multiple off ${what}, since "${key}" takes one.`);
       continue;
-    }
-    const most = Math.min(setting.max ?? 25, 25);
-    if (many && field.max > most) problems.add(`Give ${what} max={${most}} or less, since "${key}" takes ${most} at most.`);
+    } else if (many && field.max > most) problems.add(`Give ${what} max={${most}} or less, since "${key}" takes ${most} at most.`);
     if (!channels) continue;
     const offers: readonly string[] = field.channelTypes ?? CONFIG_CHANNEL_KINDS;
     const takes = setting.channelTypes?.length ? setting.channelTypes : null;
@@ -353,7 +380,7 @@ export function pickerFieldProblems(module: string, fields: readonly PagePickerF
       problems.add(`Write channelTypes={${quoted(keep.length ? keep : takes)}} or fewer on ${what}, since "${key}" doesn't take ${words(extra)}.`);
     }
   }
-  const found = new Set(fields.map(field => field.name));
+  const found = new Set(fields.filter(field => field.type !== "list").map(field => field.name));
   for (const name of Object.keys(entries)) {
     if (!found.has(name)) problems.add(`Take "${name}" out of ${module}'s PICKER_FIELDS, since its page has no channel or role Field of that name.`);
   }

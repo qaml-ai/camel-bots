@@ -1,12 +1,13 @@
+import { checkPictureField, type PagePictures, type PictureScope } from "./page-pictures.ts";
 import { pageNames, type PageNameField, type PageNameFormat } from "../shared/pages/name-paths.ts";
 import { pageNameBudget, pageNameStep, walkPagePaths, type PageNameBudget, type PageNamePath } from "./page-paths.ts";
 import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
-import { isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
+import { formActions, livePartFetches, isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 
 export interface PagePickerField {
   /** A top-level name, or a row cell's path, such as questions[].channel. */
   name: string;
-  type: "channel" | "role" | "member" | "date" | "datetime" | "duration" | "select" | "text" | "number" | "boolean" | "color" | "emoji" | "time" | "list" | "reorder";
+  type: "channel" | "role" | "member" | "date" | "datetime" | "duration" | "select" | "text" | "number" | "boolean" | "color" | "emoji" | "time" | "picture" | "list" | "reorder";
   multiple: boolean;
   controller?: boolean;
   max: number;
@@ -42,20 +43,20 @@ function methodFields(trees: readonly PageTree[], method: string, found: (node: 
   if (cached) { for (const field of cached) found(field.node, field.name, field.list, field.key); return; }
   const declarations: Declaration[] = [];
   const collect = (node: PageNode, name: string, list?: string, key?: string) => declarations.push({ node, name, list, key });
-  const visit = (node: PageNode, action?: string, list?: string) => {
+  const visit = (node: PageNode, actions: readonly string[] = [], list?: string) => {
     if (node.t === "Form" || node.t === "Button" || node.t === "Switch") {
       const value = literal(node.p?.action);
-      action = typeof value === "string" ? value : undefined;
+      actions = node.t === "Form" ? formActions(node) : typeof value === "string" ? [value] : [];
       list = undefined;
     }
     const name = node.t === "Switch" ? literal(node.p?.name) ?? "on" : literal(node.p?.name);
-    if (action === method && typeof name === "string" && ["Field", "FieldList", "Switch"].includes(node.t)) {
+    if (actions.includes(method) && typeof name === "string" && ["Field", "FieldList", "Switch"].includes(node.t)) {
       collect(node, list ? `${list}[].${name}` : name, list, list ? name : undefined);
       if (node.t === "FieldList") list = name;
     }
     if ((node.t === "List" || node.t === "Table") && literal(node.p?.reorder) === method) collect(node, "ids");
-    for (const child of node.c ?? []) if (isPageNode(child)) visit(child, action, list);
-    if (node.row) visit(node.row, action, list);
+    for (const child of node.c ?? []) if (isPageNode(child)) visit(child, actions, list);
+    if (node.row) visit(node.row, actions, list);
   };
   for (const tree of trees) visit(tree.root);
   const cache = declarationCache.get(trees) ?? new Map<string, Declaration[]>();
@@ -77,7 +78,7 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
   for (const id of controllers) checkedIds.add(id);
   for (const { node, name, list, key } of declarations) {
     const type = literal(node.p?.type);
-    if (list || node.t !== "Field" || ["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time"].includes(String(type)) || literal(node.p?.multiple) === true) checkedIds.add(fieldId(name, list, key));
+    if (list || node.t !== "Field" || ["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time", "picture"].includes(String(type)) || literal(node.p?.multiple) === true) checkedIds.add(fieldId(name, list, key));
   }
   for (const { node, name, list, key } of declarations) {
     const id = fieldId(name, list, key);
@@ -273,21 +274,20 @@ export function pageNormalizedArgs(fields: readonly PagePickerField[], args: Rec
 }
 
 const liveMethods = new WeakMap<readonly PageTree[], Map<string, string[]>>();
-/** A fetch used by any live Message gets all of its Forms' method checks, even when called directly. */
+/** A live fetch gets each Form's own action's checks. A pruned Submit must not prevent previews. */
 export function pageLiveMethods(trees: readonly PageTree[], name: string): readonly string[] {
   let cache = liveMethods.get(trees);
   if (!cache) {
     const methods = new Map<string, Set<string>>();
     for (const tree of trees) {
-      const visit = (node: PageNode, method?: string): void => {
-        if (node.t === "Form") method = String(literal(node.p?.action));
-        const of = node.p?.of;
-        if (node.t === "Message" && literal(node.p?.live) === true && of && "data" in of && method) {
-          const name = tree.data[of.data]?.name;
-          if (name) { const found = methods.get(name) ?? new Set<string>(); found.add(method); methods.set(name, found); }
+      const visit = (node: PageNode, actions: readonly string[] = []): void => {
+        if (node.t === "Form") { const action = literal(node.p?.action); actions = typeof action === "string" ? [action] : []; }
+        for (const index of actions.length ? livePartFetches(node) : []) {
+          const name = tree.data[index]?.name;
+          if (name) { const found = methods.get(name) ?? new Set<string>(); for (const method of actions) found.add(method); methods.set(name, found); }
         }
-        for (const child of node.c ?? []) if (isPageNode(child)) visit(child, method);
-        if (node.row) visit(node.row, method);
+        for (const child of node.c ?? []) if (isPageNode(child)) visit(child, actions);
+        if (node.row) visit(node.row, actions);
       };
       visit(tree.root);
     }
@@ -298,6 +298,11 @@ export function pageLiveMethods(trees: readonly PageTree[], name: string): reado
 }
 export const pageLiveData = (trees: readonly PageTree[], name: string): boolean => pageLiveMethods(trees, name).length > 0;
 
+/** Kit 5's picture picker check; kept separate so the compiler/renderer branch can replace its stub. */
+export async function pagePictureProblem(field: PagePickerField, value: unknown, pictures: PagePictures | undefined, scope: PictureScope): Promise<void> {
+  if (field.type === "picture") await checkPictureField(pictures?.db, scope, value, field.name);
+}
+
 const childKeys = new WeakMap<PagePickerField, Set<string>>();
 
 /** Check shape before asking Discord. Supplied lists then decide which ids belong to this server. */
@@ -306,6 +311,7 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
   const words = field.type === "duration" ? "Enter a length of time." : field.type === "date" ? "Pick a date."
     : field.type === "datetime" ? "Pick a date and time." : field.type === "color" ? "Pick a colour."
     : field.type === "emoji" ? "Pick an emoji from the list." : field.type === "time" ? "Pick a time."
+    : field.type === "picture" ? "Pick a picture again."
     : field.type === "boolean" ? "Choose on or off." : field.type === "number" ? "Enter a number."
     : field.type === "text" ? (field.multiple ? "Enter words of 1 to 100 characters each." : "Enter text.")
     : field.type === "list" ? "Enter a list of rows using this form's fields." : field.type === "reorder" ? "Send up to 200 different row ids." : "Pick from the list.";
@@ -316,6 +322,7 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
     && value.every(row => row !== null && typeof row === "object" && !Array.isArray(row) && Object.keys(row).every(key => childKeys.get(field)!.has(key))) ? null : words;
   if (field.type === "reorder") return Array.isArray(value) && value.length <= 200 && new Set(value).size === value.length
     && value.every(id => typeof id === "string" || typeof id === "number" && Number.isFinite(id)) ? null : words;
+  if (field.type === "picture") return value === undefined || value === null || typeof value === "string" ? null : words;
   if (field.type === "boolean") return typeof value === "boolean" ? null : words;
   if (field.type === "number") return typeof value === "number" && Number.isFinite(value) ? null : words;
   if (field.type === "text" && !field.multiple) return typeof value === "string" ? null : words;
@@ -346,7 +353,8 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
       continue;
     }
     if (typeof entry !== "string" || serverPicker(field) && !/^\d{15,21}$/.test(entry)) return wrong;
-    if (field.type === "channel" && targets.channels && !targets.channels.some(channel => channel.id === entry && (!field.channelTypes || field.channelTypes.includes(channel.kind)))) return wrong;
+    // A thread only where `channelTypes` names "thread": a Field without channelTypes takes every kind but threads.
+    if (field.type === "channel" && targets.channels && !targets.channels.some(channel => channel.id === entry && (field.channelTypes ? field.channelTypes.includes(channel.kind) : channel.kind !== "thread"))) return wrong;
     if (field.type === "role" && targets.roles && !targets.roles.some(role => role.id === entry)) return wrong;
     if (field.type === "member" && targets.members && !targets.members.has(entry)) return wrong;
   }

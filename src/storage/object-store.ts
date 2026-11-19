@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, NoSuchKey, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
+import type { RequestPresigner } from "@smithy/types";
 
 /** Where snapshots live: S3 in production, a directory in local development, memory in tests. */
 export interface ObjectStore {
@@ -89,6 +90,32 @@ export class S3ObjectStore implements ObjectStore {
 
   async delete(key: string) {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.prefix + key }));
+  }
+
+  /** The private bucket's HTTPS host. Picture links never use the application's origin. */
+  async host(): Promise<string> {
+    const region = await this.client.config.region();
+    return `${this.bucket}.s3.${region}.amazonaws.com${region.startsWith("cn-") ? ".cn" : ""}`;
+  }
+
+  /**
+   * Use the S3 client's SigV4 presigner and credential provider; no request or object bytes leave this process.
+   * PreviewFiles' HMAC links are verified by our app; S3 needs SigV4 to serve pictures on the bucket's own host.
+   */
+  async signedGet(key: string, contentType: string, expiresIn = 600): Promise<string> {
+    const hostname = await this.host();
+    const path = "/" + (this.prefix + key).split("/").map(encodeURIComponent).join("/");
+    // S3Client's default signer is SignatureV4MultiRegion, which also implements RequestPresigner.
+    const signer = await this.client.config.signer() as unknown as RequestPresigner;
+    const signed = await signer.presign({ protocol: "https:", hostname, method: "GET", path,
+      headers: { host: hostname, "x-amz-content-sha256": "UNSIGNED-PAYLOAD" },
+      query: { "response-content-type": contentType, "response-content-disposition": "inline", "response-cache-control": "private, max-age=600" },
+    }, { expiresIn });
+    const url = new URL(`https://${hostname}${signed.path}`);
+    for (const [name, values] of Object.entries(signed.query ?? {})) {
+      for (const value of Array.isArray(values) ? values : [values]) url.searchParams.append(name, value ?? "");
+    }
+    return url.toString();
   }
 
   async *list(prefix: string) {

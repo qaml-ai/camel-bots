@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { compilePage as rawCompilePage, pageIdOf, type PageProblem, type PageCompileResult, type PageContext } from "../src/shared/pages/compile.ts";
 import { PAGE_ICONS, PAGE_LIMITS, type PageNode, type PageTree, type PageValue } from "../src/shared/pages/tree.ts";
+import { ConfigSchemaSchema } from "../src/runtime/config-schema.ts";
 /** All problems and warnings produced by this suite must be safe, structured refusal records. */
 const diagnostics: PageProblem[] = [];
 const compilePage: typeof rawCompilePage = (...args) => {
@@ -348,7 +349,7 @@ test("only @camel/ui components and their props can be written", () => {
   const cases: Array<[string, RegExp]> = [
     [`<div>hi</div>`, /only @camel\/ui components can be used here\. <div> → use Section or Text/],
     [`<Card />`, /Write <Section title="Details">/],
-    [`<Stat label="a" value={1} colour="red" />`, /<Stat> takes label, value, format, hint, icon, unit, not "colour"/],
+    [`<Stat label="a" value={1} colour="red" />`, /<Stat> takes label, value, format, hint, icon, unit, zone, not "colour"/],
     [`<Text style="color: red">a</Text>`, /<Text> takes no style/],
     [`<Section className="row"><Text>a</Text></Section>`, /<Section> takes no className/],
     [`<Text dangerouslySetInnerHTML={{ __html: "a" }} />`, /<Text> takes no dangerouslySetInnerHTML/],
@@ -371,7 +372,7 @@ test("templates, Field, Tab and Page are only where they belong", () => {
     [`<Tab title="T"><Text>a</Text></Tab>`, /Tab is only allowed inside Tabs/],
     [`<Tabs><Text>a</Text></Tabs>`, /Tabs holds only Tab/],
     [`<Page title="inner" />`, /Page must be the root and appear exactly once/],
-    [`<Form action={bot.method("m")}><Stat label="a" value={1} /></Form>`, /Form holds Fields, FieldLists and a live Message/],
+    [`<Form action={bot.method("m")}><Stat label="a" value={1} /></Form>`, /Form holds Fields, FieldLists, Submits, Text and live Text, Tag, Message or Modal parts/],
     [`<List of={bot.data("rows")} />`, /<List> needs a \(row\) => <…> template/],
   ];
   for (const [body, expected] of cases) assert.match(problem(page(body), { methods: { m: {} } }).message, expected, body);
@@ -539,7 +540,7 @@ test("when: a part shows only while a value from data, config or the row is some
   assert.match(problem(page(`<Text>a</Text>`, `title="Test" when={config.on}`)).message, /<Page> takes no when\. A page always shows\. Put when on the parts inside/);
   // Tabs itself may come and go; a part's other props are told as before.
   assert.equal(compiled(page(`<Tabs when={config.on}><Tab title="T"><Text>a</Text></Tab></Tabs>`)).tree.kit, 2);
-  assert.match(problem(page(`<Stat label="a" value={1} when={config.on} colour="red" />`)).message, /<Stat> takes label, value, format, hint, icon, unit, not "colour"/);
+  assert.match(problem(page(`<Stat label="a" value={1} when={config.on} colour="red" />`)).message, /<Stat> takes label, value, format, hint, icon, unit, zone, not "colour"/);
 });
 
 test("order: a Page's place among the bot's pages, a whole number from 0 to 999", () => {
@@ -1294,7 +1295,7 @@ test("opens names a Window on the page, on a Table or a List", () => {
     [page(`<List of={bot.data("people")} opens="2nd one">{(row) => <Text>{row.name}</Text>}</List>`), "opens is a Window's id, in quotes, like opens=\"member\", not \"2nd one\"."],
     [page(`<List of={bot.data("people")} opens>{(row) => <Text>{row.name}</Text>}</List>`), `opens is a Window's id, in quotes, like opens="member", not true.`],
     [windowed(`<List of={bot.data("cases", { member: row.user_id })} opens="member">{(row) => <Text>{row.what}</Text>}</List>`),
-      "a Table or List inside a Window can't open a Window. Only one window can be open at a time. Take opens out, and show what the row needs in the row. For example, show <Text>{row.name}</Text>."],
+      "A window opened from a window can't open a third. Put what it would show in this window, or open it from the page."],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
   // The problem is at the opens that names it.
@@ -1314,7 +1315,7 @@ test("a Window goes right inside the Page, with an id, a title and one template"
     [button(`<Window id="member" title="Member">${content}</Window>`), place("Button")],
     [page(`<List of={bot.data("people")}>{(row) => <Window id="member" title="Member">${content}</Window>}</List>`), place("List")],
     [windowed(`<Window id="other" title="Other">${content}</Window>`),
-      `a Window can't be inside a Window. Only one window can be open at a time. Write each Window right inside <Page>, and open it with opens="id" on a Table or List.`],
+      `a Window can't be inside a Window. Write each Window right inside <Page>, and open it with opens="id" on a Table or List.`],
     [page(`<Window title="Member">${content}</Window>`), `<Window> needs an id. <Window id="member" title="Member">. A Table or List opens it with opens="member".`],
     [page(`<Window id="member">${content}</Window>`), `<Window> needs a title, in quotes. <Window id="member" title="Member">. It is the window's name.`],
     [page(`<Window id="2 people" title="Member">${content}</Window>`),
@@ -1629,6 +1630,18 @@ test("all kit 2, kit 3 and kit 4 fixtures keep their exact bytes and only known 
   }
 });
 
+test("kit 5 fixtures keep their exact bytes and use only the known wire shapes", () => {
+  for (const file of readdirSync(new URL("./fixtures/pages/kit5/", import.meta.url)).filter(file => file.endsWith(".tsx.txt") && !file.startsWith("refuse-"))) {
+    const name = file.slice(0, -8);
+    // The web's renderer tests draw these same `.json` trees (web/src/pages/discord/bot/page/kit5-fixtures.test.tsx).
+    const result = compiled(fixtureText(`kit5/${file}`), {}, `ui/${name}.tsx`);
+    assert.equal(bytesOf(result.tree), fixtureText(`kit5/${name}.json`), file);
+    onlyKnownShapes(result.tree);
+    assert.equal(result.tree.v, 1);
+    assert.equal(result.tree.kit, file === "kit4-only.tsx.txt" ? 4 : 5);
+  }
+});
+
 const fieldPage = (type: string, more = "", container: "Form" | "Button" = "Form") => page(
   `<${container} action={bot.method("save")}${container === "Button" ? ' label="Save" confirm="Save these settings?"' : ""}><Field name="choice" label="Choice" type="${type}" ${more} /></${container}>`);
 
@@ -1644,6 +1657,18 @@ test("progress columns are bounded on the whole page, not only in one Table", ()
 test("an empty channelTypes is refused: the field could never be filled", () => {
   const found = problem(fieldPage("channel", "channelTypes={[]}"), { methods: { save: { access: "guildAdmin" } } });
   assert.equal(found.code, "channel_types");
+});
+
+test("a page Field's channelTypes may name threads; a config setting's kinds still may not", () => {
+  for (const kinds of ['["thread"]', '["text", "thread"]']) {
+    const result = compiled(fieldPage("channel", `channelTypes={${kinds}}`), { methods: { save: { access: "guildAdmin" } } });
+    assert.deepEqual(partsOf(result.tree.root).find(node => node.t === "Field")!.p!.channelTypes, { lit: JSON.parse(kinds) });
+  }
+  const refused = problem(fieldPage("channel", 'channelTypes={["threads"]}'), { methods: { save: { access: "guildAdmin" } } });
+  assert.equal(refused.code, "channel_types");
+  assert.match(refused.message, /"category", "thread"\./);
+  assert.equal(ConfigSchemaSchema.safeParse({ c: { type: "channel", label: "C", default: "", channelTypes: ["thread"] } }).success, false);
+  assert.equal(ConfigSchemaSchema.safeParse({ c: { type: "channels", label: "C", default: [], channelTypes: ["text", "thread"] } }).success, false);
 });
 
 test("new field types and props alone select kit 3, while old types and numeric bounds stay unchanged", () => {

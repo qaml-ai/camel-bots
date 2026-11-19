@@ -59,13 +59,13 @@ test("phone: kit 2's record is the whole screen with the phone header; a refused
   await record.getByRole("button", { name: "Ban", exact: true }).tap();
   const ban = page.getByRole("alertdialog", { name: "Ban mika?" });
   await ban.getByRole("textbox", { name: "Reason" }).fill("Scam links");
-  // The action on top, Cancel under it.
-  const act = (await ban.getByRole("button", { name: "Ban", exact: true }).boundingBox())!, cancel = (await ban.getByRole("button", { name: "Cancel" }).boundingBox())!;
+  // The action on top, Go back under it.
+  const act = (await ban.getByRole("button", { name: "Ban", exact: true }).boundingBox())!, cancel = (await ban.getByRole("button", { name: "Go back" }).boundingBox())!;
   expect(act.y).toBeLessThan(cancel.y);
   await ban.getByRole("button", { name: "Ban", exact: true }).tap();
   await expect(ban.getByRole("alert")).toContainText("Discord won't let the bot ban mika.");
   await noSideScroll(page);
-  await ban.getByRole("button", { name: "Cancel" }).tap();
+  await ban.getByRole("button", { name: "Go back" }).tap();
   await record.getByRole("button", { name: "Close window" }).tap();
   await expect(record).toHaveCount(0);
   await noSideScroll(page);

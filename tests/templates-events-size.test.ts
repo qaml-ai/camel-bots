@@ -35,7 +35,8 @@ test("announce and events, alone and together, check clean within their budgets"
     const own = checked.bundleBytes - core;
     console.log(JSON.stringify({ ids, own, budget: ids.length === 1 ? BUNDLE_BUDGET.module(ids[0]!) : undefined, commands: checked.commands?.characters, typecheckMs: checked.typecheckMs, problems: checked.problems, warnings: checked.warnings }));
     assert.deepEqual(checked.problems, [], `${ids}: problems`);
-    assert.deepEqual(checked.warnings, [], `${ids}: warnings`);
+    // The one warning is by design: events_signup is the page's member method, and it touches only the caller's own row.
+    assert.deepEqual(checked.warnings, ids.includes("events") ? ["ui.methods.events_signup: members can call this: make sure it only touches the caller's rows (call.user.id) and this server's (call.guild.id)"] : [], `${ids}: warnings`);
     // Scenario 34: no message handler (chat costs nothing), and the forms in the manifest.
     assert.ok(!checked.handlers!.includes("message"), `${ids}: a message handler`);
     const forms = Object.keys(checked.manifest!.modals ?? {}).filter(name => !name.startsWith("core-")).sort();
