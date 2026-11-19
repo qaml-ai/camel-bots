@@ -239,6 +239,7 @@ for (const storage of ["bot", "server"] as const) {
     }
     assert.equal(first.tell_ok, false, "Teach's seven-day tell limit has passed");
     const wording = (await read(rig, "questions", { view: "unanswered" })).rows[0];
+    assert.deepEqual([wording.checked, wording.checked_by], [true, BO.id]);
     assert.deepEqual([wording.id, wording.can_check, wording.can_uncheck, wording.can_teach, wording.can_dismiss], [later, false, false, true, true]);
     assert.deepEqual([wording.can_take, wording.can_answer, wording.stands_line], [false, false, undefined]);
     assert.deepEqual([middle.checked, middle.can_answer, middle.can_take, middle.can_done], [true, true, true, true]);

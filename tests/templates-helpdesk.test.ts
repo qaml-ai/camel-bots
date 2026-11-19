@@ -20,7 +20,7 @@ test.after(() => pool.close());
 const bo = { id: IDS.bo, name: "Bo" };
 const cy = { id: IDS.cy, name: "Cy" };
 const HELP = IDS.general, STAFF = IDS.levels, RULES = IDS.spam;
-const KEY = (user: string) => `hd-${IDS.guildA}-${user}`;
+const KEY = (user: string) => `hd-public-${IDS.guildA}-${user}`;
 
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.error}\n${run.logs.join("\n")}`);
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply");

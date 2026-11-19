@@ -6,7 +6,7 @@ import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEvent } from
 import { STOP, channelMention, isDayBudget, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, type Stop } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { addQuestion, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
+import { addQuestion, askedPrivately, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
 import { normalize, search, strongMatch } from "./words.ts";
 import { notesForCheck, runCheck, type Verdict } from "./check.ts";
 import { aiPaused, fallback, isBudget, pauseAi, quoteText, sendTurn, turnText } from "./agent.ts";
@@ -113,7 +113,8 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     return false;
   }
   const replied = q.replyTo ? await questionBy(ctx, q.guild, "answer_id", q.replyTo) : null;
-  const earlier = replied?.user_id === q.user.id ? replied : today.last;
+  const previous = replied?.user_id === q.user.id && !askedPrivately(replied) ? replied : today.lastPublic;
+  const earlier = q.private ? null : previous;
   // Someone else is helping them: wait until they address the bot.
   if (quiet && earlier && earlier.people_at > now - LIMITS.stepBackMs) return false;
   // No check when the AI is paused (the checks are what costs).

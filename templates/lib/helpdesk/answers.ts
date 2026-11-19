@@ -5,11 +5,11 @@ import type { Button, ContentMessage, Ctx, InteractionEvent, MessageDeletedEvent
 import { escapeMarkdown, fillTemplate, fitText, idParts, privately } from "../core/index.ts";
 import { COPY, LIMITS, ROLE_PINGS, TICKETS_TYPE } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { aiPending, bumpDay, bumpNotes, dropFinishedDeletion, getQuestion, idList, notesById, readState, replyBlock,
+import { aiPending, bumpDay, bumpNotes, dropFinishedDeletion, erasedLine, getQuestion, idList, notesById, readState, replyBlock,
   unlessBusy, updateQuestion, type Note, type Question, type QuestionChange, type State } from "./store.ts";
 import { learnWords } from "./words.ts";
 import { postCard } from "./staff.ts";
-import { agentOf, eraseReply } from "./agent.ts";
+import { eraseReply, forgetAfterErase } from "./agent.ts";
 
 /** How a member reaches the staff here: a ticket (the tickets module and TICKETS_TYPE), or the help requests channel. */
 export interface Way { tickets: boolean; channel: string | null }
@@ -60,7 +60,7 @@ export function answerMessage(guild: string, row: Answered, used: readonly Note[
 
 /** Edit a question's posted answer to show its row now (rated, passed on): whether it was edited. Nothing when it's gone. */
 export async function refreshAnswer(ctx: Ctx, guild: string, row: Question, way: Way): Promise<boolean> {
-  if (!row.answer_id || row.mode === "private") return false;
+  if (!row.answer_id || row.mode === "private" || erasedLine(row)) return false;
   const message = answerMessage(guild, row, await notesById(ctx, guild, idList(row.notes)), way);
   return ctx.discord.edit(row.answer_id, message, row.channel_id).then(() => true, error => {
     unlessBusy(`answer ${row.answer_id} not edited`)(error);
@@ -152,10 +152,9 @@ export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string,
   const change: QuestionChange = { text: "", norm: "", answer: "", prompt: deleted ? "deleted" : "edited",
     ...(deleted || pending ? { answer_id: "" } : {}), ...(pending ? { status: "unknown" } : {}) };
   await updateQuestion(ctx, guild, row.id, change);
-  await agentOf(ctx, guild, row.user_id).reset();
-  await core.timers.cancel({ guild, kind: "forget", key: row.user_id });
   if (deleted) await dropFinishedDeletion(ctx, guild, { ...row, ...change }, (await core.settings(guild)).helpChannels);
-  if ((deleted || pending) && row.answer_id && !replyGone) await eraseReply(ctx, core, guild, row, pending);
+  if ((deleted || pending) && row.answer_id && !replyGone) await eraseReply(ctx, core, guild, row, !deleted);
+  await forgetAfterErase(ctx, core, guild, row.user_id);
 }
 
 /** A deleted answer still counts as a 👎 for the notes it used. */

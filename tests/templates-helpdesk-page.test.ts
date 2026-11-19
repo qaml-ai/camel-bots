@@ -136,7 +136,7 @@ test("follow-up buttons, warning tags and the marker's name are bound inside the
     }
     if (part === question) assert.deepEqual(tags, [tag]);
     const by = children.find(n => n.t === "Text" && n.c?.some(c => !isPageNode(c) && "row" in c && c.row[0] === "checked_by"))!;
-    assert.deepEqual(by.p?.when, { row: [part === question ? "can_uncheck" : "checked"] });
+    assert.deepEqual(by.p?.when, tag.p?.when);
     if (part === waiting) assert.deepEqual(children[children.indexOf(by) - 1]?.p?.when, { row: ["stands_line"] });
     assert.deepEqual(rows.map(row => by.c!.map(c => !isPageNode(c) && resolveValue(c, { row })).join("")),
       ["Marked by @Bo.", `Marked by ${IDS.cy}.`]);

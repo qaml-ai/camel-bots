@@ -252,19 +252,21 @@ export interface Asker {
   replied: number;
   /** Checks run for them today (checksPerPerson), and whether they were told today that they had asked too much. */
   checks: number; told: boolean;
-  /** Their newest question since `since`. */
-  last: Question | null;
+  /** Their newest public question since `since`. The daily limits still count private questions. */
+  lastPublic: Question | null;
 }
+
+const ASKER_TODAY = `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied,
+  coalesce((select checks from helpdesk_people where guild_id = ? and user_id = ? and day = ?), 0) as checks,
+  coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told, q.*
+  from (select 1) left join (select * from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and ${NOT_PRIVATE}
+    order by asked_at desc, id desc limit 1) q`;
 
 /** Who is asking, in one query. */
 export async function askerToday(ctx: Ctx, guild: string, user: string, since: number): Promise<Asker> {
-  const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number }>(
-    `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied,
-       coalesce((select checks from helpdesk_people where guild_id = ? and user_id = ? and day = ?), 0) as checks,
-       coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told, q.*
-     from (select 1) left join (select * from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? order by asked_at desc, id desc limit 1) q`,
+  const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number }>(ASKER_TODAY,
     guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user, guild, user, since);
-  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, last: row!.id === null ? null : row! };
+  return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, lastPublic: row!.id === null ? null : row! };
 }
 
 /** One more check run for them today. */

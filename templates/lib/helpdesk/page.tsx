@@ -261,7 +261,7 @@ export default (
         <Section>
           <Person name={row.name} time={row.at} />
           <Tag text="Check on them" tone="warning" when={row.checked} />
-          <Text size="sm" tone="muted" when={row.can_uncheck}>Marked by {row.checked_by}.</Text>
+          <Text size="sm" tone="muted" when={row.checked}>Marked by {row.checked_by}.</Text>
           <Text quote when={row.text}>{row.text}</Text>
           <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
           <Text unless={row.said}>{row.where_line}</Text>

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { Rpc } from "../src/runtime/rpc.ts";
+import { Rpc, type WireMessage } from "../src/runtime/rpc.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { cleanAnswer, parseUsed } from "../templates/lib/helpdesk/agent.ts";
@@ -19,7 +19,7 @@ test.after(() => pool.close());
 
 const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
 const HELP = IDS.general, STAFF = IDS.levels, RULES = IDS.spam;
-const KEY = (user: string) => `hd-${IDS.guildA}-${user}`;
+const KEY = (user: string) => `hd-public-${IDS.guildA}-${user}`;
 const ROLE = "400000000000000002";
 
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.error}\n${run.logs.join("\n")}`);
@@ -96,6 +96,179 @@ const unansweredText = async (rig: TemplateRig) => textOf(lastMessage(await rig.
 const CHECKED = { asks: 0.95, answered: 0.9, best: ["n1", 0.9] as [string, number], topic: 0.9, supported: 0.9, refuses: 0.05 };
 
 for (const storage of ["server", "bot"] as const) {
+  test(`a refused conversation reset leaves the edit or deletion in place and forget retries immediately (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      settings(rig, { helpChannels: [HELP] });
+      await note(rig, "Bookings", "Contact the host.");
+      decide(rig, CHECKED);
+      const receive = Rpc.prototype.receive;
+      const steps: string[] = [];
+      let refuseReset = true;
+      t.mock.method(Rpc.prototype, "receive", async function (this: Rpc, message: WireMessage) {
+        if (message.type === "request" && message.params?.name) {
+          const { name, args } = message.params;
+          if (name === "sql_exec" && /^update helpdesk_questions set text = /.test(args.sql)) steps.push("clear words");
+          if (name === "sql_exec" && /^delete from helpdesk_questions /.test(args.sql)) steps.push("drop");
+          if (name === "discord_delete_message") steps.push("delete reply");
+          if (name === "agent_reset") {
+            steps.push(args.key);
+            if (refuseReset) return this.send({ type: "response", id: message.id, error: "camelRun reset failed: 503" });
+          }
+        }
+        return receive.call(this, message);
+      });
+      const timers = () => rig.query<{ key: string; due: number }>(
+        "select key, due from core_timers where module = 'helpdesk' and kind = 'forget' and guild = ?", IDS.guildA);
+      for (const remove of [false, true]) {
+        const user = remove ? cy : bo, key = KEY(user.id);
+        ok(await rig.message("Can I change booking 5814?", { user }));
+        ok(await rig.agent({ text: "Ask about booking 5814 at the desk.\nNotes: 1" }));
+        const row = lastQuestion(rig);
+        assert.ok(timers().some(t => t.key === key && t.due > Date.now()));
+        refuseReset = true;
+        steps.length = 0;
+        const erased = remove ? await deleted(rig, row.message_id) : await raw(rig, {
+          kind: "messageEdited", user, message: { id: row.message_id, content: "Which desk?", editedAt: Date.now() },
+        });
+        ok(erased);
+        assert.deepEqual(steps, remove ? ["clear words", "drop", "delete reply", key] : ["clear words", key]);
+        assert.deepEqual(rig.query("select text, norm, answer, prompt from helpdesk_questions where guild_id = ? and id = ?", IDS.guildA, row.id),
+          remove ? [] : [{ text: "", norm: "", answer: "", prompt: "edited" }]);
+        assert.ok(timers().some(t => t.key === key && t.due <= Date.now()));
+        if (!remove) {
+          const next = await rig.message("When does the desk open?", { user, mentionsBot: true });
+          ok(next);
+          assert.deepEqual(next.agentSends, [], "a new question cannot reuse the unreset history");
+        }
+        refuseReset = false;
+        steps.length = 0;
+        const retry = await rig.alarm();
+        assert.ok(retry);
+        ok(retry);
+        assert.deepEqual(steps, [key]);
+        assert.deepEqual(timers(), []);
+        const next = await rig.message("How do I reach the host?", { user, mentionsBot: true });
+        ok(next);
+        assert.equal(next.agentSends[0]?.key, key);
+      }
+    });
+
+  test(`an edited question's public answer survives rating, thanks, handoff and a failed staff post (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
+      await note(rig, "Bookings", "Contact the host.");
+      decide(rig, CHECKED);
+      ok(await rig.message("How do I change a booking?", { user: bo }));
+      const answered = await rig.agent({ text: "Contact the host.\nNotes: 1" });
+      ok(answered);
+      const row = lastQuestion(rig);
+      assert.match(text(edits(answered)[0]), /Contact the host/);
+      const kept = (run: Run) => {
+        ok(run);
+        assert.ok(!run.calls.some(c => c.method === "edit" && c.args[1] === row.answer_id));
+      };
+      kept(await raw(rig, { kind: "messageEdited", user: bo, message: { id: row.message_id, content: "Changed words", editedAt: Date.now() } }));
+      const rated = await rig.click(`helpdesk:helped:${row.id}`, { user: bo, messageId: row.answer_id });
+      kept(rated);
+      assert.equal(lastQuestion(rig).rating, 1);
+      decide(rig, { thanks: 0.95 });
+      const thanks = await rig.message("Thanks!", { user: bo, mentionsBot: true, replyTo: row.answer_id });
+      kept(thanks);
+      assert.ok(thanks.actions.some(a => a.type === "react" && a.emoji === "✅"));
+      const passed = await rig.click(`helpdesk:staff:${row.id}`, { user: bo, messageId: row.answer_id });
+      kept(passed);
+      assert.equal(sends(passed, STAFF).length, 1);
+      rig.refuse.set(HELP, "Missing Permissions");
+      const staff = await rig.pageAs("owner", "method", "helpdesk_question", { action: "answer", question: row.id, answer: "Meet the host at the desk." });
+      kept(staff);
+      assert.ok(staff.calls.some(c => c.method === "send" && c.args[0] === HELP));
+      assert.deepEqual(rig.query("select staff_answer, card_done from helpdesk_questions where id = ?", row.id), [{ staff_answer: "", card_done: 0 }]);
+    });
+
+  test(`private faq asks stay out of public checks, prompts and conversation history (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      settings(rig, { helpChannels: [HELP] });
+      await note(rig, "Bookings", "Contact the host.");
+      const checks = decide(rig, CHECKED);
+      for (const queued of [false, true]) {
+        const secret = "private-booking-5814";
+        const privateAsk = await rig.command("faq ask", { question: `Can I change ${secret}?` }, { user: bo });
+        ok(privateAsk);
+        const privateSend = privateAsk.agentSends[0]!;
+        assert.equal(privateSend.options.stream, true);
+        assert.ok(privateSend.text.includes(secret));
+        ok(await rig.agent({ text: `Ask about ${secret} at the desk.\n-# From the notes. Bookings` }));
+        const privateId = lastQuestion(rig).id;
+        if (queued) {
+          // Some older /faq ask rows retain only the private shape (no source message in their channel).
+          rig.exec("update helpdesk_questions set mode = 'reply' where id = ?", privateId);
+          rig.refusals.set("agent.send", SERVICE_BUSY);
+        }
+        const question = queued ? "What about on Saturdays?" : "Where do I meet the host?";
+        let publicAsk = await rig.message(question, { user: bo, mentionsBot: true });
+        ok(publicAsk);
+        const { state } = checks.at(-1)!;
+        assert.equal(state.question, question);
+        assert.equal(state.earlier, queued ? "Where do I meet the host?" : undefined);
+        assert.ok(!JSON.stringify(state).includes(secret));
+        if (queued) {
+          const row = lastQuestion(rig);
+          assert.equal(row.status, "waiting");
+          // A prompt queued before the update can still point at the private row.
+          rig.exec("update helpdesk_questions set prompt = ? where id = ?", JSON.stringify({ earlierId: privateId }), row.id);
+          rig.refusals.delete("agent.send");
+          publicAsk = await nextTimer(rig, "drain");
+        }
+        const sent = publicAsk.agentSends[0]!;
+        assert.ok(sent.text.includes(question));
+        assert.ok(!sent.text.includes(secret));
+        assert.notEqual(sent.key, privateSend.key);
+        assert.notEqual(sent.key, `hd-${IDS.guildA}-${bo.id}`, "older conversations may contain a private exchange");
+        ok(await rig.agent({ text: "Contact the host.\nNotes: 1" }));
+        const forget = rig.query<{ key: string }>("select key from core_timers where kind = 'forget' order by key").map(t => t.key);
+        assert.deepEqual(forget, [sent.key, privateSend.key].sort());
+      }
+      // Existing installs can have an idle timer for the old mixed history alongside the two new timers.
+      rig.exec("insert into core_timers (module, guild, kind, key, due) values ('helpdesk', ?, 'forget', ?, 0)", IDS.guildA, bo.id);
+      const received = t.mock.method(Rpc.prototype, "receive");
+      await nextTimer(rig, "forget");
+      const resets = received.mock.calls.flatMap(({ arguments: [m] }) => m.type === "request" && m.params?.name === "agent_reset" ? [m.params.args.key] : []);
+      assert.deepEqual(resets.sort(), [`hd-${IDS.guildA}-${bo.id}`, `hd-private-${IDS.guildA}-${bo.id}`, KEY(bo.id)].sort());
+    });
+
+  test(`deleting a question in the queue or mid-answer deletes its placeholder and drops the turn (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      settings(rig, { helpChannels: [HELP] });
+      await note(rig, "Opening hours", "Open at noon.");
+      const judged = decide(rig, CHECKED);
+      for (const queued of [false, true]) {
+        if (queued) rig.refusals.set("agent.send", SERVICE_BUSY);
+        ok(await rig.message("When do you open?", { user: bo, mentionsBot: true }));
+        const row = lastQuestion(rig);
+        assert.equal(row.status, queued ? "waiting" : "answering");
+        if (queued) rig.refusals.set("delete", "slow down: Discord is rate limiting this bot");
+        let gone = await deleted(rig, row.message_id);
+        ok(gone);
+        if (queued) {
+          assert.deepEqual(gone.actions, []);
+          rig.refusals.delete("delete");
+          gone = await nextTimer(rig, "show");
+        }
+        assert.deepEqual(gone.actions.map(a => a.type === "delete" ? [a.type, a.channel, a.messageId] : a.type),
+          [["delete", HELP, row.answer_id]]);
+        assert.deepEqual(questions(rig), []);
+        rig.refusals.delete("agent.send");
+        const before = judged.length;
+        const end = queued ? await nextTimer(rig, "drain") : await rig.agent({ text: "It's open at noon.\nNotes: 1" });
+        ok(end);
+        assert.deepEqual([end.actions, end.agentSends, judged.length], [[], [], before]);
+      }
+    });
+
   test(`erasing a question resets only its member's conversation, cancels forget and clears the stored AI answer (${storage} storage)`,
     { skip, timeout: 120_000 }, async t => {
       const rig = await start({ storage }); t.after(() => rig.close());
@@ -107,7 +280,7 @@ for (const storage of ["server", "bot"] as const) {
         ok(await rig.message("Can I change booking 5814?", { user }));
         ok(await rig.agent({ text: "Ask the host about booking 5814.\nNotes: 1" }));
       }
-      assert.deepEqual(forget(), [bo.id, cy.id].sort());
+      assert.deepEqual(forget(), [KEY(bo.id), KEY(cy.id)].sort());
       const row = lastQuestion(rig);
       ok(await rig.click(`helpdesk:staff:${row.id}`, { user: bo, messageId: row.answer_id }));
       const card = lastQuestion(rig).card_id;
@@ -130,7 +303,7 @@ for (const storage of ["server", "bot"] as const) {
         const resets = received.mock.calls.flatMap(({ arguments: [m] }) => m.type === "request" && m.params.name === "agent_reset" ? [m.params.args] : []);
         received.mock.restore();
         assert.deepEqual(resets, [{ key: KEY(bo.id), name: "helpdesk" }]);
-        assert.deepEqual(forget(), [cy.id]);
+        assert.deepEqual(forget(), [KEY(cy.id)]);
         assert.deepEqual(rig.query("select text, norm, answer from helpdesk_questions where guild_id = ? and id = ?", IDS.guildA, row.id),
           [{ text: "", norm: "", answer: "" }]);
         const page = await rig.pageAs("owner", "data", "helpdesk_questions", { view: "waiting" });
@@ -144,7 +317,7 @@ for (const storage of ["server", "bot"] as const) {
         assert.match(next.agentSends[0]!.text, /What time is the next walk\?/);
         assert.doesNotMatch(next.agentSends[0]!.text, /5814|New words/);
         ok(await rig.agent({ text: "Contact the host.\nNotes: 1" }));
-        assert.ok(forget().includes(bo.id));
+        assert.ok(forget().includes(KEY(bo.id)));
         if (!deletedNow) {
           const redraw = await rig.click(`helpdesk:card:take:${row.id}`, { user: ada, channel: STAFF, messageId: card });
           ok(redraw);
@@ -154,7 +327,7 @@ for (const storage of ["server", "bot"] as const) {
       }
     });
 
-  test(`erasing an active or queued turn edits its placeholder and discards its result (${storage} storage)`,
+  test(`editing an active or queued question changes its placeholder and discards the turn (${storage} storage)`,
     { skip, timeout: 120_000 }, async t => {
       const rig = await start({ storage }); t.after(() => rig.close());
       settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "each" });
@@ -168,7 +341,7 @@ for (const storage of ["server", "bot"] as const) {
         const q = lastQuestion(rig);
         assert.equal(q.status, queued ? "waiting" : "answering");
         if (scenario === "queued with a busy edit") rig.refusals.set(`edit:${q.answer_id}`, "slow down: Discord is rate limiting this bot");
-        let changed = queued ? await deleted(rig, q.message_id) : await raw(rig, {
+        let changed = await raw(rig, {
           kind: "messageEdited", user: bo, message: { id: q.message_id, content: "Changed words", editedAt: Date.now() },
         });
         ok(changed);
@@ -187,7 +360,7 @@ for (const storage of ["server", "bot"] as const) {
         ok(late);
         assert.deepEqual([late.actions, late.agentSends, judged.length], [[], [], checks]);
         const rows = rig.query("select text, answer, prompt, status from helpdesk_questions where guild_id = ? and id = ?", IDS.guildA, q.id);
-        assert.deepEqual(rows, queued ? [] : [{ text: "", answer: "", prompt: "edited", status: "unknown" }]);
+        assert.deepEqual(rows, [{ text: "", answer: "", prompt: "edited", status: "unknown" }]);
         assert.equal(rig.query("select key from core_timers where kind = 'forget'").length, 0);
       }
     });

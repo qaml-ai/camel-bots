@@ -106,7 +106,8 @@ The page calls the answers the AI writes "AI answers", and a note sent as writte
   note for everyone, on; the note's title; Tell the person who asked, within 7 days, in their channel: only this
   row's asker, as a card's Teach tells only its own question's, and the switch's hint says so; with no switch, why
   nobody can be told), Dismiss (every question worded the same). Marking and clearing belong to individual
-  questions in the Questions and Waiting tabs.
+  questions in the Questions and Waiting tabs. A marked question's Couldn't answer window shows the tag and who
+  marked it. The claim line stays hidden there.
 - **Notes**: Notes, Used this week (of the notes), Rated down; Add notes (up to 10 at once); From channels (Import a
   channel, each synced channel's Import again and Stop following, and a line naming `faq import-notes` and
   `faq export-notes` for files, which stay in Discord); every note (From, Show, Order filters; Most used puts the notes
@@ -139,9 +140,13 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
 
 - Answer and Teach's tell mention the asker in the original channel and post the staff's answer. The SDK's
   `discord.send` has no reply reference, so both omit the question text. An edit or deletion erases the stored
-  words and the bot's stored answer. It resets that member's AI conversation in the server and cancels its forget timer.
-  If the question was queued or the AI was answering it, the placeholder changes to “You changed your message, so ask
-  again and I'll look.” The result of that turn is discarded.
+  words and the bot's stored answer. An edit leaves a finished public reply as posted, including when someone rates
+  it, asks for staff or thanks the bot. If a staff answer can't be posted, the page reports that it couldn't reach
+  the asker. For a queued or active question, an edit changes the placeholder to “You changed your message, so
+  ask again and I'll look.” A deletion removes the placeholder. Both discard the turn's result.
+  After handling the row and reply, the bot resets that member's public AI conversation and cancels its forget
+  timer. If camelRun refuses the reset, the timer is due immediately. The next turn can reuse the conversation
+  only after a reset succeeds.
   The page says “They edited their message.” and links to Discord. Each erased question stands on its own in
   Couldn't answer. If the message also supplied a synced note, that note follows its source's edits as usual.
 - A deletion or an edit with no words removes the question and the bot's finished reply. If a mark or open request still
@@ -155,7 +160,9 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   back, told, or put in a note in its own words. Teach for it has Save it as a note off to start, no title from their
   words, no "other ways people ask", and nobody told; with Save off, or no title of the staff's own, it is refused and
   says so. On a card it opens its own form, `helpdesk-teach-private` (Save unticked, a title of their own); a card
-  posted before that form opens the old one, whose empty title is refused the same way.
+  posted before that form opens the old one, whose empty title is refused the same way. Private asks have their
+  own AI conversation per member and server. A public question's check and answer take earlier wording only
+  from a public question, including when an answer waits in the queue.
 - Import a channel and Import again read the channel only for someone who may read it in Discord themselves: View
   Channel and Read Message History there, asked fresh (`memberPermissions` with the channel), since Manage Server
   doesn't show every channel. Otherwise refused in the page's words, before anything is read. A help channel saved
@@ -254,8 +261,9 @@ today, and when they were told they had asked too much; swept daily), `helpdesk_
 `helpdesk:sync:<guild>:<channel>` (who is trusted in a synced channel) and `helpdesk:checks:<guild>` (question id to
 the user id of the manager who marked it, up to 200 per server). Each write counts only rows that still exist,
 are shown, were asked publicly and are within 30 days. A retained row for a deleted message can still hold a mark.
-Timers: `forget` (a conversation idle 30
-minutes), `late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
+If a conversation reset fails during erasure, `helpdesk:reset:<conversation key>` holds a flag until reset succeeds.
+Timers: `forget` (a public or private conversation idle 30 minutes, or a reset due after erasure),
+`late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
 answer's last edit or delete Discord was too busy for), `drain` (the waiting line), `card` (a help request or "couldn't
 answer" card Discord was too busy for: `<question>-<kind>`), `redraw` (a card whose edit Discord was too busy for after an
 answer or a tell was posted: `<question>-<message>`), `import` (a long import going on), `weekly` (Mondays 10:00
