@@ -34,6 +34,7 @@ import { templatesVersion } from "../templates/changelog.ts";
 import { recordCopies } from "../templates/record.ts";
 import type { TemplateUpdates } from "../templates/update.ts";
 import { planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
+import { liveForms } from "../templates/fit.ts";
 import { DraftProject, DraftWriteError, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { ACCOUNT_BANNED, accountBanned, assertAccountNotBanned } from "../app/bans.ts";
@@ -2562,7 +2563,8 @@ export class Builder {
   private async useTemplate(bot: { id: string; name: string }, ids: readonly string[]) {
     const { draft, versions } = await this.drafts.readVersions(bot.id);
     if (draft.problems.length) throw new Error(`The draft can't be read whole (${draft.problems.map(problem => `${problem.file ? `${problem.file}: ` : ""}${problem.message}`).join("; ")}): fix that first`);
-    const plan = await planTemplate(draft.files, ids, { starter: TEMPLATE });
+    // The live version's forms count with the templates' (a bot's own module may have some): fit.ts's liveForms.
+    const plan = await planTemplate(draft.files, ids, { starter: TEMPLATE, liveForms: await liveForms(this.config.db, bot.id) });
     const record = async (written: readonly string[]) => {
       try { await recordCopies(this.config.db, bot.id, plan.writes, written, templatesVersion()); }
       catch (error) { console.log(JSON.stringify({ type: "template_record_failed", bot: bot.id, error: (error as Error).message })); }

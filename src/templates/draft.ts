@@ -8,7 +8,7 @@
  * too many named modals), and a module with a dashboard page for a bot whose lib/core is older than PAGES_CORE
  * (pagesProblem: the bot updates its template parts first). Otherwise pure: the caller reads and writes the draft.
  */
-import { FIT_LIMITS, largest, loadSize, templateForms, TOO_BIG_ALREADY, tooBigWords, tooManyFormsWords } from "./fit.ts";
+import { FIT_LIMITS, FORMS_ALREADY, largest, loadSize, templateForms, TOO_BIG_ALREADY, tooBigWords, tooManyFormsWords } from "./fit.ts";
 import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, pagePath, pagesProblem, readCatalog, resolveModules, takesCoreFile, TEMPLATES, UI_EXPORT, type CatalogEntry } from "./assemble.ts";
 
 export interface TemplatePlan {
@@ -39,10 +39,11 @@ const PROBE = "__template_size.ts";
  * past what v8-exec takes, or more named modals than a bot may have. Its words are for the person, and name the added
  * modules that add the most: each module's size is its bundle alone with core, so about. `probe`: the lines to add to a
  * bot.ts the builder changed, so its code and the new modules are bundled together. About 30 ms for a bot of eight
- * modules; the per-module sizes are made only when it refuses. A bot's own modals aren't counted (fit.ts's
- * templateForms): its check still is.
+ * modules; the per-module sizes are made only when it refuses. Forms are the template modules' composed names with
+ * `live`, the names of the bot's live version (fit.ts's liveForms), so its own module's count; each added module's
+ * share is what it adds to them.
  */
-async function checkFits(files: Readonly<Record<string, string>>, modules: readonly string[], added: readonly string[], probe: { imports: string[]; names: string[] } | undefined, options: { dir: string; catalog: CatalogEntry[]; limit?: number }) {
+async function checkFits(files: Readonly<Record<string, string>>, modules: readonly string[], added: readonly string[], probe: { imports: string[]; names: string[] } | undefined, options: { dir: string; catalog: CatalogEntry[]; limit?: number; live?: readonly string[] }) {
   if (!added.length) return;
   const adding = modules.length > added.length || probe !== undefined;
   // The limit is a parameter so a test can prove a refusal just past a bot's own size, with the same code path.
@@ -56,8 +57,15 @@ async function checkFits(files: Readonly<Record<string, string>>, modules: reado
     const rest = total - Object.values(sizes).reduce((sum, size) => sum + size, 0);
     throw new Error(adding && rest > limit ? TOO_BIG_ALREADY : tooBigWords(largest(sizes), adding));
   }
-  const forms = await templateForms(modules, options.dir);
-  if (forms && forms.total > FIT_LIMITS.forms) throw new Error(tooManyFormsWords(largest(Object.fromEntries(added.map(id => [id, forms.byModule[id] ?? 0]))), adding));
+  const live = options.live ?? [];
+  const count = async (ids: readonly string[]) => { const forms = await templateForms(ids, options.dir); return forms && new Set([...forms.names, ...live]).size; };
+  const forms = await count(modules);
+  if (forms === null || forms <= FIT_LIMITS.forms) return;
+  const present = modules.filter(id => !added.includes(id));
+  const without = await count(present) ?? 0;
+  const shares = Object.fromEntries(await Promise.all(added.map(async id => [id, (await count([...present, id]) ?? without) - without] as const)));
+  const named = largest(shares);
+  throw new Error(adding && !named.length ? FORMS_ALREADY : tooManyFormsWords(named, adding));
 }
 
 const same = (a: string, b: string) => a.replace(/\r\n/g, "\n").trim() === b.replace(/\r\n/g, "\n").trim();
@@ -70,7 +78,7 @@ export const isStarter = (files: Readonly<Record<string, string>>, starter: stri
 export const templateIds = (ids: readonly string[]) => [...new Set(ids.map(id => id.trim().toLowerCase()).filter(Boolean))];
 
 /** What writing `ids` into a bot with these files takes. Throws, saying why, for an unknown or unoffered id or a bot past its limits. */
-export async function planTemplate(files: Readonly<Record<string, string>>, ids: readonly string[], options: { starter: string; dir?: string; catalog?: CatalogEntry[]; limit?: number }): Promise<TemplatePlan> {
+export async function planTemplate(files: Readonly<Record<string, string>>, ids: readonly string[], options: { starter: string; dir?: string; catalog?: CatalogEntry[]; limit?: number; liveForms?: readonly string[] }): Promise<TemplatePlan> {
   const dir = options.dir ?? TEMPLATES;
   const limit = options.limit;
   const catalog = options.catalog ?? readCatalog(dir);
@@ -113,7 +121,7 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
   Object.assign(writes, adding.files);
   const modules = resolveModules([...present, ...adding.added], catalog).modules.map(entry => entry.id);
   if (adding.added.length) put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(modules), dir, adding.core.bot ?? adding.core.templates)));
-  await checkFits({ ...files, ...writes }, modules, adding.added, adding.botTs.rewritten ? undefined : { imports: adding.botTs.imports, names: adding.botTs.compose }, { dir, catalog, ...(limit !== undefined ? { limit } : {}) });
+  await checkFits({ ...files, ...writes }, modules, adding.added, adding.botTs.rewritten ? undefined : { imports: adding.botTs.imports, names: adding.botTs.compose }, { dir, catalog, ...(limit !== undefined ? { limit } : {}), ...(options.liveForms ? { live: options.liveForms } : {}) });
   return {
     mode: "add", writes, conflicts: adding.conflicts, added: adding.added,
     already: resolved.modules.map(entry => entry.id).filter(id => present.includes(id)), modules,

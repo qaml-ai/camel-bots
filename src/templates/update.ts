@@ -8,7 +8,7 @@ import { BOT_BANNED_REFUSAL, botBanned, botBannedError } from "../app/bans.ts";
 import type { Versions } from "../app/versions.ts";
 import { isPagePath, readCatalog, templateFiles, templateModule, TEMPLATES, type CatalogEntry } from "./assemble.ts";
 import { readChangelog, type Changelog, type ChangelogEntry } from "./changelog.ts";
-import { pastLimit, UPDATE_WAITS, type FitLimit } from "./fit.ts";
+import { liveForms, pastLimit, UPDATE_WAITS, type FitLimit } from "./fit.ts";
 import { fileHash, readCopies, recordCopies, type TemplateCopy } from "./record.ts";
 import { readReleased, releasedMatch, latestOf } from "./released.ts";
 
@@ -298,9 +298,8 @@ export class TemplateUpdates {
    * won't fit isn't applied in part: it waits whole, held, its safety fixes pending and told (owner-notices.ts).
    */
   async fit(plan: BotUpdatePlan, sources: Readonly<Record<string, string>>, files: readonly UpdateFile[] = plan.files): Promise<FitLimit | null> {
-    const { rows: [live] } = await this.options.db.query<{ modals: Record<string, unknown> | null }>("select manifest->'modals' as modals from bot_versions where bot = $1 and version = $2", [plan.bot.id, plan.liveVersion]);
     const modules = this.catalog.filter(entry => entry.kind === "module" && Object.hasOwn(sources, `lib/${entry.id}/index.ts`)).map(entry => entry.id);
-    return pastLimit(moved(sources, files), modules, Object.keys(live?.modals ?? {}), this.options.dir ?? TEMPLATES);
+    return pastLimit(moved(sources, files), modules, await liveForms(this.options.db, plan.bot.id), this.options.dir ?? TEMPLATES);
   }
 
   async preview(bot: string) {

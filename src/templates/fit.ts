@@ -7,6 +7,7 @@
  */
 import { posix } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { Db } from "../db.ts";
 import { Limits } from "../discord/api.ts";
 import { BundleError, builds } from "../runtime/build.ts";
 import { loadCharacters } from "../runtime/bundle.ts";
@@ -52,12 +53,23 @@ export async function templateForms(ids: readonly string[], dir = TEMPLATES): Pr
   }
 }
 
+/**
+ * The named modals of a bot's live version (its release), its own module's among them; none for a bot never released.
+ * A template module's names are counted with these, so forms a bot has of its own count too (draft.ts, update.ts).
+ */
+export async function liveForms(db: Pick<Db, "query">, bot: string): Promise<string[]> {
+  const { rows: [live] } = await db.query<{ modals: Record<string, unknown> | null }>(
+    "select v.manifest->'modals' as modals from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1", [bot]);
+  return Object.keys(live?.modals ?? {});
+}
+
 /** The ids with the most of `weight`, largest first, ties by id: the two to name. */
 export function largest(weights: Readonly<Record<string, number>>, count = 2): string[] {
   return Object.entries(weights).filter(([, weight]) => weight > 0).sort(([a, x], [b, y]) => y - x || a.localeCompare(b)).slice(0, count).map(([id]) => id);
 }
 
 const either = (ids: readonly string[]) => ids.length > 1 ? `${ids.slice(0, -1).join(", ")} or ${ids.at(-1)}` : ids[0] ?? "a module";
+const most = (ids: readonly string[]) => ids.length > 1 ? "which have the most" : "which has the most";
 
 /** What use_template says, for the person, when the modules would make the bot too big to load. `adding`: to a bot it is. */
 export const tooBigWords = (ids: readonly string[], adding: boolean) => adding
@@ -67,8 +79,10 @@ export const tooBigWords = (ids: readonly string[], adding: boolean) => adding
 export const TOO_BIG_ALREADY = "This bot is too big already, so nothing was added. Its own code needs to get smaller before more modules fit.";
 /** What use_template says when the modules would give the bot more forms (named modals) than a bot may have. */
 export const tooManyFormsWords = (ids: readonly string[], adding: boolean) => adding
-  ? `These modules would give the bot too many forms, so nothing was added. Drop ${either(ids)}, which have the most, or add fewer.`
-  : `These modules have too many forms for one bot together, so nothing was written. Drop ${either(ids)}, which have the most, or pick fewer.`;
+  ? `These modules would give the bot too many forms, so nothing was added. Drop ${either(ids)}, ${most(ids)}, or add fewer.`
+  : `These modules have too many forms for one bot together, so nothing was written. Drop ${either(ids)}, ${most(ids)}, or pick fewer.`;
+/** When the bot's forms are past the limit whichever module is added: dropping them wouldn't help. */
+export const FORMS_ALREADY = "This bot has too many forms already, so nothing was added. It needs fewer forms of its own before more modules fit.";
 
 /** What a template update says when it would take the bot past a limit: it waits whole, its fixes still pending. */
 export const UPDATE_WAITS: Readonly<Record<FitLimit, string>> = Object.freeze({
@@ -81,14 +95,14 @@ export type FitLimit = "size" | "forms";
 
 /**
  * The limit the bot these files make would be past, or null when it fits: its load size first, then its forms (the
- * names its template `modules` compose to, as they are in `dir`, with `liveForms`, its live manifest's, its own module's
+ * names its template `modules` compose to, as they are in `dir`, with `live`, its live manifest's (liveForms), its own module's
  * among them). A template update checks the files it would release this way (update.ts), the moves of its fixes with or
  * without pages: a page isn't code, so it changes neither. Files that don't build are left to the check, which says why.
  */
-export async function pastLimit(files: Readonly<Record<string, string>>, modules: readonly string[], liveForms: readonly string[], dir = TEMPLATES): Promise<FitLimit | null> {
+export async function pastLimit(files: Readonly<Record<string, string>>, modules: readonly string[], live: readonly string[], dir = TEMPLATES): Promise<FitLimit | null> {
   const size = await loadSize(files);
   if (size !== null && size > FIT_LIMITS.characters) return "size";
   const forms = await templateForms(modules, dir);
-  if (forms && new Set([...forms.names, ...liveForms]).size > FIT_LIMITS.forms) return "forms";
+  if (forms && new Set([...forms.names, ...live]).size > FIT_LIMITS.forms) return "forms";
   return null;
 }

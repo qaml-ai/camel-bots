@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { assembleTemplate, botTs, isOffered, mergeNotes, offeredCatalog, readCatalog, templateFiles, type CatalogEntry } from "../src/templates/assemble.ts";
 import { SANDBOX_LIMITS } from "../src/runtime/codemode.ts";
-import { EVENT_RESERVE, FIT_LIMITS, largest, loadSize, templateForms, TOO_BIG_ALREADY } from "../src/templates/fit.ts";
+import { EVENT_RESERVE, FIT_LIMITS, FORMS_ALREADY, largest, loadSize, templateForms, TOO_BIG_ALREADY } from "../src/templates/fit.ts";
 import { ALL_IN_ONE } from "./template-harness.ts";
 import { isStarter, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../src/templates/draft.ts";
 import { pagedTemplates } from "./templates-pages-rig.ts";
@@ -259,6 +259,21 @@ test("added to a bot, modules that would take it past the limit are refused too:
   const forms = await assembleTemplate(["moderation", "tickets", "trivia", "helpdesk"]);
   assert.ok((await templateForms(forms.modules))!.total + 5 > FIT_LIMITS.forms);
   assert.equal(await refusal(plan(forms.files, ["welcome", "applications"])), "These modules would give the bot too many forms, so nothing was added. Drop applications or welcome, which have the most, or add fewer.");
+});
+
+test("added to a bot, its own forms count with the templates': its live version's names, as liveForms reads them", async () => {
+  const base = await assembleTemplate(["moderation", "tickets"]);
+  const theirs = (await templateForms(base.modules))!.names;
+  // The live version has the templates' forms and enough of its own to make 24: trivia's three would make 27.
+  const live = [...theirs, ...Array.from({ length: 24 - theirs.length }, (_, n) => `own-${n}`)];
+  assert.equal(new Set(live).size, 24, JSON.stringify(theirs));
+  assert.equal((await templateForms(["trivia"]))!.byModule.trivia, 3);
+  const withLive = (ids: string[], forms: string[]) => planTemplate(base.files, ids, { starter: TEMPLATE, catalog: everything, liveForms: forms });
+  assert.deepEqual((await withLive(["trivia"], theirs)).added, ["trivia"], "the templates' forms alone fit");
+  assert.equal(await refusal(withLive(["trivia"], live)), "These modules would give the bot too many forms, so nothing was added. Drop trivia, which has the most, or add fewer.");
+  // Past the limit whichever module is added, as a bot can't be live (its check would fail), the words say so.
+  assert.equal(await refusal(withLive(["dice"], [...live, "own-6", "own-7"])), FORMS_ALREADY);
+  assert.equal(FORMS_ALREADY, "This bot has too many forms already, so nothing was added. It needs fewer forms of its own before more modules fit.");
 });
 
 test("a bot whose own code is already past the limit is told to shorten it, as dropping modules would not help", async () => {
