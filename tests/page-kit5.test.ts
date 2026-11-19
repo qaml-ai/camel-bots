@@ -69,6 +69,8 @@ for (const live of liveParts) test(`live ${live.t} includes only its Form's own 
   const { pages, read, state } = serving([field("color", "color"), list(field("role", "role")), live]);
   // Only the Submit action has this extra field elsewhere. A live call checks its Form's own action.
   pages[0]!.root.c!.push({ t: "Form", p: { action: { lit: "post" } }, c: [field("channel", "channel"), list(field("role", "role"))] });
+  // The fetch sends `channel` itself (a setting), so the name is offered: what's checked here is which Field checks it.
+  pages[0]!.data[0]!.args = { channel: { config: "channel" } };
   assert.deepEqual(pageLiveMethods(pages, "preview"), ["save"]);
   const bad = await read({ channel: R, color: "#bad", questions: [] });
   assert.ok(!bad[0]!.ok);

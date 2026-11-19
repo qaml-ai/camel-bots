@@ -9,7 +9,7 @@ import { nicknameTemplate, type RobloxCore, type Values } from "./settings.ts";
 import { addBind, getPerson, getServer, listBinds, parseRanks, updateServer, type Bind } from "./store.ts";
 import { dangerousMatch, givableRanks, matchByName, refuseBind, suggestRoles, unboundRanks } from "./binds.ts";
 import { nicknameFor } from "./nickname.ts";
-import { groupIdFrom, mayConfigure, rankingKey, readGroup, rolesBelowBot } from "./reads.ts";
+import { groupIdFrom, mayConfigure, rankingAllowed, rankingKey, readGroup, rolesBelowBot } from "./reads.ts";
 import { checkMember } from "./sync.ts";
 import { memberCard, panelMessage, show } from "./views.ts";
 import { everyoneCard } from "./everyone.ts";
@@ -185,7 +185,7 @@ export async function setupCard(ctx: Ctx, core: RobloxCore, guild: string, calle
     TEXT.stepRoles(binds.filter(bind => bind.kind === "rank").length, !verification && settings.linkedRole ? roleMention(settings.linkedRole) : ""),
     await nicknameStep(ctx, guild, caller, settings),
     verification ? TEXT.stepPanelVerification : server.panel_message ? TEXT.stepPanel(channelMention(server.panel_channel)) : TEXT.stepNoPanel,
-    !RANKING ? TEXT.stepRankingOff : rankingKey(ctx, settings) ? TEXT.stepKey(settings.keyName) : TEXT.stepNoKey,
+    !RANKING ? TEXT.stepRankingOff : !rankingAllowed(ctx, guild) ? TEXT.stepRankingNotAllowed : rankingKey(ctx, settings) ? TEXT.stepKey(settings.keyName) : TEXT.stepNoKey,
     server.game_universe ? TEXT.stepGame(escapeMarkdown(server.game_name), settings.gameChannel ? channelMention(settings.gameChannel) : "") : TEXT.stepGameOff,
   ];
   rows.push({ type: "row", components: [

@@ -8,6 +8,7 @@ import { BOT_BANNED_REFUSAL, botBanned, botBannedError } from "../app/bans.ts";
 import type { Versions } from "../app/versions.ts";
 import { isPagePath, readCatalog, templateFiles, templateModule, TEMPLATES, type CatalogEntry } from "./assemble.ts";
 import { readChangelog, type Changelog, type ChangelogEntry } from "./changelog.ts";
+import { liveForms, pastLimit, UPDATE_WAITS, type FitLimit } from "./fit.ts";
 import { fileHash, readCopies, recordCopies, type TemplateCopy } from "./record.ts";
 import { readReleased, releasedMatch, latestOf } from "./released.ts";
 
@@ -130,6 +131,16 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   return { ...result, state: "ready", reasons: ["Every pending fix is a safety fix without data changes, and every changed file is untouched."] };
 }
 
+/** The bot's files once a plan's moves are made: each file's `after`, or gone when it has none. */
+export function moved(sources: Readonly<Record<string, string>>, files: readonly Pick<UpdateFile, "path" | "after">[]): Record<string, string> {
+  const result = { ...sources };
+  for (const file of files) {
+    if (file.after === undefined) delete result[file.path];
+    else result[file.path] = file.after;
+  }
+  return result;
+}
+
 export const autoUpdatesFromEnv = (env: Record<string, string | undefined>): boolean => env.TEMPLATE_AUTO_UPDATES === "on";
 export const autoUpdatesBatchFromEnv = (env: Record<string, string | undefined>): number => {
   const limit = Number(env.TEMPLATE_AUTO_UPDATES_BATCH);
@@ -179,6 +190,8 @@ export interface BotUpdatePlan extends UpdatePlan {
   draftWaitRecorded: boolean;
   reasonCode: string;
   reason: string;
+  /** The limit its moves would take the bot past (fit.ts): then the update waits whole, its fixes still pending. */
+  tooBig?: FitLimit;
 }
 interface LoadedPlan { plan: BotUpdatePlan; live: LiveBot; sources: Record<string, string> | null; error?: unknown }
 export interface ApplyResult {
@@ -278,13 +291,24 @@ export class TemplateUpdates {
 
   async plan(bot: string, mode: UpdateMode = "auto"): Promise<BotUpdatePlan> { return (await this.load(bot, mode)).plan; }
 
+  /**
+   * The limit the bot would be past with this plan's moves (fit.ts's pastLimit), or null when it fits: its load size,
+   * then its forms (its template modules as the templates have them, with its live manifest's own names). Takes the moves
+   * it's given, a plan's with its pages or without them: a page isn't code, so it moves neither limit. An update that
+   * won't fit isn't applied in part: it waits whole, held, its safety fixes pending and told (owner-notices.ts).
+   */
+  async fit(plan: BotUpdatePlan, sources: Readonly<Record<string, string>>, files: readonly UpdateFile[] = plan.files): Promise<FitLimit | null> {
+    const modules = this.catalog.filter(entry => entry.kind === "module" && Object.hasOwn(sources, `lib/${entry.id}/index.ts`)).map(entry => entry.id);
+    return pastLimit(moved(sources, files), modules, await liveForms(this.options.db, plan.bot.id), this.options.dir ?? TEMPLATES);
+  }
+
   async preview(bot: string) {
-    const { plan, sources } = await this.load(bot, "request");
-    const files = { ...sources };
-    for (const file of plan.files) {
-      if (file.after === undefined) delete files[file.path];
-      else files[file.path] = file.after;
-    }
+    const loaded = await this.load(bot, "request");
+    let { plan } = loaded;
+    const files = moved(loaded.sources ?? {}, plan.files);
+    const movable = ["ready", "held"].includes(plan.state) && !plan.draftInProgress && loaded.sources !== null && !("error" in loaded);
+    const limit = movable ? await this.fit(plan, loaded.sources!) : null;
+    if (limit) plan = { ...plan, tooBig: limit, reasonCode: "too_big", reason: UPDATE_WAITS[limit], reasons: [UPDATE_WAITS[limit], ...plan.reasons] };
     const manifestChanges = ["ready", "held"].includes(plan.state) && plan.liveVersion !== null
       ? await this.options.bots.sourceManifestChanges(bot, files, plan.liveVersion) : null;
     let remaining = 16_000;
@@ -365,11 +389,12 @@ export class TemplateUpdates {
         ? "The draft is in progress. Publish or discard it, and close it in the builder, before updating templates."
         : "The draft is in progress. Publish or discard it and wait for its worker before updating templates.");
       if (plan.draftInProgress) return waiting();
-      const files = { ...sources! };
-      for (const file of plan.files) {
-        if (file.after === undefined) delete files[file.path];
-        else files[file.path] = file.after;
-      }
+      // An update that would take the bot past what loads waits whole, held: never in part, and never "failed", whose
+      // notice says a safety fix didn't pass its checks. It's checked after the automatic hold for a normal fix above, so
+      // an automatic update of normal fixes alone stays held for those, as before, and tells nobody (owner-notices.ts).
+      const limit = await this.fit(plan, sources!);
+      if (limit) return this.record(plan, options.mode, "held", "too_big", UPDATE_WAITS[limit], { limit });
+      const files = moved(sources!, plan.files);
       const removed = plan.files.filter(file => file.after === undefined).map(file => file.path);
       let released: Awaited<ReturnType<BotsService["releaseSources"]>> & { publishWarning?: string };
       try {
@@ -505,7 +530,8 @@ export class TemplateUpdates {
       while (next < rows.length) {
         const index = next++, row = rows[index];
         try {
-          const plan = await this.plan(row.bot);
+          const loaded = await this.load(row.bot, "auto");
+          const { plan } = loaded;
           let wouldDo: Row["wouldDo"] = "nothing", reasonCode = plan.reasonCode, why = plan.reason;
           if (plan.state === "no_source") { /* Keep unreadable and its error even when automation is off. */ }
           else if (!assumeEnabled && !this.enabled) { reasonCode = "auto_off"; why = "Automatic template updates are off."; }
@@ -521,7 +547,12 @@ export class TemplateUpdates {
             reasonCode = "draft_in_progress";
             why = plan.draftWaitRecorded ? "The draft is still in progress; its wait was already recorded." : "The draft is in progress. Publish or discard it first.";
           }
-          else if (plan.state === "ready") wouldDo = "apply";
+          else if (plan.state === "ready") {
+            // As apply would: an update that won't fit waits held, told when it has a safety fix (one bundle a bot).
+            const limit = loaded.sources && !("error" in loaded) ? await this.fit(plan, loaded.sources) : null;
+            if (!limit) wouldDo = "apply";
+            else { wouldDo = plan.pending.some(fix => fix.kind === "safety") ? "notice" : "nothing"; reasonCode = "too_big"; why = UPDATE_WAITS[limit]; }
+          }
           results[index] = { bot: row.bot, name: row.name, state: plan.state, reasonCode, reason: plan.reason, pending: plan.pending, files: plan.files.map(({ before, after, ...file }) => file), wouldDo, why };
         } catch (error) {
           results[index] = { bot: row.bot, name: row.name, state: "no_source", reasonCode: "unreadable", reason: (error as Error).message, pending: [], files: [], wouldDo: "nothing", why: "The live sources could not be read." };

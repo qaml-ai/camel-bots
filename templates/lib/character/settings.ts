@@ -1,7 +1,10 @@
 // The character's settings, as /settings shows them (in this order). Change a default here; staff change the values per
 // server. DMs use these defaults.
+import type { Ctx } from "camel-bots";
 import type { Core, Settings, SettingValues } from "../core/index.ts";
 import { CONTENT_LEVELS, DAILY_REPLIES, JOIN_IN_DEFAULT } from "./config.ts";
+import { utcDay } from "./store.ts";
+import { armStarter } from "./listen.ts";
 
 export const SETTINGS = {
   chatChannels: {
@@ -37,3 +40,19 @@ export const SETTINGS = {
 
 export type CharacterCore = Core<typeof SETTINGS>;
 export type CharacterSettings = SettingValues<typeof SETTINGS>;
+
+/** What changing settings does besides storing them, for /settings (index.ts) and the dashboard's character_set alike. */
+export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: CharacterCore): Promise<void> {
+  const settings = await core.settings(guild);
+  if (changed.includes("memory")) {
+    // Off: notes stop being saved and used now, and the sweep deletes them 30 days later (unless it's on again).
+    await ctx.sql.exec(
+      `insert into character_servers (guild_id, day, memory_off_at) values (?, ?, ?)
+         on conflict (guild_id) do update set memory_off_at = case when excluded.memory_off_at is null then null else coalesce(character_servers.memory_off_at, excluded.memory_off_at) end`,
+      guild, utcDay(Date.now()), settings.memory ? null : Date.now(),
+    );
+    // A DM conversation uses the notes of every place that has Memory on: told again, for those with notes here.
+    await ctx.sql.exec("update character_people set notes_rev = notes_rev + 1 where guild_id = '' and user_id in (select user_id from character_notes where guild_id = ?)", guild);
+  }
+  if (changed.includes("chatChannels") || changed.includes("starter")) await armStarter(core, ctx, guild, settings, null, Date.now());
+}

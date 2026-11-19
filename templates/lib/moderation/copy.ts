@@ -342,6 +342,9 @@ export const INTRO = {
   staffCantSee: (channel: string, roles: string) => `${roles} can't see ${channel} yet, and the bot can't change that. Open the settings of ${channel}, then Permissions, and add ${roles} with View Channel.`,
   noChannel: (setup: string) => `The bot has no Mod alerts channel, and it couldn't make #mod-alerts. It needs Manage Channels. Or pick a channel in ${setup}.`,
   noPlace: (server: string, setup: string) => `I removed a message in **${server}**, but I have no place to tell staff. Run ${setup} there to pick a channel. I couldn't make a #mod-alerts channel. The bot needs Manage Channels.`,
+  /** After a change in /mod setup, when the card can't be drawn again (Discord busy): what was done, then this. */
+  saved: "Your change is saved.",
+  cardNextTime: "The card shows it next time.",
 };
 
 /** The Moderation page of /settings, and setup's numbers ("Today the bot removed 12 messages…"). */

@@ -14,7 +14,7 @@ import type { Db } from "../src/db.ts";
 import { builds } from "../src/runtime/build.ts";
 import { jsonValueProblem, type JsonSchema } from "../src/shared/bot-ui.ts";
 import {
-  addModules, assembleTemplate, botPath, botTs, coreVersion, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, PAGES_CORE, pagePath, pagesProblem, readCatalog, resolveModules,
+  addModules, assembleTemplate, botPath, botTs, CORE_API_SINCE, coreVersion, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, PAGES_CORE, pagePath, pagesProblem, readCatalog, resolveModules,
   sizeProblems, templateFiles, templateModule, TEMPLATES, templatesCoreVersion, templateSource, UI_EXPORT, type CatalogEntry,
 } from "../src/templates/assemble.ts";
 import { readChangelog } from "../src/templates/changelog.ts";
@@ -260,7 +260,7 @@ test("a bot from before pages is not given a module with a page: use_template sa
   const old = onRelease19((await assembleTemplate(["plain"], from)).files);
   assert.deepEqual(Object.keys(old).filter(path => path.startsWith("lib/core/")).sort(), recorded.map(([path]) => path));
   assert.equal(coreVersion(old["lib/core/version.ts"]), 3);
-  assert.equal(templatesCoreVersion(from.dir), 6, "the current core: module pages, isolated storage, and what pages call on core");
+  assert.equal(templatesCoreVersion(from.dir), 7, "the current core: module pages, isolated storage, what pages call on core, and checkIdsIn");
 
   // planTemplate is all use_template runs before it writes (src/api/builder.ts, useTemplate): a throw here writes nothing.
   const behind = (modules: string, version = 3) => `This bot's ready-made parts are behind, so nothing is written. ${modules}, and the bot's lib/core is version ${version}, older than pages need (version 6). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
@@ -319,10 +319,49 @@ test("every catalog module without a page, added to a bot on release 19's lib/co
   }
 });
 
+/**
+ * Why a module calls a core API newer than a core use_template can add it to (CORE_API_SINCE), one sentence each: with
+ * a page, PAGES_CORE's; without, `oldest` (release 19's). Its code is read without comments, so a note naming an API
+ * doesn't count.
+ */
+function coreApiProblems(id: string, files: Readonly<Record<string, string>>, paged: boolean, oldest: number): string[] {
+  const floor = paged ? PAGES_CORE : oldest;
+  const code = Object.entries(files).filter(([path]) => /\.tsx?$/.test(path))
+    .map(([, text]) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1")).join("\n");
+  return Object.entries(CORE_API_SINCE).filter(([api, since]) => since > floor && new RegExp(`\\bcore\\.${api}\\s*\\(`).test(code)).map(([api, since]) => paged
+    ? `${id} calls core.${api}, which core ${since} added, but use_template can add a module with a page to a bot on core ${floor}, so raise PAGES_CORE to ${since}.`
+    : `${id} calls core.${api}, which core ${since} added, but use_template can add a module without a page to a bot on release 19's core ${floor}, so it can't call it.`);
+}
+
+test("a catalog module calls no core API newer than every core use_template can add it to (CORE_API_SINCE): PAGES_CORE's with a page, release 19's without", () => {
+  const oldest = coreVersion(release19Core()["lib/core/version.ts"]);
+  assert.equal(oldest, 3);
+  // The table has every call core gained since release 19's core, and only those (storage and eventGuild are values:
+  // see the table).
+  const members = (moduleTs: string) => [...(/export interface Core<[^{]*\{([\s\S]*?)\n\}/.exec(moduleTs)?.[1] ?? "").matchAll(/^  (?:readonly )?(\w+)[<(:?]/gm)].map(found => found[1]!);
+  const then = new Set(members(release19Core()["lib/core/module.ts"]!));
+  const gained = [...new Set(members(readFileSync(join(TEMPLATES, "lib", "core", "module.ts"), "utf8")))].filter(name => !then.has(name) && name !== "storage" && name !== "eventGuild");
+  assert.deepEqual(gained.sort(), Object.keys(CORE_API_SINCE).sort());
+  for (const [api, since] of Object.entries(CORE_API_SINCE)) assert.ok(since > oldest! && since <= templatesCoreVersion(), api);
+  const problems = readCatalog().filter(entry => entry.kind === "module").flatMap(entry => {
+    const files = templateFiles(entry.id);
+    return coreApiProblems(entry.id, files, Object.hasOwn(files, pagePath(entry.id)), oldest!);
+  });
+  assert.deepEqual(problems, []);
+  // The scan itself: a call counts, a comment doesn't, and each problem is one sentence naming the module and the API.
+  assert.deepEqual(coreApiProblems("demo", { "lib/demo/index.ts": "// core.checkIdsIn(guild) one day\nawait core.checkIdsIn(guild, \"role\", ids);", "ui/demo.tsx": "" }, true, 3),
+    ["demo calls core.checkIdsIn, which core 7 added, but use_template can add a module with a page to a bot on core 6, so raise PAGES_CORE to 7."]);
+  assert.deepEqual(coreApiProblems("demo", { "lib/demo/index.ts": "/* core.problems(guild) */ const at = \"https://example.com\";" }, false, 3), []);
+  assert.deepEqual(coreApiProblems("demo", { "lib/demo/index.ts": "const checked = await core.checkSetting(\"limit\", 1);" }, false, 3),
+    ["demo calls core.checkSetting, which core 6 added, but use_template can add a module without a page to a bot on release 19's core 3, so it can't call it."]);
+});
+
 test("pagesProblem with PAGES_CORE 6: a bot whose lib/core is 4 or 5 (pages, but before checkSetting and problems) updates first, as one from before pages does", async t => {
   const from = fixture(t);
   assert.equal(PAGES_CORE, 6);
-  assert.equal(templatesCoreVersion(), PAGES_CORE, "today's core holds today's pages");
+  // Core 7 added checkIdsIn, which no page calls yet: the first module with a page that calls it raises PAGES_CORE to 7.
+  assert.equal(templatesCoreVersion(), 7);
+  assert.ok(templatesCoreVersion() >= PAGES_CORE, "today's core holds today's pages");
   const behind = (version: number) => `This bot's ready-made parts are behind, so nothing is written. pagedemo comes with a dashboard page, and the bot's lib/core is version ${version}, older than pages need (version 6). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
   for (const version of [1, 3, 4, 5]) assert.equal(pagesProblem(version, ["pagedemo"]), behind(version), `version ${version}`);
   for (const version of [6, 7, null]) assert.equal(pagesProblem(version, ["pagedemo"]), null, `version ${version}`);

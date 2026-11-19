@@ -6,10 +6,10 @@ import { COMMAND_NAME_RULE, MODAL_NAME, isCommandName } from "../discord/validat
 import { CHANNEL_KINDS, Limits } from "../discord/api.ts";
 import { commandLayoutProblems, commandSizeProblems } from "../discord/commands.ts";
 import { COMMAND_PERMISSIONS, HANDLERS, type BotModal, type BotManifest, type BotToolSpec, type HandlerName } from "../types.ts";
-import { type CodeExecutor } from "./codemode.ts";
+import { SANDBOX_LIMITS, type CodeExecutor } from "./codemode.ts";
 import { errorText } from "./rpc.ts";
 import { BUNDLE_LIMITS, BundleError, builds as processBuilds, problem, type Builds } from "./build.ts";
-import { EVENT_LIMITS, execute } from "./run.ts";
+import { EVENT_LIMITS, execute, sandboxCode, type ScriptRun } from "./run.ts";
 import { VoiceCharacterSchema } from "./voice-character.ts";
 import { REALTIME_ONLY, removedVoiceCalls } from "./voice-removed.ts";
 
@@ -178,6 +178,16 @@ function toolSpecs(described: unknown): { tools: BotToolSpec[] } | { problems: s
   return problems.length ? { problems } : { tools };
 }
 
+/** A script's load (loadScript): its top level alone, no event, with a second of CPU. */
+const loadRun = (script: string): ScriptRun => ({ script, event: null, handler: null, limits: { ...EVENT_LIMITS.defaults, cpuMs: 1_000, wallMs: 10_000 } });
+
+/**
+ * How long the code v8-exec gets to load this script is, in characters (the prelude and the script, as loadScript sends
+ * them): past SANDBOX_LIMITS.codeCharacters, the bot can't load or run. An event's run is a little longer still, by its
+ * event. A bot's template modules are checked against this before they are written (src/templates/fit.ts).
+ */
+export const loadCharacters = (script: string): number => sandboxCode(loadRun(script)).length;
+
 /**
  * Bundle a bot's files (TypeScript or JavaScript, `entry` among them) to one script that sets `__bot` to the entry's
  * exports, compiled once (Builds.bundle, build.ts) for every event the version runs (prelude.js loads it), and read its
@@ -188,6 +198,11 @@ function toolSpecs(described: unknown): { tools: BotToolSpec[] } | { problems: s
 export async function bundleBot(sources: Record<string, string>, entry: string, options: { pool?: CodeExecutor; builds?: Builds } = {}): Promise<{ script: string; manifest: BotManifest; handlers: HandlerName[] }> {
   const script = await (options.builds ?? processBuilds).bundle(sources, entry);
   if (Buffer.byteLength(script) > BUNDLE_LIMITS.scriptBytes) throw problem("Too large", `The bundled script is over ${BUNDLE_LIMITS.scriptBytes} bytes`);
+  // Said here, in words, rather than as the sandbox's own refusal ("Invalid or oversized code") from the load.
+  const characters = loadCharacters(script);
+  if (characters > SANDBOX_LIMITS.codeCharacters) {
+    throw problem("Too large", `The bot is too big to run. Its bundled code comes to ${characters.toLocaleString("en-US")} characters with the runtime's, and the sandbox takes ${SANDBOX_LIMITS.codeCharacters.toLocaleString("en-US")} at most. Make it smaller, with fewer modules or less code of its own.`);
+  }
   const loaded = await loadScript(script, options);
   const removed = removedVoiceCalls(script);
   if (removed.length) throw new BundleError("Removed voice APIs", removed.map(message => ({ message })));
@@ -202,8 +217,7 @@ export async function bundleBot(sources: Record<string, string>, entry: string, 
  */
 export async function loadScript(script: string, options: { pool?: CodeExecutor } = {}): Promise<{ manifest: BotManifest; handlers: HandlerName[] }> {
   const { result } = await execute({
-    script, event: null, handler: null, limits: { ...EVENT_LIMITS.defaults, cpuMs: 1_000, wallMs: 10_000 },
-    bridge: { names: [], call: async () => null }, ...(options.pool ? { pool: options.pool } : {}),
+    ...loadRun(script), bridge: { names: [], call: async () => null }, ...(options.pool ? { pool: options.pool } : {}),
   }).catch(error => { throw problem("The bot does not load", errorText(error)); });
   if (!result.ok) throw problem("The bot does not load", `${result.error.message}${result.error.stack ? `\n${result.error.stack}` : ""}`);
   // Its other functions are the bot's own business: the runtime never calls them. (Lists, whatever the sandbox returned.)

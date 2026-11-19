@@ -540,8 +540,8 @@ test("one data request's fetches share its mention lookups, a few at a time betw
     running--; state.lookups.push(id);
     return `Person ${id}`;
   };
-  state.pages = [tree({ t: "Page", c: [message({ data: 0, path: [] })] })];
-  // Three fetches of the same data, ten people each.
+  // The page asks for its messages with n, so the page API takes n. Three fetches of the same data, ten people each.
+  state.pages = [{ ...tree({ t: "Page", c: [message({ data: 0, path: [] })] }), data: [{ name: "messages", args: { n: { lit: 0 } } }] }];
   bots.runPage = async (_bot: string, _user: string, _build: unknown, event: any) => {
     state.events.push(event);
     return { ok: true, result: { content: ids.slice(event.args.n * 10, event.args.n * 10 + 10).map(id => `<@${id}>`).join(" ") } };

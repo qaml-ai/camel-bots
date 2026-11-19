@@ -63,8 +63,8 @@ function refusalText(problem: PostProblem, channel: string, said: string): strin
   const where = channelMention(channel);
   switch (problem) {
     case "not_added": return `The bot isn't added to ${where}. Add it there, or pick another channel.`;
-    case "no_permission": return `The bot can't post in ${where}: its role needs Send Messages (and Embed Links) there.`;
-    case "no_access": return `The bot can't see ${where}: its role needs View Channel there.`;
+    case "no_permission": return `The bot can't post in ${where}. Its role needs Send Messages and Embed Links there.`;
+    case "no_access": return `The bot can't see ${where}. Its role needs View Channel there.`;
     case "gone": return `${where} was deleted. Pick another channel.`;
     case "invalid": return `Discord refused the message as the bot wrote it, a bug in the bot's code: ${fitText(said, 200)}`;
     default: return `Discord refused it in ${where}: ${fitText(said, 200)}`;

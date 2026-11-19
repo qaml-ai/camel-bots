@@ -106,6 +106,19 @@ export function diceText(rolled: Rolled): string {
   }).join("");
 }
 
+/** The dice that count, without markdown, and the ones a keep left out. */
+export function plainDice(rolled: Rolled): { kept: string; dropped: number[] } {
+  if (rolled.terms.length > SHOW_DICE_UP_TO || rolled.terms.reduce((sum, part) => sum + part.dice.length, 0) > SHOW_DICE_UP_TO) return { kept: "", dropped: [] };
+  const dropped: number[] = [];
+  const kept = rolled.terms.map((part, index) => {
+    const dice = part.dice.filter(die => { if (die.dropped) dropped.push(die.value); return !die.dropped; });
+    const values = part.term.kind === "number" ? String(part.term.value) : dice.map(die => String(die.value)).join(" + ");
+    const wrapped = part.term.sign < 0 && dice.length > 1 ? `(${values})` : values;
+    return index === 0 ? (part.term.sign < 0 ? `-${wrapped}` : wrapped) : `${part.term.sign < 0 ? " - " : " + "}${wrapped}`;
+  }).join("");
+  return { kept, dropped };
+}
+
 /** Whether the roll is one kept die and nothing else: "rolled a d20". */
 export function singleDie(rolled: Rolled): boolean {
   return rolled.terms.length === 1 && rolled.terms[0]!.dice.length === 1;

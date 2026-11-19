@@ -2,7 +2,7 @@
 
 This bot is modules (`lib/<module>/`) put together by `compose([...])` in `bot.ts`. Core gives them one manifest, one
 handler per kind of event, `/settings` and `/help`, and the helpers below. It is the bot's own code: change it when
-needed, but every module relies on it, so keep its functions' shapes. Its version is `CORE_VERSION` (`version.ts`, 6).
+needed, but every module relies on it, so keep its functions' shapes. Its version is `CORE_VERSION` (`version.ts`, 7).
 
 ## A module
 
@@ -162,22 +162,34 @@ channel and role ones may say what `empty` means.
   nothing. New ones are looked up in one `listChannels` or `listRoles`; one that isn't listed (a thread: listChannels
   has none) is read on its own, one at a time, stopping at the first miss: `getChannel` (which needs `channels` or
   `manageChannels`, so without either a new thread is refused), or `getRole` where listRoles is refused. Never
-  @everyone, nor a bot's or an integration's own role (managed), as the role picker offers; getRole doesn't say
-  managed, so those are refused only where listRoles works (a bot with `roles` or `moderation`). A page's settings
-  method (with `needs: ["manageServer"]`) saves every channel or role id with it, from a picker Field or not, once
-  per save, never in a data read. The page API checks a picker Field's value only for a method one of the bot's pages
-  offers, and a bot can have a module's methods without its page. Give a picker Field (`<Field type="channel">` or
-  `type="role"`) the setting's kinds or fewer, never more. After either check, call `setSetting` for each key and the
-  module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
+  @everyone, nor a bot's or an integration's own role (managed, which listRoles and getRole both say), as the role
+  picker offers. A page's settings method (with `needs: ["manageServer"]`) saves every channel or role id with it,
+  from a picker Field or not, once per save, never in a data read. The page API checks a picker Field's value only
+  for a method one of the bot's pages offers, and a bot can have a module's methods without its page. Give a picker
+  Field (`<Field type="channel">` or `type="role"`) the setting's kinds or fewer, never more. After either check,
+  call `setSetting` for each key and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
+- `await core.checkIdsIn(guild, "channel" | "role", ids, options?)` (core 7) checks ids that aren't a setting's, such
+  as a module's own table's (a position's roles), with checkSettingIn's reads and rules: each is this server's, read
+  in one listing, then each it lacks alone, stopping at the first miss. None is held, so every id is read, and it
+  takes 25 at most ("Pick at most 25 roles."). Options: `channelTypes` for channels; for roles `everyone` (only
+  `true` lets @everyone in) and `managed` (`"refuse"`, the default, or `"allow"`: a bot's or an integration's own
+  role, such as Server Booster, passes). It gives `{ ok: true }` or `{ ok: false, words }`, one sentence saying why
+  ("That role belongs to a bot or an integration, so it can't be picked here."). Roles to give or take: the
+  defaults. Roles to apply or review with:
+  `{ managed: "allow" }`. As checkSettingIn: in a page's method, once per save, never in a data read.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
   Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing
-  permissions are refused.
+  permissions are refused. Once a change is saved (or a Recheck ran), the modules' hooks may have changed Discord, so
+  a panel that can't be drawn again (Discord busy, or any error) never fails the event and undoes the save: the
+  person gets "Your change to **…** is saved. The page shows it next time." instead (after a Recheck, its own words).
 - **General** (core's page) holds what the whole server shares, shown when a module uses it: the staff roles
   (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 25
   common zones, each with its time now, or type any zone or city). A module's own setup may set them with
   `await core.setGeneral(guild, "timezone" | "staffRoles", value)` (checked as /settings checks it; every other
-  module's settingsChanged hears it): call it only for staff. On a page, check the value first with
+  module's settingsChanged hears it): call it only for staff. Those hooks may have changed Discord (a staff channel's
+  overwrites), so once it returns, a card that can't be drawn again must not fail the event: catch it and say the
+  change is saved, as /settings and moderation's setup do. On a page, check the value first with
   `await core.checkSettingIn(guild, "staffRoles" | "timezone", value)`, which checks General's own setting for a
   module with `staff: true` or `timezone: true` (a module's own setting of that name is checked instead).
 - `hidden(guild, ctx, core)` on a module: the keys of its settings /settings leaves out in that server, unused there
@@ -352,6 +364,10 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
   `pager(prefix, page, pages)` with `pageOf(customId, prefix)`, `idParts(customId)`, `fitMessage(message)`.
 - `core.timeLeft()` and `core.callsLeft()` are what an event has left to work with, in ms and in platform calls.
 - `core.id` is the module's id; `core.log(...)` logs with it.
+- `core.eventGuild` is the server of the event the handler runs in, or null: a message's, command's or click's server, a
+  page call's (the page's), a bus listener's (its emitter's event's); an alarm's (timers, queue items, the sweep) with
+  `storage: "server"` is that server's own work (`core:server-sweep` too), and null with one database for every server;
+  `core:sweep`, a DM, a webhook or a feed is null. It says where the event is, never whose data a call names.
 
 ## Rules every module keeps
 

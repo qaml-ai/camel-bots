@@ -128,16 +128,18 @@ test("botRole is null when the app has only everyone, and uses the app user's me
 });
 const refused = (pattern: RegExp) => (e: unknown) => e instanceof HostError && pattern.test(e.message);
 
-test("getRole reads public details with no capability, defaults the guild and returns null only for an absent role", async () => {
+test("getRole reads public details with no capability, defaults the guild and returns null only for an absent role; managed is Discord's", async () => {
   const h = host({});
-  assert.deepEqual(await h.getRole(GUILD, MODS), { id: MODS, name: "Mods", mentionable: true });
-  assert.deepEqual(await h.getRole(undefined, ADMINS), { id: ADMINS, name: "Admins", mentionable: false });
+  assert.deepEqual(await h.getRole(GUILD, MODS), { id: MODS, name: "Mods", mentionable: true, managed: false });
+  assert.deepEqual(await h.getRole(undefined, ADMINS), { id: ADMINS, name: "Admins", mentionable: false, managed: false });
   assert.equal(await h.getRole(GUILD, "400000000000000099"), null);
+  // A bot's or an integration's own role: Discord marks it managed.
+  assert.deepEqual(await h.getRole(GUILD, APP_ROLE), { id: APP_ROLE, name: "camel", mentionable: false, managed: true });
   assert.deepEqual(fake.find("GET", /\/roles\//).map(r => r.path), [
-    `/guilds/${GUILD}/roles/${MODS}`, `/guilds/${GUILD}/roles/${ADMINS}`, `/guilds/${GUILD}/roles/400000000000000099`,
+    `/guilds/${GUILD}/roles/${MODS}`, `/guilds/${GUILD}/roles/${ADMINS}`, `/guilds/${GUILD}/roles/400000000000000099`, `/guilds/${GUILD}/roles/${APP_ROLE}`,
   ]);
   assert.equal(fake.find("GET", `/guilds/${GUILD}/roles`).length, 0, "one single-role request per lookup");
-  assert.deepEqual(await host({}, { ...messageEvent(), guild: null }).getRole(undefined, MODS), { id: MODS, name: "Mods", mentionable: true });
+  assert.deepEqual(await host({}, { ...messageEvent(), guild: null }).getRole(undefined, MODS), { id: MODS, name: "Mods", mentionable: true, managed: false });
   rolesFail = true;
   await assert.rejects(h.getRole(GUILD, MODS), /500/);
 });

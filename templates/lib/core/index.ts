@@ -5,7 +5,7 @@ export { CORE_VERSION } from "./version.ts";
 export {
   defineModule, STOP,
   type AnyModule, type Core, type GeneralKey, type Job, type Lane, type Listener, type Module, type ModulePageData, type ModulePageMethod,
-  type ModuleTool, type ModuleUi, type PageCaller, type PostProblem, type PostResult,
+  type IdRules, type IdsCheck, type ModuleTool, type ModuleUi, type PageCaller, type PostProblem, type PostResult,
   type PostTarget, type Raid, type RaidStart, type Setting, type SettingValue, type SettingValues, type Settings, type Stop, type Sweep, type Timer,
   type TimerInput, type TimerRef,
 } from "./module.ts";

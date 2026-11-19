@@ -14,12 +14,13 @@ import { assembleTemplate, botTs, TEMPLATES, templateFiles } from "../src/templa
 import { readChangelog, templatesVersion, type Changelog } from "../src/templates/changelog.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { fileHash, readCopies, recordCopies } from "../src/templates/record.ts";
+import { UPDATE_WAITS } from "../src/templates/fit.ts";
 import { SHARED_SKIP, TemplateUpdates, type TemplateUpdatesOptions } from "../src/templates/update.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
-import { PLAIN } from "./templates-pages-rig.ts";
+import { formsModule, PLAIN } from "./templates-pages-rig.ts";
 import { currentRelease } from "../scripts/templates-released.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
@@ -33,7 +34,13 @@ const V1_FIXTURES = new URL("./fixtures/templates-v1/", import.meta.url);
 const v1Paths = readdirSync(V1_FIXTURES, { recursive: true, encoding: "utf8" }).filter(path => path.endsWith(".txt")).map(path => path.slice(0, -4)).sort();
 
 async function v1(modules: string[] = []) {
-  const { files } = await assembleTemplate(modules);
+  const { files, modules: order } = await assembleTemplate(modules);
+  // A file a module gained since v1 (character's page and dashboard code) wasn't in a v1 bot: an update adds it.
+  const released1 = readReleased().versions[1]!;
+  for (const path of Object.keys(files)) {
+    const module = path.startsWith("ui/") ? path.slice(3, -4) : path.startsWith("lib/") ? path.split("/")[1] : undefined;
+    if (module && module !== "core" && !Object.hasOwn(released1, path)) delete files[path];
+  }
   for (const path of v1Paths) {
     // A v1 snapshot can hold a file the templates have removed since (character's crisis.ts): it belongs to a module
     // this bot has, so it goes in even when the current set has no such file.
@@ -41,8 +48,8 @@ async function v1(modules: string[] = []) {
     if (!Object.hasOwn(files, path) && module !== "core" && !modules.includes(module)) continue;
     files[path] = readFileSync(new URL(`${path}.txt`, V1_FIXTURES), "utf8");
   }
-  // A historical bot must use the historical composer signature and module types.
-  files["bot.ts"] = files["bot.ts"]!.replace(', { storage: "server" }', '');
+  // A historical bot must use the historical composer signature and module types, and had no page to export.
+  files["bot.ts"] = botTs(order, false, "bot");
   return files;
 }
 
@@ -193,9 +200,12 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   const current = (await assembleTemplate(["helpdesk", "character"])).files;
   const w = await rig(t, { files: old, real: true });
   const plan = await w.service.plan(BOT);
-  assert.deepEqual(plan.files.map(file => file.path), Object.keys(old).filter(path => path !== "bot.ts" && old[path] !== current[path]).sort());
+  // Code a module gained since v1 is added; its page isn't, as bot.ts (not an update's to change) would have to export it.
+  const added = Object.keys(current).filter(path => !Object.hasOwn(old, path) && !path.startsWith("ui/"));
+  assert.deepEqual(plan.files.map(file => file.path), [...Object.keys(old).filter(path => path !== "bot.ts" && old[path] !== current[path]), ...added].sort());
   // Every file the templates still have is an update; the ones they removed since (crisis.ts) go from the bot.
-  assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]), [["lib/character/crisis.ts", "removed"], ["lib/helpdesk/crisis.ts", "removed"]]);
+  assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]),
+    [...added.map(path => [path, "add"]), ["lib/character/crisis.ts", "removed"], ["lib/helpdesk/crisis.ts", "removed"]].sort(([a], [b]) => (a! < b! ? -1 : 1)));
   // Which entries are pending is the product's arithmetic over what the bot has; the fixtures' own derivation broke as soon
   // as a later release touched core for a module this bot does not have. The state below is what this test is for.
   assert.ok(plan.pending.length > 0, "the v1 character is behind");
@@ -462,6 +472,70 @@ test("a bot of a module that gets a page later: an automatic update moves the mo
   assert.deepEqual(live, { ...files, "lib/plain/index.ts": LATER });
 });
 
+/**
+ * A tree whose test-only module (`plain`, tests/templates-pages-rig.ts's formsModule) has `before` forms (named modals)
+ * in release 1 and `after` in release 2, by a changelog entry of `kind`; and a bot of lib/core and that module at release
+ * 1. Its forms are the test's own, whatever the catalog's modules have.
+ */
+async function formsRelease(before: number, after: number, kind: "safety" | "normal") {
+  const dir = treeWithPlain({ "lib/plain/index.ts": formsModule("plain", before) });
+  const one = currentRelease(dir);
+  writeFileSync(join(dir, "lib", "plain", "index.ts"), formsModule("plain", after));
+  const changelog: Changelog = { baseline: 1, entries: [{ version: 2, kind, data: false, files: ["lib/plain/index.ts"], summary: "Plain gets one more form." }] };
+  const files = { ...(await assembleTemplate([])).files, "lib/plain/index.ts": formsModule("plain", before), "bot.ts": botTs(["plain"]) };
+  return { files, config: { dir, changelog, released: { versions: { 1: one, 2: currentRelease(dir) } } } satisfies Config };
+}
+
+test("an update that would take a bot past 25 forms waits whole, held: its safety fix stays pending, its row is recorded, and the sweep isn't done with it", options, async t => {
+  // A bot at 25 forms, the most a bot may have, and a safety release that adds one more: applied, the bot would fail its
+  // check, so the update waits whole (src/templates/fit.ts).
+  const { files, config } = await formsRelease(25, 26, "safety");
+  const w = await rig(t, { files, config });
+  assert.equal(Object.keys((await w.db.query("select manifest from bot_versions where bot = $1", [BOT])).rows[0].manifest.modals).length, 25);
+
+  const preview = await w.service.preview(BOT);
+  assert.equal(preview.tooBig, "forms");
+  assert.equal(preview.reason, UPDATE_WAITS.forms);
+  assert.equal(UPDATE_WAITS.forms, "This update would give the bot too many forms, so it's waiting. Ask camel-builder to drop a module you don't use, then update.");
+  assert.deepEqual(preview.pending.map(fix => [fix.version, fix.kind]), [[2, "safety"]]);
+  // The ops dry run says what the sweep will do: hold it and tell the owner, not apply it.
+  const [dry] = (await w.service.dryRun({ bot: BOT })).bots;
+  assert.deepEqual([dry!.wouldDo, dry!.reasonCode, dry!.why], ["notice", "too_big", UPDATE_WAITS.forms]);
+
+  const [swept] = await w.service.sweep();
+  assert.equal(swept!.status, "held");
+  assert.equal(swept!.reasonCode, "too_big");
+  assert.equal(await w.live(), 1, "nothing moved");
+  assert.equal((await w.liveFiles())["lib/plain/index.ts"], files["lib/plain/index.ts"]);
+  const [row] = await w.rows();
+  assert.deepEqual([row.mode, row.status, row.fixes, row.reason, row.detail.reasonCode, row.detail.limit], ["auto", "held", [2], UPDATE_WAITS.forms, "too_big", "forms"]);
+  assert.ok(row.files.includes("lib/plain/index.ts"));
+  // What owner-notices tells from (tests/templates-update-notices.test.ts): an automatic held row with a safety fix.
+  assert.equal(row.notified_at, null);
+  // The sweep marks it waiting, not current, and the fix is still pending for the owner's request.
+  const { rows: [check] } = await w.db.query("select state from template_update_checks where bot = $1", [BOT]);
+  assert.equal(check.state, "too_big");
+  assert.deepEqual((await w.service.plan(BOT)).pending.map(fix => fix.version), [2]);
+  assert.deepEqual(await w.service.sweep(), [], "decided: the sweep doesn't apply it again");
+  // On request, the same: held, in words, and the bot stays as it is.
+  const asked = await w.service.apply(BOT, { mode: "request", user: OWNER });
+  assert.deepEqual([asked.status, asked.reasonCode, asked.reason], ["held", "too_big", UPDATE_WAITS.forms]);
+  assert.equal(await w.live(), 1);
+});
+
+test("an automatic update that won't fit is held, never failed: normal fixes alone stay held for the owner, and a request says why", options, async t => {
+  // The same 26th form, in a normal release: the automatic sweep holds it for the owner as any normal fix, before the
+  // size of it is looked at, and the owner's request is held as too big, in the same words.
+  const { files, config } = await formsRelease(25, 26, "normal");
+  const w = await rig(t, { files, config });
+  const auto = await w.service.apply(BOT, { mode: "auto" });
+  assert.deepEqual([auto.status, auto.reasonCode], ["held", "normal_fix"]);
+  const asked = await w.service.apply(BOT, { mode: "request", user: OWNER });
+  assert.deepEqual([asked.status, asked.reasonCode, asked.reason], ["held", "too_big", UPDATE_WAITS.forms]);
+  assert.equal(await w.live(), 1);
+  assert.ok((await w.rows()).every(row => row.status !== "failed"), JSON.stringify((await w.rows()).map(row => row.status)));
+});
+
 test("two concurrent sweeps make one release", options, async t => {
   const w = await rig(t);
   const other = w.makeService();
@@ -540,7 +614,8 @@ test("dryRun and the ops route page three bots two at a time without writes or l
   const query = w.db.query.bind(w.db), statements: string[] = [];
   w.db.query = ((...args: unknown[]) => { statements.push(String(args[0])); return (query as (...args: unknown[]) => unknown)(...args); }) as typeof w.db.query;
   t.after(() => { w.db.query = query; });
-  const plans = t.mock.method(w.service, "plan");
+  // The dry run reads each bot as apply does (load, then fit's bundle for one that would move).
+  const plans = t.mock.method(w.service as unknown as { load(bot: string, mode: string): Promise<unknown> }, "load");
   const handler = opsHandler({ db: w.db, token: "test-ops", templateUpdates: w.service });
   const page = async (params: string) => {
     const response = await handler(new Request(`https://bots.example/ops/template-updates?${params}`, { headers: { authorization: "Bearer test-ops" } }));
@@ -570,9 +645,9 @@ test("dryRun and the ops route page three bots two at a time without writes or l
 
 test("a bot's files past their total, or its bundle past the script limit, fail before a snapshot, version, or publish", options, async t => {
   const { files } = await assembleTemplate([]);
-  // Each file is legal, and the sources are past the 2 MB they may add up to: no bundle of a bot that big is possible.
+  // Each file is legal, and the sources are past the 2.5 MiB they may add up to: no bundle of a bot that big is possible.
   const parts: Record<string, string> = {};
-  for (let n = 0; n < 9; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(250_000)}';\n`;
+  for (let n = 0; n < 11; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(250_000)}';\n`;
   const imports = Object.keys(parts).map((_, n) => `import { large${n} } from './large${n}.ts';`).join("\n");
   parts[PANEL] = `${imports}\n${files[PANEL]}\nconsole.log(${Object.keys(parts).filter(path => path !== PANEL).map((_, n) => `large${n}`).join(", ")});\n`;
   assert.ok(Object.values(parts).every(text => Buffer.byteLength(text) < BUNDLE_LIMITS.fileBytes));

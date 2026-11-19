@@ -21,6 +21,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { HEAVY_REFUSED } from "./templates-pages-rig.ts";
 
 /** bot.ts as the templates make it for a bot of dice alone (with the ui export, should dice have a page). */
 const DICE_BOT = (await assembleTemplate(["dice"])).files["bot.ts"];
@@ -710,7 +711,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
   assert.equal(made.error, false, made.value);
   const roller = made.value.bot.id;
   assert.deepEqual([made.value.opened, made.value.template.modules, made.value.template.botTs], [true, ["dice"], "bot.ts composes dice"]);
-  assert.deepEqual(made.value.template.added[0].commands, ["fun roll", "fun coinflip", "fun pick"]);
+  assert.deepEqual(made.value.template.added[0].commands, ["fun roll", "fun rolls", "fun coinflip", "fun pick"]);
   assert.ok(made.value.files.includes("lib/core/index.ts") && made.value.files.includes("lib/dice/README.md"), made.value.files.join());
   assert.match(made.value.notes, /^# Notes\n\n## Modules\n/);
   assert.equal(await text(roller, "bot.ts"), DICE_BOT);
@@ -825,21 +826,26 @@ test("use_template when camelRun refuses a file: nothing is taken after it, bot.
   assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
 });
 
-test("use_template and create_bot's templates write the heaviest real set, which fits the 4 MB script limit", async () => {
-  // The refusal itself (a bot over the limit, the weights it names, dropping the largest) is proved in
-  // tests/templates-draft.test.ts with a smaller limit: no real combination of modules reaches 4 MB (the heaviest is about
-  // 1.1 MB), so the refusal cannot be provoked here any more.
+test("use_template and create_bot's templates refuse a set that wouldn't load in plain words, and write nothing", async () => {
+  // Each refusal's words, and which modules they name, are proved with test-only modules in tests/templates-draft.test.ts:
+  // here, the real catalog's heaviest set through the tools, whichever limit it's past as its modules grow. The words
+  // reach the builder as they are, nothing is written, and the sandbox's own words ("Invalid or oversized code") never come.
   const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
-  const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
+  const text = async (bot: string, path: string) => (await volume(bot)).files.get(`/${path}`)?.content.toString();
   const bot = (await tool("create_bot", { description: "Heavy", name: "heavyweight" })).value.bot.id;
   const seq = (await volume(bot)).seq;
-  const added = await tool("use_template", { bot: "heavyweight", templates: heavy }, { manager: true });
-  assert.equal(added.error, false, added.value);
-  assert.ok((await volume(bot)).seq > seq, "the files were written");
-  assert.match((await volume(bot)).files.get("/bot.ts")?.content.toString() ?? "", /compose\(/);
-  const made = await tool("create_bot", { description: "Heavy", name: "heavier", templates: heavy });
+  const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
+  const refused = await tool("use_template", { bot: "heavyweight", templates: heavy }, { manager: true });
+  assert.equal(refused.error, true);
+  const words = String(refused.value).replace(/^Error: /, "");
+  assert.match(words, HEAVY_REFUSED);
+  assert.doesNotMatch(words, /oversized|invalid/i);
+  assert.equal((await volume(bot)).seq, seq, "nothing was written");
+  // create_bot's templates: the bot is made from the starter, and the same words say why its templates aren't there.
+  const made = await tool("create_bot", { description: "Heavier", name: "heavier", templates: heavy });
   assert.equal(made.error, false, made.value);
-  assert.ok((await volume(made.value.bot.id)).seq > 0, "its template files were written too");
+  assert.equal(made.value.template.error, `${words.replace(/\.$/, "")}. The bot is made, from the starter: call use_template once that is fixed`);
+  assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
 });
 
 test("template update tools explain manual merges, enforce ownership and use the approval card once", async t => {

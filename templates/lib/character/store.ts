@@ -3,6 +3,8 @@
 // time per bot, so a handler reads a conversation's row, changes it in memory and saves it (`saveConvo`) safely.
 // (In an upsert's `do update`, a bare column is the row's value before, and `excluded.x` the new one.)
 import type { Ctx } from "camel-bots";
+import { OTHERS_DAILY_REPLIES } from "./config.ts";
+import type { CharacterCore, CharacterSettings } from "./settings.ts";
 
 export const MIGRATIONS = [
   // told: what the agent was told, and when ({"place":[hash,at],"<user>":[rev,at]}); lines: the last 6 messages
@@ -40,6 +42,18 @@ export const DAY = 24 * HOUR;
 export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 /** The next midnight UTC: when the day's counts and the AI budget start over. */
 export const nextMidnight = (at: number) => Date.parse(utcDay(at)) + DAY;
+
+/** Whether someone else added the bot to this server (a public link, or a stranger's server on its own app). */
+export const othersServer = (ctx: Ctx) => ctx.othersServer === true;
+/** The replies it gives here a day: cap someone else's server, or an event that isn't this server's own. */
+export const dailyCap = (ctx: Ctx, settings: CharacterSettings, own = true) =>
+  !own || othersServer(ctx) ? Math.min(settings.dailyReplies, OTHERS_DAILY_REPLIES) : settings.dailyReplies;
+
+/** Older cores know only the storage scope; in one database a server-less event can't tell whose server it is. */
+export function ownEvent(core: CharacterCore, guild: string): boolean {
+  const eventGuild = (core as { eventGuild?: string | null }).eventGuild;
+  return eventGuild === undefined ? core.storage === "server" : eventGuild === guild;
+}
 
 export function jsonOf<T>(text: string | null, empty: T): T {
   try { return text ? (JSON.parse(text) as T) : empty; } catch { return empty; }
@@ -139,7 +153,7 @@ pictures = case when day = excluded.day then pictures else 0 end, day = excluded
   return row!;
 }
 
-/** A reply counted for a message that wasn't answered (a person's own limit stopped it): given back to the server. */
+/** A reply counted but not sent (a limit or a refused send): given back to the server. */
 export async function giveReply(ctx: Ctx, guild: string, now: number): Promise<void> {
   await ctx.sql.exec("update character_servers set replies = max(0, replies - 1) where guild_id = ? and day = ?", guild, utcDay(now));
 }

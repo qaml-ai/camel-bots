@@ -22,7 +22,7 @@ import type { PageTree } from "../src/shared/pages/tree.ts";
 import { commandCharacters, commandPath, COMMAND_LIMITS, COMMAND_PERMISSION_BITS, deniedCommand, findCommand } from "../src/discord/commands.ts";
 import { interactionPermissions } from "../src/discord/manage.ts";
 import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } from "../src/runtime/index.ts";
-import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
+import { BUNDLE_LIMITS, codeOf } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import { assembleTemplate, TEMPLATES } from "../src/templates/assemble.ts";
 import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, Feeds, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue, TwitchHost } from "../src/types.ts";
@@ -56,9 +56,6 @@ export const IDS = {
 export const OWNER = IDS.ada;
 const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.cy]: "Cy" };
 const permissionBits = (permissions: CommandPermission[]) => permissions.reduce((all, permission) => all | COMMAND_PERMISSION_BITS[permission], 0n);
-/** A bot's code as check bundles and typechecks it (src/api/bots.ts, codeOf): not its notes, and not its pages. */
-const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
-
 /**
  * Who a module's page data and methods are tried as (`rig.pageAs`). `rights` is what camel says of them, `holds` what
  * Discord says they hold in `guild` (null: not in that server; "all": the server's owner). The two differ on purpose:
@@ -287,6 +284,16 @@ export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, stri
     leveling_ignoredRoles: "ignoredRoles", leveling_role: null,
   },
   trivia: { trivia_channels: "channels", trivia_dailyChannel: "dailyChannel" },
+  character: { character_chatChannels: "chatChannels", character_quietChannels: "quietChannels" },
+  roblox: {
+    roblox_linkedRole: "linkedRole", roblox_logChannel: "logChannel", roblox_rankLog: "rankLog",
+    roblox_gameChannel: "gameChannel", roblox_rankRoles: "rankRoles",
+  },
+  // streams_where and streams_ping pick one followed channel's own channel and role (a row, not a setting).
+  streams: {
+    streams_channel: "channel", streams_ping_role: "pingRole", streams_member_channel: "memberChannel",
+    streams_where: null, streams_ping: null,
+  },
   welcome: {
     welcome_channel: "channel", welcome_goodbye_channel: "goodbyeChannel", welcome_log_channel: "logChannel",
     welcome_roles: "autoRoles", welcome_bot_roles: "botRoles", welcome_agree_role: "agreeRole",
@@ -444,6 +451,8 @@ export class TemplateRig {
   readonly refuseRoles = new Map<string, string>();
   /** Discord actions an event may make, as on the live host. Only a test that raises a module's own limit past it lifts this. */
   discordActionCap = 200;
+  /** ctx.othersServer for the next events and page calls: someone else's server (reached by the public link, or a stranger's on an own app). False without a server, as live. */
+  othersServer = false;
   /**
    * Errors any ctx.discord call throws, by method ("kick", "ban", "timeout", "deleteMessage", "addRole", "dm",
    * "createThread"…), or by method and one of its ids ("kick:<user>", "send:<channel>", "addRole:<role>"); and
@@ -850,6 +859,7 @@ export class TemplateRig {
     const alarms = this.alarmsFor(event.guild);
     const host: BotHost = {
       commandPrefix: async () => this.commandPrefix,
+      othersServer: async () => this.othersServer && !!event.guild,
       discord: discord as unknown as BotHost["discord"],
       // A game server's status (ctx.games): offline, unless a module's tests stub it.
       games: { status: async () => ({ online: false, players: { online: 0, max: 0 }, latencyMs: 0 }) as never },

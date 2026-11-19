@@ -2,6 +2,7 @@
 // id), with its own destination and ping role, and its current or last stream and alert. A change to a row is made on
 // the row object, then saved whole with `saveRow` (one statement). ctx.shared.kv keeps the rest (youtube.ts, members.ts).
 import type { Ctx } from "camel-bots";
+import { FEATURED, HANDLES, LOOKUPS, OTHERS_SHARE } from "./config.ts";
 
 export const MIGRATIONS = [
   `create table if not exists streams_channels (guild_id text not null, platform text not null, key text not null, ext_id text,
@@ -29,7 +30,7 @@ export interface Channel {
   /** The live alert: its message, channel and first line (kept as posted, so edits never ping). */
   alert_id: string | null; alert_channel: string | null; alert_line: string | null;
   last_ping_at: number | null; burst_at: number | null; burst_n: number; burst_message: string | null;
-  skipped: "unsafe" | "topic" | "mature" | "role" | null; shorts: number;
+  skipped: "unsafe" | "topic" | "mature" | "role" | "unchecked" | null; shorts: number;
 }
 
 /** A new row, before it is saved. */
@@ -101,6 +102,97 @@ export async function counts(ctx: Ctx, guild: string): Promise<{ server: number;
     "select coalesce(sum(source <> 'member' and state <> 'blocked'), 0) as server, coalesce(sum(source = 'member' and state = 'on'), 0) as members from streams_channels where guild_id = ?", guild);
   return row ?? { server: 0, members: 0 };
 }
+
+/**
+ * The owner's own servers, as streams has seen them (`streams:own:<guild>`, shared kv): every other server's rows are
+ * in others' pool, so a server not seen since this release counts as someone else's until it is (it fails closed).
+ */
+const ownPrefix = "streams:own:";
+/**
+ * The manifest's own channels (FEATURED now, and any a server has as a FEATURED row), as row keys: their uploads feed
+ * and Twitch follow cost camel nothing new, whichever server's row has them.
+ */
+const featuredKeys = () => JSON.stringify(FEATURED.map(entry => (entry.platform === "twitch" ? entry.id.toLowerCase() : entry.id)));
+/** The pool's SQL reads the kv table, which camel makes at the store's first kv call: a bot that never made one yet. */
+const kvReady = (ctx: Ctx) => ctx.shared.kv.get(`${ownPrefix}`);
+/** The parameters of the SQL's "not one of the owner's noted servers" (written out in each query). */
+const notOwn = [ownPrefix.length + 1, ownPrefix, "streams:own;"] as const;
+/**
+ * Note this event's server as the owner's when camel says so (`ctx.othersServer` false), or take the note back when
+ * camel says it's someone else's now (handed over, or an editor removed from the bot): staff's Add, the setup card,
+ * the page's settings, a member's link. True when this call changed the note, which a page method's refusal would undo
+ * (Add then answers in words instead).
+ */
+export async function noteOwn(ctx: Ctx, guild: string): Promise<boolean> {
+  const key = `${ownPrefix}${guild}`, noted = Boolean(await ctx.shared.kv.get(key));
+  if (ctx.othersServer === false && !noted) { await ctx.shared.kv.set(key, { at: Date.now() }); return true; }
+  if (ctx.othersServer === true && noted) { await ctx.shared.kv.delete(key); return true; }
+  return false;
+}
+/**
+ * What others' servers follow together: YouTube feeds (a channel with Shorts is 2) and Twitch channels, each once. A
+ * FEATURED channel (the manifest's own: on the FEATURED list, or a FEATURED row somewhere) costs camel nothing new,
+ * but only its uploads feed and its Twitch follow are the manifest's: its Shorts feed, watched from code, counts.
+ */
+async function othersPool(ctx: Ctx, guild: string, key: string | null): Promise<{ feeds: number; twitch: number; has: boolean; hasShorts: boolean }> {
+  await kvReady(ctx);
+  const [row] = await ctx.shared.sql.query<{ feeds: number; twitch: number; has: number | null; shorts: number | null }>(`select
+      count(distinct case when platform = 'youtube' and key not in (select value from json_each(?))
+        and key not in (select key from streams_channels where source = 'config') then key end)
+        + count(distinct case when platform = 'youtube' and shorts = 1 then key end) as feeds,
+      count(distinct case when platform = 'twitch' and key not in (select value from json_each(?))
+        and key not in (select key from streams_channels where source = 'config') then key end) as twitch,
+      max(key = ?) as has, max(key = ? and platform = 'youtube' and shorts = 1) as shorts
+    from streams_channels where state <> 'blocked'
+      and (guild_id = ? or guild_id not in (select substr(key, ?) from kv where key >= ? and key < ?))`,
+    featuredKeys(), featuredKeys(), key ?? "", key ?? "", guild, ...notOwn);
+  return { feeds: Number(row?.feeds ?? 0), twitch: Number(row?.twitch ?? 0), has: Boolean(row?.has), hasShorts: Boolean(row?.shorts) };
+}
+/**
+ * Whether following `key` (null: an @name not looked up yet) in this server would take others' servers past their
+ * half (OTHERS_SHARE): only what it adds counts (a channel another of them follows already costs nothing, its Shorts
+ * feed 1 when it has none yet). In one of the owner's servers, never: it notes the server as theirs instead. In an
+ * others' server its own rows always count, whatever note it had.
+ */
+export async function overShare(ctx: Ctx, guild: string, platform: Platform, key: string | null, shorts = false): Promise<boolean> {
+  await noteOwn(ctx, guild);
+  if (ctx.othersServer !== true) return false;
+  const pool = await othersPool(ctx, guild, key), keyed = key !== null && pool.has;
+  if (platform === "twitch") return !keyed && pool.twitch + 1 > OTHERS_SHARE.twitch;
+  const cost = (keyed ? 0 : 1) + (shorts && !(key !== null && pool.hasShorts) ? 1 : 0);
+  return cost > 0 && pool.feeds + cost > OTHERS_SHARE.feeds;
+}
+/** Whether turning Shorts on in this others' server would: one feed more for each of its YouTube channels without one in the pool. */
+export async function shortsOverShare(ctx: Ctx, guild: string): Promise<boolean> {
+  await noteOwn(ctx, guild);
+  if (ctx.othersServer !== true) return false;
+  await kvReady(ctx);
+  // A FEATURED channel's Shorts feed is watched from code, so it counts too.
+  const [row] = await ctx.shared.sql.query<{ n: number }>(`select count(distinct key) as n from streams_channels
+    where guild_id = ? and platform = 'youtube' and state <> 'blocked' and shorts = 0
+      and key not in (select key from streams_channels where platform = 'youtube' and shorts = 1 and state <> 'blocked'
+        and (guild_id = ? or guild_id not in (select substr(key, ?) from kv where key >= ? and key < ?)))`, guild, guild, ...notOwn);
+  const more = Number(row?.n ?? 0);
+  return more > 0 && (await othersPool(ctx, guild, null)).feeds + more > OTHERS_SHARE.feeds;
+}
+/**
+ * One outside lookup (a Twitch read, a YouTube feed read, an @name), counted before it's made: per minute, and @names
+ * per day too (LOOKUPS, HANDLES). Each of the owner's servers has its own count; servers the owner doesn't run share
+ * one (`streams:lookups:others`), so more of them don't add up to more. The words to say instead, or null.
+ */
+export async function spendLookup(ctx: Ctx, guild: string, handle = false): Promise<"minute" | "day" | null> {
+  const others = ctx.othersServer === true, now = Date.now(), key = others ? "streams:lookups:others" : `streams:lookups:${guild}`;
+  const minute = Math.floor(now / 60_000), day = Math.floor(now / 86_400_000);
+  const used = await ctx.shared.kv.get<{ minute: number; n: number; day: number; handles: number }>(key);
+  const n = used?.minute === minute ? used.n : 0, handles = used?.day === day ? used.handles : 0;
+  if (n >= (others ? LOOKUPS.others : LOOKUPS.perMinute)) return "minute";
+  if (handle && handles >= (others ? HANDLES.others : HANDLES.perDay)) return "day";
+  await ctx.shared.kv.set(key, { minute, n: n + 1, day, handles: handles + (handle ? 1 : 0) });
+  return null;
+}
+
+/** The plain words for a follow past others' half (OTHERS_SHARE). */
+export const OVER_SHARE = "The bot's owner has set how many channels other servers can follow, and that's reached.";
 
 /** Whether any server following a YouTube channel posts its Shorts (so the bot watches its Shorts feed). */
 export async function anyShorts(ctx: Ctx, key: string): Promise<boolean> {

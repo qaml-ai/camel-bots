@@ -963,6 +963,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     readonly config: Readonly<ConfigValues>;
     /** The bot's current name on the shared app ("mochi" for /mochi end), or "" on its own app (/end). */
     readonly commandPrefix: string;
+    /** True when this server was reached through the bot's public link, or when the bot is on its own app and the server's Discord owner is not on the owner's side (the bot's owner or one of its editors). False with no server. Looked up only for code that names `othersServer`. */
+    readonly othersServer: boolean;
     webhooks: WebhookApi; crypto: WebhookCrypto;
     feeds: Feeds;
     /** Answer the event: a reply to a message, or the response to a command or component. */
@@ -1224,10 +1226,12 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     /** The app's highest role in this server, or null for only @everyone. Needs `roles` or `moderation`. */
     botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
     /**
-     * A role's name and whether anyone may mention it; null when it isn't in the server. Needs no capability.
-     * Pass undefined for the event's server (or the bot's only server when the event has none).
+     * A role's name, whether anyone may mention it, and whether Discord manages it (`managed`: a bot's or an
+     * integration's own role, such as Server Booster or a Twitch subscriber role, which nobody can give or take); null
+     * when it isn't in the server. Needs no capability. Pass undefined for the event's server (or the bot's only server
+     * when the event has none).
      */
-    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null>;
+    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean; managed: boolean } | null>;
     /**
      * A member's roles and when they joined; null when they aren't in the server. Needs nothing in the manifest (no
      * permission, no Server Members intent): a staff check by role (`roles.some(…)`) asks servers for nothing.

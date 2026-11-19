@@ -272,7 +272,39 @@ reorder in any of its trees: `tree.methods`) is refused as a missing one, 403 `p
 access", before anything runs. A bot can have one: an update never adds a module's page the bot never had, and an owner
 can delete a page. So every method that runs gets the Field checks of the pages that offer it (below). Which pages offer it is the bot's,
 not the caller's: who may call it is the access check's, and a Field the caller's own pages don't offer takes nothing
-from them. Data handlers only read, and stay callable without a page.
+from them.
+
+**A read runs only as a page fetches it.** The same goes for a data handler that no tree of the version fetches
+(`tree.data`, which holds every `bot.data(…)` a page writes: in a value, a `when`, a label, a live part, a Window).
+A bot can have one: the owner deletes a module's page and keeps its export, the owner's own module has `ui`, or one
+module's page brings the export while another's is skipped. It's bot-level too (2026-11-18, the update path's review,
+finding A1): a page the caller can't open still counts, and who may read is the access check's. The generated Settings
+page fetches nothing, so a bot with only it reads nothing through the page API.
+
+**An argument runs only as a page sends it.** A call carrying an argument name that no offering of its handler sends,
+in any tree of the version, is refused the same way: 403 `page_forbidden`, before anything runs (`pageOfferedArgs` in
+`src/api/page-fields.ts`, 2026-11-18). So a page that still names a method but has lost the Field that checks one of
+its args (an owner's edit, or an update that adds an arg while an old page stays) never lets that arg run unchecked.
+Only names are checked against the trees. A Button's `args={{ case: row.case_id }}` offers `case`, whatever the row
+gives, and a picker's value still gets its Field check (below). The names are the ones the web sends:
+- to a method: its Fields, FieldLists and Switches (a Switch's name, "on" unless it gives one), the `args` of each
+  Button, Form (for its Submits too), Switch and reorder (`reorderArgs`), and a reorder's `ids`. A FieldList's row keys
+  are its own check.
+- to a data handler: the args of each of its fetches (a list's first state included), `q` over a list with `search`,
+  and every name a Form sends over a fetch that a live Message, Modal, Text or Tag in it reads for its own words (a
+  Message's or Modal's `of`, a Text's words and `zone`, a Tag's `text` and `tone`: `livePartFetches`). A read the part
+  uses only in a `when`, an `unless` or a Message's `time` takes none of the Form's names, since the web sends it none
+  and no Field checks them there.
+
+A handler's arg that no page sends (an option kept for an old page, or for a later one) can't be reached from a page
+until one sends it. Nothing else calls the page routes: the web takes every name from the tree it draws.
+
+**This doesn't say who may send a name.** The names are the bot's, from every page, as the methods are, so rights stay
+the access check's. Anyone who may call a method may send any name some page sends to it, even one only a staff part
+or a page they can't open sends: a member calling a member-access method can send the `force` that only the staff
+Button writes. An arg is checked only by its own Field (a picker's value is refused if it isn't this server's, and a
+checked Field the caller's own pages don't hold takes nothing from them). An `args` name and a plain text, number or
+select Field are never checked, so the handler decides what each caller may do with them (`call.rights`).
 
 **Reads cannot write.** A data handler runs with `beginEvent(…, { readOnly: true })`, as #677 does in
 `src/storage/bot-database.ts`. The host refuses these in reads:
