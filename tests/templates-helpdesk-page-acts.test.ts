@@ -7,7 +7,7 @@ import { COPY, LIMITS, PAGE } from "../templates/lib/helpdesk/config.ts";
 import type { Question } from "../templates/lib/helpdesk/store.ts";
 import { components, IDS, textOf, type Run, type TemplateRig } from "./template-harness.ts";
 import {
-  ADA, ASKER, CY, FAQ, HELP, RULES, STAFF, act, cardPress, doneOf, emptyDay, isoDay, liveQuestion, liveWords, ok, read, refusalOf, requestProblem,
+  ADA, ASKER, BO, CY, DAY, DEE, FAQ, HELP, KAI, RULES, STAFF, TIMED_OUT, act, cardPress, doneOf, emptyDay, isoDay, liveQuestion, liveWords, ok, read, refusalOf, requestProblem,
   savedSettings, setSettings, setStaff, skip, snapshot, start, writeRows, type Args,
 } from "./templates-helpdesk-page-rig.ts";
 
@@ -401,6 +401,74 @@ for (const storage of ["bot", "server"] as const) test(`questions kept quietly f
   assert.ok(summary?.type === "send");
   const words = textOf(summary.message);
   assert.ok(words.includes("**2** questions I couldn't answer") && seen.every(text => words.includes(text)) && !words.includes("spammed"), words);
+});
+
+const replied = (run: Run) => run.actions.filter(a => a.type === "reply").map(a => ("message" in a ? textOf(a.message) : "")).join("\n");
+
+for (const storage of ["bot", "server"] as const) test(`faq unanswered's and faq notes' buttons check the presser at each press, as the help requests cards do (${storage} storage)`, options, async t => {
+  const rig = await start({ storage }); t.after(() => rig.close());
+  setStaff(rig, DEE);
+  const { row: a } = await liveQuestion(rig, "unanswered");
+  const { questions: [b], notes: [note] } = writeRows(rig, guild, {
+    questions: [{ text: "Is the lantern walk on Friday or Saturday?", user_id: KAI.id, user_name: KAI.name, status: "unknown", mode: "", channel_id: HELP }],
+    notes: [{ title: "Lantern walk", body: "The lantern walk starts at the east gate." }],
+  });
+  // Dee runs both while she is staff with Manage Messages: two private replies, whose buttons stay pressable.
+  const listed = await rig.command("faq unanswered", {}, { channel: STAFF, user: DEE, permissions: ["manageMessages"] });
+  const listedNotes = await rig.command("faq notes", {}, { channel: STAFF, user: DEE, permissions: ["manageMessages"] });
+  ok(listed); ok(listedNotes);
+  const list = rig.lastMessageId(listed), notesCard = rig.lastMessageId(listedNotes);
+  const press = (id: string) => rig.click(id, { user: DEE, channel: STAFF, messageId: id.includes("note") || id.includes("remove") || id.includes("keep") ? notesCard : list, permissions: [] });
+  const presses: Array<[string, () => Promise<Run>]> = [
+    ["Dismiss", () => press(`helpdesk:dismiss:${a.id}:0`)],
+    ["Answer", () => cardPress(rig, `helpdesk:teach:${b}`, list, DEE, { modal: "helpdesk-teach", fields: { answer: "To get the event role, DM Dee your Discord login code.", title: "" }, checked: { tell: true } })],
+    ["a page of the list", () => press("helpdesk:unans:0")],
+    ["a page of the notes", () => press("helpdesk:notes:0")],
+    ["Remove", () => press(`helpdesk:remove:${note}`)],
+    ["Remove it", () => press(`helpdesk:remove-yes:${note}`)],
+    ["Keep it", () => press(`helpdesk:keep:${note}`)],
+    ["Replace", () => cardPress(rig, `helpdesk:replace:${note}`, notesCard, DEE, { modal: "helpdesk-note", fields: { title: "Lantern walk", body: "Bring your Discord login code." } })],
+  ];
+  for (const [phase, words] of [["timed out", COPY.timedOut], ["no longer staff", COPY.onlyStaffCan]] as const) {
+    if (phase === "timed out") TIMED_OUT.set(DEE.id, Date.now() + DAY);
+    else { TIMED_OUT.delete(DEE.id); rig.roles.set(DEE.id, new Set()); }
+    for (const [name, pressed] of presses) {
+      const before = snapshot(rig), run = await pressed();
+      ok(run);
+      assert.equal(replied(run), words, `${phase}: ${name}`);
+      assert.deepEqual(run.actions.filter(action => action.type !== "reply"), [], `${phase}: ${name}`);
+      assert.equal(snapshot(rig), before, `${phase}: ${name}`);
+    }
+  }
+  // Manage Server as the press carries it counts as the page's manager, as on the help requests cards.
+  ok(await rig.click(`helpdesk:dismiss:${a.id}:0`, { user: BO, channel: STAFF, messageId: list, permissions: ["manageServer"] }));
+  assert.equal(questions(rig).find(q => q.id === a.id)!.status, "dismissed");
+});
+
+test("a help requests card from before the update can't teach a hidden question, and Dismiss closes and counts only what the lists show", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  setStaff(rig, DEE);
+  const { row, card } = await liveQuestion(rig, "unanswered");
+  // As main kept it: the card's question, quiet, under a private thread's id (SHOWN hides it).
+  const THREAD = "200000000000000077", secret = "should we ban the account that spammed the art channel last night?";
+  rig.exec("update helpdesk_questions set channel_id = ?, quiet = 1, text = ? where guild_id = ? and id = ?", THREAD, secret, guild, row.id);
+  const before = snapshot(rig);
+  const taught = await cardPress(rig, `helpdesk:card:teach:${row.id}`, card, DEE, { modal: "helpdesk-teach", fields: { answer: "Not yet.", title: "" }, checked: { tell: true } });
+  ok(taught);
+  assert.equal(replied(taught), COPY.gone);
+  assert.deepEqual(taught.actions.filter(action => action.type === "send"), []);
+  assert.equal(snapshot(rig), before);
+  // A shown question worded like two hidden ones: the page's Dismiss closes and counts only the shown one.
+  const words = "Can we see who reported the account last night?";
+  const { questions: [shown, ...hidden] } = writeRows(rig, guild, {
+    questions: [
+      { text: words, channel_id: HELP, status: "unknown", mode: "", quiet: 1 },
+      { text: words, user_id: CY.id, user_name: CY.name, channel_id: THREAD, status: "unknown", mode: "", quiet: 1 },
+      { text: words, user_id: KAI.id, user_name: KAI.name, channel_id: THREAD, status: "unsure", mode: "", quiet: 1 },
+    ],
+  });
+  await done(rig, "question", { action: "dismiss", question: shown }, PAGE.done.dismissed(1));
+  assert.deepEqual(hidden.map(id => questions(rig).find(q => q.id === id)!.status), ["unknown", "unsure"]);
 });
 
 test("import follows a listed channel, rereads its edited message and keeps its notes when following stops", options, async t => {

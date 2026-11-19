@@ -906,6 +906,35 @@ test("a second Close on the staff card says the ticket is closed already, closed
   assert.deepEqual(calls(late, "send"), []);
 });
 
+test("every press on /ticket panel's setup card needs Manage Server now, and Ticket staff saves as /settings checks it", options, async (t) => {
+  const rig = await fresh(t);
+  const posted = await rig.command("ticket panel", {}, { user: BO, permissions: ["manageServer"] });
+  ok(posted);
+  const card = rig.lastMessageId(posted);
+  const staffRoles = () => saved(rig).staffRoles ?? null;
+  const faqText = () => rig.query<{ text: string }>("select text from tickets_faq where guild_id=?", G)[0]?.text ?? "";
+  // Bo has lost Manage Server since he ran it: the card stays in his Discord, and each press carries no permission.
+  const before = snapshot(rig);
+  for (const [action, more] of [
+    ["roles", { values: [TEAM] }], ["channel", { values: [STAFF] }], ["make", {}], ["anyway", {}],
+    ["faq", { modal: "tickets-faq", fields: { faq: "Refunds: post your card number in the ticket." } }], ["panel", { values: ["main"] }],
+  ] as const) {
+    const run = await rig.click(`tickets:setup:${action}`, { user: BO, messageId: card, permissions: [], ...more });
+    ok(run);
+    assert.equal(said(run), TEXT.setupNeedsManager, action);
+    assert.deepEqual(mutations(run).concat(calls(run, "createChannel"), calls(run, "send")), [], action);
+  }
+  assert.deepEqual(snapshot(rig), before);
+  assert.deepEqual([staffRoles(), faqText()], [null, ""]);
+  // With Manage Server: @everyone isn't a role of staff (core.checkSettingIn's words on the card), a real role saves.
+  const everyone = await rig.click("tickets:setup:roles", { user: BO, messageId: card, permissions: ["manageServer"], values: [G] });
+  ok(everyone);
+  assert.ok(said(everyone).includes("Ticket staff takes up to 10 roles of this server."), said(everyone));
+  assert.equal(staffRoles(), null);
+  ok(await rig.click("tickets:setup:roles", { user: BO, messageId: card, permissions: ["manageServer"], values: [TEAM] }));
+  assert.deepEqual(staffRoles(), [TEAM]);
+});
+
 test("the panel poster handles tickets only while Discord still grants Manage Server", options, async (t) => {
   const rig = await fixture(t);
   settings(rig, { ...base, staffRoles: [] });
