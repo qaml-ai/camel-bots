@@ -196,6 +196,14 @@ export const COPY = {
     notBack && `I couldn't give ${notBack} back to ${user} when their application was reopened.`,
     `Give my role Manage Roles and drag it above ${all} in Server Settings › Roles, then change their roles by hand.`,
   ].filter(Boolean).join(" "),
+  /** The same line for several members: up to a few named (mentions), then how many more. */
+  reopenRolesMany: (users: string, more: number) => `I couldn't change roles back for ${users}${more ? ` and ${more} more` : ""} when their applications were reopened. Give my role Manage Roles and drag it above those roles in Server Settings › Roles, then change their roles by hand.`,
+  /** Recheck on that line: nothing is retried by itself. */
+  rolesBackRecheck: "Cleared. I don't take those roles back again by myself, so change their roles by hand if you haven't.",
+  /** Recheck on the review channel's line: the sync ran again, whole or not. */
+  reviewAccessFixed: "Checked again. The review channel lets in exactly who reviews now.",
+  reviewAccessStill: "Checked again. Discord still refused some of it, so the line is back.",
+  reviewAccessBusy: "Discord is busy, so I'll check again in a minute. The line stays until then.",
   pingRoleOff: (role: string) => `${role} can't be pinged: it isn't mentionable. Turn on Allow anyone to @mention this role in its settings (Server Settings › Roles), or pick another role.`,
 
   // The builder (`apply positions`, builder.ts).
@@ -345,6 +353,8 @@ export const PAGE = {
       !kept && !notBack && `The bot couldn't change ${name}'s roles back when their application was reopened.`,
       `Give the bot's role Manage Roles and move it above ${all || "them"} in Server Settings, then change their roles by hand.`,
     ].filter(Boolean).join(" "),
+    /** The same for several members: names, then how many more. */
+    reopenRolesMany: (names: string, more: number) => `The bot couldn't change roles back for ${names}${more ? ` and ${more} more` : ""} when their applications were reopened. Give the bot's role Manage Roles and move it above those roles in Server Settings, then change their roles by hand.`,
     /** Role names, "" for none: the roles who review that can't see the channel, and those that left that still can. */
     reviewAccess: (notIn: string, stillIn: string) => `The bot couldn't change who can see the review channel it made.${notIn ? ` ${notIn} can't see new applications there.` : ""}${stillIn
       ? ` ${stillIn} can still read new applications there, though they don't review any more.` : ""} Give the bot's role Manage Roles and Manage Channels there, or change it by hand.`,

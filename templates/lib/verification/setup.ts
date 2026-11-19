@@ -9,7 +9,7 @@ import type { CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutMessag
 import { COLORS, channelMention, errorText, idParts, isBusy, privately, roleMention, type Timer } from "../core/index.ts";
 import { CHANNELS, DAY, GAME, GIVE_ALL_MAX, ROLE_CHANGES_PER_MINUTE, SAFETY_DAYS, SAFETY_GROWTH, TEXT } from "./config.ts";
 import type { VerificationCore, VerificationSettings } from "./settings.ts";
-import { countEvents, getServer, saveServer, type Server } from "./store.ts";
+import { EMPTY_SERVER, countEvents, getServer, saveServer, type Server } from "./store.ts";
 import { buttons, panelCard, type PanelMode } from "./views.ts";
 import { robloxApi } from "./roblox.ts";
 import { channelsCard, channelsClick, makeVerify, verifyChannelChanged, verifyChannelRights } from "./channels.ts";
@@ -102,11 +102,22 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Verifi
   if (step === "done") {
     const now = Date.now();
     const before = await getServer(ctx, guild);
+    // The warnings first, before anything is saved (ruling 62): Discord saying wait ticks nothing and says so, so the
+    // @everyone warning is never lost behind a ✅. They read only what step 2 doesn't change (hidden, the panel's channel).
+    let warnings: string[];
+    try {
+      warnings = await gateWarnings(ctx, guild, await core.settings(guild), { ...EMPTY_SERVER, ...before });
+    } catch (error) {
+      if (!isBusy(error)) throw error;
+      // Nothing changed, and the card keeps its I've done it button.
+      await ctx.reply(privately(TEXT.cantCheckNow)).catch(() => undefined);
+      return;
+    }
     // started_at is the gate's start, set the first time step 2 is done: pressing I've done it again must not make
     // people who joined since look like members from before setup.
-    const server = await saveServer(ctx, guild, { step2_at: now, ...((before?.step2_at ?? null) === null ? { started_at: now } : {}) });
+    await saveServer(ctx, guild, { step2_at: now, ...((before?.step2_at ?? null) === null ? { started_at: now } : {}) });
     await armCleanup(core, guild);
-    return edit(async () => checklist(ctx, core, guild, caller, await gateWarnings(ctx, guild, await core.settings(guild), server)));
+    return edit(() => checklist(ctx, core, guild, caller, warnings));
   }
   if (step === "give") {
     const note = await giveEveryone(ctx, core, guild);

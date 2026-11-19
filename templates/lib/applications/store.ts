@@ -121,7 +121,7 @@ export interface Notes {
 }
 
 /** At a decision: they had left, the position gives no role, the thread was gone, verification said no, take-aways it couldn't take. */
-export interface Outcome { left?: boolean; noRole?: boolean; threadGone?: boolean; grantFailed?: boolean; takeFailed?: string[] }
+export interface Outcome { left?: boolean; noRole?: boolean; threadGone?: boolean; grantFailed?: boolean; takeFailed?: string[]; /** Still held from a Reopen that couldn't take them back, and not given by the position now. */ kept?: string[] }
 
 export interface App {
   guild_id: string; number: number; position_id: string; position_name: string; emoji: string; user_id: string; user_name: string; status: Status;

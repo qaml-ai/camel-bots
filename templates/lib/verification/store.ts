@@ -27,7 +27,7 @@ export const MIGRATIONS = [
 export type Status = "started" | "verified" | "pending" | "denied" | "approved" | "removed";
 export type EventKind = "start" | "pass" | "miss" | "join" | "staff" | "kick";
 
-const EMPTY_SERVER = {
+export const EMPTY_SERVER = {
   started_at: null as number | null, panel_channel: null as string | null, panel_message: null as string | null, verify_channel: null as string | null,
   made_channel: 0, hidden: 0, setup_by: "", step2_at: null as number | null, alert_channel: null as string | null, alert_message: null as string | null,
   give_total: 0, plan: null as string | null, ai_note_day: "",

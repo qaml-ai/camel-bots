@@ -7,7 +7,8 @@ answer one question at a time in a private thread, and hear the result there. Re
 ## How it works
 
 - `apply post-panel` posts the panel. With no review channel set, the bot makes a private `#staff-applications` for the
-  reviewers (`MAKE_REVIEW_CHANNEL` in `config.ts`), or takes back the one it made before while that's still there.
+  reviewers (`MAKE_REVIEW_CHANNEL` in `config.ts`), or takes back the one it made before while it's as the bot left it
+  (@everyone denied View, no role with View that the bot didn't let in); otherwise a new one, and the old is forgotten.
   Whoever posted it goes on the ping list, and reviews until reviewer or staff roles are set. The private setup card
   picks the role Staff gives, who reviews (Reviewer roles, checked as /settings checks them: `core.checkSettingIn`),
   and the review channel. `/apply records`' Post again is a reviewer's and never while timed out, as on the page.
@@ -18,6 +19,7 @@ answer one question at a time in a private thread, and hear the result there. Re
     role a sync may let in is on record before Discord changes, and only a whole sync records exactly who is in.
   - A busy Discord keeps the change, and the `sync` timer lets every role wanted in again and takes out the rest.
   - A refusal is the `review-access` problem (the page's Needs fixing and /settings), cleared by the next whole sync.
+    /settings' Recheck on it runs the sync again (`recheckReviewChannel`): the line comes back unless it's whole.
   - A channel made before this kept no record: it starts from who reviewed before the change, of the roles that see
     it, so a role a manager let in by hand stays. (From /settings, which can't say who reviewed before, nothing is
     taken out at that first change.) A deleted channel is forgotten.
@@ -33,9 +35,11 @@ answer one question at a time in a private thread, and hear the result there. Re
 - **Accept, Deny, Interview, Reopen, Give role** (`decide.ts`). Votes, notes, Full answers, Join thread (`votes.ts`).
   Accepted threads are archived; denied ones locked too (`LOCK_DENIED`, `LOCK_ACCEPTED`).
   - Reopen keeps each role it gave (`given_roles`) and took (`taken_roles`) on record until Discord changed it back.
-    One it couldn't is the application's `roles-back:<n>` problem (/settings and the page's Needs fixing: whose, which
-    roles, what to give the bot), and the reopen's answer says so, on the card and the page. A Deny keeps the record, so
-    a Reopen tries again; an Accept counts a role still held as given and clears the problem.
+    One it couldn't is on the module's one `roles-back` problem (`problems.ts`, from the applications holding such
+    roles: one member's names and roles, or up to 3 members and "and N more"), and the reopen's answer says so, on the
+    card and the page. A Deny keeps the record, so a Reopen tries again. An Accept counts a role still held as given;
+    one the position doesn't give now stays on record (`outcome.kept`) and on the line. Delete their records takes the
+    member off it; Recheck says it isn't retried by itself.
 - **Ending early** (`end.ts`): Cancel, Withdraw, running out of Time to finish (one nudge a day before). Answers go at
   once, the thread a minute later through the queue.
 - **Keeping** (`sweep.ts`): answers, AI notes, votes, notes and threads go Keep answers for (90 days) after a decision,
@@ -161,7 +165,8 @@ emoji goes out only as one the emoji Field takes.
   `no_cards`, `no_cards_line?` (why: no review channel set, or the one set refused), `no_panel_line?`, `help_line`, `problems` (`id text
   at channel?`, from `core.problems`: the text says "the channel", and the page shows `channel` by name; the module's
   own `roles` and `thread` problems in `PAGE.problem`'s words, the roles one naming who was last accepted without
-  their role, and every post problem by its `kind`, never Discord's or the host's words). No Discord read.
+  their role, and every post problem by its `kind`, never Discord's or the host's words; `review-access` and
+  `roles-back` in the words kept when they were raised, names included, `problem-words.ts`). No Discord read.
 - `applications_list`: `view` (waiting, history), `page` (1,000 at most), `limit` (25 at most), `q`, `position`, `show`
   (open, waiting, interview), `order` (oldest, newest), `outcome` (all, open, accepted, denied, withdrawn), `when` (all,
   30d, 90d, year). `rows`, `total`, `positions` (the Position filter's choices). A row:
