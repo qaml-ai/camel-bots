@@ -22,17 +22,20 @@ const robloxOf = (core: AppsCore) => (core as unknown as { module(id: string): R
 export type RoleProblem = { why: "everyone" | "managed" | "above" | "roblox"; role: string; rule?: boolean };
 
 /**
- * Why these roles can't be a position's (to give, or take away), or null when they can. With `rule`, roles to apply or
- * review with: never @everyone (everyone has it) nor a bot's or an integration's own role; role order doesn't matter.
+ * Why these roles can't be a position's (to give, or take away), or null when they can: the position roles check
+ * (thread A's rule, 2026-11-18; one for `core.checkIdsIn` once core has it). Gives and takes: never @everyone nor a
+ * bot's or an integration's own role (Discord refuses to give or take them), nor one at or above the bot's, nor (to
+ * give) one roblox keeps in step. With `rule`, roles to apply or review with (Needs, Reviewers instead): never @everyone
+ * (everyone has it); a bot's or an integration's role is fine (Server Booster, Twitch Subscriber), and role order
+ * doesn't matter. Callers check only the ids a save adds to Needs and Reviewers, so ids already kept stay as they were.
  */
 export async function roleProblem(ctx: Ctx, core: AppsCore, guild: string, roles: readonly string[], giving: boolean, rule = false,
   list = () => ctx.discord.listRoles(guild)): Promise<RoleProblem | null> {
   if (roles.includes(guild)) return { why: "everyone", role: guild, ...(rule ? { rule } : {}) };
-  if (!roles.length) return null;
+  if (rule || !roles.length) return null;
   const all = await list();
   const managed = roles.find(id => all.find(role => role.id === id)?.managed);
-  if (managed) return { why: "managed", role: managed, ...(rule ? { rule } : {}) };
-  if (rule) return null;
+  if (managed) return { why: "managed", role: managed };
   // Discord gives and takes only roles below the bot's own: said when the role is picked, not at the first Accept.
   const mine = await ctx.discord.botRole(guild).catch(() => null);
   const above = mine ? roles.find(id => (all.find(role => role.id === id)?.position ?? -1) >= mine.position) : undefined;
@@ -50,7 +53,7 @@ export async function roleProblem(ctx: Ctx, core: AppsCore, guild: string, roles
 function roleWordsFor(problem: RoleProblem): string {
   switch (problem.why) {
     case "everyone": return problem.rule ? COPY.everyoneRule : COPY.everyoneRole;
-    case "managed": return problem.rule ? COPY.managedRule(roleMention(problem.role)) : COPY.managedRole(roleMention(problem.role));
+    case "managed": return COPY.managedRole(roleMention(problem.role));
     case "above": return COPY.roleAboveBot(roleMention(problem.role));
     case "roblox": return COPY.robloxRole(roleMention(problem.role));
   }
@@ -239,7 +242,8 @@ export async function changePosition(ctx: Ctx, core: AppsCore, guild: string, po
       let listed: Promise<GuildRole[]> | undefined;
       for (const key of ["gives", "takes", "needs", "reviewers"] as const) {
         if (!change[key]) continue;
-        // Roles to apply or review with: only the ones added are checked, so a role made managed since never blocks a save.
+        // The position roles check (roleProblem). Roles to apply or review with: only the ones added are checked, so ids
+        // already kept stay as they were. Gives and takes: all of them, since each is given or taken at every Accept.
         const rule = key === "needs" || key === "reviewers", had = rule ? (key === "needs" ? position.requiredRoles : position.reviewerRoles) : [];
         const problem = await roleProblem(ctx, core, guild, change[key]!.filter(id => !had.includes(id)), key === "gives", rule, () => listed ??= ctx.discord.listRoles(guild));
         if (problem) return { ...refuse("invalid", roleWordsFor(problem)), problem };

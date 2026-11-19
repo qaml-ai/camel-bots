@@ -128,7 +128,7 @@ async function positionRefused(result: Extract<PositionResult, { ok: false }>, a
     const { why, role, rule } = result.problem;
     if (why === "everyone") return who.refuse(rule ? r.everyoneRule : r.everyone);
     const named = await roleNames(ctx, who.guild.id).name(role);
-    return who.refuse(rule && why === "managed" ? r.managedRule(named) : r[why](named));
+    return who.refuse(r[why](named));
   }
   if (result.question) return who.refuse(r[result.question]);
   if (result.why === "gone") return who.refuse(r.positionGone);

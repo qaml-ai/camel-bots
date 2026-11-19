@@ -552,7 +552,9 @@ days`), role select `Reviewers instead of the usual ones` (0-5), channel select 
 
 Refusals (private): `Pick one needs 2 to 25 choices, one per line.`, `{name} has 25 questions, the most it can have.`,
 `A new question needs its words.`, `A new position needs a name.`, `{role} is a bot's or an integration's role, so
-nobody can give it.`, `@everyone can't be given.`
+nobody can give it or take it away.` and `@everyone can't be given or taken away.` (roles it gives and takes away),
+`Everyone has @everyone, so it can't be a role to apply or review with. Pick another role.` (Needs one of these roles
+and Reviewers instead: a bot's or an integration's role is fine there, as Server Booster or Twitch Subscriber).
 
 Confirmations: `Remove {name}? It leaves the panel. Applications already sent stay in records.` (`Remove`, `Keep
 it`). `Use the bot's version of {name}? The changes made here to its name, description, what staff look for and

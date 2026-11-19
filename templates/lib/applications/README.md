@@ -108,8 +108,12 @@ channel, votes and notes included, as a channel message shows the same to everyo
 the roles an acceptance gave and gives back the ones it took, so it checks role order first (`core.mayActOn`, on the
 card and the page), when it changes any. Delete their records (`forgetRecords`, the card's and the page's) takes the staff
 roles or the owner, never one's own records and never while timed out, and deletes with one statement a table however
-many applications there are. A position's Needs and Reviewers instead refuse @everyone and a bot's or an
-integration's role, as Roles it gives and takes do.
+many applications there are. The position roles check (`roleProblem` in builder.ts, thread A's rule; one for
+`core.checkIdsIn` once core has it), on the page, the positions card and the setup card: Roles it gives and takes away
+refuse @everyone and a bot's or an integration's role (Discord would refuse to give or take them), a role at or above
+the bot's, and (to give) one roblox keeps in step; Needs and Reviewers instead refuse @everyone only (a bot's or an
+integration's role, like Server Booster or Twitch Subscriber, is fine), and only for the ids a save adds, so ids
+already kept stay as they were.
 
 - **Waiting**: the waiting list first (filters Position, Show, Order; search by name, user ID or number), then a By
   position table when there are two or more, then Ping me for new ones (a Switch). **History**: every sent application
