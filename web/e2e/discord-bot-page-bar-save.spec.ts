@@ -28,6 +28,8 @@ const save = (page: Page, name: string) => page.getByRole("button", { name, exac
 const barSave = (page: Page) => page.locator(".dash-save-box").getByRole("button", { name: "Save changes" });
 
 test("the bar's Save changes hides while the Form's own Save is on screen, and comes back when it is scrolled away", async ({ page }) => {
+  // A short window, so the form's Save can be scrolled out of it.
+  await page.setViewportSize({ width: 1440, height: 520 });
   await open(page, "k4-welcome");
   await page.getByLabel("Message", { exact: true }).fill("Hey {user}, welcome to **{server}**!");
   const bar = page.locator(".dash-save-box");
@@ -52,7 +54,8 @@ const SHOTS = process.env.SHOTS ? process.env.SHOT_PREFIX ?? "after" : null;
 test("shots: one and two changed Forms, their Saves on screen and scrolled away", async ({ page }) => {
   test.skip(!SHOTS, "set SHOTS=1 to take screenshots");
   test.setTimeout(240_000);
-  const width = page.viewportSize()!.width;
+  const width = Number(process.env.SHOT_W ?? 1440);
+  await page.setViewportSize({ width, height: width < 600 ? 844 : 700 });
   const shot = async (n: string, name: string) => { await page.waitForTimeout(250); await page.screenshot({ path: `${DIR}/${SHOTS}-${n}-${name}-${width}.png`, animations: "disabled" }); };
   const questions = save(page, "Save questions"), replies = save(page, "Save replies"), roles = save(page, "Save panel");
 
