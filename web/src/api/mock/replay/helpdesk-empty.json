@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795111303080,
+  "recordedAt": 1795111671647,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "e256c949fca1e0d1",
+    "sourceHash": "bcaf773fd2ad49c9",
     "root": {
       "t": "Page",
       "p": {
@@ -717,6 +717,34 @@
                           "args": {
                             "args": {
                               "action": {
+                                "lit": "take"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "I'll take it"
+                          },
+                          "when": {
+                            "row": [
+                              "can_take"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
                                 "lit": "answer"
                               },
                               "question": {
@@ -907,62 +935,6 @@
                           "args": {
                             "args": {
                               "action": {
-                                "lit": "uncheck"
-                              },
-                              "question": {
-                                "row": [
-                                  "id"
-                                ]
-                              }
-                            }
-                          },
-                          "label": {
-                            "lit": "Clear the mark"
-                          },
-                          "when": {
-                            "row": [
-                              "can_uncheck"
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "helpdesk_question"
-                          },
-                          "args": {
-                            "args": {
-                              "action": {
-                                "lit": "take"
-                              },
-                              "question": {
-                                "row": [
-                                  "id"
-                                ]
-                              }
-                            }
-                          },
-                          "label": {
-                            "lit": "I'll take it"
-                          },
-                          "when": {
-                            "row": [
-                              "can_take"
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "Button",
-                        "p": {
-                          "action": {
-                            "lit": "helpdesk_question"
-                          },
-                          "args": {
-                            "args": {
-                              "action": {
                                 "lit": "done"
                               },
                               "question": {
@@ -978,6 +950,34 @@
                           "when": {
                             "row": [
                               "can_done"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "uncheck"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Clear the mark"
+                          },
+                          "when": {
+                            "row": [
+                              "can_uncheck"
                             ]
                           }
                         }
@@ -3562,6 +3562,34 @@
                   "args": {
                     "args": {
                       "action": {
+                        "lit": "take"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "I'll take it"
+                  },
+                  "when": {
+                    "row": [
+                      "can_take"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
                         "lit": "answer"
                       },
                       "question": {
@@ -3752,62 +3780,6 @@
                   "args": {
                     "args": {
                       "action": {
-                        "lit": "uncheck"
-                      },
-                      "question": {
-                        "row": [
-                          "id"
-                        ]
-                      }
-                    }
-                  },
-                  "label": {
-                    "lit": "Clear the mark"
-                  },
-                  "when": {
-                    "row": [
-                      "can_uncheck"
-                    ]
-                  }
-                }
-              },
-              {
-                "t": "Button",
-                "p": {
-                  "action": {
-                    "lit": "helpdesk_question"
-                  },
-                  "args": {
-                    "args": {
-                      "action": {
-                        "lit": "take"
-                      },
-                      "question": {
-                        "row": [
-                          "id"
-                        ]
-                      }
-                    }
-                  },
-                  "label": {
-                    "lit": "I'll take it"
-                  },
-                  "when": {
-                    "row": [
-                      "can_take"
-                    ]
-                  }
-                }
-              },
-              {
-                "t": "Button",
-                "p": {
-                  "action": {
-                    "lit": "helpdesk_question"
-                  },
-                  "args": {
-                    "args": {
-                      "action": {
                         "lit": "done"
                       },
                       "question": {
@@ -3823,6 +3795,34 @@
                   "when": {
                     "row": [
                       "can_done"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "uncheck"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Clear the mark"
+                  },
+                  "when": {
+                    "row": [
+                      "can_uncheck"
                     ]
                   }
                 }
