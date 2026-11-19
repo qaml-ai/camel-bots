@@ -166,7 +166,8 @@ test("the /settings fix denies a non-staff press only after a legacy bot is upda
   assert.equal(before.outcome.ok, true, before.outcome.error);
   assert.ok(before.actions.some(action => action.type === "edit"));
   assert.match(JSON.stringify(runtime.query("select * from core_settings")), /America\/New_York/);
-  assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
+  // Asked for: the help desk's newer form (helpdesk-teach-private) changes the manifest, which holds an automatic update.
+  assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).status, "applied");
   await runtime.update(await w.liveFiles());
   const settings = runtime.query("select * from core_settings");
   const after = await click();
@@ -177,7 +178,8 @@ test("the /settings fix denies a non-staff press only after a legacy bot is upda
 });
 
 test("a shared bot's update is skipped with its reason, never written, and applied once it is unshared", options, async t => {
-  const w = await rig(t, { files: await v1(["helpdesk"]) });
+  // The core-only v1 bot: a help desk's update changes its manifest (a newer form), which holds an automatic update.
+  const w = await rig(t);
   const before = await w.counts();
   const files = await w.liveFiles();
   // Shared (src/api/sharing.ts): its manager agent alone writes its draft, and an automatic update has nobody to brief it for.

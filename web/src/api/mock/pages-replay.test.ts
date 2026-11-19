@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { isPageNode, resolveProps, resolvePath, type PageNode, type PageProp, type PageTree } from "@shared/pages";
 import { controlsOf, firstState, listArgs } from "@/pages/discord/bot/page/controls";
 import { fetchArgs } from "@/pages/discord/bot/page/host";
 import type { Api } from "../contract";
 import type { PageDataResult } from "../pages";
-import { REPLAYS } from "./pages-replay";
+import { loadRecording, REPLAY_NAMES, replayNamesOf, type Recorded } from "./pages-replay";
 
 // The recorded pages (`?mockPages=replay-<module>`, pages-replay.ts): each recording loads and its page opens on
 // bot_mochi, and every fetch the renderer makes as the page opens, and in each Window for a row it opens from, has its
@@ -17,11 +17,12 @@ const asMember = { guild: null, preview: true, as: "member" as const };
 type Fetch = { name: string; args: Record<string, unknown> };
 
 let api: Api;
-async function load(module: string) {
+/** The mock, fresh, with `module`'s recording on bot_mochi (`?mockPages=replay-<module>`), or every module's own with null (`replay`). */
+async function load(module: string | null) {
   vi.resetModules();
   const stored = new Map<string, string>();
   const storage = { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); }, removeItem: (k: string) => { stored.delete(k); } };
-  vi.stubGlobal("window", { location: { origin: "http://localhost:5178", search: `?mock=seeded&fast&mockPages=replay-${module}` }, sessionStorage: storage, localStorage: storage });
+  vi.stubGlobal("window", { location: { origin: "http://localhost:5178", search: `?mock=seeded&fast&mockPages=${module === null ? "replay" : `replay-${module}`}` }, sessionStorage: storage, localStorage: storage });
   ({ mockApi: api } = await import("./index"));
 }
 afterEach(() => {
@@ -89,8 +90,23 @@ const shifted = (value: unknown, by: number): unknown => JSON.parse(JSON.stringi
 /** A value with its times left out, to compare answers served at another moment. */
 const untimed = (value: unknown): unknown => JSON.parse(JSON.stringify(value), (_key, one) => (typeof one === "number" && one >= 1.5e12 && one <= 2.5e12 ? 0 : one));
 
-describe.each(Object.keys(REPLAYS))("the recorded %s page", name => {
-  const replay = REPLAYS[name]!, module = replay.module, base = name === module;
+// The mock reads a recording only when its page set needs one, so `replay` picks each module's own by name alone.
+test("puts every module's own recorded page on bot_mochi under `replay`", async () => {
+  const own = (await Promise.all(REPLAY_NAMES.map(loadRecording))).filter(replay => replay.name === replay.module).map(replay => replay.name);
+  expect(own.length).toBeGreaterThan(0);
+  expect(replayNamesOf("replay")).toEqual(expect.arrayContaining(own));
+  await load(null);
+  expect((await api.botPages("bot_mochi", live)).map(page => page.id)).toEqual(expect.arrayContaining(own));
+});
+
+describe.each(REPLAY_NAMES)("the recorded %s page", name => {
+  // The recording as its file has it, for what the mock should answer (the mock reads its own copy).
+  let replay: Recorded, module: string, base: boolean;
+  beforeAll(async () => {
+    replay = await loadRecording(name);
+    module = replay.module;
+    base = name === module;
+  });
 
   test("is on bot_mochi as it compiled, and every fetch it makes as it opens, and in each Window for each row that opens one, answers without a miss", async () => {
     await load(name);

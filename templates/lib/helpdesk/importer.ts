@@ -12,6 +12,12 @@ import { named } from "./views.ts";
 
 export interface Piece { title: string; body: string; also: string }
 
+export type Imported =
+  | { kind: "staff" }
+  | { kind: "unreadable"; name: string }
+  | { kind: "done"; name: string; existing: boolean; updated: number; added: number; removed: number; used: number;
+      skipped: number; pictures: number; full: boolean; hidden: boolean; more: boolean };
+
 /** A heading: `#` or `##`, a whole **bold** line, or a FAQ's "Q:" (its "A:" lines are the note). */
 const HEADING = /^\s*#{1,6}\s+(.+?)\s*#*\s*$|^\s*(?:\*\*|__)([^*_].*?)(?:\*\*|__):?\s*$|^\s*q\s*[:.]\s*(.+?)\s*$/i;
 const NUMBERED = /^\s*(?:\*\*)?(?:rule\s*)?(\d{1,3})(?:[.):]|\s*-)(?:\*\*)?\s+(.+)$/i;
@@ -125,23 +131,27 @@ const outOfRoom = (core: Pick<HelpdeskCore, "callsLeft" | "timeLeft">) => core.c
 /** Go on with an import in a second, from the start: what it made already is skipped at no cost. */
 const goOn = (core: HelpdeskCore, guild: string, key: string, later: ImportLater) => core.timers.set({ guild, kind: "import", key, when: 1_000, data: { ...later } });
 
-/** Whether @everyone can't see a channel (`listChannels` needs nothing in the manifest): its notes are still answers for everyone. */
-async function hiddenFromEveryone(ctx: Ctx, guild: string, channel: string): Promise<boolean> {
+/** The channel's name and whether @everyone can't see it: its notes are still answers for everyone. One read. */
+async function hiddenFromEveryone(ctx: Ctx, guild: string, channel: string): Promise<{ name: string; hidden: boolean }> {
   try {
     const found = (await ctx.discord.listChannels(guild)).find(({ id }) => id === channel);
-    return Boolean(found?.overwrites.some(overwrite => "role" in overwrite && overwrite.role === guild && overwrite.deny.includes("view")));
+    return { name: found?.name ?? "", hidden: Boolean(found?.overwrites.some(overwrite => "role" in overwrite && overwrite.role === guild && overwrite.deny.includes("view"))) };
   } catch (error) {
     if (isBusy(error)) throw error;
-    return false;
+    return { name: "", hidden: false };
   }
 }
 
-async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, by: Person): Promise<string> {
-  const where = channelMention(channel);
+/**
+ * Import a channel's notes and report what changed, for a command or page. `listed`: only a channel in the server's
+ * own channel list (a page's id may be anything; a command's picker is the server's).
+ */
+export async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, by: Person, listed = false): Promise<Imported> {
   const settings = await core.settings(guild);
   // The help requests channel is the staff's own talk: never made into answers anyone can get.
-  if (channel === settings.staffChannel) return fillTemplate(COPY.cantImportStaff, { channel: where });
-  const hidden = await hiddenFromEveryone(ctx, guild, channel);
+  if (channel === settings.staffChannel) return { kind: "staff" };
+  const { name, hidden } = await hiddenFromEveryone(ctx, guild, channel);
+  if (listed && !name) return { kind: "unreadable", name };
   // The newest LIMITS.importMessages messages, oldest first, 100 at a time while the event has time.
   const messages: FetchedMessage[] = [];
   let all = false;
@@ -154,7 +164,7 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
   } catch (error) {
     if (isBusy(error)) throw error;
     console.warn(`[helpdesk] import of ${channel}: ${error}`);
-    return fillTemplate(COPY.cantRead, { channel: where });
+    return { kind: "unreadable", name };
   }
   const before = (await ctx.kv.get<string[]>(trustKey(guild, channel))) ?? [];
   const people = new Set([...before, by.id, (await ctx.discord.getServer(guild)).owner]);
@@ -192,11 +202,18 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
     await removeNotes(ctx, guild, gone);
     totals.removed += gone.length;
   }
+  return { kind: "done", name, existing: existing.length > 0, ...totals, hidden, more };
+}
+
+/** The import command's words, also usable by a page. `where` is the channel mention. */
+export function importWords(core: HelpdeskCore, result: Imported, where: string): string {
+  if (result.kind === "staff") return named(core, fillTemplate(COPY.cantImportStaff, { channel: where }));
+  if (result.kind === "unreadable") return named(core, fillTemplate(COPY.cantRead, { channel: where }));
   // At the cap nothing was made, and the cap's own words say so.
-  const said = existing.length ? fillTemplate(COPY.reimported, { u: totals.updated, a: totals.added, r: totals.removed, channel: where })
-    : totals.added ? COPY.imported(totals.added, totals.used, where) : totals.used ? "" : fillTemplate(COPY.nothingUsable, { channel: where });
-  return [said, totals.skipped ? COPY.skipped(totals.skipped) : "", totals.pictures ? COPY.pictures(totals.pictures) : "", totals.full ? COPY.noteCap : "",
-    hidden ? fillTemplate(COPY.hiddenChannel, { channel: where }) : "", more ? COPY.importMore : ""].filter(Boolean).join("\n");
+  const said = result.existing ? fillTemplate(COPY.reimported, { u: result.updated, a: result.added, r: result.removed, channel: where })
+    : result.added ? COPY.imported(result.added, result.used, where) : result.used ? "" : fillTemplate(COPY.nothingUsable, { channel: where });
+  return named(core, [said, result.skipped ? COPY.skipped(result.skipped) : "", result.pictures ? COPY.pictures(result.pictures) : "", result.full ? COPY.noteCap : "",
+    result.hidden ? fillTemplate(COPY.hiddenChannel, { channel: where }) : "", result.more ? COPY.importMore : ""].filter(Boolean).join("\n"));
 }
 
 const sameTitle = (title: string) => clean({ title, body: "" }).title.toLowerCase();
@@ -274,7 +291,8 @@ export async function importCommand(event: CommandEvent, ctx: Ctx, core: Helpdes
   await ensureState(ctx, core, guild);
   // Discord or camel asking to wait: nothing is lost (what was made stays, and an import goes on where it left off), so
   // the person is asked to try again.
-  const said = await (file ? importFile(ctx, core, guild, file, event.user) : importChannel(ctx, core, guild, channel!, event.user))
+  const said = await (file ? importFile(ctx, core, guild, file, event.user)
+    : importChannel(ctx, core, guild, channel!, event.user).then(result => importWords(core, result, channelMention(channel!))))
     .catch(error => { if (isBusy(error)) return COPY.busy; throw error; });
   const tip = await tipFor(ctx, core, guild);
   await ctx.reply(privately(named(core, tip ? `${said}\n${tip}` : said)));

@@ -94,14 +94,16 @@ test("templates marked \"offered\": false are not offered: left out of the list,
 test("a bot made from the starter whose bot.ts changed meanwhile is told every module's lines to add, not none", async () => {
   const made = await plan({ "bot.ts": TEMPLATE }, ["tickets", "dice"]);
   const imports = ['import tickets from "./lib/tickets/index.ts";', 'import dice from "./lib/dice/index.ts";'];
-  assert.deepEqual([made.modules, made.botTs.imports, made.botTs.compose], [["tickets", "dice"], imports, ["tickets", "dice"]]);
-  // bot.ts refused as changed (412): the answer gives the lines for both, and bot.ts is a conflict.
+  assert.deepEqual([made.modules, made.botTs.imports, made.botTs.compose, made.botTs.ui], [["tickets", "dice"], imports, ["tickets", "dice"], true]);
+  // bot.ts refused as changed (412): the answer gives the lines for both, and bot.ts is a conflict. Tickets has a
+  // dashboard page, written with the rest, so the lines end with the ui export its page calls through.
   const answer = await templateAnswer(made, { written: Object.keys(made.writes).filter(path => path !== "bot.ts"), changed: ["bot.ts"] });
   // Dice has a dashboard page, so the lines say how to export the modules' `ui` too.
   assert.deepEqual(answer.botTs, { add: `${imports.join("\n")}\n// and in compose([...]), before the bot's own module: tickets, dice\n`
     + "// and for the modules' dashboard pages, Ui in the camel-bots type import and this export (a bot.ts with a `ui` of its own spreads bot.ui.data and bot.ui.methods into it):\n"
     + "export const ui = bot.ui satisfies Ui;" });
   assert.deepEqual(answer.conflicts?.files, ["bot.ts"]);
+  assert.ok(answer.pages?.files.includes("ui/tickets.tsx"), JSON.stringify(answer.pages));
   // Written whole, it just says so.
   assert.equal((await templateAnswer(made, { written: Object.keys(made.writes), changed: [] })).botTs, "bot.ts composes tickets, dice");
 });

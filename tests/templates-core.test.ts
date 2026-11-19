@@ -6,10 +6,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { addModules, assembleTemplate, botTs, templatesCoreVersion } from "../src/templates/assemble.ts";
+import { addModules, assembleTemplate, botTs, PAGES_CORE, pagesProblem, templateFiles, templatesCoreVersion, type CatalogEntry } from "../src/templates/assemble.ts";
 import { planTemplate } from "../src/templates/draft.ts";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { pagedTemplates } from "./templates-pages-rig.ts";
 import { isDayBudget } from "../templates/lib/core/guard.ts";
 
 test("daily budget checks prefer metadata and retain each template's legacy wording", () => {
@@ -673,27 +674,56 @@ test("times in a zone: skipped and doubled local times, repeats by day, week, ot
   assert.equal(zonedParts(Date.UTC(2026, 10, 5, 3), ny).weekday, 3);
 });
 
-test("core's version is in NOTES.md, and adding modules says which core the bot has", async () => {
+test("core's version is in NOTES.md, and adding modules says which core the bot has", async t => {
+  // The module added is the test-only plain (tests/templates-pages-rig.ts), beside the real lib/core: one without a page
+  // goes on any core, which a catalog module may stop being (the next test is one with a page on an older core).
+  const from = pagedTemplates();
+  t.after(() => from.close());
+  const options = { starter: TEMPLATE, dir: from.dir, catalog: from.catalog.map(({ offered: _, ...entry }): CatalogEntry => entry) };
   const version = templatesCoreVersion();
   assert.equal(version, 7);
-  const { files } = await assembleTemplate(["leveling"]);
+  assert.equal(templatesCoreVersion(from.dir), version);
+  const { files } = await assembleTemplate([], from);
   assert.match(files["NOTES.md"]!, new RegExp(`lib/core is version ${version} \\(\`lib/core/version\\.ts\`\\)`));
-  assert.deepEqual((await addModules(files, ["tickets"])).core, { bot: version, templates: version });
+  assert.deepEqual((await addModules(files, ["plain"], from)).core, { bot: version, templates: version });
   const v2 = { ...files, "lib/core/version.ts": "export const CORE_VERSION = 2;" };
-  assert.deepEqual((await addModules(v2, ["tickets"])).core, { bot: 2, templates: version });
-  const v2Plan = await planTemplate(v2, ["tickets"], { starter: TEMPLATE });
+  assert.deepEqual((await addModules(v2, ["plain"], from)).core, { bot: 2, templates: version });
+  const v2Plan = await planTemplate(v2, ["plain"], options);
+  assert.deepEqual(v2Plan.added, ["plain"]);
   assert.equal(v2Plan.writes["lib/core/version.ts"], undefined);
   assert.match(v2Plan.writes["NOTES.md"]!, /lib\/core is version 2 /);
   const older = { ...files };
   delete older["lib/core/version.ts"];
-  const adding = await addModules(older, ["tickets"]);
+  const adding = await addModules(older, ["plain"], from);
   assert.deepEqual(adding.core, { bot: 1, templates: version });
   // Its older core's files stay as they are, so it gets no version.ts that would say they're new; NOTES.md says 1.
   assert.equal(adding.files["lib/core/version.ts"], undefined);
-  const planned = await planTemplate(older, ["tickets"], { starter: TEMPLATE });
+  const planned = await planTemplate(older, ["plain"], options);
+  assert.deepEqual(planned.added, ["plain"]);
   assert.equal(planned.writes["lib/core/version.ts"], undefined);
   assert.match(planned.writes["NOTES.md"]!, /lib\/core is version 1 /);
-  assert.deepEqual((await addModules({ "bot.ts": "" }, ["tickets"])).core, { bot: null, templates: version });
+  assert.deepEqual((await addModules({ "bot.ts": "" }, ["plain"], from)).core, { bot: null, templates: version });
+});
+
+test("a catalog module with a page isn't added to a bot whose lib/core is older than pages need: nothing is written, and the bot updates first", async () => {
+  // Tickets has a dashboard page. An add never writes over the lib/core a bot has, so on core 2 (or 1, before versions)
+  // its page would not pass the bot's check: use_template refuses, pointing to the update the owner approves.
+  const version = templatesCoreVersion();
+  const { files } = await assembleTemplate([]);
+  const v2 = { ...files, "lib/core/version.ts": "export const CORE_VERSION = 2;" };
+  const refusal = `This bot's ready-made parts are behind, so nothing is written. tickets comes with a dashboard page, and the bot's lib/core is version 2, older than pages need (version ${PAGES_CORE}). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
+  const adding = await addModules(v2, ["tickets"]);
+  assert.deepEqual([adding.core, adding.problems], [{ bot: 2, templates: version }, [refusal]]);
+  await assert.rejects(planTemplate(v2, ["tickets"], { starter: TEMPLATE }), { message: refusal });
+  const older = { ...files };
+  delete older["lib/core/version.ts"];
+  await assert.rejects(planTemplate(older, ["tickets"], { starter: TEMPLATE }), { message: pagesProblem(1, ["tickets"])! });
+  // Today's core takes it, page and all.
+  const current = await planTemplate(files, ["tickets"], { starter: TEMPLATE });
+  assert.deepEqual(current.added, ["tickets"]);
+  assert.ok(current.writes["ui/tickets.tsx"]);
+  assert.equal(current.writes["ui/tickets.tsx"], templateFiles("tickets")["ui/tickets.tsx"]);
+  assert.equal(current.writes["bot.ts"], botTs(["tickets"], true));
 });
 
 const HOOKS = `import { defineModule } from "../core/index.ts";

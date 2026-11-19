@@ -5,7 +5,7 @@ import type { Ctx, LayoutComponent, LayoutContainer, LayoutMessage, Row } from "
 import { COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, pager, roleMention, timestamp } from "../core/index.ts";
 import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { allNotes, unansweredGroups, weekCounts, type Note } from "./store.ts";
+import { allNotes, teachForm, unansweredGroups, weekCounts, type Note } from "./store.ts";
 
 /** Copy that names the help desk's commands, as people type them in this bot ("/notes" alone, "/faq notes" with others). */
 export const named = (core: HelpdeskCore, text: string) => fillTemplate(text, {
@@ -55,8 +55,8 @@ export function noteView(note: Note): LayoutMessage {
 }
 
 /** `faq unanswered`: the questions it couldn't answer in the last 30 days, five a page, each with Answer and Dismiss. */
-export async function unansweredCard(ctx: Ctx, guild: string, page: number, tip = ""): Promise<LayoutMessage> {
-  const groups = await unansweredGroups(ctx, guild, Date.now() - LIMITS.keepMs);
+export async function unansweredCard(ctx: Ctx, core: HelpdeskCore, guild: string, page: number, tip = ""): Promise<LayoutMessage> {
+  const groups = await unansweredGroups(ctx, guild, Date.now() - LIMITS.keepMs, (await core.settings(guild)).helpChannels);
   if (!groups.length) return card({ title: COPY.unansweredHeading, text: [COPY.unansweredEmpty, tip] });
   const pages = Math.ceil(groups.length / 5);
   const at = Math.min(Math.max(0, page), pages - 1);
@@ -68,7 +68,7 @@ export async function unansweredCard(ctx: Ctx, guild: string, page: number, tip 
     const question = escapeMarkdown(fitText(row.text.replace(/\s+/g, " "), 300));
     components.push({ type: "text", content: fillTemplate(COPY.unansweredItem, { question, name: escapeMarkdown(row.user_name), time: timestamp(row.asked_at), times: times(row.times) }) });
     components.push({ type: "row", components: [
-      { type: "button", customId: `helpdesk:teach:${row.id}`, label: COPY.answer, style: "primary", modal: "helpdesk-teach" },
+      { type: "button", customId: `helpdesk:teach:${row.id}`, label: COPY.answer, style: "primary", modal: teachForm(row) },
       { type: "button", customId: `helpdesk:dismiss:${row.id}:${at}`, label: COPY.dismiss, style: "secondary" },
     ] });
   }
@@ -92,7 +92,7 @@ export async function panelLines(ctx: Ctx, core: HelpdeskCore, guild: string, pa
   }
   const sources = [...parts.values()].map(part => fillTemplate(part.template, { n: part.n, channel: channelMention(part.channel) })).join(", ");
   const total = groups.reduce((sum, group) => sum + group.n, 0);
-  const week = await weekCounts(ctx, guild);
+  const week = await weekCounts(ctx, guild, (await core.settings(guild)).helpChannels);
   const lines = [
     total ? fillTemplate(COPY.panelNotes, { n: total, sources }) : named(core, COPY.panelNoNotes),
     fillTemplate(COPY.panelWeek, { a: week.answered, h: week.helpful, u: week.unhelpful, k: week.unanswered }),

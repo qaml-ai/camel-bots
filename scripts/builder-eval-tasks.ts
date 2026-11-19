@@ -256,7 +256,9 @@ export function templateTasks({ call }: EvalEnv): Record<string, Task> {
   }
   /** A button or select pressed (as alex, or as the owner): a button's form sent with every field filled in, a select's first option picked. */
   function press(entry: Pressable, preview: Preview, modals: any, as: "alex" | "owner" = "alex"): Promise<any> {
-    const fields = entry.modal ? Object.fromEntries(((modals?.[entry.modal]?.fields ?? []) as any[]).map(field => [field.id, "billing"])) : undefined;
+    // Words long enough for a field that asks for some (tickets' forms take 10 or more), cut to a field's own most.
+    const words = (field: any) => "A billing question about my last order.".slice(0, typeof field.max === "number" ? field.max : undefined);
+    const fields = entry.modal ? Object.fromEntries(((modals?.[entry.modal]?.fields ?? []) as any[]).map(field => [field.id, words(field)])) : undefined;
     return preview({
       kind: "interaction", customId: entry.customId, ...(as === "alex" ? { as } : {}), ...(entry.messageId ? { messageId: entry.messageId } : {}),
       ...(entry.values ? { values: entry.values } : {}), ...(entry.modal ? { modal: entry.modal, fields } : {}),
@@ -310,7 +312,10 @@ export function templateTasks({ call }: EvalEnv): Record<string, Task> {
     const rank = (entry: Pressable) => (entry.values ? 2 : entry.modal ? 1 : 0);
     for (const command of commands.filter(entry => /panel|setup/.test(entry.name)).sort((a, b) => Number(ticketish(b)) - Number(ticketish(a)))) {
       const panel = await preview({ kind: "command", command: command.name, options: previewOptions(command) });
-      const choices = pressables(panel).filter(entry => entry.values?.length || (!entry.values && /open|ticket|create|new|support|help/i.test(`${entry.label} ${entry.customId}`))).sort((a, b) => rank(a) - rank(b));
+      // Alex presses what alex can see: the posted panel, never the private reply its command answered the owner with
+      // (tickets' setup card: Make one for me makes a staff channel, not a ticket, and refuses anyone without Manage Server).
+      const seen = { ...panel, actions: (panel?.actions ?? []).filter((action: any) => !action.message?.ephemeral) };
+      const choices = pressables(seen).filter(entry => entry.values?.length || (!entry.values && /open|ticket|create|new|support|help/i.test(`${entry.label} ${entry.customId}`))).sort((a, b) => rank(a) - rank(b));
       if (!choices.length) { tried.push(`/${command.name}: nothing to press, ${short(panel)}`); continue; }
       for (const choice of choices.slice(0, 3)) {
         const run = await press(choice, preview, modals);

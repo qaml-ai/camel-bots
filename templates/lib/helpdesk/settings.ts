@@ -34,15 +34,15 @@ export const SETTINGS = {
   },
   whenUnknown: {
     kind: "choice", label: "When I don't know, in help channels", default: "quiet",
-    choices: { quiet: "Stay quiet. The staff still see the question.", say: "Say so and offer the staff" },
+    choices: { quiet: "Stay quiet, and save it for the staff", say: "Say so, and offer the staff" },
   },
   unknownToStaff: {
     kind: "choice", label: "Tell staff about questions I couldn't answer", default: "weekly",
     choices: { each: "Each one, as it comes", weekly: "Once a week", never: "Never" },
   },
   dailyAnswers: {
-    kind: "number", label: "Written answers a day", default: DAILY_ANSWERS, min: 0, max: 2_000, integer: true,
-    help: "After this many, I answer with the notes as the staff wrote them, which costs nothing.",
+    kind: "number", label: "AI answers a day", default: DAILY_ANSWERS, min: 0, max: 2_000, integer: true,
+    help: "After this many, I reply with the closest note, word for word, which costs nothing.",
   },
   perPerson: {
     kind: "number", label: "Questions a person a day", default: 15, min: 1, max: 100, integer: true,

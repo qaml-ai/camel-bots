@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { DecisionItem, FetchedMessage } from "../src/types.ts";
+import { COPY } from "../templates/lib/applications/copy.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -178,23 +179,32 @@ test("2. the first poster reviews until roles are set; picking reviewer roles le
     await sendIt(rig, thread);
     const card = appRow(rig).review_message_id;
     const setupCard = rig.lastMessageId(posted);
-    // The setup card is Manage Server's, and Dee is not the owner: the click carries the permission the command did.
-    const picked = await rig.click("applications:setup-reviewers", { messageId: setupCard, values: [IDS.roleA], user: dee, permissions: ["manageServer"] });
+    // The setup card is Manage Server's, and Dee is not the owner: the click carries the permission the command did. The
+    // role is one of the test server's (Member): Who reviews checks Reviewer roles as /settings does.
+    const member = "100000000000000012";
+    const picked = await rig.click("applications:setup-reviewers", { messageId: setupCard, values: [member], user: dee, permissions: ["manageServer"] });
     ok(picked);
-    assert.ok(notes(picked).some(note => note.includes(IDS.roleA) && note.includes(`permissions in channel ${review}: allowed view, send, history`)), notes(picked).join(" | "));
+    assert.ok(notes(picked).some(note => note.includes("role Member") && note.includes(`permissions in channel ${review}: allowed view, send, history`)), notes(picked).join(" | "));
     const refused = await onCard(rig, review, card, "applications:accept:1", dee, { modal: "applications-message", fields: {} });
     assert.match(said(refused), /Only reviewers can do that\. Nothing was changed\./);
     assert.equal(appRow(rig).status, "waiting");
   } finally { rig.close(); }
 });
 
-test("2b. the first poster can accept while no roles are set", { skip, timeout: 60_000 }, async () => {
+test("2b. the first poster can accept while no roles are set, only while they still have Manage Server", { skip, timeout: 60_000 }, async () => {
   const { rig, panel, review } = await server({ staffRole: false, poster: dee });
   try {
     const { thread } = await apply(rig, panel);
     await answerAll(rig, thread);
     await sendIt(rig, thread);
-    const accepted = await onCard(rig, review, appRow(rig).review_message_id, "applications:accept:1", dee, { modal: "applications-message", fields: {} });
+    const card = appRow(rig).review_message_id;
+    // Discord's word, read fresh at the press: Manage Server taken away since the panel went up.
+    rig.inServer.set(`${G}:${dee.id}`, []);
+    const refused = await onCard(rig, review, card, "applications:accept:1", dee, { modal: "applications-message", fields: {} });
+    assert.match(said(refused), /Only reviewers can do that\. Nothing was changed\./);
+    assert.equal(appRow(rig).status, "waiting");
+    rig.inServer.set(`${G}:${dee.id}`, ["manageServer"]);
+    const accepted = await onCard(rig, review, card, "applications:accept:1", dee, { modal: "applications-message", fields: {} });
     ok(accepted);
     assert.equal(appRow(rig).status, "accepted");
   } finally { rig.close(); }
@@ -471,6 +481,28 @@ test("17. AI notes: the fit, the things to check, no account age in the state; a
     assert.match(card, /Try AI notes again/);
     assert.equal(appRow(second.rig).status, "waiting");
   } finally { second.rig.close(); }
+});
+
+test("Try AI notes again calls AI only after a failed reading", { skip, timeout: 60_000 }, async t => {
+  const { rig, review, card } = await sentApplication();
+  try {
+    const decide = t.mock.method(rig, "decide"), ai = t.mock.method(rig, "ai");
+    const before = appRow(rig).ai;
+    assert.equal(JSON.parse(before).state, "done");
+    const press = () => onCard(rig, review, card, "applications:reread:1");
+    const done = await press();
+    ok(done);
+    assert.equal(said(done), COPY.notesHere);
+    assert.equal(appRow(rig).ai, before);
+    assert.deepEqual([decide.mock.callCount(), ai.mock.callCount()], [0, 0]);
+
+    rig.exec("update applications_apps set ai=? where guild_id=? and number=1", JSON.stringify({ state: "failed", why: "budget", fit: {}, flags: {} }), G);
+    ok(await press());
+    assert.ok(decide.mock.callCount() > 0 && ai.mock.callCount() > 0);
+    const retried = JSON.parse(appRow(rig).ai);
+    assert.equal(retried.state, "done");
+    assert.equal(retried.summary, JSON.parse(before).summary);
+  } finally { rig.close(); }
 });
 
 test("18. a copied answer is flagged with whose and when", { skip, timeout: 60_000 }, async () => {

@@ -76,6 +76,9 @@ function toPosition(code: CodePosition | undefined, row: PositionRow | undefined
   };
 }
 
+/** The code's positions as a server that changed none of them has them. */
+export const defaultPositions = (): Position[] => DEFAULT_POSITIONS.map((code, index) => toPosition(code, undefined, index)!);
+
 /** Every position of a server, removed ones too (their waiting applications can still be decided), in panel order. */
 export async function listPositions(ctx: Ctx, guild: string): Promise<Position[]> {
   const rows = await ctx.sql.query<PositionRow>("select * from applications_positions where guild_id = ?", guild);
@@ -118,7 +121,7 @@ export interface Notes {
 }
 
 /** At a decision: they had left, the position gives no role, the thread was gone, verification said no, take-aways it couldn't take. */
-export interface Outcome { left?: boolean; noRole?: boolean; threadGone?: boolean; grantFailed?: boolean; takeFailed?: string[] }
+export interface Outcome { left?: boolean; noRole?: boolean; threadGone?: boolean; grantFailed?: boolean; takeFailed?: string[]; /** Still held from a Reopen that couldn't take them back, and not given by the position now. */ kept?: string[] }
 
 export interface App {
   guild_id: string; number: number; position_id: string; position_name: string; emoji: string; user_id: string; user_name: string; status: Status;
@@ -224,6 +227,11 @@ export async function waitingApps(ctx: Ctx, guild: string): Promise<App[]> {
   return (await ctx.sql.query("select * from applications_apps where guild_id = ? and status in ('waiting', 'interview') order by number limit 500", guild)).map(toApp);
 }
 
+/** Waiting applications with no review card, oldest first: what Post the cards again posts. */
+export async function cardless(ctx: Ctx, guild: string): Promise<App[]> {
+  return (await ctx.sql.query("select * from applications_apps where guild_id = ? and status in ('waiting', 'interview') and review_message_id = '' order by number limit 100", guild)).map(toApp);
+}
+
 export async function countDrafts(ctx: Ctx, guild: string): Promise<number> {
   const [row] = await ctx.sql.query<{ n: number }>("select count(*) as n from applications_apps where guild_id = ? and status = 'drafting'", guild);
   return row?.n ?? 0;
@@ -287,9 +295,9 @@ export async function setVote(ctx: Ctx, guild: string, number: number, user: str
   else await ctx.sql.exec("insert or replace into applications_votes (guild_id, number, user_id, vote, at) values (?, ?, ?, ?, ?)", guild, number, user, vote, Date.now());
 }
 
-export type Note = { user_id: string; text: string; at: number };
+export type Note = { id: number; user_id: string; text: string; at: number };
 export async function listNotes(ctx: Ctx, guild: string, number: number): Promise<Note[]> {
-  return ctx.sql.query("select user_id, text, at from applications_notes where guild_id = ? and number = ? order by id desc", guild, number);
+  return ctx.sql.query("select id, user_id, text, at from applications_notes where guild_id = ? and number = ? order by id desc", guild, number);
 }
 
 export async function addNote(ctx: Ctx, guild: string, number: number, user: string, text: string): Promise<void> {
@@ -343,10 +351,18 @@ export async function setState(ctx: Ctx, guild: string, changes: Partial<State>)
     guild, state.setup_by, state.made_channel);
 }
 
-/** Delete everything about a member: their applications, and the answers, votes and notes on them. Their numbers. */
-export async function forgetMember(ctx: Ctx, guild: string, user: string): Promise<App[]> {
-  const apps = await appsOf(ctx, guild, user);
-  for (const app of apps) await deleteWritten(ctx, guild, app.number);
+export type Forgotten = Pick<App, "number" | "status" | "user_name" | "thread_id" | "review_channel" | "review_message_id">;
+
+/**
+ * Delete everything about a member: their applications, and the answers, votes and notes on them. What was deleted.
+ * One statement a table, however many applications they have (each would otherwise cost calls of its own).
+ */
+export async function forgetMember(ctx: Ctx, guild: string, user: string): Promise<Forgotten[]> {
+  const apps = await ctx.sql.query<Forgotten>(
+    "select number, status, user_name, thread_id, review_channel, review_message_id from applications_apps where guild_id = ? and user_id = ? order by number desc", guild, user);
+  await ctx.sql.exec("delete from applications_answers where guild_id = ? and number in (select number from applications_apps where guild_id = ? and user_id = ?)", guild, guild, user);
+  await ctx.sql.exec("delete from applications_votes where guild_id = ? and number in (select number from applications_apps where guild_id = ? and user_id = ?)", guild, guild, user);
+  await ctx.sql.exec("delete from applications_notes where guild_id = ? and number in (select number from applications_apps where guild_id = ? and user_id = ?)", guild, guild, user);
   await ctx.sql.exec("delete from applications_apps where guild_id = ? and user_id = ?", guild, user);
   await ctx.sql.exec("delete from applications_pings where guild_id = ? and user_id = ?", guild, user);
   return apps;

@@ -24,7 +24,7 @@ import type { ConfigChannel, ConfigRole, ServerEmoji, ServerMember } from "../ty
  *   handler gets 403.
  */
 
-interface Recorded {
+export interface Recorded {
   /** The recording's name: its file's (`moderation`, or a variant's `moderation-empty`). `module` is the page's. */
   name: string;
   module: string;
@@ -39,18 +39,60 @@ interface Recorded {
   done: Array<{ method: string; args: Record<string, unknown>; done: string }>;
 }
 
-const FILES = import.meta.glob<Omit<Recorded, "name">>("./replay/*.json", { eager: true, import: "default" });
-/** Every recording, by its file's name (a module's, or `<module>-<variant>` for another recording of it). */
-export const REPLAYS: Readonly<Record<string, Recorded>> = Object.fromEntries(Object.entries(FILES).map(([path, replay]) => {
-  const name = path.slice("./replay/".length, -".json".length);
-  return [name, { ...replay, name }];
-}));
+// Not eager: the recordings are megabytes of JSON, and every mock load (each test's, the dev server's) would parse them
+// all. A file is read only when a page set needs it (loadReplays).
+const FILES = import.meta.glob<Omit<Recorded, "name">>("./replay/*.json", { import: "default" });
+const FILE_OF = new Map(Object.entries(FILES).map(([path, file]) => [path.slice("./replay/".length, -".json".length), file]));
+/** Every recording's name, known without reading one: its file's (a module's, or `<module>-<variant>` for another recording of it). */
+export const REPLAY_NAMES: readonly string[] = [...FILE_OF.keys()];
 
 /** Whether `set` (a `?mockPages=` value) is recorded pages: `replay` (each module's own recording), or `replay-<name>` for one recorded. */
 export const isReplaySet = (set: string | null | undefined): boolean =>
-  set === "replay" ? Object.keys(REPLAYS).length > 0 : Boolean(set?.startsWith("replay-") && Object.hasOwn(REPLAYS, set.slice("replay-".length)));
-const replaysOf = (set: string | null | undefined): Recorded[] =>
-  !isReplaySet(set) ? [] : set === "replay" ? Object.values(REPLAYS).filter(replay => replay.name === replay.module) : [REPLAYS[set!.slice("replay-".length)]!];
+  set === "replay" ? REPLAY_NAMES.length > 0 : Boolean(set?.startsWith("replay-") && FILE_OF.has(set.slice("replay-".length)));
+/**
+ * The recordings `set` reads, by name: `replay-<name>`'s one, or each module's own for `replay`. A variant is named
+ * `<module>-<variant>`, so a name that starts with another one's and a dash is left out (pages-replay.test.ts holds
+ * every module's own recording to being among the rest).
+ */
+export function replayNamesOf(set: string | null | undefined): string[] {
+  if (!isReplaySet(set)) return [];
+  if (set !== "replay") return [set!.slice("replay-".length)];
+  return REPLAY_NAMES.filter(name => !REPLAY_NAMES.some(other => name.startsWith(`${other}-`)));
+}
+
+const loaded = new Map<string, Recorded>();
+const loading = new Map<string, Promise<Recorded>>();
+/** One recording, read from its file the first time it's asked for. */
+export function loadRecording(name: string): Promise<Recorded> {
+  let load = loading.get(name);
+  if (!load) {
+    const file = FILE_OF.get(name);
+    if (!file) return Promise.reject(new Error(`replay: no recording named ${name}`));
+    load = file().then(replay => {
+      const one = { ...replay, name };
+      loaded.set(name, one);
+      return one;
+    });
+    loading.set(name, load);
+  }
+  return load;
+}
+/**
+ * Reads the recordings `set` shows, once, for the functions below, which are synchronous and only look them up: every
+ * mock API function that can reach one awaits this first (pages.ts mockPagesReady). Nothing to read for another set.
+ */
+export async function loadReplays(set: string | null | undefined): Promise<void> {
+  await Promise.all(replayNamesOf(set).map(loadRecording));
+}
+function replaysOf(set: string | null | undefined): Recorded[] {
+  const replays = replayNamesOf(set).map(name => {
+    const replay = loaded.get(name);
+    // A caller that didn't await loadReplays: say so, rather than answer as if the recording weren't there.
+    if (!replay) throw new Error(`replay: ${name}.json isn't read yet (await loadReplays first)`);
+    return replay;
+  });
+  return set === "replay" ? replays.filter(replay => replay.name === replay.module) : replays;
+}
 
 export interface ReplayServer {
   channels: ConfigChannel[]; roles: ConfigRole[]; members: ServerMember[]; emojis: ServerEmoji[];

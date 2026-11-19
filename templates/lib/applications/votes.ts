@@ -3,7 +3,7 @@
 import type { Ctx, InteractionEvent } from "camel-bots";
 import { channelMention, fitText } from "../core/index.ts";
 import { COPY, inWords } from "./copy.ts";
-import { reviewerApp } from "./reviewers.ts";
+import { refuse, reviewerApp, reviewerCheck, type Actor, type Result } from "./reviewers.ts";
 import { refreshCard } from "./send.ts";
 import type { AppsCore } from "./settings.ts";
 import { addNote, listAnswers, listVotes, setVote } from "./store.ts";
@@ -11,24 +11,36 @@ import { tell } from "./thread.ts";
 import { answerPages, fullAnswers, inPlace } from "./views.ts";
 
 /** 👍 For / 👎 Against (`applications:vote:{n}:up|down`): the same vote again takes it back, the other replaces it. */
-export async function voteClick(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number, way: string): Promise<void> {
-  const app = await reviewerApp(event, ctx, core, number, true);
-  if (!app) return;
-  const vote = way === "up" ? 1 : -1;
-  const mine = (await listVotes(ctx, app.guild_id, number)).find(found => found.user_id === event.user.id);
-  await setVote(ctx, app.guild_id, number, event.user.id, mine?.vote === vote ? null : vote);
-  await refreshCard(ctx, core, app);
+export async function castVote(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number, way: "up" | "down"): Promise<Result<{ vote: 1 | -1 | null }>> {
+  const checked = await reviewerCheck(ctx, core, guild, actor.id, number, true);
+  if (!checked.ok) return checked;
+  const wanted = way === "up" ? 1 : -1;
+  const mine = (await listVotes(ctx, guild, number)).find(found => found.user_id === actor.id);
+  const vote = mine?.vote === wanted ? null : wanted;
+  await setVote(ctx, guild, number, actor.id, vote);
+  await refreshCard(ctx, core, checked.app);
+  return { ok: true, text: "", vote };
 }
 
-/** Note (the `applications-note` form): kept with the answers, shown newest first on the card. */
+export async function voteClick(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number, way: string): Promise<void> {
+  const result = await castVote(ctx, core, event.guild!, event.user, number, way === "up" ? "up" : "down");
+  if (result.text) await tell(ctx, result.text);
+}
+
+export async function addReviewNote(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number, note: string): Promise<Result> {
+  const checked = await reviewerCheck(ctx, core, guild, actor.id, number);
+  if (!checked.ok) return checked;
+  if (checked.app.answers_deleted_at) return refuse("state", "");
+  note = fitText(note.trim(), 1_000);
+  if (!note) return refuse("invalid", "");
+  await addNote(ctx, guild, number, actor.id, note);
+  await refreshCard(ctx, core, checked.app);
+  return { ok: true, text: COPY.noteAdded };
+}
+
 export async function noteSubmit(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
-  const app = await reviewerApp(event, ctx, core, number);
-  if (!app || app.answers_deleted_at) return;
-  const note = fitText((event.fields?.note ?? "").trim(), 1_000);
-  if (!note) return;
-  await addNote(ctx, app.guild_id, number, event.user.id, note);
-  await refreshCard(ctx, core, app);
-  await tell(ctx, COPY.noteAdded);
+  const result = await addReviewNote(ctx, core, event.guild!, event.user, number, event.fields?.note ?? "");
+  if (result.text) await tell(ctx, result.text);
 }
 
 /** Full answers (`applications:full:{n}:{page}`): every answer in full, privately, in pages. */
@@ -44,13 +56,19 @@ export async function fullClick(event: InteractionEvent, ctx: Ctx, core: AppsCor
 }
 
 /** Join thread (`applications:join:{n}`): the reviewer is added to the private thread. */
-export async function joinClick(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
-  const app = await reviewerApp(event, ctx, core, number);
-  if (!app) return;
+export async function joinThread(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number): Promise<Result> {
+  const checked = await reviewerCheck(ctx, core, guild, actor.id, number);
+  if (!checked.ok) return checked;
   try {
-    await ctx.discord.addMember(app.thread_id, event.user.id);
-    await tell(ctx, COPY.inThread(channelMention(app.thread_id)));
+    await ctx.discord.addMember(checked.app.thread_id, actor.id);
+    return { ok: true, text: COPY.inThread(channelMention(checked.app.thread_id)) };
   } catch {
-    await tell(ctx, COPY.noThread);
+    return refuse("discord", COPY.noThread);
   }
+}
+
+export async function joinClick(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
+  const result = await joinThread(ctx, core, event.guild!, event.user, number);
+  if (!result.ok) return tell(ctx, result.text);
+  await tell(ctx, result.text).catch(() => tell(ctx, COPY.noThread));
 }
