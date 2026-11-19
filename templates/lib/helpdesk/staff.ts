@@ -10,7 +10,7 @@ import {
 import { COPY, LIMITS, PAGE, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import {
-  STAFF_POSTED, aiPending, answerHandled, askedPrivately, closeSameWording, dropFinishedDeletion, erasedLine, getQuestion, helpRequest, questionMessage, readState, setQuestionCheck,
+  STAFF_POSTED, aiPending, answerHandled, askedPrivately, closeSameWording, dropFinishedDeletion, erasedLine, forgetQuestion, getQuestion, helpRequest, questionMessage, readState, setQuestionCheck,
   setStaffDown, shownRow, teachForm, unansweredGroups, unlessBusy, updateQuestion, waiting, weekCounts, withoutClaim, type Question, type QuestionChange,
 } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
@@ -245,6 +245,7 @@ export async function workQuestion(
     const lines = release ? withoutClaim(row) : JSON.parse(row.card_lines || "[]") as string[];
     const next = { ...row, ...change, card_lines: JSON.stringify([...lines, ...added]) };
     await updateQuestion(ctx, guild, row.id, { card_lines: next.card_lines, ...change });
+    if (change.card_done || delivered) await forgetQuestion(ctx, core, guild, row);
     if (delivered) await setQuestionCheck(ctx, guild, next, "", helpChannels);
     if (pressed !== undefined && kind) await ctx.discord.edit(pressed, cardMessage(core, guild, next, kind)).catch(afterPost("card", pressed));
     else if (current && fits) {
@@ -263,7 +264,7 @@ export async function workQuestion(
     return { ok: true, text: "" };
   }
   if (action === "dismiss") {
-    const same = await closeSameWording(ctx, guild, row, "dismissed", helpChannels);
+    const same = await closeSameWording(ctx, core, guild, row, "dismissed", helpChannels);
     await update([fillTemplate(COPY.dismissedBy, { staff })], { card_done: 1, status: "dismissed" });
     return { ok: true, text: "", same };
   }
@@ -286,7 +287,7 @@ export async function workQuestion(
   if (untitled && pressed === undefined) return finish(refuse("noteNeedsTitle", COPY.noteNeedsTitle));
   const saved = work.save === true && !untitled
     && (await saveNote(ctx, guild, { title, body: answer, also: row.text, source: "staff", author: actor })) !== null;
-  if (saved) await closeSameWording(ctx, guild, row, "answered", helpChannels);
+  if (saved) await closeSameWording(ctx, core, guild, row, "answered", helpChannels);
   const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${answer}`;
   // Posted before the card says "Answered by": Discord too busy for the post stops the event with the card as it was.
   const posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {

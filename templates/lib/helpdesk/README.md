@@ -164,8 +164,10 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   own conversation keys. For “Earlier, they asked”, the check and the answer read the member's stored wording
   from the last 30 minutes in the same channel or thread. A public ask uses a public question and a private ask
   uses a private one. An explicit reply selects the matching question first. A queued turn rechecks its source
-  before sending. Erasing the source keeps its words out of future prompts. A different turn that already
-  received those words can still repeat them in its answer.
+  before sending. A turn keeps the id of the earlier question it used. If that question was edited or deleted
+  before the answer is ready, the result is dropped, including on a delayed after-check. Its placeholder gets
+  the same edit or deletion as a turn answering the erased question itself. A turn already running when this
+  update arrives has no record of its source. Its result is discarded and its public placeholder removed.
 - Import a channel and Import again read the channel only for someone who may read it in Discord themselves: View
   Channel and Read Message History there, asked fresh (`memberPermissions` with the channel), since Manage Server
   doesn't show every channel. Otherwise refused in the page's words, before anything is read. A help channel saved
@@ -264,8 +266,10 @@ today, and when they were told they had asked too much; swept daily), `helpdesk_
 `helpdesk:sync:<guild>:<channel>` (who is trusted in a synced channel) and `helpdesk:checks:<guild>` (question id to
 the user id of the manager who marked it, up to 200 per server). Each write counts only rows that still exist,
 are shown, were asked publicly and are within 30 days. A retained row for a deleted message can still hold a mark.
-The `forget` timer resets a question's camelRun conversation 30 minutes after its turn ends, including a discarded
-turn. Previously scheduled idle timers still clean up the older member conversations. Other timers include
+The `forget` timer resets a question's camelRun conversation after 30 minutes idle, or as soon as it is answered,
+done, dismissed or erased. A refused send may have allocated a key and gets cleanup too. The timer retries a refused
+reset. Erased words may stay in camelRun until the reset. Older idle timers still clean up member conversations.
+Other timers include
 `late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
 answer's last edit or delete Discord was too busy for), `drain` (the waiting line), `card` (a help request or "couldn't
 answer" card Discord was too busy for: `<question>-<kind>`), `redraw` (a card whose edit Discord was too busy for after an

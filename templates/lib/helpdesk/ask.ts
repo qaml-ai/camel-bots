@@ -264,7 +264,7 @@ async function answer(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Pr
   // The placeholder was refused (shown in /settings): no turn to write into it.
   if (!q.private && !answerId) return updateQuestion(ctx, q.guild, id, { status: "unknown", mode: "" });
   const row = { id, user_id: q.user.id, user_name: q.user.name, status: "answering" };
-  const sent = await sendTurn(ctx, core, q.guild, row, { text, images: q.images, earlierId: earlier?.id }, q.private);
+  const sent = await sendTurn(ctx, core, q.guild, row, { text, images: q.images, earlierId: earlier?.text ? earlier.id : undefined }, q.private);
   if (sent === "sent") return;
   if (q.private) {
     const said = sent === "budget" ? `${COPY.aiPaused} ${staffEnding(way)}` : COPY.answeringMany;
@@ -273,7 +273,7 @@ async function answer(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Pr
   }
   // The note about the line is only a nicety: Discord too busy for it must not undo the question and its placeholder.
   if (sent === "waiting") await ctx.discord.edit(answerId, COPY.lookingQueued).catch(error => console.warn(`[helpdesk] placeholder not edited: ${errorText(error)}`));
-  else await fallback(ctx, core, q.guild, id);
+  else await fallback(ctx, core, q.guild, id, sent);
 }
 
 /** Nothing in the notes: "I don't know" when addressed (quiet in a help channel, as set), and on the unanswered list. */

@@ -4,6 +4,7 @@ import type { Ctx } from "camel-bots";
 import { errorText, escapeMarkdown, fillTemplate, isBusy } from "../core/index.ts";
 import { COPY, LIMITS } from "./config.ts";
 import type { Asking } from "./ask.ts";
+import type { HelpdeskCore } from "./settings.ts";
 
 export const MIGRATIONS = [
   `create table if not exists helpdesk_notes (guild_id text not null, id integer not null, title text not null, body text not null,
@@ -78,6 +79,20 @@ export const utcDay = (at = Date.now()) => new Date(at).toISOString().slice(0, 1
  */
 export const askedPrivately = (q: Pick<Question, "mode" | "message_id" | "channel_id">) =>
   q.mode === "private" || (q.message_id === "" && q.mode !== "agent" && q.channel_id !== "");
+export const agentKey = (guild: string, question: number, privately = false) =>
+  `hd-${privately ? "private-question" : "question"}-${guild}-${question}`;
+
+/** Move an existing idle timer up on close. An older in-flight question first gets its timer here or at turn end. */
+export async function forgetQuestion(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question): Promise<void> {
+  const key = agentKey(guild, row.id, askedPrivately(row));
+  if (row.status === "answering") {
+    await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
+    return;
+  }
+  const [timer] = await ctx.sql.query("select 1 from core_timers where module = 'helpdesk' and guild = ? and kind = 'forget' and key = ? and due > ?",
+    guild, key, Date.now());
+  if (timer) await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
+}
 /** The SQL counterpart to askedPrivately, and the part of a shown row that a follow-up mark may surface. */
 export const NOT_PRIVATE = "mode != 'private' and not (message_id = '' and mode != 'agent' and channel_id != '')";
 export const MARKED_ROW = `id in (select value from json_each(?)) and asked_at >= ? and ${NOT_PRIVATE}`;
@@ -97,8 +112,8 @@ export const helpRequest = (q: Pick<Question, "handed_at" | "handoff_at">) => q.
 export const waiting = (q: Question) => helpRequest(q) && q.card_done === 0;
 export const aiPending = (q: Question) => q.status === "waiting" || q.status === "answering";
 
-// A queued prompt is JSON. Once the words are cleared, this field records why; the message id still identifies
-// the public question on repeated events, even after its link is gone.
+// A queued prompt is JSON. While answering, prompt names the earlier question used (0 for none). Once erased, it
+// records why. The message id still identifies the public question on repeated events, even after its link is gone.
 export const erasedLine = (q: Question) => q.prompt === "deleted" ? COPY.deletedMessage : q.prompt === "edited" ? COPY.editedMessage : "";
 export const questionWords = (q: Question) => erasedLine(q) || q.text;
 export const questionMessage = (q: Question) => q.prompt === "deleted" ? "" : q.message_id;
@@ -245,7 +260,7 @@ export async function questionBy(ctx: Ctx, guild: string, column: keyof typeof B
 
 /** The oldest question waiting for a turn, across every server. */
 export async function oldestWaiting(ctx: Ctx): Promise<(Question & { guild_id: string }) | null> {
-  return first(await ctx.sql.query<Question & { guild_id: string }>("select * from helpdesk_questions where status = 'waiting' order by asked_at, id limit 1"));
+  return first(await ctx.sql.query<Question & { guild_id: string }>("select * from helpdesk_questions where status = 'waiting' and text != '' and prompt not in ('edited', 'deleted') order by asked_at, id limit 1"));
 }
 
 export interface Asker {
@@ -259,10 +274,11 @@ export interface Asker {
 
 const RECENT_QUESTION = `guild_id = ? and user_id = ? and channel_id = ? and asked_at >= ? and (${NOT_PRIVATE}) = ?`;
 // An explicit reply can still thank the bot for an edited question. Its text is already empty.
+// Private answers stream, so only earlier commands, which have no editable Discord source, may supply their context.
 const ASKER_TODAY = `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied,
   coalesce((select checks from helpdesk_people where guild_id = ? and user_id = ? and day = ?), 0) as checks,
   coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told, q.*
-  from (select 1) left join (select * from helpdesk_questions where ${RECENT_QUESTION} and (text != '' or answer_id = ?)
+  from (select 1) left join (select * from helpdesk_questions where ${RECENT_QUESTION} and (? = 0 or message_id = '') and (text != '' or answer_id = ?)
     order by (answer_id = ?) desc, asked_at desc, id desc limit 1) q`;
 
 /** Daily limits count all of the member's questions in this server. Context stays in the channel and visibility of this ask. */
@@ -270,7 +286,7 @@ export async function askerToday(ctx: Ctx, q: Pick<Asking, "guild" | "user" | "c
   const guild = q.guild, user = q.user.id;
   const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number }>(ASKER_TODAY,
     guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user,
-    guild, user, q.channel, since, q.private ? 0 : 1, q.replyTo, q.replyTo);
+    guild, user, q.channel, since, q.private ? 0 : 1, q.private, q.replyTo, q.replyTo);
   return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, earlier: row!.id === null ? null : row! };
 }
 
@@ -367,13 +383,24 @@ export function unansweredGroups(ctx: Ctx, guild: string, since: number, helpCha
   return ctx.sql.query<Question & { times: number }>(UNANSWERED_SQL, guild, since, shownIn(helpChannels));
 }
 
-const CLOSE_SQL = `update helpdesk_questions set status = ? where guild_id = ? and ${WORDING} = ? and status in ('unknown', 'unsure') and ${SHOWN}`;
+const SAME_OPEN = `guild_id = ? and ${WORDING} = ? and status in ('unknown', 'unsure') and ${SHOWN}`;
+const CLOSE_SQL = `update helpdesk_questions set status = ? where ${SAME_OPEN}`;
+const FORGET_SAME_SQL = `update core_timers set due = ? where module = 'helpdesk' and guild = ? and kind = 'forget' and due > ?
+  and key in (select (case when ${NOT_PRIVATE} then 'hd-question-' else 'hd-private-question-' end) || guild_id || '-' || id
+  from helpdesk_questions where ${SAME_OPEN})`;
 
 /**
  * Close the unanswered questions worded the same way, returning how many changed: only those the lists show (SHOWN,
  * with today's `helpChannels`), so the count is the one the window gave. Hidden ones are left to age out.
  */
-export async function closeSameWording(ctx: Ctx, guild: string, row: Question, status: "answered" | "dismissed", helpChannels: readonly string[]): Promise<number> {
-  const { changes } = await ctx.sql.exec(CLOSE_SQL, status, guild, row.text ? row.norm : row.id, shownIn(helpChannels));
+export async function closeSameWording(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, status: "answered" | "dismissed", helpChannels: readonly string[]): Promise<number> {
+  const wording = row.text ? row.norm : row.id, shown = shownIn(helpChannels), now = Date.now();
+  // A wording can close many questions. Move just their live timers in one write, then wake core's alarm once.
+  const moved = await ctx.sql.exec(FORGET_SAME_SQL, now, guild, now, guild, wording, shown);
+  if (moved.changes) {
+    const [first] = await ctx.sql.query<{ key: string }>("select key from core_timers where module = 'helpdesk' and guild = ? and kind = 'forget' and due = ? limit 1", guild, now);
+    await core.timers.set({ guild, kind: "forget", key: first!.key, when: 0, sooner: true });
+  }
+  const { changes } = await ctx.sql.exec(CLOSE_SQL, status, guild, wording, shown);
   return changes;
 }
