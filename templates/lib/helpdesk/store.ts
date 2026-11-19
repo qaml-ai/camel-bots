@@ -2,6 +2,7 @@
 // are epoch ms. The word index (helpdesk_terms) is written by words.ts.
 import type { Ctx } from "camel-bots";
 import { errorText, isBusy } from "../core/index.ts";
+import { LIMITS } from "./config.ts";
 
 export const MIGRATIONS = [
   `create table if not exists helpdesk_notes (guild_id text not null, id integer not null, title text not null, body text not null,
@@ -154,6 +155,28 @@ export async function bumpNotes(ctx: Ctx, guild: string, ids: readonly number[],
 
 export async function getQuestion(ctx: Ctx, guild: string, id: number): Promise<Question | null> {
   return first(await ctx.sql.query<Question>("select * from helpdesk_questions where guild_id = ? and id = ?", guild, id));
+}
+
+/** The manager page's follow-up marks, keyed by question id. Each value is the user who marked it. */
+export async function questionChecks(ctx: Ctx, guild: string): Promise<Record<string, string>> {
+  return (await ctx.kv.get<Record<string, string>>(`helpdesk:checks:${guild}`)) ?? {};
+}
+
+export const checkedIds = (checks: Record<string, string>) => JSON.stringify(Object.keys(checks).map(Number));
+
+/** Set a mark, or clear it with an empty user id. A repeated press keeps the first marker. */
+export async function setQuestionCheck(ctx: Ctx, guild: string, id: number, by: string): Promise<boolean> {
+  const checks = await questionChecks(ctx, guild);
+  if (Boolean(checks[id]) === Boolean(by)) return true;
+  delete checks[id];
+  // A sweep may have removed questions since the last write. Only live ids count towards the cap.
+  const kept = await ctx.sql.query<{ id: number }>(
+    "select id from helpdesk_questions where guild_id = ? and id in (select value from json_each(?))", guild, checkedIds(checks));
+  if (by && kept.length >= LIMITS.markedQuestions) return false;
+  const next = Object.fromEntries(kept.map(row => [row.id, checks[row.id]!]));
+  if (by) next[id] = by;
+  await ctx.kv.set(`helpdesk:checks:${guild}`, next);
+  return true;
 }
 
 const BY = {

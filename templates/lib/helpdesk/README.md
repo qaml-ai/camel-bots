@@ -85,9 +85,10 @@ requests channel's problems (what's broken, then each problem's fix by its kind,
 the setup steps not done yet (notes, help channels with `/camel add`, the help requests channel) as a numbered list.
 The page calls the answers the AI writes "AI answers", and a note sent as written "Note word for word". Five tabs:
 
-- **Waiting**: help requests in the help requests channel not done yet, oldest first (its line says so); I'll take
-  it, Answer (posted where they asked, with a mention; the window shows what they asked in quotation marks and who;
-  Save it as a note for everyone, off), Done; then Ping me. With tickets (`TICKETS_TYPE`) most requests are tickets, and a line says so.
+- **Waiting** includes open help requests and questions a manager marked **Check on them**. The tile and tab count
+  each question once. Oldest comes first, by hand-off time for requests or by question time otherwise.
+  A marked row and its window show who marked it. Answer posts where the person asked and mentions them.
+  I'll take it and Done belong to open requests. With tickets (`TICKETS_TYPE`) most requests are tickets.
 - **Couldn't answer**: one row per wording, newest first, 30 days, how many times it was asked in the row's small
   line; Teach me the answer (the question in quotation marks, whose it is and how often it was asked; Save it as a
   note for everyone, on; the note's title; Tell the person who asked, within 7 days, in their channel: only this
@@ -105,7 +106,9 @@ The page calls the answers the AI writes "AI answers", and a note sent as writte
   every question, newest first, with What happened and Rating filters. A private question (`faq ask`) is listed only
   while it is unanswered or went to the staff; answered ones are counted, never listed. A mention in a question reads
   "someone", "a role" or "a channel", and a Discord time is written out in the server's time zone; the question
-  window shows it whole, as their message.
+  window shows it whole, as their message. Managers can mark a listed question for follow-up unless it was asked
+  privately. They can clear the mark from the row, its window or Waiting. The mark stays on the manager page. An answer delivered to the
+  person clears it, including Teach with a successful tell. Dismiss, Done and saving a note alone keep it.
 - **Settings**: Where I answer, How I answer, Help requests, Staff and time zone (the server's staff roles and time
   zone, shared by every part of the bot). The tone (`PERSONA`) stays in code.
 
@@ -157,7 +160,8 @@ them as they will be, and Edit note or Remove note writes them first.
   all, also an exact user id), `what` (all, answered, quoted, unknown, handed, removed), `rating` (all, helped,
   unhelped, none), `note` (rated: the newest 3 questions rated down that the note answered, 30 days, none asked
   privately). `rows` and `total`. Each row: `id at name said tag tone tell_ok can_take can_answer can_done can_teach
-  can_dismiss`, and `text` or `spoiler_text`, `rating_tag rating_tone channel_id message_id where_line sources_line
+  can_dismiss checked checked_by can_check can_uncheck` (`checked_by` is the marker's user id or an empty string), and
+  `text` or `spoiler_text`, `rating_tag rating_tone channel_id message_id where_line sources_line
   stands_line staff_answer times times_line missing_line teach_line dismiss_line title_default tell_why` when they
   apply. `said` and `staff_answer` are markdown; the rest are plain.
 - `helpdesk_notes`: `page`, `limit`, `q`, `source` (all, staff, import, file, setup, tickets), `show` (all, flagged,
@@ -167,10 +171,11 @@ them as they will be, and Edit note or Remove note writes them first.
 
 Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
 
-- `helpdesk_question`: `action` (take, done, answer, teach, dismiss, ping), `question`, `answer`, `save`, `title`,
+- `helpdesk_question`: `action` (take, done, answer, teach, dismiss, ping, check, uncheck), `question`, `answer`, `save`, `title`,
   `tell`, `on`. The card's I'll take it, Done, Answer, Teach me the answer, Dismiss and Ping me, through `workQuestion`
   and `setPing`. The question's state is read again first (taken, done, answered or dismissed since: refused). A page
   press edits the question's newest card in the help requests channel when it is the card the action belongs to.
+  Check and uncheck only change the server's marks. Both require a shown question that wasn't asked privately.
   Teach with the note off answers without one and says so; with the note off and nobody to tell, it is refused. A
   question asked privately: see Privacy above.
 - `helpdesk_note`: `action` (edit, remove), `note`, `title`, `body`, `helpdesk_also`. `faq notes`' Replace and Remove;
@@ -213,7 +218,9 @@ allowance ran out), `helpdesk_terms` (the word index), `helpdesk_questions` (30 
 staff pressed with tickets, `handed_at` is it handed over), `helpdesk_pings`, `helpdesk_people` (a person's checks
 today, and when they were told they had asked too much; swept daily), `helpdesk_days` (180 days). Question numbers
 (`next_question`) are never used twice, so an old card can't act on a newer question. kv:
-`helpdesk:sync:<guild>:<channel>` only (who is trusted in a synced channel). Timers: `forget` (a conversation idle 30
+`helpdesk:sync:<guild>:<channel>` (who is trusted in a synced channel) and `helpdesk:checks:<guild>` (question id to
+the user id of the manager who marked it, up to 200 per server). Each write drops ids of deleted questions.
+Timers: `forget` (a conversation idle 30
 minutes), `late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
 answer's last edit or delete Discord was too busy for), `drain` (the waiting line), `card` (a help request or "couldn't
 answer" card Discord was too busy for: `<question>-<kind>`), `redraw` (a card whose edit Discord was too busy for after an

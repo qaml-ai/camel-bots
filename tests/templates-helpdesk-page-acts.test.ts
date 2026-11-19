@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { COPY, LIMITS, PAGE } from "../templates/lib/helpdesk/config.ts";
 import type { Question } from "../templates/lib/helpdesk/store.ts";
-import { BOT, components, IDS, textOf, type Run, type TemplateRig } from "./template-harness.ts";
+import { BOT, components, IDS, PAGE_PEOPLE, textOf, type Run, type TemplateRig } from "./template-harness.ts";
 import {
   ADA, ASKER, BO, CY, DAY, DEE, FAQ, HELP, KAI, RULES, STAFF, TIMED_OUT, act, cardPress, doneOf, emptyDay, isoDay, liveQuestion, liveWords, ok, read, refusalOf, requestProblem,
   savedSettings, setSettings, setStaff, skip, snapshot, start, writeRows, type Args,
@@ -39,6 +39,10 @@ const notes = (rig: TemplateRig) => rig.query<{ id: number; title: string; body:
   "select id, title, body, also, source, source_message, author_name from helpdesk_notes where guild_id = ? order by id", guild);
 const posted = (run: Run) => run.actions.filter(a => a.type === "send");
 const edits = (run: Run) => run.actions.filter(a => a.type === "edit");
+function storedChecks(rig: TemplateRig, server: string = guild): Record<string, string> {
+  const [record] = rig.queryIn<{ value: string }>(server, "select value from kv where key = ?", `helpdesk:checks:${server}`);
+  return JSON.parse(record?.value ?? "{}");
+}
 function postInHelp(run: Run) {
   const sends = posted(run);
   assert.equal(sends.length, 1);
@@ -123,24 +127,29 @@ test("a page action leaves the live card alone when its kind belongs to a differ
 test("Teach can tell without saving, refuses to do neither, and says when a tell failed", options, async t => {
   const rig = await start(); t.after(() => rig.close());
   const { row } = await liveQuestion(rig, "unanswered");
+  await done(rig, "question", { action: "check", question: row.id }, PAGE.done.check);
   const args = { action: "teach", question: row.id, answer, save: false };
   await no(rig, "question", { ...args, tell: false }, PAGE.refusal.nothingToDo);
   assert.equal(PAGE.done.noNote, "No note was saved.");
   const sent = await done(rig, "question", { ...args, tell: true }, PAGE.done.told(ASKER.name) + " " + PAGE.done.noNote);
   postInHelp(sent);
+  assert.deepEqual(storedChecks(rig), {});
   assert.equal(questions(rig)[0]!.status, "answered");
   assert.deepEqual(notes(rig), []);
   const { questions: [id] } = writeRows(rig, guild, { questions: [{ text: "Are guests welcome?", status: "unknown" }] });
+  await done(rig, "question", { action: "check", question: id }, PAGE.done.check);
   rig.refuse.set(HELP, "Missing Permissions");
   const failed = await done(rig, "question", { action: "teach", question: id, answer, title, tell: true },
     PAGE.done.taught(title) + " " + PAGE.done.notTold(ASKER.name));
   assert.deepEqual(posted(failed), []);
+  assert.deepEqual(storedChecks(rig), { [id]: ADA.id });
   assert.equal(notes(rig)[0]!.body, answer);
 });
 
 for (const editWorks of [true, false]) test(`when the answer post fails and editing the reply ${editWorks ? "works" : "fails"}, staff hear what happened`, options, async t => {
   const rig = await start(); t.after(() => rig.close());
   const { row } = await liveQuestion(rig, "request");
+  await done(rig, "question", { action: "check", question: row.id }, PAGE.done.check);
   rig.refuse.set(HELP, "Missing Permissions");
   if (!editWorks) rig.refusals.set(`edit:${row.answer_id}`, "Unknown Message");
   const run = await done(rig, "question", { action: "answer", question: row.id, answer }, editWorks ? PAGE.done.postedInReply : PAGE.done.notPosted(ASKER.name));
@@ -148,9 +157,136 @@ for (const editWorks of [true, false]) test(`when the answer post fails and edit
   assert.ok(run.calls.some(c => c.method === "edit" && c.args[0] === HELP && c.args[1] === row.answer_id));
   const reply = edits(run).find(e => e.channel === HELP && e.messageId === row.answer_id);
   assert.equal(Boolean(reply), editWorks);
+  assert.deepEqual(storedChecks(rig), editWorks ? {} : { [row.id]: ADA.id });
   assert.ok(questions(rig)[0]!.staff_answer.includes(answer));
   if (reply) assert.ok(reply.message.content!.includes(questions(rig)[0]!.staff_answer));
 });
+
+for (const storage of ["bot", "server"] as const) {
+  test(`managers mark, clear and answer questions in Waiting without creating a help request (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    const now = Date.now();
+    const [earlier, request, later] = writeRows(rig, guild, { questions: [
+      { text: "Can you check the ferry time?", asked_at: now - 3 * DAY },
+      { text: "Can a host help me at the dock?", status: "handed", asked_at: now - 4 * DAY, handed_at: now - 2 * DAY },
+      { text: "Is there a seat on the late ferry?", status: "unknown", asked_at: now - DAY },
+    ] }).questions;
+    const waiting = async (...ids: number[]) => {
+      const { rows, total } = await read(rig, "questions", { view: "waiting" });
+      assert.deepEqual(rows.map((r: Question) => r.id), ids);
+      assert.equal(total, ids.length);
+      assert.equal((await read(rig, "overview")).waiting, total);
+      return rows;
+    };
+    const mark = async (action: "check" | "uncheck", question: number) => {
+      const run = await act(rig, "question", { question, action }, "manager");
+      assert.equal(doneOf(run), action === "check" ? "Marked. It's in Waiting now." : "Mark cleared.");
+      assert.deepEqual(run.actions, []);
+      assert.deepEqual(run.calls.map(call => call.method), ["memberPermissions", "fetchMember"]);
+      assert.doesNotMatch(run.logs.join("\n"), /check on them|marked by|helpdesk:checks/i);
+    };
+    await waiting(request);
+    const before = snapshot(rig);
+    for (const id of [later, request, earlier]) await mark("check", id);
+    assert.equal(snapshot(rig), before);
+    assert.deepEqual(storedChecks(rig), { [earlier]: BO.id, [request]: BO.id, [later]: BO.id });
+    const [first, middle, last] = await waiting(earlier, request, later);
+    for (const row of [first, last]) {
+      assert.deepEqual([row.checked, row.checked_by, row.can_check, row.can_uncheck], [true, BO.id, false, true]);
+      assert.deepEqual([row.can_answer, row.can_take, row.can_done, row.can_teach, row.can_dismiss], [true, false, false, false, false]);
+    }
+    assert.deepEqual([middle.checked, middle.can_answer, middle.can_take, middle.can_done], [true, true, true, true]);
+    // A second manager's stale Check keeps the original attribution.
+    await done(rig, "question", { action: "check", question: earlier }, PAGE.done.check);
+    assert.equal(storedChecks(rig)[earlier], BO.id);
+    await mark("uncheck", later);
+    await waiting(earlier, request);
+    const [cleared] = (await read(rig, "questions", { view: "all", q: "late ferry" })).rows;
+    assert.deepEqual([cleared.checked, cleared.checked_by, cleared.can_check, cleared.can_uncheck], [false, "", true, false]);
+    for (const action of ["take", "done"]) await no(rig, "question", { action, question: earlier }, PAGE.refusal.doneAlready);
+    // The bot already answered this one. Staff can still follow up once through the mark.
+    postInHelp(await done(rig, "question", { action: "answer", question: earlier, answer }, PAGE.done.posted(ASKER.name)));
+    await no(rig, "question", { action: "answer", question: earlier, answer }, PAGE.refusal.doneAlready);
+    await waiting(request);
+    await done(rig, "question", { action: "done", question: request }, PAGE.done.done);
+    assert.equal((await waiting(request))[0].can_done, false);
+    await mark("check", later);
+    await done(rig, "question", { action: "dismiss", question: later }, PAGE.done.dismissed(1));
+    await waiting(request, later);
+    assert.deepEqual(storedChecks(rig), { [request]: BO.id, [later]: BO.id });
+  });
+
+  test(`a help request card's Answer clears just its own mark (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    setStaff(rig, CY);
+    const { row, card } = await liveQuestion(rig, "request");
+    const [other] = writeRows(rig, guild, { questions: [{ text: row.text, status: "unknown" }] }).questions;
+    for (const question of [row.id, other]) await done(rig, "question", { action: "check", question }, PAGE.done.check);
+    const run = await cardPress(rig, `helpdesk:card:answer:${row.id}`, card, CY, { modal: "helpdesk-reply", fields: { answer }, checked: { save: true } });
+    ok(run); postInHelp(run);
+    assert.doesNotMatch(JSON.stringify([run.actions, run.logs]), /check on them|clear the mark|marked by|helpdesk:checks/i);
+    assert.deepEqual(storedChecks(rig), { [other]: ADA.id });
+    const { rows } = await read(rig, "questions", { view: "waiting" });
+    assert.equal(rows.find((r: Question) => r.id === row.id).checked, false);
+  });
+
+  test(`check and uncheck refuse private, hidden and other-server questions and timed-out managers (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    ok(await rig.command("help", {}, { guild: IDS.guildB }));
+    const [b] = writeRows(rig, IDS.guildB, { questions: [{ text: "When is the next walk?" }] }).questions;
+    const [visible, quiet, privateMode, privateShape] = writeRows(rig, guild, { questions: [
+      { text: "Where is the dock?" }, { text: "Is the gate open?", quiet: 1 }, { text: "Can I move my seat?", mode: "private", status: "unknown" },
+      { text: "Can I change my address?", message_id: "", mode: "reply", status: "unsure" },
+    ] }).questions;
+    assert.equal(b, visible);
+    setSettings(rig, { helpChannels: [HELP] });
+    await done(rig, "question", { action: "check", question: quiet }, PAGE.done.check);
+    setSettings(rig, { helpChannels: [] });
+    assert.equal((await read(rig, "overview")).waiting, 0);
+    assert.equal((await read(rig, "questions", { view: "waiting" })).total, 0);
+    const { rows } = await read(rig, "questions", { view: "all" });
+    for (const id of [privateMode, privateShape]) {
+      const row = rows.find((r: Question) => r.id === id);
+      assert.deepEqual([row.can_check, row.can_uncheck, row.checked_by], [false, false, ""]);
+    }
+    assert.equal(doneOf(await act(rig, "question", { action: "check", question: b }, "otherServer")), PAGE.done.check);
+    for (const action of ["check", "uncheck"]) {
+      for (const question of [quiet, privateMode, privateShape]) await no(rig, "question", { action, question }, PAGE.refusal.gone);
+      assert.equal(refusalOf(await act(rig, "question", { action, question: quiet }, "otherServer")), PAGE.refusal.gone);
+    }
+    await done(rig, "question", { action: "check", question: visible }, PAGE.done.check);
+    TIMED_OUT.set(BO.id, Date.now() + DAY);
+    for (const action of ["check", "uncheck"]) {
+      const run = await act(rig, "question", { action, question: visible }, "manager");
+      assert.equal(refusalOf(run), PAGE.refusal.timedOut);
+      assert.deepEqual(run.actions, []);
+    }
+    assert.deepEqual(storedChecks(rig), { [quiet]: ADA.id, [visible]: ADA.id });
+    assert.deepEqual(storedChecks(rig, IDS.guildB), { [b]: PAGE_PEOPLE.otherServer.user.id });
+  });
+
+  test(`the 201st mark is refused until a mark clears or its question is deleted (${storage} storage)`, options, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    const ids = writeRows(rig, guild, { questions: Array.from({ length: 201 }, (_, i) => ({ text: `Booking ${i + 1}?` })) }).questions;
+    const check = (question: number) => done(rig, "question", { action: "check", question }, PAGE.done.check);
+    await check(ids[0]);
+    const first199 = Object.fromEntries(ids.slice(0, 199).map(id => [id, ADA.id]));
+    rig.exec("update kv set value = ? where key = ?", JSON.stringify(first199), `helpdesk:checks:${guild}`);
+    await check(ids[199]);
+    await no(rig, "question", { action: "check", question: ids[200] }, "Too many questions are marked already. Clear some first.");
+    assert.equal(Object.keys(storedChecks(rig)).length, 200);
+    await done(rig, "question", { action: "uncheck", question: ids[199] }, PAGE.done.uncheck);
+    await check(ids[200]);
+    rig.exec("delete from helpdesk_questions where guild_id = ? and id = ?", guild, ids[0]);
+    assert.equal((await read(rig, "overview")).waiting, 199);
+    assert.ok(storedChecks(rig)[ids[0]]);
+    await check(ids[199]);
+    assert.deepEqual(storedChecks(rig), Object.fromEntries(ids.slice(1).map(id => [id, ADA.id])));
+    rig.exec("delete from helpdesk_questions where guild_id = ? and id = ?", guild, ids[1]);
+    await done(rig, "question", { action: "uncheck", question: ids[2] }, PAGE.done.uncheck);
+    assert.deepEqual(storedChecks(rig), Object.fromEntries(ids.slice(3).map(id => [id, ADA.id])));
+  });
+}
 
 test("request actions look up the question again after the tab was opened", options, async t => {
   const rig = await start(); t.after(() => rig.close());
@@ -502,14 +638,17 @@ for (const storage of ["bot", "server"] as const) test(`a stale faq unanswered l
   const rig = await start({ storage }); t.after(() => rig.close());
   setStaff(rig, DEE);
   const { row: a, card } = await liveQuestion(rig, "unanswered");
+  await done(rig, "question", { action: "check", question: a.id }, PAGE.done.check);
   // Two private lists (two staff, or one's two windows), both opened while the question is open.
   const one = await rig.command("faq unanswered", {}, { channel: STAFF, user: DEE, permissions: ["manageMessages"] });
   const two = await rig.command("faq unanswered", {}, { channel: STAFF, user: DEE, permissions: ["manageMessages"] });
   ok(one); ok(two);
+  assert.doesNotMatch(JSON.stringify(one.actions), /check on them|clear the mark|marked by/i);
   const teachForm = (answer: string) => ({ modal: "helpdesk-teach", fields: { answer, title: "" }, checked: { tell: true } });
   const staffNotes = () => rig.query<{ body: string }>("select body from helpdesk_notes where guild_id = ? and source = 'staff' order by id", guild).map(n => n.body);
   const first = await cardPress(rig, `helpdesk:teach:${a.id}`, rig.lastMessageId(one), DEE, teachForm("Yes, one friend each."));
   ok(first);
+  assert.deepEqual(storedChecks(rig), {});
   assert.deepEqual([questions(rig).find(q => q.id === a.id)!.status, staffNotes()], ["answered", ["Yes, one friend each."]]);
   // The first answer went through the same plain function as the cards: the question's card says who answered it.
   assert.ok(first.actions.some(action => action.type === "edit" && action.messageId === card), JSON.stringify(first.actions.map(action => action.type)));

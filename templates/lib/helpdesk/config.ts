@@ -79,7 +79,7 @@ export const THRESHOLDS = {
  */
 export const LIMITS = {
   notes: 250, noteChars: 1_500, wholeFaq: 24_000, searchNotes: 12, checksPerPerson: 40, checksPerServer: 3_000, waiting: 50,
-  turnChars: 16_000, answerChars: 1_800, importMessages: 300, fileBytes: 1_000_000, pings: 5, learnedPerNote: 100,
+  turnChars: 16_000, answerChars: 1_800, importMessages: 300, fileBytes: 1_000_000, pings: 5, markedQuestions: 200, learnedPerNote: 100,
   termsPerNote: 60, queryTerms: 20, cooldownMs: 15_000, followUpMs: 30 * 60_000, stepBackMs: 10 * 60_000, lateMs: 2 * 60_000,
   drainMs: 60_000, handoffMs: 15 * 60_000, tellMs: 7 * 86_400_000, keepMs: 30 * 86_400_000, daysKept: 180,
 } as const;
@@ -377,6 +377,8 @@ export const PAGE = {
   done: {
     take: "You're on it.",
     done: "Marked done.",
+    check: "Marked. It's in Waiting now.",
+    uncheck: "Mark cleared.",
     posted: (name: string) => `I posted your answer where ${name} asked, and mentioned them.`,
     postedInReply: "I couldn't post where they asked, so I added your answer to my reply there.",
     notPosted: (name: string) => `I couldn't post your answer where they asked, or add it to my reply. Send it to ${name} yourself.`,
@@ -410,6 +412,7 @@ export const PAGE = {
   // Saying no: what to do next, in at most 200 characters.
   refusal: {
     gone: "That question isn't here any more. Reload the page.",
+    checksFull: "Too many questions are marked already. Clear some first.",
     noteGone: "That note isn't here any more. Reload the page.",
     reload: "This page changed. Reload it and try again.",
     staff: "Only staff can do this.",

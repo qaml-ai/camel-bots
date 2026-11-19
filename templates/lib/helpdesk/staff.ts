@@ -10,7 +10,7 @@ import {
 import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import {
-  askedPrivately, closeSameWording, getQuestion, readState, setStaffDown, shownRow, teachForm, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question,
+  askedPrivately, closeSameWording, getQuestion, readState, setQuestionCheck, setStaffDown, shownRow, teachForm, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question,
 } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
 import { saveNote, saveTicked, teachQuestion } from "./notes.ts";
@@ -194,45 +194,46 @@ export type Worked = { posted?: boolean; saved?: boolean; told?: boolean; title?
 export async function workQuestion(
   ctx: Ctx, core: HelpdeskCore, guild: string, actor: Actor, id: number, action: QuestionAction,
   work: { answer?: string; save?: boolean; title?: string; tell?: boolean },
-  options: { pressed?: string; manager?: boolean; say?: (text: string) => Promise<unknown> } = {},
+  options: { pressed?: string; manager?: boolean; answerMarked?: boolean; say?: (text: string) => Promise<unknown> } = {},
 ): Promise<Result<Worked>> {
   /**
    * Set once a post Discord can't take back has gone out (an answer, or a tell). From then on Discord being busy never
    * fails the press: that would undo what it saved and leave the post, and a retry would post again. A card edit then
    * waits for a `redraw` timer, and a private reply is skipped.
    */
-  let posted = false;
+  let delivered = false;
   const afterPost = (what: string, message: string) => async (error: unknown) => {
-    if (!posted || !isBusy(error)) throw error;
+    if (!delivered || !isBusy(error)) throw error;
     console.warn(`[helpdesk] ${what} after a post, Discord busy: ${errorText(error)}`);
     if (message) await core.timers.set({ guild, kind: "redraw", key: `${id}-${message}`, when: 30_000 });
   };
-  const say = async (result: Result<Worked>): Promise<Result<Worked>> => {
+  const finish = async (result: Result<Worked>): Promise<Result<Worked>> => {
+    if (delivered) await setQuestionCheck(ctx, guild, id, "");
     if (result.text && options.say) await options.say(result.text).catch(afterPost("private reply", ""));
     return result;
   };
   const refused = await mayStaff(core, guild, actor.id, options.manager);
-  if (refused) return say(refused);
+  if (refused) return finish(refused);
   const row = await getQuestion(ctx, guild, id), helpChannels = (await core.settings(guild)).helpChannels;
   // A question the lists don't show (SHOWN) is gone here too, card or page: Teach would put its words in a note.
-  if (!row || !shownRow(row, helpChannels)) return say(refuse("gone", COPY.gone));
+  if (!row || !shownRow(row, helpChannels)) return finish(refuse("gone", COPY.gone));
   const cards = cardsOf(row);
   const pressed = options.pressed;
   // The card must be one of this question's own (an old card never acts on another question).
   const current = pressed !== undefined ? cards.find(([message]) => message === pressed) : cards[cards.length - 1];
   const kind = current?.[1];
-  if (pressed !== undefined && !kind) return say(refuse("gone", COPY.gone));
+  if (pressed !== undefined && !kind) return finish(refuse("gone", COPY.gone));
   // An old "I couldn't answer" card (its edit failed) of a question that went on to the staff: its buttons do nothing now.
-  if (pressed !== undefined && kind === "unanswered" && cards.some(([, other]) => other !== "unanswered")) return say(refuse("handled", COPY.cardSuperseded));
+  if (pressed !== undefined && kind === "unanswered" && cards.some(([, other]) => other !== "unanswered")) return finish(refuse("handled", COPY.cardSuperseded));
   // The question's state now, whoever presses (a card, `faq unanswered`'s list, the page): a stale one can't answer,
-  // dismiss or take it twice. Teach and Dismiss need it still unanswered; Take, Done and Answer a request still open.
+  // dismiss or take it twice. The page can also answer a question explicitly marked for follow-up in this call's server.
   if (action === "teach" || action === "dismiss") {
-    if (row.status !== "unknown" && row.status !== "unsure") return say(refuse("handled", COPY.handledAlready));
-  } else {
-    if (!(row.handed_at > 0 && row.handoff_at === 0 && row.card_done === 0)) return say(refuse("done", COPY.doneAlready));
-    if (action === "take" && row.claimed_by) return say(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
+    if (row.status !== "unknown" && row.status !== "unsure") return finish(refuse("handled", COPY.handledAlready));
+  } else if (!(action === "answer" && options.answerMarked)) {
+    if (!(row.handed_at > 0 && row.handoff_at === 0 && row.card_done === 0)) return finish(refuse("done", COPY.doneAlready));
+    if (action === "take" && row.claimed_by) return finish(refuse("claimed", fillTemplate(COPY.claimedAlready, { staff: escapeMarkdown(row.claimed_by) })));
     // Answer needs it still unanswered, as Teach and Dismiss do: no second mention or note for one question.
-    if (action === "answer" && row.status === "answered") return say(refuse("handled", COPY.handledAlready));
+    if (action === "answer" && row.status === "answered") return finish(refuse("handled", COPY.handledAlready));
   }
   const fits = kind === (action === "teach" || action === "dismiss" ? "unanswered" : "request");
   const staff = escapeMarkdown(actor.name);
@@ -263,8 +264,8 @@ export async function workQuestion(
   }
   if (action === "teach") {
     const result = await teachQuestion(ctx, core, guild, actor, row, { ...work, answer: work.answer ?? "", save: work.save ?? true });
-    posted = result.ok && result.told;
-    await say(result);
+    delivered = result.ok && result.told;
+    await finish(result);
     if (result.ok) await update([fillTemplate(COPY.answeredBy, { staff }), ...(result.saved ? [COPY.savedAsNote] : [])], { card_done: 1 });
     return result;
   }
@@ -279,20 +280,20 @@ export async function workQuestion(
   if (saved) await closeSameWording(ctx, guild, row.norm, "answered", helpChannels);
   const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
   // Posted before the card says "Answered by": Discord too busy for the post stops the event with the card as it was.
-  posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
+  delivered = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
     unlessBusy("staff answer not posted")(error);
     return false;
   });
   await update([fillTemplate(COPY.answeredBy, { staff }), ...(saved ? [COPY.savedAsNote] : [])], { status: "answered" });
-  if (posted) return { ok: true, text: "", posted, saved };
+  if (delivered) return finish({ ok: true, text: "", posted: true, saved });
   const where = channelMention(row.channel_id);
-  if (!row.answer_id) return say({ ok: true, text: fillTemplate(COPY.couldntReach, { channel: where }), posted, saved, fallback: "none" });
+  if (!row.answer_id) return finish({ ok: true, text: fillTemplate(COPY.couldntReach, { channel: where }), posted: false, saved, fallback: "none" });
   const block = `${fillTemplate(COPY.staffAnsweredHere, { staff })}\n${fitText(answer, 1_200)}`;
   await updateQuestion(ctx, guild, row.id, { staff_answer: block });
   // The card says it went into the reply whatever the edit did (as before); a page says what happened.
-  const edited = await refreshAnswer(ctx, guild, { ...row, staff_answer: block }, staffWay(core, await core.settings(guild), await readState(ctx, guild)));
-  const fallback = edited ? "reply" as const : "none" as const;
-  return say({ ok: true, text: fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) }), posted, saved, fallback });
+  delivered = await refreshAnswer(ctx, guild, { ...row, staff_answer: block }, staffWay(core, await core.settings(guild), await readState(ctx, guild)));
+  const fallback = delivered ? "reply" as const : "none" as const;
+  return finish({ ok: true, text: fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) }), posted: false, saved, fallback });
 }
 
 /**
