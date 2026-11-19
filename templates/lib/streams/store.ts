@@ -2,7 +2,7 @@
 // id), with its own destination and ping role, and its current or last stream and alert. A change to a row is made on
 // the row object, then saved whole with `saveRow` (one statement). ctx.shared.kv keeps the rest (youtube.ts, members.ts).
 import type { Ctx } from "camel-bots";
-import { HANDLES, LOOKUPS, OTHERS_SHARE } from "./config.ts";
+import { FEATURED, HANDLES, LOOKUPS, OTHERS_SHARE } from "./config.ts";
 
 export const MIGRATIONS = [
   `create table if not exists streams_channels (guild_id text not null, platform text not null, key text not null, ext_id text,
@@ -108,6 +108,11 @@ export async function counts(ctx: Ctx, guild: string): Promise<{ server: number;
  * in others' pool, so a server not seen since this release counts as someone else's until it is (it fails closed).
  */
 const ownPrefix = "streams:own:";
+/**
+ * The manifest's own channels (FEATURED now, and any a server has as a FEATURED row), as row keys: their uploads feed
+ * and Twitch follow cost camel nothing new, whichever server's row has them.
+ */
+const featuredKeys = () => JSON.stringify(FEATURED.map(entry => (entry.platform === "twitch" ? entry.id.toLowerCase() : entry.id)));
 /** The pool's SQL reads the kv table, which camel makes at the store's first kv call: a bot that never made one yet. */
 const kvReady = (ctx: Ctx) => ctx.shared.kv.get(`${ownPrefix}`);
 /** The parameters of the SQL's "not one of the owner's noted servers" (written out in each query). */
@@ -126,19 +131,21 @@ export async function noteOwn(ctx: Ctx, guild: string): Promise<boolean> {
 }
 /**
  * What others' servers follow together: YouTube feeds (a channel with Shorts is 2) and Twitch channels, each once. A
- * FEATURED channel (the manifest's own, source config) costs camel nothing new, but only its uploads feed and its
- * Twitch follow are the manifest's: its Shorts feed, watched from code, counts.
+ * FEATURED channel (the manifest's own: on the FEATURED list, or a FEATURED row somewhere) costs camel nothing new,
+ * but only its uploads feed and its Twitch follow are the manifest's: its Shorts feed, watched from code, counts.
  */
 async function othersPool(ctx: Ctx, guild: string, key: string | null): Promise<{ feeds: number; twitch: number; has: boolean; hasShorts: boolean }> {
   await kvReady(ctx);
   const [row] = await ctx.shared.sql.query<{ feeds: number; twitch: number; has: number | null; shorts: number | null }>(`select
-      count(distinct case when platform = 'youtube' and source <> 'config' then key end)
+      count(distinct case when platform = 'youtube' and key not in (select value from json_each(?))
+        and key not in (select key from streams_channels where source = 'config') then key end)
         + count(distinct case when platform = 'youtube' and shorts = 1 then key end) as feeds,
-      count(distinct case when platform = 'twitch' and source <> 'config' then key end) as twitch,
+      count(distinct case when platform = 'twitch' and key not in (select value from json_each(?))
+        and key not in (select key from streams_channels where source = 'config') then key end) as twitch,
       max(key = ?) as has, max(key = ? and platform = 'youtube' and shorts = 1) as shorts
     from streams_channels where state <> 'blocked'
       and (guild_id = ? or guild_id not in (select substr(key, ?) from kv where key >= ? and key < ?))`,
-    key ?? "", key ?? "", guild, ...notOwn);
+    featuredKeys(), featuredKeys(), key ?? "", key ?? "", guild, ...notOwn);
   return { feeds: Number(row?.feeds ?? 0), twitch: Number(row?.twitch ?? 0), has: Boolean(row?.has), hasShorts: Boolean(row?.shorts) };
 }
 /**

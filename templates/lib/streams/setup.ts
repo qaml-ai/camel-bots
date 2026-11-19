@@ -128,6 +128,9 @@ export async function addMany(ctx: Ctx, core: StreamsCore, input: AddInput): Pro
     guild, user: input.user, where: input.where, ping: input.ping, settings,
     room: { left: LIMITS.server - (await counts(ctx, guild)).server }, saved: 0, looked: false,
   };
+  // First, whatever the links: a note changed here (the owner's, or taken back) must stay, so the page's Add then
+  // answers in words.
+  if (await noteOwn(ctx, guild)) form.looked = true;
   const destination = where(form.where ?? settings.channel ?? input.here);
   const twitch: string[] = [], lines: string[] = [];
   let handled = 0;
@@ -154,8 +157,6 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
   const link = readLink(text);
   if ("bad" in link) return { text: `I can't read **${safe(link.bad, 80)}**. Paste a Twitch name or link, or a YouTube channel link.` };
   if (link.platform === "twitch" && !TWITCH) return { text: "Twitch alerts aren't available right now. YouTube channels work." };
-  // A note changed here (the owner's, or taken back) must stay: the page's Add then answers in words.
-  if (await noteOwn(ctx, form.guild)) form.looked = true;
   let key: string, name: string | null = null;
   if ("handle" in link) {
     // An @name spends the owner's YouTube quota: what would refuse it anyway comes first (a full list, others' half),

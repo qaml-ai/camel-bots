@@ -160,6 +160,26 @@ test("Add channels stops at ten YouTube channels in someone else's server, inclu
   } finally { rig.close(); }
 });
 
+test("card Add takes back the owner note and refuses the eleventh feed after a server changes hands", { skip, timeout: 120_000 }, async () => {
+  const { rig, feeds } = await pageBot();
+  try {
+    rig.othersServer = false;
+    const card = await setup(rig);
+    const note = `streams:own:${IDS.guildA}`;
+    assert.ok(kv(rig, note));
+    addRow(rig, { platform: "youtube", key: UC });
+    seedYouTubeRows(rig, 9, IDS.guildB);
+    assert.equal(kv(rig, `streams:own:${IDS.guildB}`), undefined);
+    feeds.serve(feedUrl(RETRO));
+
+    rig.othersServer = true;
+    assert.equal(answer(await addChannels(rig, [RETRO], { messageId: card.id })), OVER_SHARE);
+    assert.equal(kv(rig, note), undefined);
+    assert.equal(rowFor(rig, "youtube", RETRO), undefined);
+    assert.deepEqual(feeds.calls, []);
+  } finally { rig.close(); }
+});
+
 test("at fifty Twitch channels Add channels and Link my channel refuse, and a blocked row frees a slot", { skip, timeout: 120_000 }, async () => {
   const { rig, twitch } = await pageBot();
   try {
@@ -1237,6 +1257,8 @@ test("23-29. With members link their own on, Bo proves his channel with a code i
     const done = await rig.click("streams:proof", { user: bo });
     assert.match(answer(done), /Done\. I'll post in <#200000000000000042> when \*\*bo_live\*\* goes live\./);
     assert.deepEqual(twitch.follows, ["bo_live"]);
+    assert.equal(kv(rig, `streams:lookups:${IDS.guildA}`), undefined);
+    assert.equal(kv(rig, "streams:lookups:others"), undefined);
     const row = rowFor(rig, "twitch", "bo_live")!;
     assert.equal(row.source, "member");
     assert.equal(row.member_id, IDS.bo);

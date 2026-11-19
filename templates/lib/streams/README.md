@@ -103,21 +103,26 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   refuses (400/401/403) answers "The YouTube API key on this bot's page was refused"; the owner replaces it, and the
   channel ID works meanwhile. A 403 for the day's quota (`quotaExceeded`) says the key's lookups for today are used up
   instead, since the key is fine. Each of the owner's servers may look up 100 @names a day, and servers the owner
-  doesn't run 20 a day all together (`HANDLES`).
+  doesn't run 20 a day all together (`HANDLES`): "Servers the bot's owner doesn't run have used today's YouTube @name
+  lookups." there.
 - **Add channels' lookups** (a Twitch name, a YouTube channel's feed read, an @name) spend the bot's Twitch reads and
   the owner's feed reads, shared by every server. Each of the owner's servers may make 20 a minute
   (`streams:lookups:<guild>` in shared kv); servers the owner doesn't run share 5 a minute all together
   (`streams:lookups:others`, `LOOKUPS`), so more of them don't add up to more. A new YouTube id is one lookup, or two
-  when its uploads feed 404s and the channel feed is read too. Each is counted and checked before it's made, card and
-  page: "Wait a minute before adding more channels." An @name is checked against a full list and others' half before
+  when its uploads feed 404s and the channel feed is read too. A member's Check in an others' server counts its Twitch
+  read in the same shared count ("Lots of channels are being added right now. Try again in a minute."). Each is
+  counted and checked before it's made, card and page: "Wait a minute before adding more channels." An @name is checked against a full list and others' half before
   its lookup. The page's Add answers in done words once a lookup ran (a refusal would undo the count).
 - **Servers the owner doesn't run** (`ctx.othersServer === true`: a public link's server, or a stranger's on the owner's
   own app) all together may use at most half of the bot's lists: 10 YouTube feeds (a channel is 1, or 2 with Shorts)
   and 50 Twitch channels (`OTHERS_SHARE`). The owner's servers are the ones noted (`streams:own:<guild>` in shared kv,
-  when camel says a server is the owner's at an Add, the setup card, the page's settings or a member's link); every
-  other server's rows are counted, so a stranger's server from before this release counts at once, and a server not
-  seen since the update counts as others' until it is (it fails closed). FEATURED rows (the manifest's own) aren't
-  counted. One query counts them, each channel once. A new follow past it (Add channels, card and page; a member's
+  when camel says a server is the owner's at an Add, the setup card, the page's settings or a member's link); the
+  note is taken back at those same moments when camel says the server is someone else's now (handed over, or an
+  editor removed from the bot), and the page's Add answers in words so that stays. Every other server's rows are
+  counted, and in an others' server always its own, so a stranger's server from before this release counts at once,
+  and a server not seen since the update counts as others' until it is (it fails closed). A FEATURED channel (the
+  manifest's own) isn't counted for its uploads feed or its Twitch follow, which the manifest holds, but its Shorts
+  feed, watched from code, is. One query counts them, each channel once. A new follow past it (Add channels, card and page; a member's
   link and its Check; a blocked member's row taken over), and turning Shorts on past it, say "The bot's owner has set
   how many channels other servers can follow, and that's reached." (Shorts: refused on the page; through /settings the
   rows stay without Shorts and a `shorts` problem says why.) camel's own limits are said there without the owner's

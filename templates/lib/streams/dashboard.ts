@@ -453,7 +453,12 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
     if (JSON.stringify(checked.value) !== JSON.stringify(current[key])) { values[key] = checked.value; changed.push(key); }
   }
   // In an others' server, Shorts count against others' half (setup.ts shortsOverShare): refused past it, before a save.
-  if (changed.includes("shorts") && values.shorts === true && await shortsOverShare(ctx, guild)) who.refuse(PAGE.shortsOver);
+  // The owner note first (taken back in an others' server): a Shorts no then answers in words, so a note it changed stays.
+  const noted = await noteOwn(ctx, guild);
+  if (changed.includes("shorts") && values.shorts === true && await shortsOverShare(ctx, guild)) {
+    if (noted) return { done: PAGE.shortsOver };
+    who.refuse(PAGE.shortsOver);
+  }
   // Each Shorts change watches or lets go of a feed per YouTube channel: a presser waits between them.
   if (changed.includes("shorts") && await core.cooldown(guild, who.user.id, "shorts", 30_000)) who.refuse(PAGE.shortsWait);
   await noteOwn(ctx, guild);

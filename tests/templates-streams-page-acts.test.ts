@@ -9,7 +9,7 @@ import { NOT_LISTED, SHORTS_OVER } from "../templates/lib/streams/setup.ts";
 import { SETTINGS } from "../templates/lib/streams/settings.ts";
 import { logPrefix, LOG_KEEP, type LogEntry } from "../templates/lib/streams/history.ts";
 import {
-  addChannels, addRow, ALERTS, answer, call, DAY, feedUrl, HOUR, IDS, kv, logEntry, logRows, logs, MANAGED, MEMBERS, ok, OTHER_ALERTS, OTHER_PING, PAGE,
+  addChannels, addRow, ALERTS, answer, bo, call, cy, DAY, feedUrl, HOUR, IDS, kv, logEntry, logRows, logs, MANAGED, MEMBERS, ok, OTHER_ALERTS, OTHER_PING, PAGE,
   pageBot, PING, pool, problems, putKv, QUIET, read, refused, rowFor, rows, seedServer, seedYouTubeRows, sent, sends, setStreams,
   RETRO, setup, skip, streamsHosts, streamsSettings, sweep, TemplateRig, UC, YT, YT_SHORTS, type Answer, type Args, type Run,
 } from "./templates-streams-page-rig.ts";
@@ -176,6 +176,28 @@ test("following an already pooled channel at ten feeds uses no extra feed", opti
   assert.deepEqual(usage(rig, "others"), before);
 });
 
+test("a duplicate page Add after a server changes hands keeps the owner note deletion", options, async () => {
+  const { rig, feeds } = await start();
+  feeds.serve(YT);
+  rig.othersServer = false;
+  await call(rig, "add", { links: UC });
+  const note = `streams:own:${IDS.guildA}`;
+  assert.ok(kv(rig, note));
+  const before = rows(rig);
+  seedYouTubeRows(rig, 9, IDS.guildB);
+
+  rig.othersServer = true;
+  feeds.clear();
+  const repeat = `${UC} is already on the list.`;
+  assert.equal((await call(rig, "add", { links: UC }, "manager")).done, repeat);
+  assert.equal(kv(rig, note), undefined);
+  assert.deepEqual(rows(rig), before);
+  assert.equal(await refused(rig, "add", { links: UC }, "manager"), repeat);
+  assert.equal(await refused(rig, "add", { links: RETRO }, "otherServer"), OVER_SHARE);
+  assert.equal(usage(rig, "others"), undefined);
+  assert.deepEqual(feeds.calls, []);
+});
+
 test("a fresh bot can take its first page Add in someone else's server", options, async () => {
   const { rig, feeds } = await start();
   rig.othersServer = true;
@@ -215,7 +237,7 @@ for (const visit of ["opens setup", "adds a channel", "turns on Shorts in Discor
   assert.deepEqual(feeds.reads, [YT]);
 });
 
-test("two other servers share fifty distinct Twitch channels, excluding blocked rows", options, async () => {
+test("two other servers share fifty distinct Twitch channels, excluding blocked and FEATURED rows", options, async () => {
   const { rig, twitch } = await start();
   rig.othersServer = true;
   await setup(rig);
@@ -226,6 +248,7 @@ test("two other servers share fifty distinct Twitch channels, excluding blocked 
   for (let i = 0; i < 24; i++) addRow(rig, { platform: "twitch", key: `member_${i}`, source: "member",
     member_id: String(300000000000000100n + BigInt(i)) }, IDS.guildB);
   addRow(rig, { platform: "twitch", key: "removed", source: "member", member_id: IDS.cy, state: "blocked" });
+  addRow(rig, { platform: "twitch", key: "featured", source: "config" }, IDS.guildB);
   await call(rig, "add", { links: "last" }, "otherServer");
   assert.equal(rowFor(rig, "twitch", "last", IDS.guildB)?.state, "on");
   twitch.clear();
@@ -242,6 +265,7 @@ test("two other servers share fifty distinct Twitch channels, excluding blocked 
 
 const lookupWait = "Wait a minute before adding more channels.";
 const handlesUsed = "This server has looked up as many YouTube @names as it may today. Paste the channel's link instead, like youtube.com/channel/UC…";
+const handlesUsedOthers = "Servers the bot's owner doesn't run have used today's YouTube @name lookups. Paste the channel's link instead, like youtube.com/channel/UC…";
 const lookups = (rig: TemplateRig) => rig.fetches.map(fetch => new URL(fetch.url).searchParams.get("forHandle"));
 const otherGuilds = [IDS.guildB, "100000000000000003", "100000000000000004"] as const;
 const usageKey = (scope: string = IDS.guildA) => `streams:lookups:${scope}`;
@@ -297,6 +321,35 @@ test("three other servers share five lookups a minute across card and page, whil
   assert.equal(usage(rig)?.n, 1);
 });
 
+test("a member's Check shares the five Twitch reads with Add in another server", options, async () => {
+  const { rig, twitch } = await start();
+  rig.othersServer = true;
+  setStreams(rig, { memberAdds: true });
+  for (const [user, login] of [[bo, "bo_live"], [cy, "cy_live"]] as const) {
+    ok(await rig.click("streams:link", { user }));
+    const form = await rig.click("streams:linkform", { user, modal: "streams-link", fields: { link: login } });
+    const code = /Add \*\*(cb-[A-Z0-9]{5})\*\*/.exec(answer(form))?.[1];
+    assert.ok(code);
+    twitch.know(login, { description: code });
+  }
+  assert.equal(usage(rig, "others"), undefined);
+  assert.deepEqual(twitch.calls, []);
+  await leaveTimeInWindow(60_000);
+  await call(rig, "add", { links: "one\ntwo\nthree\nfour" }, "otherServer");
+  assert.equal(usage(rig, "others")?.n, 4);
+  twitch.clear();
+  ok(await rig.click("streams:proof", { user: bo }));
+  assert.equal(rowFor(rig, "twitch", "bo_live")?.member_id, IDS.bo);
+  assert.deepEqual(twitch.calls, ["channel:bo_live", "follow:bo_live"]);
+  const atLimit = usage(rig, "others");
+  assert.equal(atLimit?.n, 5);
+  twitch.clear();
+  assert.equal(answer(await rig.click("streams:proof", { user: cy })), "Lots of channels are being added right now. Try again in a minute.");
+  assert.deepEqual(twitch.calls, []);
+  assert.equal(rowFor(rig, "twitch", "cy_live"), undefined);
+  assert.deepEqual(usage(rig, "others"), atLimit);
+});
+
 for (const [others, minuteLimit, dayLimit] of [[false, 20, 100], [true, 5, 20]] as const) {
   const server = others ? "three other servers together" : "the owner's server";
   test(`Add stops before YouTube @name ${dayLimit + 1} in ${server}`, options, async () => {
@@ -315,7 +368,7 @@ for (const [others, minuteLimit, dayLimit] of [[false, 20, 100], [true, 5, 20]] 
       nextMinute(rig, scope);
     }
     for (const guild of others ? otherGuilds : [IDS.guildA]) {
-      assert.equal(await refused(rig, "add", { links: "@one_more" }, who, { guild }), handlesUsed);
+      assert.equal(await refused(rig, "add", { links: "@one_more" }, who, { guild }), others ? handlesUsedOthers : handlesUsed);
       assert.deepEqual(rows(rig, guild), []);
     }
     assert.deepEqual(lookups(rig), Array(dayLimit).fill("@missing"));
@@ -366,7 +419,8 @@ test("an uploads 404 on the fifth lookup keeps the count and waits before readin
 
 test("an @name spends nothing without a key, a free list slot and room in the shared pool", options, async () => {
   const { rig } = await start();
-  assert.match(await refused(rig, "add", { links: "@pixel" }), /For a YouTube @name, I need the channel's ID/);
+  assert.match((await call(rig, "add", { links: "@pixel" })).done, /For a YouTube @name, I need the channel's ID/);
+  assert.ok(kv(rig, `streams:own:${IDS.guildA}`));
   rig.secrets.add("YOUTUBE_KEY");
   seedYouTubeRows(rig, 25);
   await no(rig, "add", { links: "@pixel" }, "This server follows 25 channels, the most it can. Remove one first.");
@@ -698,22 +752,28 @@ test("only the person who changed Shorts waits thirty seconds, and can still sav
   assert.deepEqual(feeds.watches, [YT, YT_SHORTS, YT_SHORTS]);
 });
 
-test("Shorts count across servers on the page and the settings card", options, async () => {
+test("Shorts count across servers on the page and the settings card after a server changes hands", options, async () => {
   const { rig, feeds } = await start();
-  rig.othersServer = true;
+  rig.othersServer = false;
   await setup(rig);
   const channels = Array.from({ length: 8 }, (_, i) => `UC${String(i).padStart(22, "x")}`);
   const here = channels.slice(0, 3), there = channels.slice(3);
   for (const id of channels) feeds.serve(feedUrl(id));
   await call(rig, "add", { links: here.join("\n") });
-  nextMinute(rig, "others");
+  assert.ok(kv(rig, `streams:own:${IDS.guildA}`));
+  rig.othersServer = true;
   await call(rig, "add", { links: there.join("\n") }, "otherServer");
   const shorts = { part: "alerts", shorts: true };
-  await no(rig, "settings", { ...shorts, liveMessage: "A new line" }, PAGE.shortsOver);
-  assert.ok(!streamsSettings(rig).shorts);
+  const before = streamsSettings(rig);
+  // The first save after the handover takes the owner note back: the no comes in words, so that stays, and nothing saves.
+  assert.equal((await call(rig, "settings", { ...shorts, liveMessage: "A new line" })).done, PAGE.shortsOver);
+  assert.deepEqual(streamsSettings(rig), before);
+  assert.equal(kv(rig, `streams:own:${IDS.guildA}`), undefined);
+  assert.equal(await refused(rig, "settings", { ...shorts, liveMessage: "A new line" }), PAGE.shortsOver);
   const panel = ok(await rig.command("settings"));
   const flip = () => rig.click("core:s:flip:streams:shorts", { messageId: rig.lastMessageId(panel) });
   ok(await flip());
+  assert.equal(kv(rig, `streams:own:${IDS.guildA}`), undefined);
   assert.equal(streamsSettings(rig).shorts, true);
   assert.deepEqual(rows(rig).map(row => row.shorts), [0, 0, 0]);
   assert.deepEqual(feeds.watches, channels.map(id => feedUrl(id)));
@@ -755,25 +815,27 @@ test("two servers watching the same Shorts use one Shorts feed", options, async 
   await no(rig, "add", { links: UC }, OVER_SHARE);
 });
 
-test("FEATURED YouTube rows in other servers use none of the ten feeds when adding or turning on Shorts", options, async () => {
+test("FEATURED uploads use no shared feed and each distinct FEATURED Shorts feed uses one", options, async () => {
   const { rig, feeds } = await start();
   rig.othersServer = true;
   await setup(rig);
-  for (let i = 0; i < 10; i++) addRow(rig, { platform: "youtube", key: `UC${String(i).padStart(22, "f")}`, source: "config" });
-  seedYouTubeRows(rig, 9, IDS.guildB);
-  // A FEATURED row with Shorts in B doesn't cover a staff row's Shorts in A.
+  for (const key of [UC, RETRO]) addRow(rig, { platform: "youtube", key, source: "config" });
   addRow(rig, { platform: "youtube", key: UC, source: "config", shorts: 1 }, IDS.guildB);
-  feeds.serve(YT);
-  await call(rig, "add", { links: UC });
-  assert.equal(rowFor(rig, "youtube", UC)?.source, "staff");
+  seedYouTubeRows(rig, 8, IDS.guildB);
+  // Eight uploads and UC's Shorts leave one feed for another upload.
+  const last = `UC${"n".repeat(22)}`, next = `UC${"z".repeat(22)}`;
+  feeds.serve(feedUrl(last)).serve(feedUrl(next));
+  await call(rig, "add", { links: last }, "otherServer");
+  assert.equal(rowFor(rig, "youtube", last, IDS.guildB)?.source, "staff");
+  await no(rig, "add", { links: next }, OVER_SHARE);
   const shorts = { part: "alerts", shorts: true };
   await no(rig, "settings", shorts, PAGE.shortsOver);
-  const staff = rows(rig, IDS.guildB).find(row => row.source === "staff")!;
-  await call(rig, "remove", { id: `youtube:${staff.key}` }, "otherServer");
+  // UC's Shorts are already pooled. Freeing one feed lets A add RETRO's Shorts.
+  await call(rig, "remove", { id: `youtube:${last}` }, "otherServer");
   await done(rig, "settings", shorts, PAGE.saved);
-  assert.equal(rowFor(rig, "youtube", UC)?.shorts, 1);
-  assert.equal(await refused(rig, "add", { links: RETRO }, "otherServer"), OVER_SHARE);
-  assert.deepEqual(feeds.reads, [YT]);
+  for (const key of [UC, RETRO]) assert.equal(rowFor(rig, "youtube", key)?.shorts, 1);
+  assert.equal(await refused(rig, "add", { links: next }, "otherServer"), OVER_SHARE);
+  assert.deepEqual(feeds.reads, [feedUrl(last)]);
 });
 
 test("Settings resets empty and whitespace messages and clears emptied channels", options, async () => {
