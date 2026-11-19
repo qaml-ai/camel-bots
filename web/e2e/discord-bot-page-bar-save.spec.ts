@@ -71,7 +71,7 @@ test("shots: one and two changed Forms, their Saves on screen and scrolled away"
   const own = (at: number) => page.locator(".dash-form").nth(at).locator('button[type="submit"]');
   await page.locator(".dash-form").nth(0).locator("textarea").first().fill("Welcome {user}, grab a seat!");
   await page.locator(".dash-form").nth(1).locator("input[type=text], input:not([type])").first().fill("See you soon!");
-  await expect(page.locator(".dash-save-box")).toBeVisible();
+  await expect(page.locator(".dash-save-box").first()).toBeVisible();
   await scrollTo(own(0), "centre");
   await own(1).scrollIntoViewIfNeeded();
   await shot("2", "two-forms-saves-visible");
