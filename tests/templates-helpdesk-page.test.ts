@@ -109,7 +109,7 @@ test("follow-up buttons, warning tags and the marker's name are bound inside the
     if (part === all) assert.deepEqual(buttons, []);
     else {
       const firstAction = part === question ? children.findLastIndex(n => n.t !== "Button") + 1 : children.indexOf(buttons[0]!);
-      assert.deepEqual(children.slice(firstAction, firstAction + 2).map(n => literal(n.p?.label)), ["Answer", "Clear the mark"]);
+      assert.deepEqual(children.slice(firstAction, firstAction + 4).map(n => literal(n.p?.label)), ["I'll take it", "Answer", "Done", "Clear the mark"]);
     }
     for (const [action, label] of [["uncheck", "Clear the mark"], ["check", "Check on them"]] as const) {
       const b = button(label);
