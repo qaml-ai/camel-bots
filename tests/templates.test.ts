@@ -100,7 +100,7 @@ export default (
         <Field name="skip" label="Skip" type="channel" multiple max={5} />
         <Field name="staff" label="Staff" type="role" multiple />
         <Field name="once" label="Post once in" type="channel" />
-        <FieldList name="rows" label="Rows"><Field name="where" label="Where" type="channel" /></FieldList>
+        <FieldList name="rows" label="Rows" max={5}><Field name="where" label="Where" type="channel" /></FieldList>
       </Form>
     </Section>
   </Page>
@@ -113,12 +113,13 @@ test("the catalog check holds each picker Field on a module's page to PICKER_FIE
     assert.ok(catalogModules.has(module), `${module} is a catalog module`);
     for (const [name, saves] of Object.entries(fields)) assert.ok(saves === null || typeof saves === "string", `${module}.${name}`);
   }
-  // The Fields, found in the page the real check compiled: a FieldList's cell by its row path, and no other kind of Field.
+  // The Fields, found in the page the real check compiled: a FieldList's cell by its row path, the FieldList itself (its
+  // max is its rows), and no other kind of Field.
   const checked = await checkBotClean(await pagedBot([], { module: PICKERS_MODULE, page: PICKERS_PAGE }), { pool });
   assert.deepEqual(checked.problems, []);
   const fields = pickerFieldsOf(checked.pages ?? [], "pagedemo");
   assert.deepEqual(fields.map(field => [field.name, field.type, field.multiple]),
-    [["post", "channel", false], ["ping", "role", false], ["skip", "channel", true], ["staff", "role", true], ["once", "channel", false], ["rows[].where", "channel", false]]);
+    [["post", "channel", false], ["ping", "role", false], ["skip", "channel", true], ["staff", "role", true], ["once", "channel", false], ["rows", "list", false], ["rows[].where", "channel", false]]);
   const declared = { settings: PICKED, staff: true };
   const problems = (listed: Record<string, string | null>, module = declared) => pickerFieldProblems("pagedemo", fields, module, { pagedemo: listed });
   const matched = { post: "postChannel", ping: "pingRole", skip: "skipChannels", staff: "core.staffRoles", once: null, "rows[].where": null };
@@ -126,7 +127,7 @@ test("the catalog check holds each picker Field on a module's page to PICKER_FIE
   assert.deepEqual(problems(matched), []);
   // Not listed.
   assert.deepEqual(problems(Object.fromEntries(Object.entries(matched).filter(([name]) => name !== "once"))), ['List pagedemo\'s channel Field "once" in PICKER_FIELDS (tests/template-harness.ts) with the setting it saves, or null if it saves none.']);
-  assert.equal(pickerFieldProblems("pagedemo", fields, declared, {}).length, fields.length, "a module with no entries: every Field");
+  assert.equal(pickerFieldProblems("pagedemo", fields, declared, {}).length, fields.length - 1, "a module with no entries: every Field but the FieldList");
   // Offering a kind its setting refuses: no channelTypes is every kind but threads.
   assert.deepEqual(problems({ ...matched, once: "postChannel" }), ['Write channelTypes={["text", "announcement"]} or fewer on pagedemo\'s channel Field "once", since "postChannel" doesn\'t take voice, stage, forum, media or category.']);
   // A channel Field matched to a role setting, and a role Field to a channel one or to a setting that isn't a picker.
@@ -137,6 +138,12 @@ test("the catalog check holds each picker Field on a module's page to PICKER_FIE
   assert.deepEqual(problems({ ...matched, post: "skipChannels" }), ['Give pagedemo\'s channel Field "post" multiple, since "skipChannels" takes a list.']);
   assert.deepEqual(problems({ ...matched, skip: "postChannel" }), ['Take multiple off pagedemo\'s channel Field "skip", since "postChannel" takes one.']);
   assert.deepEqual(problems({ ...matched, skip: "fewChannels" }), ['Give pagedemo\'s channel Field "skip" max={3} or less, since "fewChannels" takes 3 at most.']);
+  // A FieldList's cell saves a list setting, one id a row: its rows (max={5}) are held to the setting's most.
+  assert.deepEqual(problems({ ...matched, "rows[].where": "skipChannels" }), []);
+  assert.deepEqual(problems({ ...matched, "rows[].where": "fewChannels" }), ['Give pagedemo\'s FieldList "rows" max={3} or less, since "fewChannels" takes 3 at most.']);
+  assert.deepEqual(problems({ ...matched, "rows[].where": "anyChannel" }), ['Match pagedemo\'s channel Field "rows[].where" to a channel list setting, since a FieldList\'s cells save a list and "anyChannel" takes one.']);
+  const manyCell = fields.map(field => field.name === "rows[].where" ? { ...field, multiple: true } : field);
+  assert.deepEqual(pickerFieldProblems("pagedemo", manyCell, declared, { pagedemo: { ...matched, "rows[].where": "skipChannels" } }), ['Take multiple off pagedemo\'s channel Field "rows[].where", since a FieldList\'s cell is one channel a row.']);
   // A setting the module doesn't have, and the staff roles of a module without staff: true.
   assert.deepEqual(problems({ ...matched, once: "gone" }), ['Match pagedemo\'s channel Field "once" to one of pagedemo\'s settings in PICKER_FIELDS, since pagedemo has no setting "gone".']);
   assert.deepEqual(problems(matched, { settings: PICKED, staff: false }), ['Match pagedemo\'s role Field "staff" to one of pagedemo\'s settings in PICKER_FIELDS, since "core.staffRoles" is only there with staff: true.']);

@@ -15,6 +15,11 @@ import { button, describeRule, named, otherHalf, panel, row, say, show, zoneName
 const DAY = 86_400_000;
 type Shown = { ambiguous?: boolean; askZone?: boolean; ai?: boolean; elsewhere?: boolean; notice?: string };
 
+/** Turning reminders off ends pending repeats; existing one-offs still arrive. */
+export async function endRepeatingReminders(ctx: Ctx, guild: string): Promise<void> {
+  await ctx.sql.exec("update announce_reminders set state = 'done', rule = null, done_at = ? where guild_id = ? and rule is not null and state = 'pending'", Date.now(), guild);
+}
+
 export async function remindCommand(event: CommandEvent, ctx: Ctx, core: AnnounceCore): Promise<void> {
   const guild = event.guild!, user = event.user.id;
   const answer = (text: string) => ctx.reply(privately(text));

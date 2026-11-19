@@ -205,7 +205,7 @@ test("memberPermissions: a timed-out member keeps only View Channel and Read Mes
     const reads = fake.requests.length;
     fake.requests.length = 0;
     assert.deepEqual(await h.memberPermissions(GUILD, DEE, null), ["view", "history"], "Mods' kick, ban and timeout are gone while it lasts");
-    assert.equal(fake.requests.length, reads, "no Discord call more: the member read carries the timeout");
+    assert.equal(fake.requests.length, 3, "a command's event keeps no reads: the member, server and roles are read again, and the member read carries the timeout");
     assert.deepEqual(await h.memberPermissions(GUILD, DEE, SECRET), ["view", "history"], "a channel Mods may view");
     assert.deepEqual(await h.memberPermissions(GUILD, DEE, STAFF), [], "a channel they can't view: still none");
     assert.deepEqual(await h.memberPermissions(GUILD, EVE, null), ["view", "send", "history", "kick", "ban", "timeout"], "an ended timeout");
@@ -341,4 +341,91 @@ test("moves and disconnects count toward the moderation breaker (its voice kind)
   await assert.rejects(h().moveMember(GUILD, BO, null, {}), stopped);
   await assert.rejects(h().ban(GUILD, BO, {}), stopped);
   assert.equal(fake.requests.filter(r => r.method === "PATCH" || r.method === "PUT").length, 2);
+});
+
+test("memberPermissions in a page call reads the member, the server and the roles once per event, however many channels it asks about", async () => {
+  const page = (user: string) => pageEvent(
+    { bot: "guard1", op: "data", name: "probe_list", args: {}, callId: "host-page-call-cache" },
+    { user: { id: user, name: "Ana" }, rights: "member", guild: { id: GUILD, name: "Cafe" }, surface: "web", preview: false },
+  );
+  const gets = (pattern: RegExp) => fake.requests.filter(r => r.method === "GET" && pattern.test(r.path.split("?")[0]!)).length;
+  const channels = [BOUND, STAFF, SECRET, RULES, VOICE, "200000000000000040"];
+  const fresh = () => host({}, page(ANA));
+
+  // One event, one caller, every channel: 1 member, 1 server and 1 roles read, and no more than one read per channel.
+  fake.requests.length = 0;
+  const one = fresh();
+  const answers = [];
+  for (const channel of channels) answers.push(await one.memberPermissions(GUILD, ANA, channel));
+  assert.equal(gets(/^\/guilds\/\d+\/members\/\d+$/), 1);
+  assert.equal(gets(/^\/guilds\/\d+$/), 1);
+  assert.equal(gets(/^\/guilds\/\d+\/roles$/), 1);
+  assert.ok(gets(/^\/channels\/\d+$/) <= channels.length);
+  // The answers are the ones fresh hosts give, one channel at a time.
+  for (const [index, channel] of channels.entries()) assert.deepEqual(answers[index], await fresh().memberPermissions(GUILD, ANA, channel), channel);
+
+  // A timed-out caller keeps only View Channel and Read Message History on every call that reuses the member read.
+  TIMEOUTS[ANA] = new Date(Date.now() + 3_600_000).toISOString();
+  try {
+    const timed = fresh();
+    for (const channel of [null, BOUND, RULES, VOICE]) {
+      assert.deepEqual(await timed.memberPermissions(GUILD, ANA, channel), ["view", "history"], String(channel));
+    }
+  } finally { delete TIMEOUTS[ANA]; }
+
+  // Two events each read afresh.
+  fake.requests.length = 0;
+  await fresh().memberPermissions(GUILD, ANA, null);
+  await fresh().memberPermissions(GUILD, ANA, null);
+  assert.equal(gets(/^\/guilds\/\d+\/members\/\d+$/), 2);
+  assert.equal(gets(/^\/guilds\/\d+\/roles$/), 2);
+
+  // A different user in the same event is read separately (the moderation flag allows asking about someone else).
+  const both = host({ moderation: true }, page(ANA));
+  fake.requests.length = 0;
+  await both.memberPermissions(GUILD, ANA, null);
+  await both.memberPermissions(GUILD, BO, null);
+  assert.equal(gets(/^\/guilds\/\d+\/members\/\d+$/), 2, "each user once");
+  assert.equal(gets(/^\/guilds\/\d+\/roles$/), 1);
+});
+
+test("memberPermissions keeps its reads only in a page call, and every write that changes a member or a role forgets them", async () => {
+  const page = () => pageEvent(
+    { bot: "guard1", op: "method", name: "probe_go", args: {}, callId: "host-page-call-writes" },
+    { user: { id: ANA, name: "Ana" }, rights: "member", guild: { id: GUILD, name: "Cafe" }, surface: "web", preview: false },
+  );
+  const gets = (pattern: RegExp) => fake.requests.filter(r => r.method === "GET" && pattern.test(r.path.split("?")[0]!)).length;
+  const MEMBER_READ = /^\/guilds\/\d+\/members\/\d+$/, ROLES_READ = /^\/guilds\/\d+\/roles$/;
+
+  // A normal event keeps nothing: each read asks Discord again.
+  fake.requests.length = 0;
+  const normal = host({ moderation: true });
+  await normal.memberPermissions(GUILD, ANA, null);
+  await normal.memberPermissions(GUILD, ANA, null);
+  assert.equal(gets(MEMBER_READ), 2);
+  assert.equal(gets(ROLES_READ), 2);
+
+  // A page call keeps them until a write: a timeout, then a read in the same call, sees the timeout.
+  const base = fake.handler!;
+  fake.handler = (req: RecordedRequest) => {
+    if (req.method === "PATCH" && req.path === `/guilds/${GUILD}/members/${ANA}`) { TIMEOUTS[ANA] = (req.body as { communication_disabled_until: string }).communication_disabled_until; return { body: {} }; }
+    return base(req);
+  };
+  try {
+    fake.requests.length = 0;
+    const h = host({ moderation: true }, page());
+    assert.deepEqual(await h.memberPermissions(GUILD, ANA, null), ["view", "send", "history", "kick", "ban", "timeout"]);
+    await h.memberPermissions(GUILD, ANA, null);
+    assert.equal(gets(MEMBER_READ), 1, "kept without a write");
+    await h.timeout(GUILD, ANA, new Date(Date.now() + 3_600_000).toISOString(), {});
+    assert.deepEqual(await h.memberPermissions(GUILD, ANA, null), ["view", "history"], "sees the timeout");
+    assert.equal(gets(MEMBER_READ), 2);
+    // Roles: giving one forgets the member read too.
+    const roles = host({ moderation: true, roles: true }, page());
+    await roles.memberPermissions(GUILD, ANA, null);
+    const before = gets(MEMBER_READ);
+    await roles.addRole(GUILD, ANA, ADMINS, {});
+    await roles.memberPermissions(GUILD, ANA, null);
+    assert.equal(gets(MEMBER_READ), before + 1, "a changed member is read again");
+  } finally { delete TIMEOUTS[ANA]; }
 });

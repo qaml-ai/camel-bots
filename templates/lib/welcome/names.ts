@@ -24,7 +24,8 @@ const BLANK = /^[\s\u200b-\u200f\u2028-\u202f\u205f-\u206f\u3164\uffa0\u115f\u11
 
 /** A name as a card shows it: markdown escaped, cut at 80, and "new member" for a blank one. */
 export function shownName(name: string): string {
-  return BLANK.test(name) ? "new member" : escapeMarkdown(fitText(name.trim(), 80));
+  // A zero-width joiner after each "@": a member named "@everyone" or "@here" can't ping when welcomed by name.
+  return BLANK.test(name) ? "new member" : escapeMarkdown(fitText(name.trim(), 80)).replace(/@/g, "@‍");
 }
 
 /** A name that is a link, an invite or a mass mention: never shown (Say hi's greeters are checked this way, for free). */

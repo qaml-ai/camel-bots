@@ -2,11 +2,14 @@
 // Change a default here (the words' defaults are in config.ts); add a setting here and read it with
 // `(await core.settings(guild)).<key>`. Role menus, rules and channel notes are in welcome's own tables (store.ts).
 import type { Core, Settings } from "../core/index.ts";
-import { DM_TEXT, GOODBYE_TEXT, START_TEXT, WELCOME_TEXT } from "./config.ts";
+import { ACCENT, COPY, DM_TEXT, GOODBYE_TEXT, START_TEXT, WELCOME_TEXT } from "./config.ts";
 
 export const SETTINGS = {
   channel: { kind: "channel", label: "Welcome channel", empty: "The server's system channel", channelTypes: ["text", "announcement"], help: "Where welcome cards go. The bot must be added there." },
   message: { kind: "text", label: "Welcome message", default: WELCOME_TEXT, max: 1000, help: "{user} pings them. {name}, {server}, {count} and {nth} fill in." },
+  title: { kind: "text", label: "Welcome title", default: COPY.welcomeTitle, max: 100, help: "{name}, {server}, {count} and {nth} fill in." },
+  emoji: { kind: "text", label: "Emoji before the title", default: "", max: 64, help: "Shown before the title on welcome cards. Empty for none." },
+  accent: { kind: "number", label: "Card colour", default: ACCENT, integer: true, min: 0, max: 16777215 },
   guide: { kind: "channels", label: "Channels to point to", max: 5, help: "Listed on the cards as where to start. Change their notes with Channel notes in welcome's setup." },
   startText: { kind: "text", label: "Start here text", default: START_TEXT, max: 500, help: "On the Start here card. {server} fills in." },
   picture: { kind: "text", label: "Picture or GIF", default: "", max: 300, help: "A link ending in .png, .jpg, .gif or .webp, shown under the welcome." },

@@ -1,4 +1,2025 @@
 {
+  "announce": {
+    "data": {
+      "overview": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "scheduled": {
+              "type": "integer"
+            },
+            "repeating": {
+              "type": "integer"
+            },
+            "sent": {
+              "type": "integer"
+            },
+            "ping_list": {
+              "type": "integer"
+            },
+            "attention": {
+              "type": "integer"
+            },
+            "color": {
+              "type": "integer"
+            },
+            "problem_count": {
+              "type": "integer"
+            },
+            "attention_rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "reason_line": {
+                    "type": "string"
+                  },
+                  "channel": {
+                    "type": "string"
+                  },
+                  "can_resume": {
+                    "type": "boolean"
+                  },
+                  "can_now": {
+                    "type": "boolean"
+                  },
+                  "channel_id": {
+                    "type": "string"
+                  },
+                  "status_line": {
+                    "type": "string"
+                  },
+                  "repeat_line": {
+                    "type": "string"
+                  },
+                  "zone": {
+                    "type": "string"
+                  },
+                  "zone_label": {
+                    "type": "string"
+                  },
+                  "on": {
+                    "type": "boolean"
+                  },
+                  "can_switch": {
+                    "type": "boolean"
+                  },
+                  "can_edit": {
+                    "type": "boolean"
+                  },
+                  "can_again": {
+                    "type": "boolean"
+                  },
+                  "can_unsend": {
+                    "type": "boolean"
+                  },
+                  "can_delete": {
+                    "type": "boolean"
+                  },
+                  "next_at": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "reason_line",
+                  "can_resume",
+                  "can_now"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "problem_rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "reason_line": {
+                    "type": "string"
+                  },
+                  "channel": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "reason_line"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "post_channel": {
+              "type": "string"
+            },
+            "alert_channel": {
+              "type": "string"
+            },
+            "reminder_channel": {
+              "type": "string"
+            },
+            "style": {
+              "type": "string"
+            },
+            "reminders_hint": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "setup_zone": {
+              "type": "string"
+            },
+            "zone_line": {
+              "type": "string"
+            },
+            "zone_choices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "setup_zone_choices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "ping_list_on": {
+              "type": "boolean"
+            },
+            "reminders_on": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "scheduled",
+            "repeating",
+            "sent",
+            "ping_list",
+            "attention",
+            "color",
+            "problem_count",
+            "attention_rows",
+            "problem_rows",
+            "post_channel",
+            "alert_channel",
+            "reminder_channel",
+            "style",
+            "reminders_hint",
+            "zone",
+            "setup_zone",
+            "zone_line",
+            "zone_choices",
+            "setup_zone_choices",
+            "ping_list_on",
+            "reminders_on"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "post": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "post": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "post"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "picture": {
+              "type": "string"
+            },
+            "channel_id": {
+              "type": "string"
+            },
+            "when": {
+              "type": "string"
+            },
+            "at_iso": {
+              "type": "string"
+            },
+            "hours": {
+              "type": "string"
+            },
+            "time": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "last_channel_id": {
+              "type": "string"
+            },
+            "last_message_id": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string",
+              "maxLength": 3000
+            },
+            "day": {
+              "type": "integer"
+            },
+            "days": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "zone_choices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "ping_list": {
+              "type": "boolean"
+            },
+            "ping_role": {
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "posts": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "enum": [
+                "coming",
+                "sent"
+              ]
+            },
+            "show": {
+              "type": "string",
+              "enum": [
+                "all",
+                "repeating",
+                "once",
+                "paused"
+              ]
+            },
+            "q": {
+              "type": "string"
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            },
+            "limit": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "view"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "channel_id": {
+                    "type": "string"
+                  },
+                  "repeat_line": {
+                    "type": "string"
+                  },
+                  "repeat_short": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "tone": {
+                    "type": "string"
+                  },
+                  "status_line": {
+                    "type": "string"
+                  },
+                  "last_channel_id": {
+                    "type": "string"
+                  },
+                  "last_message_id": {
+                    "type": "string"
+                  },
+                  "where": {
+                    "type": "string"
+                  },
+                  "zone": {
+                    "type": "string"
+                  },
+                  "zone_label": {
+                    "type": "string"
+                  },
+                  "on": {
+                    "type": "boolean"
+                  },
+                  "can_switch": {
+                    "type": "boolean"
+                  },
+                  "can_edit": {
+                    "type": "boolean"
+                  },
+                  "can_now": {
+                    "type": "boolean"
+                  },
+                  "can_again": {
+                    "type": "boolean"
+                  },
+                  "can_unsend": {
+                    "type": "boolean"
+                  },
+                  "can_delete": {
+                    "type": "boolean"
+                  },
+                  "next_at": {
+                    "type": "number"
+                  },
+                  "last_at": {
+                    "type": "number"
+                  },
+                  "posts": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "channel_id",
+                  "repeat_line",
+                  "state",
+                  "tone",
+                  "status_line",
+                  "on",
+                  "can_switch",
+                  "can_edit",
+                  "can_now",
+                  "can_again",
+                  "can_unsend",
+                  "can_delete"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "integer"
+            },
+            "zone": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rows",
+            "total"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "preview": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "post": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "announce_channel": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 3000
+            },
+            "picture": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "when": {
+              "type": "string",
+              "enum": [
+                "now",
+                "once",
+                "daily",
+                "weekdays",
+                "weekly",
+                "fortnightly",
+                "monthly",
+                "hours"
+              ]
+            },
+            "announce_at": {
+              "type": "string"
+            },
+            "announce_days": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "0",
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "6"
+                ]
+              },
+              "maxItems": 7
+            },
+            "day": {
+              "type": "integer"
+            },
+            "hours": {
+              "type": "string"
+            },
+            "announce_time": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "ping_list": {
+              "type": "boolean"
+            },
+            "ping_role": {
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "card": {
+              "type": "object",
+              "properties": {
+                "content": {
+                  "type": "string"
+                },
+                "components": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "row"
+                        ]
+                      },
+                      "components": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "button"
+                              ]
+                            },
+                            "customId": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "style": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "customId",
+                            "label",
+                            "style"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "components"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "embeds": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "image": {
+                        "type": "object",
+                        "properties": {
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "url"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "image"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "layout": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "container"
+                        ]
+                      },
+                      "accentColor": {
+                        "type": "integer"
+                      },
+                      "components": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "text",
+                                "gallery",
+                                "row"
+                              ]
+                            },
+                            "content": {
+                              "type": "string"
+                            },
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "url": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "url"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "components": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "button"
+                                    ]
+                                  },
+                                  "customId": {
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "style": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "customId",
+                                  "label",
+                                  "style"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "accentColor",
+                      "components"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "card"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "methods": {
+      "act": {
+        "needs": [
+          "manageMessages",
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "post": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "what": {
+              "type": "string",
+              "enum": [
+                "on",
+                "resume",
+                "now",
+                "delete",
+                "unsend"
+              ]
+            },
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "post",
+            "what"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "save": {
+        "needs": [
+          "manageMessages",
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "post": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "announce_channel": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 3000
+            },
+            "picture": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "when": {
+              "type": "string",
+              "enum": [
+                "now",
+                "once",
+                "daily",
+                "weekdays",
+                "weekly",
+                "fortnightly",
+                "monthly",
+                "hours"
+              ]
+            },
+            "announce_at": {
+              "type": "string"
+            },
+            "announce_days": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "0",
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "6"
+                ]
+              },
+              "maxItems": 7
+            },
+            "day": {
+              "type": "integer"
+            },
+            "hours": {
+              "type": "string"
+            },
+            "announce_time": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "ping_list": {
+              "type": "boolean"
+            },
+            "ping_role": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "announce_channel",
+            "text",
+            "when"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "settings": {
+        "needs": [
+          "manageMessages",
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "enum": [
+                "pingList",
+                "reminders",
+                "form"
+              ]
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "announce_post_channel": {
+              "type": "string"
+            },
+            "announce_alert_channel": {
+              "type": "string"
+            },
+            "announce_reminder_channel": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "style": {
+              "type": "string",
+              "enum": [
+                "card",
+                "plain"
+              ]
+            },
+            "announce_color": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16777215
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "counting": {
+    "data": {
+      "overview": {
+        "needs": [
+          "manageServer"
+        ],
+        "output": {
+          "type": "object",
+          "properties": {
+            "current": {
+              "type": "integer"
+            },
+            "best": {
+              "type": "integer"
+            },
+            "saves": {
+              "type": "integer"
+            },
+            "people": {
+              "type": "integer"
+            },
+            "runs": {
+              "type": "integer"
+            },
+            "setup": {
+              "type": "boolean"
+            },
+            "chasing": {
+              "type": "boolean"
+            },
+            "turns": {
+              "type": "boolean"
+            },
+            "resets": {
+              "type": "boolean"
+            },
+            "saves_setting": {
+              "type": "boolean"
+            },
+            "saves_locked": {
+              "type": "boolean"
+            },
+            "react": {
+              "type": "boolean"
+            },
+            "saves_on": {
+              "type": "boolean"
+            },
+            "next_line": {
+              "type": "string"
+            },
+            "best_line": {
+              "type": "string"
+            },
+            "saves_line": {
+              "type": "string"
+            },
+            "people_line": {
+              "type": "string"
+            },
+            "record_line": {
+              "type": "string"
+            },
+            "saves_hint": {
+              "type": "string"
+            },
+            "set_line": {
+              "type": "string"
+            },
+            "channel": {
+              "type": "string"
+            },
+            "last_line": {
+              "type": "string"
+            },
+            "problem_line": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "current",
+            "best",
+            "saves",
+            "people",
+            "runs",
+            "setup",
+            "chasing",
+            "turns",
+            "resets",
+            "saves_setting",
+            "saves_locked",
+            "react",
+            "saves_on",
+            "next_line",
+            "best_line",
+            "saves_line",
+            "people_line",
+            "record_line",
+            "saves_hint",
+            "set_line"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "people": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 360287970189639
+            },
+            "limit": {
+              "type": "integer"
+            },
+            "q": {
+              "type": "string"
+            },
+            "order": {
+              "type": "string",
+              "enum": [
+                "counts",
+                "mistakes"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "avatar": {
+                    "type": "string"
+                  },
+                  "place": {
+                    "type": "integer"
+                  },
+                  "counts": {
+                    "type": "integer"
+                  },
+                  "mistakes": {
+                    "type": "integer"
+                  },
+                  "right": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "id",
+                  "user_id",
+                  "name",
+                  "avatar",
+                  "place",
+                  "counts",
+                  "mistakes",
+                  "right"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "rows",
+            "total"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "methods": {
+      "channel": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "counting_channel": {
+              "type": "string"
+            },
+            "off": {
+              "type": "boolean",
+              "enum": [
+                true
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "rule": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "type": "string",
+              "enum": [
+                "turns",
+                "resets",
+                "saves",
+                "react"
+              ]
+            },
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "rule",
+            "on"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "set": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000000
+            }
+          },
+          "required": [
+            "number"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "events": {
+    "data": {
+      "list": {
+        "needs": [],
+        "input": {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "enum": [
+                "upcoming",
+                "past"
+              ]
+            },
+            "show": {
+              "type": "string",
+              "enum": [
+                "",
+                "ended",
+                "cancelled"
+              ]
+            },
+            "q": {
+              "type": "string"
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          },
+          "required": [
+            "view"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "starts_at": {
+                    "type": "integer"
+                  },
+                  "ends_at": {
+                    "type": "integer"
+                  },
+                  "length": {
+                    "type": "integer"
+                  },
+                  "spots": {
+                    "type": "integer"
+                  },
+                  "going": {
+                    "type": "integer"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "start_iso": {
+                    "type": "string"
+                  },
+                  "place": {
+                    "type": "string"
+                  },
+                  "details": {
+                    "type": "string"
+                  },
+                  "spots_line": {
+                    "type": "string"
+                  },
+                  "repeat_line": {
+                    "type": "string"
+                  },
+                  "host_name": {
+                    "type": "string"
+                  },
+                  "channel_id": {
+                    "type": "string"
+                  },
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "state_tag": {
+                    "type": "string"
+                  },
+                  "state_tone": {
+                    "type": "string"
+                  },
+                  "mine_tag": {
+                    "type": "string"
+                  },
+                  "mine_tone": {
+                    "type": "string"
+                  },
+                  "cancel_line": {
+                    "type": "string"
+                  },
+                  "zone": {
+                    "type": "string"
+                  },
+                  "zone_label": {
+                    "type": "string"
+                  },
+                  "can_going": {
+                    "type": "boolean"
+                  },
+                  "can_maybe": {
+                    "type": "boolean"
+                  },
+                  "can_no": {
+                    "type": "boolean"
+                  },
+                  "can_host": {
+                    "type": "boolean"
+                  },
+                  "can_edit": {
+                    "type": "boolean"
+                  },
+                  "can_cancel": {
+                    "type": "boolean"
+                  },
+                  "can_stop": {
+                    "type": "boolean"
+                  },
+                  "can_all": {
+                    "type": "boolean"
+                  },
+                  "can_call_off": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "starts_at",
+                  "ends_at",
+                  "start_iso",
+                  "length",
+                  "place",
+                  "details",
+                  "spots_line",
+                  "host_name",
+                  "channel_id",
+                  "going",
+                  "can_going",
+                  "can_maybe",
+                  "can_no"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "integer"
+            },
+            "zone": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rows",
+            "total"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "overview": {
+        "needs": [
+          "manageServer"
+        ],
+        "output": {
+          "type": "object",
+          "properties": {
+            "plan_unset": {
+              "type": "boolean"
+            },
+            "coming": {
+              "type": "integer"
+            },
+            "going": {
+              "type": "integer"
+            },
+            "waiting": {
+              "type": "integer"
+            },
+            "attention": {
+              "type": "integer"
+            },
+            "event_channel": {
+              "type": "string"
+            },
+            "alert_channel": {
+              "type": "string"
+            },
+            "reminder": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "plan_line": {
+              "type": "string"
+            },
+            "plan_zone": {
+              "type": "string"
+            },
+            "plan_hint": {
+              "type": "string"
+            },
+            "problem_line": {
+              "type": "string"
+            },
+            "problem_channel": {
+              "type": "string"
+            },
+            "reminder_choices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "zone_choices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "attention_rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "line": {
+                    "type": "string"
+                  },
+                  "can_resume": {
+                    "type": "boolean"
+                  },
+                  "can_repost": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "line",
+                  "can_resume",
+                  "can_repost"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "coming",
+            "going",
+            "waiting",
+            "attention",
+            "event_channel",
+            "alert_channel",
+            "reminder",
+            "zone",
+            "plan_line",
+            "plan_zone",
+            "reminder_choices",
+            "zone_choices",
+            "attention_rows"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "people": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "avatar": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "tone": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "user_id",
+                  "name",
+                  "avatar",
+                  "status",
+                  "tone",
+                  "at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "rows",
+            "total"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "preview": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "events_start": {
+              "type": "string"
+            },
+            "place": {
+              "type": "string"
+            },
+            "details": {
+              "type": "string"
+            },
+            "repeat": {
+              "type": "string"
+            },
+            "events_channel": {
+              "type": "string"
+            },
+            "reminder": {
+              "type": "string"
+            },
+            "events_length": {
+              "type": "number"
+            },
+            "spots": {
+              "type": "number"
+            },
+            "events_days": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "layout": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string"
+                  },
+                  "accentColor": {
+                    "type": "integer"
+                  },
+                  "components": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string"
+                        },
+                        "content": {
+                          "type": "string"
+                        },
+                        "components": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "customId": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "style": {
+                                "type": "string"
+                              },
+                              "url": {
+                                "type": "string"
+                              },
+                              "disabled": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "layout"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "methods": {
+      "cancel": {
+        "needs": [
+          "manageMessages",
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "what": {
+              "type": "string",
+              "enum": [
+                "this",
+                "all",
+                "stop"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "what"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "host": {
+        "needs": [
+          "manageMessages",
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "ping",
+                "resume",
+                "repost",
+                "answer"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 1500
+            },
+            "events_member": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "going",
+                "maybe",
+                "no"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "save": {
+        "needs": [
+          "manageMessages",
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "events_start": {
+              "type": "string"
+            },
+            "events_length": {
+              "type": "integer",
+              "minimum": 900000,
+              "maximum": 86400000
+            },
+            "place": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "details": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "spots": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "repeat": {
+              "type": "string",
+              "enum": [
+                "once",
+                "weekly",
+                "fortnightly"
+              ]
+            },
+            "events_days": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "0",
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "6"
+                ]
+              },
+              "maxItems": 7
+            },
+            "events_channel": {
+              "type": "string"
+            },
+            "reminder": {
+              "type": "string"
+            },
+            "event": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "one",
+                "all"
+              ]
+            }
+          },
+          "required": [
+            "title",
+            "events_start"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "settings": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "events_event_channel": {
+              "type": "string"
+            },
+            "events_alert_channel": {
+              "type": "string"
+            },
+            "reminder": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "signup": {
+        "needs": [],
+        "input": {
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "going",
+                "maybe",
+                "no"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
   "moderation": {
     "data": {
       "case": {
@@ -887,6 +2908,1482 @@
           },
           "required": [
             "case"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "voice": {
+    "data": {
+      "calls": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "integer",
+              "maximum": 1000000
+            },
+            "limit": {
+              "type": "integer"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "when_line": {
+                    "type": "string"
+                  },
+                  "people_line": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "when_line",
+                  "people_line",
+                  "summary"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "integer"
+            },
+            "hidden_line": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "rows",
+            "total"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "overview": {
+        "needs": [
+          "manageServer"
+        ],
+        "output": {
+          "type": "object",
+          "properties": {
+            "now": {
+              "type": "string"
+            },
+            "now_hint": {
+              "type": "string"
+            },
+            "call_line": {
+              "type": "string"
+            },
+            "call_channel": {
+              "type": "string"
+            },
+            "call_channel_name": {
+              "type": "string"
+            },
+            "name_title": {
+              "type": "string"
+            },
+            "who_line": {
+              "type": "string"
+            },
+            "wake_line": {
+              "type": "string"
+            },
+            "games_line": {
+              "type": "string"
+            },
+            "server_notes": {
+              "type": "string"
+            },
+            "character_line": {
+              "type": "string"
+            },
+            "notes_line": {
+              "type": "string"
+            },
+            "tuned_line": {
+              "type": "string"
+            },
+            "join_line": {
+              "type": "string"
+            },
+            "problem_line": {
+              "type": "string"
+            },
+            "problem_channel": {
+              "type": "string"
+            },
+            "speakers": {
+              "type": "integer"
+            },
+            "remembered": {
+              "type": "integer"
+            },
+            "tuned_out": {
+              "type": "integer"
+            },
+            "idle_leave": {
+              "type": "number"
+            },
+            "in_call": {
+              "type": "boolean"
+            },
+            "text_replies": {
+              "type": "boolean"
+            },
+            "memory": {
+              "type": "boolean"
+            },
+            "hint": {
+              "type": "boolean"
+            },
+            "notes_on": {
+              "type": "boolean"
+            },
+            "notes_off": {
+              "type": "boolean"
+            },
+            "shows_text_replies": {
+              "type": "boolean"
+            },
+            "shows_memory": {
+              "type": "boolean"
+            },
+            "memory_here": {
+              "type": "boolean"
+            },
+            "shows_form": {
+              "type": "boolean"
+            },
+            "shows_idle_form": {
+              "type": "boolean"
+            },
+            "has_notes": {
+              "type": "boolean"
+            },
+            "forget_more": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name_title",
+            "who_line",
+            "wake_line",
+            "now",
+            "now_hint",
+            "in_call",
+            "speakers",
+            "remembered",
+            "tuned_out",
+            "text_replies",
+            "memory",
+            "hint",
+            "idle_leave",
+            "server_notes",
+            "notes_on",
+            "notes_off",
+            "shows_text_replies",
+            "shows_memory",
+            "memory_here",
+            "shows_form",
+            "shows_idle_form",
+            "has_notes",
+            "forget_more",
+            "tuned_line",
+            "join_line"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "people": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "integer",
+              "maximum": 1000000
+            },
+            "limit": {
+              "type": "integer"
+            },
+            "view": {
+              "type": "string",
+              "enum": [
+                "memory",
+                "tuned"
+              ]
+            },
+            "q": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "view"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "avatar": {
+                    "type": "string"
+                  },
+                  "notes": {
+                    "type": "integer"
+                  },
+                  "saved_at": {
+                    "type": "number"
+                  },
+                  "at": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "id",
+                  "user_id",
+                  "name",
+                  "avatar"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "rows",
+            "total"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "methods": {
+      "forget": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "what": {
+              "type": "string",
+              "enum": [
+                "calls",
+                "notes",
+                "all"
+              ]
+            },
+            "member": {
+              "type": "string",
+              "maxLength": 21
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "leave": {
+        "needs": [
+          "manageServer"
+        ],
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "listen": {
+        "needs": [
+          "manageServer",
+          "timeout"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "member": {
+              "type": "string",
+              "maxLength": 21
+            },
+            "voice_member": {
+              "type": "string",
+              "maxLength": 21
+            },
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "on"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "settings": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "enum": [
+                "textReplies",
+                "memory",
+                "hint",
+                "form",
+                "idle",
+                "notes"
+              ]
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "enable": {
+              "type": "boolean"
+            },
+            "idle_leave": {
+              "type": "number"
+            },
+            "voice_idle_leave": {
+              "type": "number"
+            },
+            "server_notes": {
+              "type": "string"
+            },
+            "notes_channel": {
+              "type": "string"
+            },
+            "voice_notes_channel": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "welcome": {
+    "data": {
+      "overview": {
+        "needs": [
+          "manageServer"
+        ],
+        "output": {
+          "type": "object",
+          "properties": {
+            "joined": {
+              "type": "integer"
+            },
+            "welcomed": {
+              "type": "integer"
+            },
+            "left": {
+              "type": "integer"
+            },
+            "waiting": {
+              "type": "integer"
+            },
+            "hidden": {
+              "type": "integer"
+            },
+            "color": {
+              "type": "integer"
+            },
+            "delay": {
+              "type": "integer"
+            },
+            "say_hi": {
+              "type": "boolean"
+            },
+            "check_names": {
+              "type": "boolean"
+            },
+            "verifies": {
+              "type": "boolean"
+            },
+            "goodbye": {
+              "type": "boolean"
+            },
+            "has_dm": {
+              "type": "boolean"
+            },
+            "dm": {
+              "type": "boolean"
+            },
+            "all_ok": {
+              "type": "boolean"
+            },
+            "waiting_hint": {
+              "type": "string"
+            },
+            "all_ok_line": {
+              "type": "string"
+            },
+            "channel": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "emoji": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "picture": {
+              "type": "string"
+            },
+            "when": {
+              "type": "string"
+            },
+            "agree_role": {
+              "type": "string"
+            },
+            "start_text": {
+              "type": "string"
+            },
+            "discord_page": {
+              "type": "string"
+            },
+            "goodbye_channel": {
+              "type": "string"
+            },
+            "goodbye_message": {
+              "type": "string"
+            },
+            "log_channel": {
+              "type": "string"
+            },
+            "test_line": {
+              "type": "string"
+            },
+            "roles_line": {
+              "type": "string"
+            },
+            "menus_line": {
+              "type": "string"
+            },
+            "start_line": {
+              "type": "string"
+            },
+            "dm_message": {
+              "type": "string"
+            },
+            "dm_line": {
+              "type": "string"
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "tag": {
+                    "type": "string"
+                  },
+                  "tone": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "channel": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "tag",
+                  "tone",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "days": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "day": {
+                    "type": "string"
+                  },
+                  "joined": {
+                    "type": "integer"
+                  },
+                  "left": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "day",
+                  "joined",
+                  "left"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "when_choices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "bot_roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "guide": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "channel": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "channel",
+                  "note"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "joined",
+            "welcomed",
+            "left",
+            "waiting",
+            "hidden",
+            "color",
+            "delay",
+            "say_hi",
+            "check_names",
+            "verifies",
+            "goodbye",
+            "waiting_hint",
+            "channel",
+            "title",
+            "emoji",
+            "message",
+            "picture",
+            "when",
+            "agree_role",
+            "start_text",
+            "discord_page",
+            "goodbye_channel",
+            "goodbye_message",
+            "log_channel",
+            "test_line",
+            "start_line",
+            "has_dm",
+            "dm",
+            "dm_message",
+            "checks",
+            "all_ok",
+            "all_ok_line",
+            "days",
+            "when_choices",
+            "roles",
+            "bot_roles",
+            "guide",
+            "rules"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "people": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "show": {
+              "type": "string",
+              "enum": [
+                "all",
+                "welcomed",
+                "hidden",
+                "waiting",
+                "left"
+              ]
+            },
+            "q": {
+              "type": "string"
+            },
+            "page": {
+              "type": "integer",
+              "maximum": 1000000
+            },
+            "limit": {
+              "type": "integer"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "avatar": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "tone": {
+                    "type": "string"
+                  },
+                  "roles_line": {
+                    "type": "string"
+                  },
+                  "joined_at": {
+                    "type": "integer"
+                  },
+                  "can_name": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "user_id",
+                  "name",
+                  "avatar",
+                  "status",
+                  "tone",
+                  "roles_line",
+                  "joined_at",
+                  "can_name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "rows",
+            "total"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "preview": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "welcome",
+                "goodbye"
+              ]
+            },
+            "part": {
+              "type": "string",
+              "enum": [
+                "card",
+                "goodbye"
+              ]
+            },
+            "welcome_channel": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "title": {
+              "type": "string"
+            },
+            "welcome_emoji": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "welcome_color": {
+              "type": "integer"
+            },
+            "picture": {
+              "type": "string"
+            },
+            "welcome_goodbye_channel": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "goodbye_message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "card": {
+              "type": "object",
+              "properties": {
+                "layout": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "container",
+                          "text"
+                        ]
+                      },
+                      "content": {
+                        "type": "string"
+                      },
+                      "accentColor": {
+                        "type": "integer"
+                      },
+                      "components": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "text",
+                                "section",
+                                "gallery",
+                                "row"
+                              ]
+                            },
+                            "content": {
+                              "type": "string"
+                            },
+                            "text": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "accessory": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "thumbnail"
+                                  ]
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "url"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "url": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "url"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "components": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "button"
+                                    ]
+                                  },
+                                  "customId": {
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "style": {
+                                    "type": "string"
+                                  },
+                                  "emoji": {
+                                    "type": "string"
+                                  },
+                                  "url": {
+                                    "type": "string"
+                                  },
+                                  "disabled": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "label"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "ephemeral": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "layout"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "card"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "start_preview": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "start_text": {
+              "type": "string"
+            },
+            "welcome_guide": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "channel": {
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "maxItems": 5
+            },
+            "welcome_rules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "maxItems": 15
+            },
+            "discord_page": {
+              "type": "string",
+              "enum": [
+                "none",
+                "customize",
+                "browse",
+                "guide"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "card": {
+              "type": "object",
+              "properties": {
+                "layout": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "container",
+                          "text"
+                        ]
+                      },
+                      "content": {
+                        "type": "string"
+                      },
+                      "accentColor": {
+                        "type": "integer"
+                      },
+                      "components": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "text",
+                                "section",
+                                "gallery",
+                                "row"
+                              ]
+                            },
+                            "content": {
+                              "type": "string"
+                            },
+                            "text": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "accessory": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "thumbnail"
+                                  ]
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "description": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "url"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "url": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "url"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "components": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "button"
+                                    ]
+                                  },
+                                  "customId": {
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "style": {
+                                    "type": "string"
+                                  },
+                                  "emoji": {
+                                    "type": "string"
+                                  },
+                                  "url": {
+                                    "type": "string"
+                                  },
+                                  "disabled": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "label"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "type"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "ephemeral": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "layout"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "card"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "methods": {
+      "guide": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "start_text": {
+              "type": "string"
+            },
+            "welcome_guide": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "channel": {
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "channel"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 5
+            },
+            "welcome_rules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 15
+            },
+            "discord_page": {
+              "type": "string",
+              "enum": [
+                "none",
+                "customize",
+                "browse",
+                "guide"
+              ]
+            }
+          },
+          "required": [
+            "start_text",
+            "welcome_guide",
+            "welcome_rules",
+            "discord_page"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "save": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "part": {
+              "type": "string",
+              "enum": [
+                "card",
+                "when",
+                "sayHi",
+                "checkNames",
+                "roles",
+                "agree",
+                "goodbyeOn",
+                "goodbye",
+                "log",
+                "dmOn",
+                "dm"
+              ]
+            },
+            "dm_message": {
+              "type": "string"
+            },
+            "on": {
+              "type": "boolean"
+            },
+            "welcome_channel": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "title": {
+              "type": "string"
+            },
+            "welcome_emoji": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "welcome_color": {
+              "type": "integer"
+            },
+            "picture": {
+              "type": "string"
+            },
+            "welcome_goodbye_channel": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "goodbye_message": {
+              "type": "string"
+            },
+            "when": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "join",
+                "rules",
+                "verified"
+              ]
+            },
+            "welcome_roles": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 20
+              },
+              "maxItems": 5
+            },
+            "welcome_delay": {
+              "type": "number"
+            },
+            "welcome_bot_roles": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 20
+              },
+              "maxItems": 3
+            },
+            "welcome_agree_role": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "welcome_log_channel": {
+              "type": "string",
+              "maxLength": 20
+            }
+          },
+          "required": [
+            "part"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "send": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "what": {
+              "type": "string",
+              "enum": [
+                "test",
+                "start",
+                "name"
+              ]
+            },
+            "welcome_post_channel": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "member": {
+              "type": "string",
+              "maxLength": 20
+            }
+          },
+          "required": [
+            "what"
           ],
           "additionalProperties": false
         },
