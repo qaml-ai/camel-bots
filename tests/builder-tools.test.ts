@@ -9,9 +9,11 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { Builder, resumeId } from "../src/api/builder.ts";
+import { Builder, resumeId, TEMPLATE_OWNER_ONLY, TEMPLATE_PAGE_ONLY, TEMPLATE_PAGES_THEN, TEMPLATE_PAGES_WHAT, TEMPLATE_UNDO_WHAT } from "../src/api/builder.ts";
 import { Bots, TEMPLATE, type BotsDeps } from "../src/api/bots.ts";
 import { assembleTemplate, readCatalog, templateFiles } from "../src/templates/assemble.ts";
+import { DASHBOARD_NEXT } from "../src/templates/draft.ts";
+import { PAGE_NOT_ASKED, PAGE_TAKEN_OUT } from "../src/templates/update.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { DiscordApps, DiscordRest, PgBotDirectory, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
@@ -854,7 +856,7 @@ test("template update tools explain manual merges, enforce ownership and use the
   const bot = made.value.bot.id;
   const updates = node.templateUpdates!;
   const preview = t.mock.method(updates, "preview", async () => ({
-    state: "blocked", pending: [{ version: 4, kind: "safety", summary: "Check who can change settings." }],
+    state: "blocked", owner: USERS.ana.id, pending: [{ version: 4, kind: "safety", summary: "Check who can change settings." }],
     files: [{ path: "lib/core/panel.ts", action: "edited", manualMerge: true, preview: "--- owner/lib/core/panel.ts\n-owner's text\n+++ templates/lib/core/panel.ts\n+template's text" },
       { path: "lib/core/deleted.ts", action: "deleted", manualMerge: true, preview: "--- owner/lib/core/deleted.ts\n+++ templates/lib/core/deleted.ts" },
       { path: "lib/core/other.ts", action: "update", manualMerge: false, preview: "+fix" }],
@@ -887,7 +889,7 @@ test("template update tools explain manual merges, enforce ownership and use the
   const by = { via: "api", from: USERS.ana.id };
   const approved = await Promise.all([1, 2].map(() => tool("update_templates", { bot }, { key: "template-apply", approvedBy: by })));
   assert.equal(applied.mock.callCount(), 1);
-  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id }]);
+  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: [] }]);
   assert.deepEqual(approved[0].value, approved[1].value);
   assert.equal(approved[0].value.version, 9);
   const undo = await tool("undo_template_update", { bot }, { key: "template-undo", approvedBy: by });
@@ -911,6 +913,113 @@ test("template update tools explain manual merges, enforce ownership and use the
     assert.match(answer.value.whatHappened, [/manual merge: lib\/core\/panel.ts/, /draft is in progress/, /failed its checks/, /files are current/][i]);
     call.mock.restore();
   }
+});
+
+test("template update tools say which module pages an update adds, why any isn't, and where the dashboard is after", async t => {
+  const made = await tool("create_bot", { name: "template-pages", description: "Template page checks" }, { key: "template-pages-create" });
+  assert.equal(made.error, false, made.value);
+  const bot = made.value.bot.id;
+  const updates = node.templateUpdates!;
+  const how = "Ui in the camel-bots type import and this export: export const ui = bot.ui satisfies Ui;";
+  const pages = {
+    add: ["ui/moderation.tsx"], botTs: "added", generated: true,
+    skipped: [{ path: "ui/tickets.tsx", reason: "bot_ts", why: "bot.ts has a ui export of its own.", add: how },
+      { path: "ui/welcome.tsx", reason: "deleted", why: PAGE_TAKEN_OUT }],
+  };
+  const manifestChanges = { added: { ui: { data: ["moderation_cases"], methods: ["moderation_close"] } }, removed: {}, changed: {} };
+  t.mock.method(updates, "preview", async () => ({
+    state: "held", owner: USERS.ana.id, pending: [], manifestChanges, pages, draftInProgress: false, reason: "A module's dashboard page can be added.",
+    files: [{ path: "bot.ts", action: "export", manualMerge: false, preview: `+${how}` }, { path: "ui/moderation.tsx", action: "page", manualMerge: false, preview: "+page" }],
+  } as never));
+  t.mock.method(updates, "lastUpdate", async () => null);
+  const seen = await tool("template_updates", { bot });
+  assert.equal(seen.error, false, seen.value);
+  assert.equal(seen.value.canApply, true);
+  assert.deepEqual(seen.value.files.map((file: any) => [file.path, file.whatHappens]),
+    [["bot.ts", "gets the two lines its dashboard page needs (Ui in the type import, and the ui export)"], ["ui/moderation.tsx", "adds its module's dashboard page"]]);
+  assert.deepEqual(seen.value.manifestChanges.added.ui, manifestChanges.added.ui, "the handlers by name, as preview gives them");
+  // By module id, as update_templates' `pages` takes them.
+  assert.deepEqual(seen.value.pages, {
+    add: ["moderation"],
+    notAdded: [
+      { module: "tickets", why: "bot.ts has a ui export of its own.", add: how, then: TEMPLATE_PAGES_THEN },
+      { module: "welcome", why: PAGE_TAKEN_OUT },
+    ],
+    what: TEMPLATE_PAGES_WHAT,
+  });
+  // The words say who sees what on the page, and that a module of the bot's own is handed over too, not only where it's kept.
+  assert.match(TEMPLATE_PAGES_WHAT, /where it shows the module's data to the people the page lets in \(server managers, or members too/);
+  assert.match(TEMPLATE_PAGES_WHAT, /every composed module's page handlers, a module of the bot's own included\. Where the data is kept doesn't change\./);
+  assert.doesNotMatch(TEMPLATE_PAGES_WHAT, /data and where it is kept don't change/);
+  // The words say a page goes in only when named, and what an undo takes out.
+  assert.match(TEMPLATE_PAGES_WHAT, /A page goes in only when its module id is in update_templates' pages, with the owner's yes: left out or \[\], the fixes go alone\./);
+  assert.match(TEMPLATE_PAGES_WHAT, /takes the whole update out, its fixes too, and those come back only when the owner asks/);
+
+  // A plan with no page to add or skip says nothing about pages.
+  t.mock.method(updates, "preview", async () => ({ state: "current", pending: [], files: [], pages: { add: [], botTs: null, skipped: [] }, manifestChanges: null, draftInProgress: false, reason: "Current." } as never));
+  assert.equal("pages" in (await tool("template_updates", { bot })).value, false);
+
+  const by = { via: "api", from: USERS.ana.id };
+  const applied = t.mock.method(updates, "apply", async () => ({ status: "applied", row: { to_version: 4 }, manifestChanges, plan: { pages } } as never));
+  const answer = await tool("update_templates", { bot, pages: ["moderation"] }, { key: "template-pages-apply", approvedBy: by });
+  assert.equal(answer.error, false, answer.value);
+  assert.equal(applied.mock.callCount(), 1);
+  assert.deepEqual(applied.mock.calls[0].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: ["moderation"] }]);
+  assert.deepEqual(answer.value.pages.added, ["moderation"]);
+  assert.deepEqual(answer.value.pages.notAdded.map((skip: any) => skip.module), ["tickets", "welcome"]);
+  assert.equal(answer.value.whatHappened, `The bot is live at version 4. ${DASHBOARD_NEXT}`);
+  // The owner's no to the pages: [] goes to apply as it is, and the fixes alone are live.
+  const declined = { add: [], botTs: null, skipped: [{ path: "ui/moderation.tsx", reason: "not_asked", why: PAGE_NOT_ASKED }] };
+  applied.mock.mockImplementation(async () => ({ status: "applied", row: { to_version: 6 }, plan: { pages: declined } } as never));
+  const fixes = await tool("update_templates", { bot, pages: [] }, { key: "template-pages-none", approvedBy: by });
+  assert.deepEqual(applied.mock.calls[1].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: [] }]);
+  assert.equal(fixes.value.whatHappened, "The bot is live at version 6.");
+  assert.deepEqual(fixes.value.pages, { added: [], notAdded: [{ module: "moderation", why: PAGE_NOT_ASKED }] });
+  // pages left out is none, never every page: the same call as [] (code review finding 1), and the fixes alone go.
+  const unnamed = await tool("update_templates", { bot }, { key: "template-pages-unnamed", approvedBy: by });
+  assert.deepEqual(applied.mock.calls[2].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: [] }]);
+  assert.deepEqual(unnamed.value.pages, fixes.value.pages);
+  // A page the click's plan has that template_updates didn't show: apply leaves it out, and the answer says so.
+  const later = { add: ["ui/moderation.tsx"], botTs: "added", skipped: [{ path: "ui/tickets.tsx", reason: "not_asked", why: PAGE_NOT_ASKED }] };
+  applied.mock.mockImplementation(async () => ({ status: "applied", row: { to_version: 8 }, plan: { pages: later } } as never));
+  const shown = await tool("update_templates", { bot, pages: ["moderation"] }, { key: "template-pages-shown", approvedBy: by });
+  assert.deepEqual(applied.mock.calls[3].arguments, [bot, { mode: "request", user: USERS.ana.id, pages: ["moderation"] }]);
+  assert.deepEqual(shown.value.pages, { added: ["moderation"], notAdded: [{ module: "tickets", why: PAGE_NOT_ASKED }] });
+  assert.match(PAGE_NOT_ASKED, /isn't among the pages the owner said yes to, so it isn't added/);
+  applied.mock.restore();
+  // undo says the whole update goes, its fixes too.
+  const undone = t.mock.method(updates, "undo", async () => ({ version: 7, restoredVersion: 3 } as never));
+  const undo = await tool("undo_template_update", { bot }, { key: "template-pages-undo", approvedBy: by });
+  assert.equal(undone.mock.callCount(), 1);
+  assert.equal(undo.value.whatHappened, `The bot went back to the code from version 3, live at version 7. ${TEMPLATE_UNDO_WHAT}`);
+  assert.match(TEMPLATE_UNDO_WHAT, /^The whole update goes, its fixes too, and any page it added\. The fixes come back only when the owner asks/);
+  // And the way to take a page out alone, which keeps the fixes (code review finding 3), in both places.
+  for (const words of [TEMPLATE_UNDO_WHAT, TEMPLATE_PAGES_WHAT]) assert.ok(words.endsWith(TEMPLATE_PAGE_ONLY), words);
+  assert.match(TEMPLATE_PAGE_ONLY, /^To take only a page out, the owner asks camel-builder to remove that page: .* and the fixes stay\.$/);
+
+  // The check refused the page, so the fixes went alone: no dashboard line, and the page says why.
+  const dropped = { add: [], botTs: null, skipped: [{ path: "ui/moderation.tsx", reason: "check", why: "The update didn't pass the check with the page, so the fixes went without it: ui/moderation.tsx:3: Unknown part" }] };
+  t.mock.method(updates, "apply", async () => ({ status: "applied", row: { to_version: 5 }, plan: { pages: dropped }, pagesDropped: { pages: ["ui/moderation.tsx"], problem: "ui/moderation.tsx:3: Unknown part" } } as never));
+  const alone = await tool("update_templates", { bot }, { key: "template-pages-dropped", approvedBy: by });
+  assert.equal(alone.value.whatHappened, "The bot is live at version 5.");
+  assert.deepEqual(alone.value.pages, { added: [], notAdded: [{ module: "moderation", why: "The update didn't pass the check with the page, so the fixes went without it: ui/moderation.tsx:3: Unknown part" }] });
+
+  // An editor reads the same plan, and isn't shown a yes only the owner can give (security review B9): no canApply, no then.
+  await db.query("insert into bot_shares (bot) values ($1) on conflict do nothing", [bot]);
+  await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [bot, USERS.bo.id]);
+  t.mock.method(updates, "preview", async () => ({
+    state: "held", owner: USERS.ana.id, pending: [], manifestChanges, pages, draftInProgress: false, reason: "A module's dashboard page can be added.",
+    files: [{ path: "bot.ts", action: "export", manualMerge: false, preview: `+${how}` }, { path: "ui/moderation.tsx", action: "page", manualMerge: false, preview: "+page" }],
+  } as never));
+  // An undo too (code review finding 6): the last update is told as it is, and canUndo is the owner's.
+  t.mock.method(updates, "lastUpdate", async () => ({ date: new Date("2026-11-18T00:00:00Z"), from: 3, to: 4, canUndo: true }));
+  const editor = await tool("template_updates", { bot }, { as: asBo });
+  assert.equal(editor.error, false, editor.value);
+  assert.deepEqual([editor.value.canApply, editor.value.why], [false, TEMPLATE_OWNER_ONLY]);
+  assert.deepEqual(editor.value.lastUpdate, { date: "2026-11-18T00:00:00.000Z", from: 3, to: 4, canUndo: false });
+  assert.deepEqual(editor.value.pages.notAdded[0], { module: "tickets", why: "bot.ts has a ui export of its own.", add: how });
+  const mine = await tool("template_updates", { bot });
+  assert.deepEqual([mine.value.canApply, mine.value.pages.notAdded[0].then, mine.value.lastUpdate.canUndo], [true, TEMPLATE_PAGES_THEN, true]);
 });
 
 

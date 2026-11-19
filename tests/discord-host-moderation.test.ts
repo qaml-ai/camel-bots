@@ -14,6 +14,7 @@ import { MANAGE_LIMITS, MEMBER_ALLOW } from "../src/discord/manage.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
 import { FakeRest, snowflake, type RecordedRequest } from "./discord/fakes.ts";
+import { resetDiscordGuard } from "../src/discord/invalid-requests.ts";
 
 const APP = "500000000000000001";
 const ME = "500000000000000009";
@@ -39,6 +40,8 @@ let override: ((req: RecordedRequest) => ReturnType<typeof fake.handler>) | null
 const missing = (code: number, message: string) => ({ status: 404, body: { code, message } });
 
 beforeEach(() => {
+  // A test's refusals aren't the next test's (invalid-requests.ts remembers them for the same request).
+  resetDiscordGuard();
   fake.requests.length = 0;
   override = null;
   members = new Map([[ANA, { roles: [], until: null }], [BO, { roles: [STAFF], until: null }], [OWNER, { roles: [], until: null }]]);
@@ -201,6 +204,8 @@ test("a retried handler does each action once; one Discord refused is tried agai
   override = (req) => (req.method === "DELETE" ? { status: 403, body: { code: 50013, message: "Missing Permissions" } } : undefined);
   await assert.rejects(host(refusedEvent).kick(GUILD, OWNER, {}), refused(/won't let the bot kick that member/));
   override = null;
+  // Past the 30 s the guard remembers Discord's refusal for (invalid-requests.ts): here, the ledger's part.
+  resetDiscordGuard();
   await assert.rejects(host(refusedEvent).kick(GUILD, OWNER, {}), refused(/won't let the bot kick that member/));
   assert.equal(fake.find("DELETE", `/guilds/${GUILD}/members/${OWNER}`).length, 2);
 
@@ -369,6 +374,8 @@ test("manageRoles: editRole and deleteRole take any role in its servers, never @
   override = (req) => req.method === "DELETE" ? { status: 403, body: { code: 50013, message: "Missing Permissions" } } : undefined;
   await assert.rejects(h.deleteRole(STAFF), refused(/won't let the bot delete that role: its app needs the Manage Roles permission/));
   override = null;
+  // Its owner moves the role, and past the 30 s the guard remembers the refusal for (invalid-requests.ts), it works.
+  resetDiscordGuard();
   await h.deleteRole(STAFF);
   assert.equal(roles.has(STAFF), false);
   assert.equal(await directory.destroyed("mod1", ["deleteServerRole"], 600_000), 1, "in the ledger as a role it didn't make");

@@ -494,7 +494,9 @@ Other voice bots, the same way:
   bot.ts, or `lib/<custom>/index.ts`. Its customIds start `<id>:`, its tables `<id>_`, its commands sit in their own
   `group`; it answers only what is for it (`forOtherBot`, `mentionsBot`).
 - A module may come with a dashboard page, `ui/<module>.tsx`. Its data and actions are the module's (`ui` in
-  `lib/<module>/`), and the module's README, section "Dashboard", lists each one with its fields.
+  `lib/<module>/`), and the module's README, section "Dashboard", lists each one with its fields. A bot without its
+  module's page (it never had one, or it was taken out) gets it from a template update the owner asks for
+  (template_updates), not by hand.
 - To change the dashboard, edit that page: delete a tab to hide it, reorder or rename parts, add a column from a field
   the README lists. Never write a second page for the same job. Template updates keep an edited page as it is and still
   update the module under it.

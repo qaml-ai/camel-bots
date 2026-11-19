@@ -2974,6 +2974,13 @@ export class Bots {
       console.error(JSON.stringify({ type: "rollback_publish_sync_failed", bot, version: copy.version, error: (error as Error).message }));
     }
     await recordChange(this.deps.db, bot, user, "rolled_back", { version: copy.version, copyOf: version });
+    // A version from before a template update added a module's page doesn't have it, and nobody deleted it: its record
+    // goes, as an undo's does, so the page counts as never had and the owner's next request offers it again. A page the
+    // owner took out after it was added (the version rolled back to was made after its record) stays out.
+    await this.deps.db.query(`delete from bot_template_files f using bot_versions v
+      where f.bot = $1 and v.bot = $1 and v.version = $2 and f.path like 'ui/%' and f.copied_at > v.created_at and not (f.path = any($3::text[]))`,
+      [bot, version, (target.pages ?? []).map(page => `ui/${page.id}.tsx`)])
+      .catch(error => console.error(JSON.stringify({ type: "rollback_page_records_failed", bot, version, error: (error as Error).message })));
     // A failed restore does not undo the release. Template undo also leaves a newly edited draft alone.
     if (options.restoreIf) {
       await this.restoreReleased(bot, copy.version, () => options.restoreIf!(copy.version))

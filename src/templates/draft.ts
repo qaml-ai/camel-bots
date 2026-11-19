@@ -9,7 +9,7 @@
  * (pagesProblem: the bot updates its template parts first). Otherwise pure: the caller reads and writes the draft.
  */
 import { FIT_LIMITS, FORMS_ALREADY, largest, loadSize, templateForms, TOO_BIG_ALREADY, tooBigWords, tooManyFormsWords } from "./fit.ts";
-import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, pagePath, pagesProblem, readCatalog, resolveModules, takesCoreFile, TEMPLATES, UI_EXPORT, type CatalogEntry } from "./assemble.ts";
+import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, pagePath, pagesProblem, readCatalog, resolveModules, takesCoreFile, TEMPLATES, UI_EXPORT, UI_EXPORT_WHAT, type CatalogEntry } from "./assemble.ts";
 
 export interface TemplatePlan {
   /** `new`: the bot was the starter, and is made from the modules; `add`: they are added to the bot it is. */
@@ -145,7 +145,7 @@ export async function templateAnswer(plan: TemplatePlan, outcome: { written: str
   // The added modules' dashboard pages that were written (docs/design/pages.md): ui/<id>.tsx each.
   const pages = plan.added.map(pagePath).filter(path => plan.writes[path] !== undefined && !missed(path));
   // A module's dashboard page calls its handlers through bot.ts's `ui` export: a bot.ts changed by hand needs that line.
-  const ui = plan.botTs.ui ? `\n// and for the modules' dashboard pages, Ui in the camel-bots type import and this export (a bot.ts with a \`ui\` of its own spreads bot.ui.data and bot.ui.methods into it):\n${UI_EXPORT}` : "";
+  const ui = plan.botTs.ui ? `\n// and for the modules' dashboard pages, ${UI_EXPORT_WHAT}:\n${UI_EXPORT}` : "";
   const lines = `${plan.botTs.imports.join("\n")}${plan.botTs.imports.length ? "\n" : ""}// and in compose([...]), before the bot's own module: ${plan.botTs.compose.join(", ")}${ui}`;
   const botTs = plan.botTs.rewritten && !missed("bot.ts")
     ? `bot.ts composes ${plan.modules.join(", ")}`
