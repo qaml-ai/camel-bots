@@ -87,8 +87,8 @@ async function setup() {
     if (others) await node.db.query("insert into bot_public_servers (bot, guild, added_by, added_by_name) values ($1, $2, $3, 'Bo')", [bot, LINKED, STRANGER]);
   }
   /** `bot` on an own app of the owner's, with Eve as its editor, in servers the owner, Eve and a stranger own on Discord. */
-  const ownApp = async (bot: string) => {
-    await add(bot, READS, [OWN, EDITORS, STRANGERS, UNKNOWN]);
+  const ownApp = async (bot: string, code = READS) => {
+    await add(bot, code, [OWN, EDITORS, STRANGERS, UNKNOWN]);
     const own = apps.add({ owner: OWNER, username: "Own" });
     await new DiscordApps({ db: node.db, vault, publicUrl: node.url, sharedApplicationId: APP, apiBase: rest.url }).connect(OWNER, own.token);
     await node.directory.setApp(bot, own.id);
@@ -163,6 +163,49 @@ test("ctx.othersServer on an own app: true in a stranger's server and one its ga
   assert.deepEqual(await fact("own", EDITORS), yes);
   await node.db.query("update app_guilds set owner_id = $1 where guild = $2", [OWNER, STRANGERS]);
   assert.deepEqual(await fact("own", STRANGERS), no);
+});
+
+test("ctx.othersServer costs nothing for code that doesn't name it, and only a reader's event fails when its read does", { skip, timeout: 120_000 }, async () => {
+  const { node, message, page, outcome, said, fact, ownApp } = await setup();
+  await ownApp("own");
+  await ownApp("quiet", IGNORES);
+  // One database (no storage: "server"): its event's turn is begun before the read.
+  await ownApp("single", READS.replace(`export const manifest = { storage: "server" };`, ""));
+  // The fact's statement, the in-turn team-block read (route's own block read names b.bot, not $1).
+  const FACT = "from bot_public_links l where l.bot = $1 and l.blocked_at is not null";
+  let reads = 0, fail = false;
+  const query = node.db.query;
+  node.db.query = function (this: unknown, ...args: unknown[]) {
+    const text = typeof args[0] === "string" ? args[0] : (args[0] as { text?: string } | undefined)?.text ?? "";
+    if (text.includes(FACT)) {
+      reads++;
+      if (fail) return Promise.reject(new Error("the database is unavailable"));
+    }
+    return (query as (...args: unknown[]) => unknown).apply(this, args);
+  } as unknown as typeof node.db.query;
+  const counted = async (run: () => Promise<void>) => { reads = 0; await run(); return reads; };
+  // Never named: nothing more read for its events, page reads included, in a stranger's server or its owner's.
+  assert.equal(await counted(async () => {
+    assert.deepEqual(said(await outcome(message("quiet", STRANGERS))), ["heard hi"]);
+    assert.deepEqual(said(await outcome(message("quiet", OWN))), ["heard hi"]);
+    assert.equal((await outcome(page("quiet", "data", "count", STRANGERS))).result, 1);
+  }), 0);
+  // Named: one read per event in a server (a message, a page read and a method), the right value; none in a DM.
+  assert.equal(await counted(async () => { assert.deepEqual(await fact("own", STRANGERS), yes); }), 3);
+  assert.equal(await counted(async () => { assert.deepEqual(await fact("own", null), { message: ["fact false"] }); }), 0);
+  assert.equal(await counted(async () => { assert.deepEqual(await fact("single", STRANGERS), yes); }), 3);
+  // A failed read fails the reader's event, sent back to be tried again; the bot that never names it runs as ever.
+  fail = true;
+  for (const bot of ["own", "single"]) {
+    const failed = await node.dispatcher.dispatch(message(bot, STRANGERS)) as { ran: boolean; retry?: boolean };
+    assert.deepEqual([failed.ran, failed.retry], [false, true], bot);
+  }
+  assert.deepEqual(said(await outcome(message("quiet", STRANGERS))), ["heard hi"]);
+  fail = false;
+  // And the reader's next event runs: the one-database bot's turn was ended, not left open.
+  const next = Promise.race([fact("single", OWN), new Promise<never>((_, reject) => setTimeout(() => reject(new Error("the next event waited on the failed one")), 15_000).unref())]);
+  assert.deepEqual(await next, no);
+  node.db.query = query;
 });
 
 test("a bot that never reads ctx.othersServer does the same in a server added with its link as in its owner's", { skip, timeout: 120_000 }, async () => {
