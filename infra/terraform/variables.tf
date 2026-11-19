@@ -177,10 +177,10 @@ variable "app_env" {
   type        = map(string)
   default = {
     CAMELRUN_URL       = "https://run.camelai.com"
-    BOT_MODEL          = "openrouter/meta/muse-ember"
+    BOT_MODEL          = "azure/gpt-6.2-sol"
     BOT_MODEL_FALLBACK = "azure/gpt-6-luna"
-    BUILDER_MODEL      = "openrouter/meta/muse-ember"
-    BUILDER_THINKING   = "high"
+    BUILDER_MODEL      = "azure/gpt-6.2-sol"
+    BUILDER_THINKING   = "low"
     VOICE              = "on"
     HEAL_MODE          = "on"
     TEMPLATE_STARTS    = "ab"
