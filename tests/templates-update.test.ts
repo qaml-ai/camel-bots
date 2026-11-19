@@ -14,11 +14,12 @@ import { assembleTemplate, botTs, TEMPLATES, templateFiles } from "../src/templa
 import { readChangelog, templatesVersion, type Changelog } from "../src/templates/changelog.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { fileHash, readCopies, recordCopies } from "../src/templates/record.ts";
+import { UPDATE_WAITS } from "../src/templates/fit.ts";
 import { SHARED_SKIP, TemplateUpdates, type TemplateUpdatesOptions } from "../src/templates/update.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-import { IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
+import { ALL_IN_ONE, IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
 import { PLAIN } from "./templates-pages-rig.ts";
 import { currentRelease } from "../scripts/templates-released.ts";
 
@@ -462,39 +463,41 @@ test("a bot of a module that gets a page later: an automatic update moves the mo
   assert.deepEqual(live, { ...files, "lib/plain/index.ts": LATER });
 });
 
-test("an update that would take a bot past what loads leaves that module out, in words, and the rest still applies", options, async t => {
-  // Release 1: today's tree with a test-only module. Release 2 is a safety fix to lib/core and a far bigger module: with
-  // both, the bot's code would be past what v8-exec takes (src/templates/fit.ts), so the module stays as the bot has it
-  // and lib/core's fix goes alone.
-  const dir = treeWithPlain();
-  const one = currentRelease(dir);
-  const big = Array.from({ length: 6 }, (_, n) => [`lib/plain/big${n}.ts`, `export const big${n} = ${JSON.stringify("x".repeat(240_000))};\n`] as const);
-  const BIGGER = PLAIN
-    .replace('import { defineModule } from "../core/index.ts";', `import { defineModule } from "../core/index.ts";\n${big.map((_, n) => `import { big${n} } from "./big${n}.ts";`).join("\n")}`)
-    .replace('    if (event.name === "hello")', `    if (event.name === "sizes") return ctx.reply({ content: String([${big.map((_, n) => `big${n}`).join(", ")}].length), ephemeral: true });\n    if (event.name === "hello")`);
-  assert.notEqual(BIGGER, PLAIN);
-  writeFileSync(join(dir, "lib", "plain", "index.ts"), BIGGER);
-  for (const [path, content] of big) writeFileSync(join(dir, path), content);
-  const FIXED = `${readFileSync(join(dir, PANEL), "utf8")}\n// A safety fix.\n`;
-  writeFileSync(join(dir, PANEL), FIXED);
-  const changelog: Changelog = { baseline: 1, entries: [{ version: 2, kind: "safety", data: false, files: [PANEL, "lib/plain/index.ts", ...big.map(([path]) => path)], summary: "A core fix, and Plain grows." }] };
-  const files = { ...(await assembleTemplate([])).files, "lib/plain/index.ts": PLAIN, "bot.ts": botTs(["plain"]) };
-  const w = await rig(t, { files, config: { dir, changelog, released: { versions: { 1: one, 2: currentRelease(dir) } } } });
+test("an update that would take a bot past 25 forms waits whole, held: its safety fix stays pending, its row is recorded, and the sweep isn't done with it", options, async t => {
+  // The all-in-one template has exactly 25 forms (named modals), the most a bot may have. Release 2 is a safety fix to
+  // moderation that adds one more: applied, the bot would fail its check, so the update waits whole (src/templates/fit.ts).
+  const index = templateFiles("moderation")["lib/moderation/index.ts"]!;
+  const more = index.replace("const MODALS: Record<string, Modal> = {", 'const MODALS: Record<string, Modal> = {\n  "moderation-extra": { title: "One more form", fields: [reason] },');
+  assert.notEqual(more, index);
+  const { files } = await assembleTemplate(ALL_IN_ONE);
+  const w = await rig(t, { files, config: synthetic({ "lib/moderation/index.ts": more }) });
+  assert.equal(Object.keys((await w.db.query("select manifest from bot_versions where bot = $1", [BOT])).rows[0].manifest.modals).length, 25);
 
-  const why = "The plain update would make this bot too big, so it's left out. The rest of the update still goes.";
   const preview = await w.service.preview(BOT);
-  assert.deepEqual(preview.held, [{ module: "plain", limit: "size", why }]);
-  assert.deepEqual(preview.files.map(file => file.path), [PANEL], "only lib/core's fix moves");
-  assert.deepEqual(preview.pending.map(entry => entry.version), [2]);
-  assert.equal(preview.state, "ready");
-  const result = await w.service.apply(BOT, { mode: "auto" });
-  assert.equal(result.status, "applied", result.reason);
-  assert.equal(await w.live(), 2);
-  const live = await w.liveFiles();
-  assert.equal(live[PANEL], FIXED);
-  assert.equal(live["lib/plain/index.ts"], PLAIN);
-  assert.ok(!Object.keys(live).some(path => path.startsWith("lib/plain/big")), Object.keys(live).join());
-  assert.deepEqual((await w.rows())[0].detail.held, [{ module: "plain", limit: "size", why }]);
+  assert.equal(preview.tooBig, "forms");
+  assert.equal(preview.reason, UPDATE_WAITS.forms);
+  assert.equal(UPDATE_WAITS.forms, "This update would give the bot too many forms, so it's waiting. Ask camel-builder to drop a module you don't use, then update.");
+  assert.deepEqual(preview.pending.map(fix => [fix.version, fix.kind]), [[2, "safety"]]);
+
+  const [swept] = await w.service.sweep();
+  assert.equal(swept!.status, "held");
+  assert.equal(swept!.reasonCode, "too_big");
+  assert.equal(await w.live(), 1, "nothing moved");
+  assert.equal((await w.liveFiles())["lib/moderation/index.ts"], index);
+  const [row] = await w.rows();
+  assert.deepEqual([row.mode, row.status, row.fixes, row.reason, row.detail.reasonCode, row.detail.limit], ["auto", "held", [2], UPDATE_WAITS.forms, "too_big", "forms"]);
+  assert.ok(row.files.includes("lib/moderation/index.ts"));
+  // What owner-notices tells from (tests/templates-update-notices.test.ts): an automatic held row with a safety fix.
+  assert.equal(row.notified_at, null);
+  // The sweep marks it waiting, not current, and the fix is still pending for the owner's request.
+  const { rows: [check] } = await w.db.query("select state from template_update_checks where bot = $1", [BOT]);
+  assert.equal(check.state, "too_big");
+  assert.deepEqual((await w.service.plan(BOT)).pending.map(fix => fix.version), [2]);
+  assert.deepEqual(await w.service.sweep(), [], "decided: the sweep doesn't apply it again");
+  // On request, the same: held, in words, and the bot stays as it is.
+  const asked = await w.service.apply(BOT, { mode: "request", user: OWNER });
+  assert.deepEqual([asked.status, asked.reasonCode, asked.reason], ["held", "too_big", UPDATE_WAITS.forms]);
+  assert.equal(await w.live(), 1);
 });
 
 test("two concurrent sweeps make one release", options, async t => {

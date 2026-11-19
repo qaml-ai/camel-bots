@@ -11,7 +11,7 @@ import { Limits } from "../discord/api.ts";
 import { BundleError, builds } from "../runtime/build.ts";
 import { loadCharacters } from "../runtime/bundle.ts";
 import { SANDBOX_LIMITS } from "../runtime/codemode.ts";
-import { templateModule, TEMPLATES } from "./assemble.ts";
+import { TEMPLATES } from "./assemble.ts";
 
 /** The two limits: v8-exec's code characters, and a manifest's named modals. */
 export const FIT_LIMITS = Object.freeze({ characters: SANDBOX_LIMITS.codeCharacters, forms: Limits.modals });
@@ -30,13 +30,14 @@ export async function loadSize(files: Readonly<Record<string, string>>, entry = 
  * module's), and each module's own; null when they don't compose. Read from the templates' code, which runs nothing at
  * load but defineModule (assemble.ts's moduleFacts), never from a bot's: its own module's modals aren't counted.
  */
-export async function templateForms(ids: readonly string[], dir = TEMPLATES): Promise<{ total: number; byModule: Record<string, number> } | null> {
+export async function templateForms(ids: readonly string[], dir = TEMPLATES): Promise<{ total: number; names: string[]; byModule: Record<string, number> } | null> {
   type Composable = { manifest?: { modals?: object } };
   try {
     const core = await import(pathToFileURL(posix.join(dir, "lib", "core", "index.ts")).href) as { compose(modules: Composable[], options?: object): Composable };
     const modules = await Promise.all(ids.map(async id => (await import(pathToFileURL(posix.join(dir, "lib", id, "index.ts")).href)).default as Composable));
-    const forms = (module: Composable) => Object.keys(module.manifest?.modals ?? {}).length;
-    return { total: forms(core.compose(modules, { storage: "server" })), byModule: Object.fromEntries(ids.map((id, at) => [id, forms(modules[at]!)])) };
+    const forms = (module: Composable) => Object.keys(module.manifest?.modals ?? {});
+    const names = forms(core.compose(modules, { storage: "server" }));
+    return { total: names.length, names, byModule: Object.fromEntries(ids.map((id, at) => [id, forms(modules[at]!).length])) };
   } catch {
     return null;
   }
@@ -60,73 +61,25 @@ export const tooManyFormsWords = (ids: readonly string[], adding: boolean) => ad
   ? `These modules would give the bot too many forms, so nothing was added. Drop ${either(ids)}, which have the most, or add fewer.`
   : `These modules have too many forms for one bot together, so nothing was written. Drop ${either(ids)}, which have the most, or pick fewer.`;
 
-/** What a template update says of a module it leaves out, because moving it would take the bot past a limit. */
-export const heldWords = (id: string, limit: "size" | "forms") => limit === "size"
-  ? `The ${id} update would make this bot too big, so it's left out. The rest of the update still goes.`
-  : `The ${id} update would give this bot too many forms, so it's left out. The rest of the update still goes.`;
-/** When even lib/core's update alone would take the bot past a limit. */
-export const UPDATE_TOO_BIG = "This update would make the bot too big to run, so it wasn't applied. The bot stays as it is.";
+/** What a template update says when it would take the bot past a limit: it waits whole, its fixes still pending. */
+export const UPDATE_WAITS: Readonly<Record<FitLimit, string>> = Object.freeze({
+  size: "This update would make the bot too big to run, so it's waiting. Ask camel-builder to drop a module you don't use, then update.",
+  forms: "This update would give the bot too many forms, so it's waiting. Ask camel-builder to drop a module you don't use, then update.",
+});
 
-/** A module a template update leaves out, and why, in words for the owner. */
-export interface Held { module: string; limit: "size" | "forms"; why: string }
-
-/** The modal names a template module declares in its latest version (templates/lib/<id>/), or none when it can't be read. */
-async function moduleForms(id: string, dir: string): Promise<string[]> {
-  try {
-    const module = (await import(pathToFileURL(posix.join(dir, "lib", id, "index.ts")).href)).default as { manifest?: { modals?: object } };
-    return Object.keys(module.manifest?.modals ?? {});
-  } catch {
-    return [];
-  }
-}
+/** The limit a bot is past: v8-exec's code size, or a manifest's named modals. */
+export type FitLimit = "size" | "forms";
 
 /**
- * Which modules a template update leaves out so the bot still loads. `moves` (planUpdate's files) are applied to the
- * bot's `sources`; while the result's code is past what v8-exec takes, the moved module whose moves add the most code is
- * left as the bot has it, then the next. Then forms: the bot's live modals (`liveForms`, its manifest's names, its own
- * module's too) and the names each moved module's latest version adds; while past Limits.modals, the module adding the
- * most is left out. lib/core is never left out: when the bot is still too big without any module's move, `whole` says
- * so and nothing should move. A bot whose files don't build is left to its check, which says why.
+ * The limit the bot these files make would be past, or null when it fits: its load size first, then its forms (the
+ * names its template `modules` compose to, as they are in `dir`, with `liveForms`, its live manifest's, its own module's
+ * among them). A template update checks the files it would release this way (update.ts), the moves of its fixes with or
+ * without pages: a page isn't code, so it changes neither. Files that don't build are left to the check, which says why.
  */
-export async function heldModules(sources: Readonly<Record<string, string>>, moves: ReadonlyArray<{ path: string; after?: string }>, liveForms: readonly string[], dir = TEMPLATES): Promise<{ held: Held[]; whole: boolean }> {
-  const moduleOf = (path: string) => { const id = templateModule(path); return id && id !== "core" ? id : null; };
-  const moved = [...new Set(moves.map(move => moduleOf(move.path)).filter((id): id is string => id !== null))];
-  const after = (left: ReadonlySet<string>) => {
-    const files = { ...sources };
-    for (const move of moves) {
-      if (left.has(moduleOf(move.path) ?? "")) continue;
-      if (move.after === undefined) delete files[move.path];
-      else files[move.path] = move.after;
-    }
-    return files;
-  };
-  const left = new Set<string>();
-  const held: Held[] = [];
-  const leave = (id: string, limit: Held["limit"]) => { left.add(id); held.push({ module: id, limit, why: heldWords(id, limit) }); };
-  let size = await loadSize(after(left));
-  if (size === null) return { held, whole: false };
-  if (size > FIT_LIMITS.characters) {
-    const code = (path: string) => !path.endsWith(".md") && !path.startsWith("ui/");
-    const growth: Record<string, number> = Object.fromEntries(moved.map(id => [id, 0]));
-    for (const move of moves) {
-      const id = moduleOf(move.path);
-      if (id && code(move.path)) growth[id]! += Buffer.byteLength(move.after ?? "") - Buffer.byteLength(sources[move.path] ?? "");
-    }
-    for (const id of largest(growth, moved.length)) {
-      leave(id, "size");
-      size = await loadSize(after(left)) ?? size;
-      if (size <= FIT_LIMITS.characters) break;
-    }
-    if (size > FIT_LIMITS.characters) return { held, whole: true };
-  }
-  const live = new Set(liveForms);
-  const adds = Object.fromEntries(await Promise.all(moved.filter(id => !left.has(id)).map(async id => [id, (await moduleForms(id, dir)).filter(name => !live.has(name))] as const)));
-  const forms = () => new Set([...live, ...Object.entries(adds).filter(([id]) => !left.has(id)).flatMap(([, names]) => names)]).size;
-  if (forms() > FIT_LIMITS.forms) {
-    for (const id of largest(Object.fromEntries(Object.entries(adds).map(([id, names]) => [id, names.length])), moved.length)) {
-      leave(id, "forms");
-      if (forms() <= FIT_LIMITS.forms) break;
-    }
-  }
-  return { held, whole: false };
+export async function pastLimit(files: Readonly<Record<string, string>>, modules: readonly string[], liveForms: readonly string[], dir = TEMPLATES): Promise<FitLimit | null> {
+  const size = await loadSize(files);
+  if (size !== null && size > FIT_LIMITS.characters) return "size";
+  const forms = await templateForms(modules, dir);
+  if (forms && new Set([...forms.names, ...liveForms]).size > FIT_LIMITS.forms) return "forms";
+  return null;
 }

@@ -24,11 +24,12 @@ const words: Record<TemplateUpdateNoticeKind, string> = {
   "manifest-changed": `There is a safety fix for your bot @tea_bot. ${sum} It changes what the bot is allowed to do, so we didn't apply it by ourselves. Ask camel-builder to “update @tea_bot” to see everything that changes and say yes.`,
   "draft-waiting": `There is a safety fix for your bot @tea_bot. ${sum} Your bot has work in progress (changes you haven't published, or camel-builder has it open), so we haven't touched anything. Once that's done we'll apply it, or ask camel-builder to “update @tea_bot”.`,
   failed: "We tried to update your bot @tea_bot with a safety fix, but the new version didn't pass our checks, so we left your bot exactly as it was. It keeps working as before. We've noted what went wrong and will look into it.",
+  "too-big": `There is a safety fix for your bot @tea_bot. ${sum} With it, the bot would be too big to run, so it's waiting. Ask camel-builder to drop a module you don't use, then “update @tea_bot”.`,
 };
 const subjects: Record<TemplateUpdateNoticeKind, string> = {
   applied: "@tea_bot got a safety fix", blocked: "A safety fix is waiting for @tea_bot", held: "A safety fix is waiting for @tea_bot",
   "manifest-changed": "A safety fix is waiting for @tea_bot",
-  "draft-waiting": "A safety fix is ready for @tea_bot", failed: "We couldn't update @tea_bot",
+  "draft-waiting": "A safety fix is ready for @tea_bot", failed: "We couldn't update @tea_bot", "too-big": "A safety fix is waiting for @tea_bot",
 };
 
 test("each template notice uses the owner's words, safety summaries first, the bot page and the existing opt-out", () => {

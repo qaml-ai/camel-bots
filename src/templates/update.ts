@@ -8,7 +8,7 @@ import { BOT_BANNED_REFUSAL, botBanned, botBannedError } from "../app/bans.ts";
 import type { Versions } from "../app/versions.ts";
 import { isPagePath, readCatalog, templateFiles, templateModule, TEMPLATES, type CatalogEntry } from "./assemble.ts";
 import { readChangelog, type Changelog, type ChangelogEntry } from "./changelog.ts";
-import { heldModules, UPDATE_TOO_BIG, type Held } from "./fit.ts";
+import { pastLimit, UPDATE_WAITS, type FitLimit } from "./fit.ts";
 import { fileHash, readCopies, recordCopies, type TemplateCopy } from "./record.ts";
 import { readReleased, releasedMatch, latestOf } from "./released.ts";
 
@@ -131,6 +131,16 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   return { ...result, state: "ready", reasons: ["Every pending fix is a safety fix without data changes, and every changed file is untouched."] };
 }
 
+/** The bot's files once a plan's moves are made: each file's `after`, or gone when it has none. */
+export function moved(sources: Readonly<Record<string, string>>, files: readonly Pick<UpdateFile, "path" | "after">[]): Record<string, string> {
+  const result = { ...sources };
+  for (const file of files) {
+    if (file.after === undefined) delete result[file.path];
+    else result[file.path] = file.after;
+  }
+  return result;
+}
+
 export const autoUpdatesFromEnv = (env: Record<string, string | undefined>): boolean => env.TEMPLATE_AUTO_UPDATES === "on";
 export const autoUpdatesBatchFromEnv = (env: Record<string, string | undefined>): number => {
   const limit = Number(env.TEMPLATE_AUTO_UPDATES_BATCH);
@@ -180,10 +190,8 @@ export interface BotUpdatePlan extends UpdatePlan {
   draftWaitRecorded: boolean;
   reasonCode: string;
   reason: string;
-  /** Modules whose move would take the bot past a limit (fit.ts): left as the bot has them, the rest moving without them. */
-  held?: Held[];
-  /** Even lib/core's move alone would take the bot past a limit: nothing moves. */
-  tooBig?: true;
+  /** The limit its moves would take the bot past (fit.ts): then the update waits whole, its fixes still pending. */
+  tooBig?: FitLimit;
 }
 interface LoadedPlan { plan: BotUpdatePlan; live: LiveBot; sources: Record<string, string> | null; error?: unknown }
 export interface ApplyResult {
@@ -284,33 +292,24 @@ export class TemplateUpdates {
   async plan(bot: string, mode: UpdateMode = "auto"): Promise<BotUpdatePlan> { return (await this.load(bot, mode)).plan; }
 
   /**
-   * The plan, less the modules whose move would take the bot past what loads (fit.ts's heldModules): planned again
-   * with those modules' template files as the bot has them, and their fixes out of the changelog, so what's left moves,
-   * and is pending, as a release without them would be. Only for a plan that would move.
+   * The limit the bot would be past with this plan's moves (fit.ts's pastLimit), or null when it fits: its load size,
+   * then its forms (its template modules as the templates have them, with its live manifest's own names). Takes the moves
+   * it's given, a plan's with its pages or without them: a page isn't code, so it moves neither limit. An update that
+   * won't fit isn't applied in part: it waits whole, held, its safety fixes pending and told (owner-notices.ts).
    */
-  private async fit(loaded: LoadedPlan, mode: UpdateMode): Promise<LoadedPlan> {
-    const { plan, sources } = loaded;
-    if (!sources || "error" in loaded || !["ready", "held"].includes(plan.state) || plan.draftInProgress || (mode === "auto" && plan.alreadyTried)) return loaded;
-    const { rows: [version] } = await this.options.db.query<{ modals: Record<string, unknown> | null }>("select manifest->'modals' as modals from bot_versions where bot = $1 and version = $2", [plan.bot.id, plan.liveVersion]);
-    const { held, whole } = await heldModules(sources, plan.files, Object.keys(version?.modals ?? {}), this.options.dir ?? TEMPLATES);
-    if (whole) return { ...loaded, plan: { ...plan, tooBig: true, reasonCode: "too_big", reason: UPDATE_TOO_BIG, reasons: [UPDATE_TOO_BIG] } };
-    if (!held.length) return loaded;
-    const left = new Set(held.map(entry => entry.module));
-    const heldPath = (path: string) => left.has(templateModule(path) ?? "");
-    const latest = { ...Object.fromEntries(Object.entries(this.latest).filter(([path]) => !heldPath(path))), ...Object.fromEntries(Object.entries(sources).filter(([path]) => heldPath(path))) };
-    const changelog = { ...this.changelog, entries: this.changelog.entries.map(entry => ({ ...entry, files: entry.files.filter(path => !heldPath(path)) })).filter(entry => entry.files.length) };
-    const planned = planUpdate({ sources, latest, catalog: this.catalog, changelog, released: this.released, records: await readCopies(this.options.db, plan.bot.id) });
-    const reasons = [...held.map(entry => entry.why), ...planned.reasons];
-    return { ...loaded, plan: { ...plan, ...planned, reasons, reasonCode: planned.state, reason: reasons.join(" "), held } };
+  async fit(plan: BotUpdatePlan, sources: Readonly<Record<string, string>>, files: readonly UpdateFile[] = plan.files): Promise<FitLimit | null> {
+    const { rows: [live] } = await this.options.db.query<{ modals: Record<string, unknown> | null }>("select manifest->'modals' as modals from bot_versions where bot = $1 and version = $2", [plan.bot.id, plan.liveVersion]);
+    const modules = this.catalog.filter(entry => entry.kind === "module" && Object.hasOwn(sources, `lib/${entry.id}/index.ts`)).map(entry => entry.id);
+    return pastLimit(moved(sources, files), modules, Object.keys(live?.modals ?? {}), this.options.dir ?? TEMPLATES);
   }
 
   async preview(bot: string) {
-    const { plan, sources } = await this.fit(await this.load(bot, "request"), "request");
-    const files = { ...sources };
-    for (const file of plan.files) {
-      if (file.after === undefined) delete files[file.path];
-      else files[file.path] = file.after;
-    }
+    const loaded = await this.load(bot, "request");
+    let { plan } = loaded;
+    const files = moved(loaded.sources ?? {}, plan.files);
+    const movable = ["ready", "held"].includes(plan.state) && !plan.draftInProgress && loaded.sources !== null && !("error" in loaded);
+    const limit = movable ? await this.fit(plan, loaded.sources!) : null;
+    if (limit) plan = { ...plan, tooBig: limit, reasonCode: "too_big", reason: UPDATE_WAITS[limit], reasons: [UPDATE_WAITS[limit], ...plan.reasons] };
     const manifestChanges = ["ready", "held"].includes(plan.state) && plan.liveVersion !== null
       ? await this.options.bots.sourceManifestChanges(bot, files, plan.liveVersion) : null;
     let remaining = 16_000;
@@ -364,7 +363,7 @@ export class TemplateUpdates {
 
   async apply(bot: string, options: { mode: UpdateMode; user?: string }): Promise<ApplyResult> {
     return this.locked(bot, async (): Promise<ApplyResult> => {
-      const loaded = await this.fit(await this.load(bot, options.mode), options.mode);
+      const loaded = await this.load(bot, options.mode);
       const { plan, live, sources } = loaded;
       if (options.mode === "request" && options.user !== live.owner) throw notFound(`No bot ${bot}`);
       const nothing = (reasonCode: string, reason: string): ApplyResult => ({ plan, status: "nothing", reasonCode, reason });
@@ -377,7 +376,6 @@ export class TemplateUpdates {
       if (options.mode === "auto" && plan.alreadyTried) return nothing("already_tried", "This templates version already has a decision. It will not be tried automatically again.");
       if ("error" in loaded) return this.failed(plan, options.mode, loaded.error);
       if (["current", "not_template_bot", "no_source"].includes(plan.state)) return nothing(plan.reasonCode, plan.reason);
-      if (plan.tooBig) return options.mode === "request" ? { plan, status: "failed", reasonCode: plan.reasonCode, reason: plan.reason } : this.record(plan, options.mode, "failed", plan.reasonCode, plan.reason);
       if (plan.state === "blocked") return this.record(plan, options.mode, "blocked", "edited", plan.reason, { edited: plan.files.filter(file => file.action === "edited" || file.action === "deleted").map(file => file.path) });
       // A blocked plan can also contain a data fix: it is refused again once the edits are resolved.
       if (plan.state === "manual_data") return this.record(plan, options.mode, "held", "manual_data", plan.reason);
@@ -392,11 +390,10 @@ export class TemplateUpdates {
         ? "The draft is in progress. Publish or discard it, and close it in the builder, before updating templates."
         : "The draft is in progress. Publish or discard it and wait for its worker before updating templates.");
       if (plan.draftInProgress) return waiting();
-      const files = { ...sources! };
-      for (const file of plan.files) {
-        if (file.after === undefined) delete files[file.path];
-        else files[file.path] = file.after;
-      }
+      // An update that would take the bot past what loads waits whole, held: never in part, never "failed".
+      const limit = await this.fit(plan, sources!);
+      if (limit) return this.record(plan, options.mode, "held", "too_big", UPDATE_WAITS[limit], { limit });
+      const files = moved(sources!, plan.files);
       const removed = plan.files.filter(file => file.after === undefined).map(file => file.path);
       let released: Awaited<ReturnType<BotsService["releaseSources"]>> & { publishWarning?: string };
       try {
@@ -420,7 +417,7 @@ export class TemplateUpdates {
       // Record the live result first. A stale draft permits a fresh decision if a later publish regresses the fix.
       const applied = await transaction(this.options.db, async sql => {
         const result = await this.record(plan, options.mode, "applied", "applied", "The live bot was updated to the current templates.",
-          { ...released.publishWarning ? { publishWarning: released.publishWarning } : {}, ...plan.held?.length ? { held: plan.held } : {} }, released.version, sql);
+          released.publishWarning ? { publishWarning: released.publishWarning } : {}, released.version, sql);
         await recordCopies(sql, bot, files, plan.files.map(file => file.path), plan.toTemplates);
         return result;
       });
