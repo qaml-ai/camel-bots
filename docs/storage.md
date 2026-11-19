@@ -32,6 +32,14 @@ tables `migrations/002_storage.sql`.
   delays timers there or bots on other workers (`tests/storage-workers.test.ts`). Each SQL call costs one message hop
   to the worker and back (tens of microseconds). A worker that dies fails only the open events of its bots; their next
   events restore from the log.
+- **Database steps** (`manifest.migrations`, `sharedMigrations`) run once each, in order: each database records the
+  ones it ran (`LocalDb.migrate`, src/storage/local-db.ts), and every event fails once a version drops or changes one.
+  So saving, checking, releasing and rolling back refuse a version whose lists don't start with the live version's,
+  exactly and in order (src/app/migration-steps.ts); previews don't. While the live version's latest events all fail on
+  its own steps (they aren't what the databases hold), it keeps only the steps the live version shares with the newest
+  version that ran, so the fix isn't refused. For a bot
+  already broken this way, the team's repair puts the dropped steps back as a new version (`scripts/ops.ts repair
+  migrations`, src/app/migration-repair.ts), taking them only from versions that were live.
 - **Limits** are enforced in SQLite itself: the size cap through `max_page_count`, the statement deadline and the
   authorizer through `native/sqlite-guard` (Node 22's node:sqlite exposes neither a progress handler nor an authorizer).
 

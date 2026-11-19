@@ -3632,6 +3632,7 @@
   "Banned by the camelBots team.": "camelBotsチームによって利用停止されています。",
   "Banned by the camelBots team": "camelBotsチームによって利用停止されました",
   "The camelBots team lifted its ban": "camelBotsチームが利用停止を解除しました",
+  "The camelBots team published version {version} to fix its database": "camelBotsチームがデータベースを直すためにバージョン{version}を公開しました",
   "This account can't use camelBots.": "このアカウントはcamelBotsを使えません。",
   "This bot is banned by the camelBots team, so it stays off.": "このボットはcamelBotsチームによって利用停止されているため、オフのままです。",
   "Allowed": "許可されています",

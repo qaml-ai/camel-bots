@@ -3632,6 +3632,7 @@
   "Banned by the camelBots team.": "Banni par l’équipe camelBots.",
   "Banned by the camelBots team": "Banni par l’équipe camelBots",
   "The camelBots team lifted its ban": "L’équipe camelBots a levé le bannissement",
+  "The camelBots team published version {version} to fix its database": "L’équipe camelBots a publié la version {version} pour réparer sa base de données",
   "This account can't use camelBots.": "Ce compte ne peut pas utiliser camelBots.",
   "This bot is banned by the camelBots team, so it stays off.": "Ce bot est banni par l’équipe camelBots, il reste donc désactivé.",
   "Allowed": "Autorisé",
