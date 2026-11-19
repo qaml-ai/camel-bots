@@ -194,6 +194,22 @@ test("a block with only normal fixes is silent; a block including a safety fix t
   assert.match(w.mail[0].text!, /We never overwrite your edits/);
 });
 
+test("an update held as too big tells the owner only with a safety fix, in its own words, never that checks failed", async t => {
+  const w = await rig(t);
+  const normal = await w.row("held", { reasonCode: "too_big", fixes: [3] });
+  const safety = await w.row("held", { reasonCode: "too_big", fixes: [2, 3] });
+  assert.equal(await w.notices.deliverTemplateUpdates(), 2);
+  assert.ok((await w.read(normal.id)).notified_at);
+  assert.equal((await w.read(normal.id)).notice, null);
+  assert.equal((await w.read(safety.id)).notice, "dm: sent, email: sent");
+  assert.equal(w.mail.length, 1);
+  assert.match(w.mail[0].text!, /With it, the bot would be too big to run, so it's waiting\. Ask camel-builder to drop a module you don't use, then “update /);
+  assert.doesNotMatch(w.mail[0].text!, /didn't pass our checks|look into it/);
+  // A row held for forms says so (its detail's limit, update.ts).
+  const forms = templateUpdateNotice({ kind: "too-big", bot: "b1", botName: "tea_bot", fixes, files: [], from: 7, to: 8, limit: "forms" }, publicUrl);
+  assert.match(forms.text, /With it, the bot would have more forms than a bot can have, so it's waiting\./);
+});
+
 test("one round tries at most ten template notices and leaves the rest pending", async t => {
   const w = await rig(t);
   const rows = await Promise.all(Array.from({ length: 12 }, () => w.row()));

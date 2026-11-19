@@ -390,7 +390,9 @@ export class TemplateUpdates {
         ? "The draft is in progress. Publish or discard it, and close it in the builder, before updating templates."
         : "The draft is in progress. Publish or discard it and wait for its worker before updating templates.");
       if (plan.draftInProgress) return waiting();
-      // An update that would take the bot past what loads waits whole, held: never in part, never "failed".
+      // An update that would take the bot past what loads waits whole, held: never in part, and never "failed", whose
+      // notice says a safety fix didn't pass its checks. It's checked after the automatic hold for a normal fix above, so
+      // an automatic update of normal fixes alone stays held for those, as before, and tells nobody (owner-notices.ts).
       const limit = await this.fit(plan, sources!);
       if (limit) return this.record(plan, options.mode, "held", "too_big", UPDATE_WAITS[limit], { limit });
       const files = moved(sources!, plan.files);

@@ -500,6 +500,21 @@ test("an update that would take a bot past 25 forms waits whole, held: its safet
   assert.equal(await w.live(), 1);
 });
 
+test("an automatic update that won't fit is held, never failed: normal fixes alone stay held for the owner, and a request says why", options, async t => {
+  // The same 26th form, in a normal release: the automatic sweep holds it for the owner as any normal fix, before the
+  // size of it is looked at, and the owner's request is held as too big, in the same words.
+  const index = templateFiles("moderation")["lib/moderation/index.ts"]!;
+  const more = index.replace("const MODALS: Record<string, Modal> = {", 'const MODALS: Record<string, Modal> = {\n  "moderation-extra": { title: "One more form", fields: [reason] },');
+  const { files } = await assembleTemplate(ALL_IN_ONE);
+  const w = await rig(t, { files, config: synthetic({ "lib/moderation/index.ts": more }, "normal") });
+  const auto = await w.service.apply(BOT, { mode: "auto" });
+  assert.deepEqual([auto.status, auto.reasonCode], ["held", "normal_fix"]);
+  const asked = await w.service.apply(BOT, { mode: "request", user: OWNER });
+  assert.deepEqual([asked.status, asked.reasonCode, asked.reason], ["held", "too_big", UPDATE_WAITS.forms]);
+  assert.equal(await w.live(), 1);
+  assert.ok((await w.rows()).every(row => row.status !== "failed"), JSON.stringify((await w.rows()).map(row => row.status)));
+});
+
 test("two concurrent sweeps make one release", options, async t => {
   const w = await rig(t);
   const other = w.makeService();
