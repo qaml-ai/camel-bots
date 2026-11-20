@@ -666,8 +666,13 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   /**
    * `modal`: one of the manifest's `modals` by name, which the click opens; its submit is an interaction with this customId.
    * `emoji`: "🎫" or `<:name:id>`; one Discord wouldn't take (":ticket:", a word) is left out, with a warning in the logs.
+   *
+   * `activity: true` opens this bot's screen inside Discord for whoever presses it in a server. Set `page` to the
+   * name of a page file ("bracket" for `ui/bracket.tsx`), or leave it out to open the bot's first page. The press
+   * doesn't reach your code. This button takes no customId, url, modal or dm. It works once Activities are on for
+   * the app. Anyone can press it. What they see depends on their rights.
    */
-  export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string; dm?: false }
+  export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string; dm?: false; activity?: true; page?: string }
   /**
    * **Chat in DMs** (`dm: true`), for a bot that chats in DMs (the manifest's `dmChat`) on the camel app: a click in a
    * server opens the person's DM with the camel app talking to this bot ("You're talking to mochi now.") and tells them

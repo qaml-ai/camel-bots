@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { OutgoingMessage } from "../src/types.ts";
-import { ValidationError, dmButtonCustomId, editBody, formChoices, formCustomId, withChoices, isLayout, namespaceCustomId, parseCustomId, parseDmButtonCustomId, parseEmoji, parseFormCustomId, splitContent, toDiscordMessage } from "../src/discord/validate.ts";
+import { ValidationError, activityButtonCustomId, dmButtonCustomId, editBody, formChoices, formCustomId, withChoices, isLayout, namespaceCustomId, parseActivityButtonCustomId, parseCustomId, parseDmButtonCustomId, parseEmoji, parseFormCustomId, splitContent, toDiscordMessage } from "../src/discord/validate.ts";
 
 const ctx = { bot: "mochi1", allowEphemeral: false };
 const ok = (m: OutgoingMessage | string, c = ctx) => toDiscordMessage(m, c);
@@ -437,4 +437,59 @@ test("Chat in DMs on an own app is a plain button of the bot's, said in a warnin
   assert.deepEqual(sent.components, [{ type: 1, components: [{ type: 2, style: 1, label: "Chat in DMs", custom_id: "b:mochi1:dm" }] }]);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /^components\[0\]\.components\[0\]\.dm: Chat in DMs works on the camel app only\. On the bot's own app people DM its app directly, so this is a plain button/);
+});
+
+test("Activity buttons open the first or a named page, in a row or beside a section, on either app", () => {
+  const open = { type: "button", label: "Open bracket", activity: true } as const;
+  const first = { type: 2, style: 1, label: open.label, custom_id: `act:${ctx.bot}:` };
+  const bracket = { ...first, custom_id: `act:${ctx.bot}:bracket` };
+  for (const ownApp of [false, true]) {
+    const context = { ...ctx, ownApp };
+    const sent = loose({ components: [row(open, { ...open, page: "bracket" })] }, context);
+    assert.deepEqual(sent.components, [{ type: 1, components: [first, bracket] }]);
+    const laid = toDiscordMessage({ layout: [{ type: "section", text: "Scores", accessory: {
+      ...open, page: "bracket", style: "secondary", emoji: "🏆", disabled: true,
+    } }] }, context);
+    assert.deepEqual(laid.components, [{ type: 9, components: [{ type: 10, content: "Scores" }],
+      accessory: { ...bracket, style: 2, emoji: { name: "🏆" }, disabled: true } }]);
+  }
+  for (const page of [null, "bracket", "round-2"]) {
+    const id = activityButtonCustomId(ctx.bot, page);
+    assert.deepEqual(parseActivityButtonCustomId(id), { bot: ctx.bot, page });
+    assert.equal(parseCustomId(id), null);
+    assert.equal(parseFormCustomId(id), null);
+  }
+  const longestBot = "b".repeat(64);
+  assert.equal(activityButtonCustomId(longestBot, "p".repeat(31)).length, 100);
+  assert.throws(() => activityButtonCustomId(longestBot, "p".repeat(32)), /customId is too long/);
+  assert.throws(() => activityButtonCustomId("bad:bot", "bracket"), /invalid bot id/);
+  for (const id of ["act::bracket", "act:bot", "act:bot:Bracket", "act:bot:ui/bracket", "act:bot:" + "a".repeat(33)]) {
+    assert.equal(parseActivityButtonCustomId(id), null);
+  }
+  const plain = loose({ components: [row(button("act:other:bracket", { activity: false }))] });
+  const ownId = `b:${ctx.bot}:act:other:bracket`;
+  assert.deepEqual(plain.components, [{ type: 1, components: [{ type: 2, style: 1, label: "Go", custom_id: ownId }] }]);
+  assert.equal(parseActivityButtonCustomId(ownId), null);
+});
+
+test("Activity buttons require a label, a page file id when given, and one action per button", () => {
+  const open = { type: "button", label: "Open bracket", activity: true, page: "bracket" };
+  const at = "components[0].components[0]";
+  const refused = (change: object, message: string) => assert.throws(
+    () => loose({ components: [row({ ...open, ...change })] }), { name: "ValidationError", message: at + message });
+  refused({ dm: true }, ": a button can't both open the bot's screen in Discord (activity: true) and chat in DMs (dm: true). Use two buttons.");
+  for (const link of [{ url: "https://x.test" }, { style: "link" }]) {
+    refused(link, ": an Open in Discord button (activity: true) opens the bot's screen, so it has no url");
+  }
+  refused({ customId: "open" }, ": an Open in Discord button (activity: true) is answered by Discord and camelBots, not your code, so it has no customId");
+  refused({ modal: "open" }, ": an Open in Discord button (activity: true) opens the bot's screen, not a modal");
+  refused({ activity: undefined }, ".page goes with activity: true");
+  refused({ activity: false }, ".page goes with activity: true");
+  refused({ activity: "yes" }, ".activity must be a boolean");
+  refused({ label: undefined }, ".label must be a string");
+  for (const page of ["Bracket", "ui/bracket", "", "a".repeat(33), 42, null]) {
+    refused({ page }, '.page is the name of one of the bot\'s page files: lowercase letters, digits and -, up to 32 (for ui/bracket.tsx, write "bracket")');
+  }
+  bad({ components: [row(open, open)] }, /is used twice in this message/);
+  bad({ layout: [row(open), { type: "section", text: "Scores", accessory: open }] }, /is used twice in this message/);
 });

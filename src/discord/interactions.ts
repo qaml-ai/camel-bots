@@ -14,6 +14,7 @@
  */
 
 import type { KeyObject } from "node:crypto";
+import { ACTIVITY_BUTTON_PREFIX } from "../shared/activity.ts";
 import type { BotManifest, BotModal, CommandEvent, InteractionEvent, ServerCommand, Snowflake } from "../types.ts";
 import { InteractionType, MessageFlags, ResponseType, isSnowflake, person, snowflakeTime, type RawInteraction } from "./api.ts";
 import { deniedCommand, findCommand, mergeServerCommands, serverCommand, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel } from "./commands.ts";
@@ -84,9 +85,17 @@ export interface AppInteractionsOptions extends Omit<InteractionsOptions, "publi
   app: (applicationId: Snowflake) => Promise<{ publicKey: string; ready: boolean; bot: BotProfile | null } | null>;
   /** Every app's public key, read once at start (best effort): what verifies while `app` is too slow to answer. */
   publicKeys?: () => Promise<Iterable<[Snowflake, string]>>;
+  /** Answer the app's Activity buttons before a press is routed to bot code. */
+  activity?: (interaction: RawInteraction, app: { id: Snowflake; bot: BotProfile }) => Promise<Response | null>;
 }
 
 export const APP_NOT_READY = "This bot's Discord app needs its owner's attention. Try again later.";
+
+/** A press in the node's Activity namespace, including an id it will refuse as malformed. */
+export function activityPressId(interaction: RawInteraction): string | null {
+  const id = interaction.data?.custom_id;
+  return interaction.type === InteractionType.MESSAGE_COMPONENT && typeof id === "string" && id.startsWith(ACTIVITY_BUTTON_PREFIX) ? id : null;
+}
 
 /**
  * The interactions endpoint of bring-your-own apps, `/interactions/<application id>`: each verified with its own app's
@@ -99,6 +108,7 @@ export const APP_NOT_READY = "This bot's Discord app needs its owner's attention
  */
 export function createAppInteractionHandler(options: AppInteractionsOptions): (request: Request, applicationId: string) => Promise<Response> {
   const respond = responder(options);
+  const activity = options.activity;
   const budget = options.routeBudgetMs ?? 1500;
   const onError = options.onError ?? ((error) => console.error("discord interaction:", error));
   const known = new Map<Snowflake, string>();
@@ -135,6 +145,12 @@ export function createAppInteractionHandler(options: AppInteractionsOptions): (r
       // What the lookup left of the budget (none when it missed it: the ack goes out now).
       budgetMs: Math.max(0, budget - (Date.now() - received)),
       ...(found ? {} : { lookupMs: Date.now() - received }),
+      intercept: activity && (async interaction => {
+        // Only an Activity press needs the app before its ack. Other interactions keep their route budget.
+        if (!activityPressId(interaction)) return null;
+        const app = found ? found.app! : await lookup;
+        return app?.ready && app.bot ? activity(interaction, { id: applicationId, bot: app.bot }) : null;
+      }),
       route: async (interaction) => {
         // In time, the app as it was found; late (or failed), as the lookup answers, behind the ack.
         const app = found ? found.app! : await lookup;

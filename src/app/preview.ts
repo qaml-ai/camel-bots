@@ -8,7 +8,7 @@ import type {
 } from "../types.ts";
 import {
   ButtonStyle, CHANNEL_KINDS, USER_CONTEXT_ONLY, answeringOnly, avatarUrl, ComponentType, HostError, inUserContext, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, ephemeralOf, isLayout, isSnowflake, parseCustomId,
-  parseDmButtonCustomId, parseEmoji, parseFormCustomId, splitContent, toDiscordMessage,
+  parseActivityButtonCustomId, parseDmButtonCustomId, parseEmoji, parseFormCustomId, splitContent, toDiscordMessage,
   type BotProfile, type DiscordMessagePayload,
 } from "../discord/index.ts";
 import {
@@ -1294,6 +1294,13 @@ function writtenButton(item: Built): MessageButton | MessageDmButton {
   if (dm) {
     return {
       type: "button", dm: true, label: item.label, style: STYLE_NAMES[item.style] as MessageDmButton["style"], customId: dm.id,
+      ...(item.emoji ? { emoji: emojiText(item.emoji) } : {}), ...(item.disabled ? { disabled: true } : {}),
+    };
+  }
+  const activity = item.custom_id ? parseActivityButtonCustomId(item.custom_id) : null;
+  if (activity) {
+    return {
+      type: "button", activity: true, ...(activity.page ? { page: activity.page } : {}), label: item.label, style: STYLE_NAMES[item.style],
       ...(item.emoji ? { emoji: emojiText(item.emoji) } : {}), ...(item.disabled ? { disabled: true } : {}),
     };
   }
