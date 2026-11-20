@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { HostError } from "../discord/index.ts";
 import { cookies } from "./http.ts";
 import { PAGE_STYLE, escape } from "./install-page.ts";
@@ -9,10 +9,12 @@ import type { RobloxLink, RobloxLinks } from "../app/roblox-links.ts";
  * camel's Roblox link page (ctx.roblox.linkUrl; docs/guides.md "Roblox"): where a person links their Roblox account to
  * their Discord account, once for every camel bot, and unlinks it.
  *
- * 1. **Discord** says who they are: its sign-in for camel's app with `identify` only, through camel's install redirect
- *    (/auth/install/callback, state kind `rblx`: no new redirect in Discord's portal, and no camel bots account made).
- *    The answer is a cookie (`__Host-camel_rblx`, sealed, 30 minutes) naming their Discord account; the token is
- *    revoked at once.
+ * 1. **Discord** says who they are: its sign-in with `identify` only, on the website's sign-in app (so it works while
+ *    camelBot can't be approved), through the web sign-in's redirect (/auth/discord/callback, state kind `rblx`: no new
+ *    redirect in Discord's portal, and no camel bots account made). It finishes only in the browser it started in (a
+ *    start cookie, as main sign-in's) and uses PKCE. The answer is a cookie (`__Host-camel_rblx`, sealed, 30 minutes)
+ *    naming their Discord account. Discord's token is dropped at once, unrevoked: revoking it would end every token of
+ *    the person's authorization of that app, their camel bots website sign-in's too.
  * 2. **Roblox** says which account is theirs: its OAuth 2.0 sign-in (`openid profile`, with PKCE) when camel has a
  *    Roblox app (ROBLOX_CLIENT_ID and ROBLOX_CLIENT_SECRET; without them the page offers only the code), or a code of
  *    words they put in their Roblox profile's About, which the page reads back. The state carries the Discord account
@@ -39,8 +41,15 @@ const WORDS = ["apple", "river", "candle", "tiger", "maple", "rocket", "garden",
   "pillow", "thunder", "violet", "walnut", "yellow", "anchor", "basket", "cactus", "dolphin", "engine", "forest", "giraffe", "helmet", "island",
   "jacket", "kitten", "ladder", "mirror", "noodle", "otter", "planet", "quilt", "rabbit", "saddle", "teapot", "button", "valley", "window", "zebra"];
 
-/** Discord's step's state: k `rblx`, e when it expires, n a nonce. */
-export interface RobloxLinkClaim { k: "rblx"; e: number; n: string }
+/** Main sign-in's redirect (Auth.redirectUri), which every app the website signs in with lists: Discord's step comes back there. */
+export const DISCORD_CALLBACK_PATH = "/auth/discord/callback";
+
+/**
+ * Discord's step's state: k `rblx`, e when it expires, n a nonce (its start cookie's and PKCE's), c the Discord app it
+ * signs in with, whose secret exchanges its code. A state made before 2026-11-20 has no `c`: it came back through the
+ * install callback, bound to no browser, and is refused as expired.
+ */
+export interface RobloxLinkClaim { k: "rblx"; e: number; n: string; c?: string }
 /**
  * Who the page is for (its cookie): k `rbxw`, d their Discord id, u their name there, e when it expires. Each sealed
  * value has its own `k`, so none passes for another (or for an install's state, which has none).
@@ -54,7 +63,7 @@ export interface RobloxLinkConfig {
   /** The web's seal (src/api/auth.ts): signed, so nobody changes a state or cookie. */
   seal(value: string): string;
   unseal(sealed: string | undefined): string | null;
-  /** camel's Discord app, for its sign-in (identify). */
+  /** The Discord app it signs in with (identify): the website's sign-in app when there is one, else camel's (webSigninClient). */
   discord: { clientId: string; clientSecret: string; apiBase?: string; oauthBase?: string };
   /** camel's Roblox OAuth app; without it, the page links by a profile code only. */
   oauth?: { clientId: string; clientSecret: string; base?: string };
@@ -95,19 +104,27 @@ function page(content: Page, status = 200, headers: Record<string, string> | Arr
 }
 
 const cookie = (name: string, value: string, maxAgeMs: number) => `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.round(maxAgeMs / 1000)}`;
-const redirect = (location: string, setCookie?: string) => new Response(null, { status: 302, headers: { location, "cache-control": "no-store", ...(setCookie ? { "set-cookie": setCookie } : {}) } });
+const redirect = (location: string, setCookies: string[] = []) => {
+  const response = new Response(null, { status: 302, headers: { location, "cache-control": "no-store" } });
+  for (const line of setCookies) response.headers.append("set-cookie", line);
+  return response;
+};
+/** The cookie that marks the browser a Discord step started in, one per step (its state's nonce: 16 characters). */
+const startCookieName = (nonce: unknown) => typeof nonce === "string" && /^[A-Za-z0-9_-]{16}$/.test(nonce) ? `__Host-camel_rblx_start_${nonce}` : null;
 
 export interface RobloxLinkPages {
   /** /roblox/link and its steps; null for any other path. */
   handle(request: Request): Promise<Response | null>;
-  /** Discord's sign-in came back (the install callback, state kind `rblx`). */
-  discordBack(url: URL, claim: RobloxLinkClaim): Promise<Response>;
+  /** A state of Discord's step (sealed, kind `rblx`), or null: how the callbacks tell it from a sign-in's or an install's. */
+  claimOf(state: string | null): RobloxLinkClaim | null;
+  /** Discord's step came back (main sign-in's callback, or the install callback for a state made before 2026-11-20). */
+  discordBack(request: Request, url: URL, claim: RobloxLinkClaim): Promise<Response>;
 }
 
 export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
   const fetch = config.fetch ?? globalThis.fetch;
   const origin = new URL(config.publicUrl).origin;
-  const installRedirect = new URL("/auth/install/callback", config.publicUrl).toString();
+  const discordRedirect = new URL(DISCORD_CALLBACK_PATH, config.publicUrl).toString();
   const robloxRedirect = new URL(ROBLOX_CALLBACK_PATH, config.publicUrl).toString();
   const discordApi = (config.discord.apiBase ?? "https://discord.com/api/v10").replace(/\/$/, "");
   const discordSite = (config.discord.oauthBase ?? "https://discord.com").replace(/\/$/, "");
@@ -131,19 +148,33 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
   };
   /** PKCE's verifier for a Roblox sign-in, from its state's nonce: nothing to keep between the two requests. */
   const verifier = (nonce: string) => createHash("sha256").update(config.seal(`roblox-pkce\0${nonce}`)).digest("base64url");
-
-  const toDiscord = (again = false) => {
-    const claim: RobloxLinkClaim = { k: "rblx", e: Date.now() + LINK_MS, n: randomBytes(12).toString("base64url") };
-    const url = new URL(`${discordSite}/oauth2/authorize`);
-    url.search = new URLSearchParams({
-      client_id: config.discord.clientId, response_type: "code", redirect_uri: installRedirect, scope: "identify",
-      // Someone who allowed camel before isn't asked again, unless they asked to switch accounts.
-      prompt: again ? "consent" : "none", state: sealJson(claim),
-    }).toString();
-    return redirect(url.toString(), again ? cookie(WHO_COOKIE, "", 0) : undefined);
+  /** The same for Discord's step, and its start cookie's value. Each is an HMAC of the nonce: the state shows the nonce, never these. */
+  const discordVerifier = (nonce: string) => createHash("sha256").update(config.seal(`discord-pkce\0${nonce}`)).digest("base64url");
+  const startMark = (nonce: string) => createHash("sha256").update(config.seal(`rblx-start\0${nonce}`)).digest("base64url");
+  /** Whether `request` carries the start cookie of Discord's step with `nonce`: the browser it started in. */
+  const startedHere = (request: Request, nonce: string) => {
+    const name = startCookieName(nonce), mark = name ? cookies(request)[name] : undefined;
+    if (mark === undefined) return false;
+    const given = Buffer.from(mark), expected = Buffer.from(startMark(nonce));
+    return given.length === expected.length && timingSafeEqual(given, expected);
   };
 
-  const expired = () => page({ title: "This page expired", detail: "Open the link again to start over.", links: [{ label: "Start over", href: LINK_PATH }] }, 400, { "set-cookie": cookie(WHO_COOKIE, "", 0) });
+  /** To Discord's sign-in, marking this browser as the one it started in. `clear`: more cookies to clear on the way. */
+  const toDiscord = (again = false, clear: string[] = []) => {
+    const claim: RobloxLinkClaim = { k: "rblx", e: Date.now() + LINK_MS, n: randomBytes(12).toString("base64url"), c: config.discord.clientId };
+    const url = new URL(`${discordSite}/oauth2/authorize`);
+    url.search = new URLSearchParams({
+      client_id: config.discord.clientId, response_type: "code", redirect_uri: discordRedirect, scope: "identify",
+      // Someone who allowed the app before isn't asked again, unless they asked to switch accounts.
+      prompt: again ? "consent" : "none", state: sealJson(claim),
+      code_challenge: createHash("sha256").update(discordVerifier(claim.n)).digest("base64url"), code_challenge_method: "S256",
+    }).toString();
+    return redirect(url.toString(), [cookie(startCookieName(claim.n)!, startMark(claim.n), LINK_MS), ...(again ? [cookie(WHO_COOKIE, "", 0)] : []), ...clear]);
+  };
+
+  /** The page saying to start over, with the cookies it sets (by default it forgets who the browser is). */
+  const expired = (setCookies = [cookie(WHO_COOKIE, "", 0)]) => page({ title: "This page expired", detail: "Open the link again to start over.", links: [{ label: "Start over", href: LINK_PATH }] }, 400,
+    setCookies.map(line => ["set-cookie", line] as [string, string]));
 
   const linkedLine = (link: RobloxLink) => `${link.displayName} (@${link.name}, id ${link.id}), linked ${link.linkedAt.slice(0, 10)}${link.via === "profile" ? " with a profile code" : " with Roblox's sign-in"}.`;
   const SEEN = "camel bots bots in the Discord servers you're in can see the Roblox account you link (its name and id), to verify you and give you roles there. Unlink it here any time.";
@@ -171,42 +202,58 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     links: [{ label: "Done: back to this page", href: LINK_PATH }], small: SEEN,
   }, 200, { "set-cookie": cookie(CODE_COOKIE, "", 0) });
 
-  async function discordBack(url: URL, claim: RobloxLinkClaim): Promise<Response> {
-    if (typeof claim.e !== "number" || claim.e < Date.now()) {
-      log("discord_expired");
-      return expired();
+  async function discordBack(request: Request, url: URL, claim: RobloxLinkClaim): Promise<Response> {
+    // Made before Discord's step was bound to its browser (it names no app): it came back through the install callback.
+    if (typeof claim.c !== "string" || !startCookieName(claim.n)) {
+      log("discord_expired", { reason: "old_state" });
+      // Any browser can open a callback: this one's page stays as it was.
+      return expired([]);
+    }
+    // Finished only in the browser it started in: a link to someone else's finished step never says who this one is.
+    if (!startedHere(request, claim.n)) {
+      log("discord_other_browser");
+      return page({
+        title: "Start again here", detail: "This Discord sign-in was started in another browser or app, so it can't finish here. Start again in this one.",
+        links: [{ label: "Start again", href: LINK_PATH }],
+      }, 400);
+    }
+    // Its start cookie is used once: every answer from here clears it.
+    const used = [cookie(startCookieName(claim.n)!, "", 0)];
+    // The app and redirect its authorize link used: its code is exchanged with them.
+    if (typeof claim.e !== "number" || claim.e < Date.now() || claim.c !== config.discord.clientId || url.pathname !== DISCORD_CALLBACK_PATH) {
+      log("discord_expired", { reason: claim.c !== config.discord.clientId ? "other_app" : url.pathname !== DISCORD_CALLBACK_PATH ? "other_callback" : "expired" });
+      return expired(used);
     }
     const code = url.searchParams.get("code");
     if (!code) {
-      // prompt=none for someone who never allowed camel's app: ask once with its screen.
-      if (url.searchParams.get("error") === "consent_required" || url.searchParams.get("error") === "interaction_required") return toDiscord(true);
+      // prompt=none for someone who never allowed the app: ask once with its screen.
+      if (url.searchParams.get("error") === "consent_required" || url.searchParams.get("error") === "interaction_required") return toDiscord(true, used);
       log("discord_declined", { error: url.searchParams.get("error") });
-      return page({ title: "Not linked", detail: "Discord didn't say who you are, so nothing changed.", links: [{ label: "Try again", href: LINK_PATH }] }, 400);
+      return page({ title: "Not linked", detail: "Discord didn't say who you are, so nothing changed.", links: [{ label: "Try again", href: LINK_PATH }] }, 400,
+        used.map(line => ["set-cookie", line] as [string, string]));
     }
     type Me = { id?: string; username?: string; global_name?: string | null };
     let me: Me | null = null;
     try {
       const answer = await fetch(`${discordApi}/oauth2/token`, {
         method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
-        body: new URLSearchParams({ client_id: config.discord.clientId, client_secret: config.discord.clientSecret, grant_type: "authorization_code", code, redirect_uri: installRedirect }),
+        body: new URLSearchParams({ client_id: config.discord.clientId, client_secret: config.discord.clientSecret, grant_type: "authorization_code", code, redirect_uri: discordRedirect, code_verifier: discordVerifier(claim.n) }),
       });
       const token = answer.ok ? (await answer.json() as { access_token?: string }).access_token : undefined;
       if (token) {
         const user = await fetch(`${discordApi}/users/@me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
         me = user.ok ? await user.json() as Me : null;
-        // Nothing of Discord's is kept: its token goes now.
-        void fetch(`${discordApi}/oauth2/token/revoke`, {
-          method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
-          body: new URLSearchParams({ client_id: config.discord.clientId, client_secret: config.discord.clientSecret, token, token_type_hint: "access_token" }),
-        }).catch(() => {});
+        // The token is dropped here, never kept. It isn't revoked: Discord's revoke ends every token of the person's
+        // authorization of this app, which their camel bots website sign-in shares.
       } else log("discord_exchange_failed", { status: answer.status });
     } catch (error) {
       log("discord_exchange_failed", { error: (error as Error).message });
     }
-    if (!me?.id) return page({ title: "Not linked", detail: "Discord didn't say who you are. Try again in a moment.", links: [{ label: "Try again", href: LINK_PATH }] }, 502);
+    if (!me?.id) return page({ title: "Not linked", detail: "Discord didn't say who you are. Try again in a moment.", links: [{ label: "Try again", href: LINK_PATH }] }, 502,
+      used.map(line => ["set-cookie", line] as [string, string]));
     const person: Who = { k: "rbxw", d: me.id, u: me.global_name || me.username || me.id, e: Date.now() + LINK_MS };
     log("discord_ok", { discordUser: person.d });
-    return redirect(LINK_PATH, cookie(WHO_COOKIE, sealJson(person), LINK_MS));
+    return redirect(LINK_PATH, [cookie(WHO_COOKIE, sealJson(person), LINK_MS), ...used]);
   }
 
   /** Roblox's sign-in came back: who they are there, and the link. */
@@ -329,5 +376,10 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     small: "The code works for 30 minutes. You can remove it once you're linked.",
   }, notice ? 400 : 200, setCookie ? { "set-cookie": setCookie } : []);
 
-  return { handle, discordBack };
+  const claimOf = (state: string | null): RobloxLinkClaim | null => {
+    const claim = unsealJson<RobloxLinkClaim>(state ?? undefined);
+    return claim !== null && typeof claim === "object" && claim.k === "rblx" ? claim : null;
+  };
+
+  return { handle, claimOf, discordBack };
 }

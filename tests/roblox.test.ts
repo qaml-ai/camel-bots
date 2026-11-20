@@ -1,13 +1,14 @@
 // ctx.roblox (src/app/roblox.ts, src/app/roblox-host.ts) and camel's Roblox link page (src/api/roblox-link.ts):
 // Roblox's APIs faked at fetch; Discord's REST with FakeRest for the ledger and the breaker.
-import { test, after, beforeEach } from "node:test";
+import { test, after, beforeEach, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { MessageEvent } from "../src/types.ts";
 import { Roblox, MAX_WAIT_MS } from "../src/app/roblox.ts";
 import { PREVIEW_LINK, ROBLOXRANKS_NEEDED, robloxHost, type RobloxHostOptions } from "../src/app/roblox-host.ts";
 import type { RobloxLink, RobloxLinks } from "../src/app/roblox-links.ts";
 import { LINK_PATH, ROBLOX_CALLBACK_PATH, robloxLinkPages, type RobloxLinkConfig } from "../src/api/roblox-link.ts";
+import { webSigninClient } from "../src/api/discord-signin.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
 import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
@@ -221,12 +222,26 @@ const unseal = (sealed: string | undefined) => {
   return at > 0 && sign(sealed.slice(0, at)) === sealed.slice(at + 1) ? sealed.slice(0, at) : null;
 };
 const SITE = "https://bots.example";
+const WHO = "__Host-camel_rblx";
+const sealedJson = (value: object) => seal(Buffer.from(JSON.stringify(value)).toString("base64url"));
+const challengeOf = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 
-function linkSetup(withOAuth: boolean, description = "hello") {
+function linkSetup(withOAuth: boolean, description = "hello", clientId = "camel") {
   const links = new MemoryLinks();
   const roblox = fakeRoblox((_method, url) => url.pathname === "/users/v1/users/156" ? { body: { ...builderman, description } } : undefined);
+  const challenges = new Map<string, string>();
+  const exchanges: URLSearchParams[] = [];
   const outside = fakeFetch((method, url, body) => {
-    if (url.host === "discord.test" && url.pathname === "/api/oauth2/token" && method === "POST") return new URLSearchParams(body).get("code") === "dcode" ? { body: { access_token: "dtoken" } } : { status: 400, body: {} };
+    if (url.host === "discord.test" && url.pathname === "/api/oauth2/token" && method === "POST") {
+      const form = new URLSearchParams(body);
+      exchanges.push(form);
+      const verifier = form.get("code_verifier"), challenge = challenges.get(form.get("code") ?? "");
+      if (form.get("client_id") !== "camel" || form.get("client_secret") !== "dsecret" ||
+          form.get("redirect_uri") !== `${SITE}/auth/discord/callback` || !verifier || challengeOf(verifier) !== challenge) {
+        return { status: 400, body: {} };
+      }
+      return { body: { access_token: "dtoken" } };
+    }
     if (url.host === "discord.test" && url.pathname === "/api/users/@me") return { body: { id: ANA, username: "ana", global_name: "Ana" } };
     if (url.host === "discord.test" && url.pathname === "/api/oauth2/token/revoke") return { body: {} };
     if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/token") return new URLSearchParams(body).get("code") === "rcode" ? { body: { access_token: "rtoken", refresh_token: "rrefresh" } } : { status: 400, body: {} };
@@ -236,14 +251,24 @@ function linkSetup(withOAuth: boolean, description = "hello") {
   });
   const config: RobloxLinkConfig = {
     links: links as unknown as RobloxLinks, roblox: new Roblox({ base: BASE, fetch: roblox.fetch }), publicUrl: SITE, seal, unseal, fetch: outside.fetch,
-    discord: { clientId: "camel", clientSecret: "dsecret", apiBase: "https://discord.test/api", oauthBase: "https://discord.test" },
+    discord: { clientId, clientSecret: "dsecret", apiBase: "https://discord.test/api", oauthBase: "https://discord.test" },
     ...(withOAuth ? { oauth: { clientId: "rbx", clientSecret: "rsecret", base: "https://roblox-oauth.test/oauth" } } : {}),
   };
-  return { links, pages: robloxLinkPages(config), outside };
+  const pages = robloxLinkPages(config);
+  const authorize = (location: string) => {
+    const params = new URL(location).searchParams;
+    const state = params.get("state")!, claim = pages.claimOf(state), challenge = params.get("code_challenge");
+    assert.ok(claim);
+    assert.ok(challenge);
+    const code = `dcode:${claim.n}`;
+    challenges.set(code, challenge);
+    return { state, code, challenge, cookie: `__Host-camel_rblx_start_${claim.n}` };
+  };
+  return { links, pages, outside, exchanges, authorize };
 }
 
 /** A browser: keeps the page's cookies, and sends its forms from the site. */
-function browser(pages: ReturnType<typeof robloxLinkPages>) {
+function browser({ pages, authorize }: ReturnType<typeof linkSetup>) {
   const jar = new Map<string, string>();
   const keep = (response: Response) => {
     for (const line of response.headers.getSetCookie()) {
@@ -254,28 +279,75 @@ function browser(pages: ReturnType<typeof robloxLinkPages>) {
     return response;
   };
   const headers = (more: Record<string, string> = {}) => ({ ...more, ...(jar.size ? { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") } : {}) });
+  const get = async (path: string) => keep((await pages.handle(new Request(SITE + path, { headers: headers() })))!);
+  const back = async (state: string, params: Record<string, string>, path = "/auth/discord/callback") => {
+    const url = new URL(path, SITE);
+    url.search = new URLSearchParams({ ...params, state }).toString();
+    const claim = pages.claimOf(state);
+    assert.ok(claim);
+    return keep(await pages.discordBack(new Request(url, { headers: headers() }), url, claim));
+  };
   return {
-    jar,
-    get: async (path: string) => keep((await pages.handle(new Request(SITE + path, { headers: headers() })))!),
+    jar, get, back,
+    start: async (path = LINK_PATH) => authorize((await get(path)).headers.get("location")!),
     post: async (path: string, form: Record<string, string> = {}, origin = SITE, site?: string) => keep((await pages.handle(new Request(SITE + path, { method: "POST", body: new URLSearchParams(form), headers: headers({ origin, ...(site ? { "sec-fetch-site": site } : {}), "content-type": "application/x-www-form-urlencoded" }) })))!),
-    discordBack: async (location: string, code = "dcode") => {
+    discordBack: (location: string, code = authorize(location).code, path?: string) => {
       const state = new URL(location).searchParams.get("state")!;
-      const claim = JSON.parse(Buffer.from(unseal(state)!, "base64url").toString("utf8"));
-      return keep(await pages.discordBack(new URL(`${SITE}/auth/install/callback?code=${code}&state=${encodeURIComponent(state)}`), claim));
+      return back(state, { code }, path);
     },
   };
 }
 
+function assertCleared(response: Response, name: string) {
+  const line = response.headers.getSetCookie().find(cookie => cookie.startsWith(`${name}=;`));
+  assert.match(line ?? "", /;\s*Max-Age=0\b/i);
+}
+
+async function startAgain(response: Response) {
+  assert.equal(response.status, 400);
+  assert.equal(response.headers.get("location"), null);
+  assert.ok(!response.headers.getSetCookie().some(line => line.startsWith(`${WHO}=`)));
+  const html = await response.text();
+  assert.match(html, /Start again here/);
+  const link = /href="([^"]+)">Start again<\/a>/.exec(html);
+  assert.ok(link);
+  assert.equal(link[1], LINK_PATH);
+  return link[1];
+}
+
+async function assertExpired(response: Response) {
+  assert.equal(response.status, 400);
+  const html = await response.text();
+  assert.match(html, /This page expired/);
+  assert.match(html, /href="\/roblox\/link">Start over<\/a>/);
+  assert.ok(!response.headers.getSetCookie().some(line => /^__Host-camel_rblx=[^;]/.test(line)));
+}
+
+function linkLogs(t: TestContext) {
+  const logs: Array<{ type: string; outcome: string; reason?: string }> = [];
+  t.mock.method(console, "log", (line: string) => logs.push(JSON.parse(line)));
+  return logs;
+}
+
 test("the link page: Discord says who, Roblox's sign-in says which account, and the link replaces any; nothing of theirs is kept", async () => {
-  const { links, pages, outside } = linkSetup(true);
-  const ana = browser(pages);
+  const setup = linkSetup(true);
+  const { links, outside } = setup;
+  const ana = browser(setup);
   const start = await ana.get(LINK_PATH);
   assert.equal(start.status, 302);
   const toDiscord = new URL(start.headers.get("location")!);
   assert.equal(toDiscord.origin + toDiscord.pathname, "https://discord.test/oauth2/authorize");
-  assert.deepEqual([toDiscord.searchParams.get("scope"), toDiscord.searchParams.get("redirect_uri")], ["identify", `${SITE}/auth/install/callback`]);
-  assert.equal((await ana.discordBack(start.headers.get("location")!)).headers.get("location"), LINK_PATH);
-  assert.ok(outside.requests.some(r => r.url.pathname === "/api/oauth2/token/revoke"), "Discord's token revoked");
+  assert.deepEqual([toDiscord.searchParams.get("scope"), toDiscord.searchParams.get("redirect_uri"), toDiscord.searchParams.get("code_challenge_method")], ["identify", `${SITE}/auth/discord/callback`, "S256"]);
+  assert.match(toDiscord.searchParams.get("code_challenge")!, /^[\w-]{43}$/);
+  const claim = setup.pages.claimOf(toDiscord.searchParams.get("state"))!;
+  assert.equal(claim.c, "camel");
+  assert.match(claim.n, /^[\w-]{16}$/);
+  const startCookie = `__Host-camel_rblx_start_${claim.n}`;
+  assert.ok(ana.jar.get(startCookie));
+  const identified = await ana.discordBack(toDiscord.href);
+  assert.equal(identified.headers.get("location"), LINK_PATH);
+  assertCleared(identified, startCookie);
+  assert.ok(!outside.requests.some(r => r.url.pathname === "/api/oauth2/token/revoke"));
   const home = await (await ana.get(LINK_PATH)).text();
   assert.match(home, /You&#39;re @Ana on Discord/);
   assert.match(home, /can see the Roblox account you link/);
@@ -286,8 +358,8 @@ test("the link page: Discord says who, Roblox's sign-in says which account, and 
   assert.deepEqual([toRoblox.searchParams.get("scope"), toRoblox.searchParams.get("redirect_uri"), toRoblox.searchParams.get("code_challenge_method")], ["openid profile", `${SITE}${ROBLOX_CALLBACK_PATH}`, "S256"]);
   const state = toRoblox.searchParams.get("state")!;
   // Someone else's browser can't finish it.
-  const ben = browser(pages);
-  ben.jar.set("__Host-camel_rblx", seal(Buffer.from(JSON.stringify({ k: "rbxw", d: BEN, u: "Ben", e: Date.now() + 60_000 })).toString("base64url")));
+  const ben = browser(setup);
+  ben.jar.set(WHO, sealedJson({ k: "rbxw", d: BEN, u: "Ben", e: Date.now() + 60_000 }));
   assert.match(await (await ben.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`)).text(), /started for another Discord account/);
   assert.equal(links.rows.size, 0);
   const back = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`);
@@ -309,9 +381,145 @@ test("the link page: Discord says who, Roblox's sign-in says which account, and 
   assert.equal((await ana.get(LINK_PATH)).headers.get("referrer-policy"), "same-origin");
 });
 
+test("Discord's step finishes once in the starting browser and another browser can start its own", async t => {
+  const logs = linkLogs(t);
+  const setup = linkSetup(false);
+  const ana = browser(setup), other = browser(setup), ben = browser(setup);
+  const step = await ana.start();
+  const finish = (which: typeof ana) => which.back(step.state, { code: step.code });
+  const restart = await startAgain(await finish(other));
+
+  const benWho = sealedJson({ k: "rbxw", d: BEN, u: "Ben", e: Date.now() + 60_000 });
+  ben.jar.set(WHO, benWho);
+  await startAgain(await finish(ben));
+  assert.equal(ben.jar.get(WHO), benWho);
+  other.jar.set(step.cookie, "x".repeat(43));
+  await startAgain(await finish(other));
+  assert.equal(setup.exchanges.length, 0);
+  assert.ok(logs.some(log => log.type === "roblox_link" && log.outcome === "discord_other_browser"));
+
+  const own = await finish(ana);
+  assert.equal(own.status, 302);
+  assert.equal(own.headers.get("location"), LINK_PATH);
+  assert.ok(ana.jar.get(WHO));
+  assert.equal(ana.jar.has(step.cookie), false);
+  await startAgain(await finish(ana));
+  assert.equal(setup.exchanges.length, 1);
+
+  const fresh = await other.start(restart);
+  assert.notEqual(fresh.state, step.state);
+  assert.equal((await other.back(fresh.state, { code: fresh.code })).headers.get("location"), LINK_PATH);
+  assert.ok(other.jar.get(WHO));
+});
+
+test("Discord's code needs the PKCE verifier from the step that issued it", async () => {
+  const setup = linkSetup(false);
+  const ana = browser(setup);
+  const first = await ana.start(), second = await ana.start();
+  assert.notEqual(first.code, second.code);
+  assert.ok(ana.jar.get(first.cookie) && ana.jar.get(second.cookie));
+
+  const mixed = await ana.back(second.state, { code: first.code });
+  assert.equal(mixed.status, 502);
+  assert.match(await mixed.text(), /Not linked/);
+  assert.equal(ana.jar.has(WHO), false);
+  assertCleared(mixed, second.cookie);
+  assert.equal(setup.exchanges.length, 1);
+  assert.equal(setup.exchanges[0].get("code"), first.code);
+  assert.equal(challengeOf(setup.exchanges[0].get("code_verifier")!), second.challenge);
+  assert.notEqual(first.challenge, second.challenge);
+
+  const own = await ana.back(first.state, { code: first.code });
+  assert.equal(own.status, 302);
+  assert.ok(ana.jar.get(WHO));
+  assert.equal(setup.exchanges.length, 2);
+  assert.equal(challengeOf(setup.exchanges[1].get("code_verifier")!), first.challenge);
+});
+
+test("Discord asking for consent starts a fresh step in the same browser", async () => {
+  const setup = linkSetup(false);
+  for (const error of ["consent_required", "interaction_required"]) {
+    const ana = browser(setup), other = browser(setup);
+    const first = await ana.start();
+    const before = setup.exchanges.length;
+    await startAgain(await other.back(first.state, { error }));
+    const retry = await ana.back(first.state, { error });
+    assert.equal(retry.status, 302);
+    const to = new URL(retry.headers.get("location")!);
+    assert.equal(to.origin + to.pathname, "https://discord.test/oauth2/authorize");
+    assert.equal(to.searchParams.get("prompt"), "consent");
+    const fresh = setup.authorize(to.href);
+    assert.notEqual(fresh.cookie, first.cookie);
+    assertCleared(retry, first.cookie);
+    assert.equal(ana.jar.has(first.cookie), false);
+    assert.ok(ana.jar.get(fresh.cookie));
+    assert.equal(setup.exchanges.length, before);
+    const back = await ana.back(fresh.state, { code: fresh.code });
+    assert.equal(back.headers.get("location"), LINK_PATH);
+    assert.ok(ana.jar.get(WHO));
+  }
+  const ana = browser(setup);
+  const step = await ana.start();
+  const declined = await ana.back(step.state, { error: "access_denied" });
+  assert.equal(declined.status, 400);
+  assert.match(await declined.text(), /Not linked/);
+  assertCleared(declined, step.cookie);
+});
+
+test("a Discord step from before the deploy asks to start over at either callback", async t => {
+  const logs = linkLogs(t);
+  const setup = linkSetup(false);
+  const ana = browser(setup);
+  const state = sealedJson({ k: "rblx", e: Date.now() + 60_000, n: "0123456789abcdef" });
+  for (const path of ["/auth/install/callback", "/auth/discord/callback"]) {
+    await assertExpired(await ana.back(state, { code: "old-code" }, path));
+    assert.deepEqual(logs.pop(), { type: "roblox_link", outcome: "discord_expired", reason: "old_state" });
+  }
+  assert.equal(setup.exchanges.length, 0);
+});
+
+test("a Discord step expires at another app, at the install callback, or when its time runs out", async t => {
+  const logs = linkLogs(t);
+  const setup = linkSetup(false);
+  const ana = browser(setup), otherApp = browser(linkSetup(false, "hello", "other"));
+  const fromOther = await otherApp.start();
+  for (const [name, value] of otherApp.jar) ana.jar.set(name, value);
+  const expectExpired = async (step: typeof fromOther, reason: string, path?: string) => {
+    const response = await ana.back(step.state, { code: step.code }, path);
+    await assertExpired(response);
+    assertCleared(response, step.cookie);
+    assert.deepEqual(logs.pop(), { type: "roblox_link", outcome: "discord_expired", reason });
+  };
+  await expectExpired(fromOther, "other_app");
+  await expectExpired(await ana.start(), "other_callback", "/auth/install/callback");
+  const timedOut = await ana.start();
+  const expires = setup.pages.claimOf(timedOut.state)!.e;
+  t.mock.method(Date, "now", () => expires + 1);
+  await expectExpired(timedOut, "expired");
+  assert.equal(setup.exchanges.length, 0);
+});
+
+test("claimOf recognizes only a sealed Discord step for the Roblox link page", () => {
+  const { pages } = linkSetup(false);
+  const claim = { k: "rblx", e: Date.now() + 60_000, n: "0123456789abcdef", c: "camel" };
+  const state = sealedJson(claim);
+  assert.deepEqual(pages.claimOf(state), claim);
+  assert.equal(pages.claimOf(randomBytes(24).toString("base64url")), null);
+  assert.equal(pages.claimOf(sealedJson({ k: "pick" })), null);
+  assert.equal(pages.claimOf(`${state}x`), null);
+  assert.equal(pages.claimOf(null), null);
+});
+
+test("webSigninClient uses the website's sign-in app when set and camelBot otherwise", () => {
+  const signin = { clientId: "signin", clientSecret: "signin-secret" };
+  assert.deepEqual(webSigninClient({ clientSecret: "shared-secret", signin }, "camel"), signin);
+  assert.deepEqual(webSigninClient({ clientSecret: "shared-secret" }, "camel"), { clientId: "camel", clientSecret: "shared-secret" });
+});
+
 test("without camel's Roblox app the page links by a code in the profile's About, which it reads back", async () => {
-  const { links, pages } = linkSetup(false);
-  const ana = browser(pages);
+  const setup = linkSetup(false);
+  const { links } = setup;
+  const ana = browser(setup);
   await ana.discordBack((await ana.get(LINK_PATH)).headers.get("location")!);
   const home = await (await ana.get(LINK_PATH)).text();
   assert.doesNotMatch(home, /Link with Roblox/);
@@ -324,8 +532,7 @@ test("without camel's Roblox app the page links by a code in the profile's About
   assert.match(await (await ana.post(`${LINK_PATH}/check`)).text(), /isn&#39;t in that profile&#39;s About yet/);
   assert.equal(links.rows.size, 0);
   // In it now, among other words and punctuation.
-  const { pages: later } = linkSetup(false, `Hi! ${code.toUpperCase()}. bye`);
-  const again = browser(later);
+  const again = browser(linkSetup(false, `Hi! ${code.toUpperCase()}. bye`));
   for (const [name, value] of ana.jar) again.jar.set(name, value);
   const done = await again.post(`${LINK_PATH}/check`);
   assert.match(await done.text(), /Linked to Builder.*take the code out/s);

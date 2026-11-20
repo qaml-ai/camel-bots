@@ -13,12 +13,21 @@ Roblox's sign-in.
   up to 3 s for it to turn, else fails "Roblox's rate limit for … is used up: try again in N s" without asking Roblox.
 - **Links** (roblox_links, migrations/139): one Roblox account per Discord user, made by the person on
   `https://bots.camelai.com/roblox/link` (src/api/roblox-link.ts), read by bots with `ctx.roblox.linked(user)` for the
-  event's person or members of the bot's servers. Discord's sign-in (camel's app, `identify` only, through the install
-  callback: no new redirect in Discord's portal, no camel bots account) says who they are; Roblox's sign-in (OAuth 2.0,
-  `openid profile`, PKCE) or a five-word code in their profile's About says which Roblox account is theirs. Both
-  tokens are revoked at once: camel keeps the Discord id, the Roblox id, name and display name, how it was proved, and
-  when. The person unlinks on the same page. Logs: `{"type":"roblox_link","outcome":…}` (discord_ok, linked, unlinked,
-  code_started, code_missing, and the failures).
+  event's person or members of the bot's servers. Discord's sign-in says who they are; Roblox's sign-in (OAuth 2.0,
+  `openid profile`, PKCE) or a five-word code in their profile's About says which Roblox account is theirs. Neither
+  token is kept: Roblox's is revoked at once, and Discord's is dropped unrevoked (below). camel keeps the Discord id,
+  the Roblox id, name and display name, how it was proved, and when. The person unlinks on the same page. Logs:
+  `{"type":"roblox_link","outcome":…}` (discord_ok, linked, unlinked, code_started, code_missing, and the failures).
+- **Discord's step** (since 2026-11-20) uses the website's sign-in app (`DISCORD_SIGNIN_CLIENT_ID`), not camelBot,
+  so it keeps working while camelBot can't be approved (as during the 2026-11-17 quarantine). Without a sign-in app
+  (dev, tests) it uses camelBot. It asks for `identify` only and comes back through main sign-in's redirect
+  (`/auth/discord/callback`, which every app the website signs in with lists), so it needs no portal change; that
+  route hands states of kind `rblx` to the link page before main sign-in looks at them. It makes no camel bots account
+  or session. Like main sign-in it uses PKCE and a start cookie (`__Host-camel_rblx_start_<nonce>`, 30 minutes): it
+  finishes only in the browser it started in, so a link to someone else's finished step can't make a browser "be" that
+  Discord account and link it to the victim's Roblox account. Anywhere else the page says "Start again here". People
+  who approved camelBot but never the sign-in app see Discord's consent screen once. Discord's token isn't revoked:
+  Discord's revoke ends every token of the person's authorization of that app, and their website sign-in shares it.
 - **Rank changes** (`ctx.roblox.setRank`): manifest opt-in `robloxRanks` (on the publish card), with the group owner's
   Open Cloud API key in the bot's secrets (ROBLOX_API_KEY by default). Open Cloud's PATCH
   `/cloud/v2/groups/:group/memberships/:user`. Each is a ledgered action (discord_actions `robloxRank`, target
@@ -68,6 +77,12 @@ links made stay.
 - Linking fails at Roblox's step: `roblox_link` `roblox_exchange_failed` with Roblox's status. A 400/401 is the client
   id or secret (rotated in Roblox's dashboard?) or the redirect URL not matching exactly.
 - `roblox_wrong_person`: a sign-in finished in another Discord account's browser; refused by design.
+- `discord_other_browser`: Discord's step came back to a browser it didn't start in; refused by design ("Start
+  again here"). A phone that opens Discord's app and returns in another browser does this once; starting again from
+  that browser works. Many of them at once could be someone sending people their finished step.
+- `discord_expired` with `reason`: `expired` (over 30 minutes), `old_state` (started before 2026-11-20, through the
+  install callback), `other_app` (started with another Discord app, as when the sign-in app changes), `other_callback`.
+  The page says to start over.
 
 ## ER:LC (PRC's private server API)
 

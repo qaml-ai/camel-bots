@@ -11,7 +11,7 @@ import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
-import { callback, sessionOf, startSignIn, type Started } from "./signin.ts";
+import { callback, cookiesOf, sessionOf, startSignIn, type Started } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const APP = "500000000000000001";
@@ -286,4 +286,15 @@ test("the ChatGPT app's consent path: a forged sign-in can't reach its consent p
   assert.deepEqual(await eventOf("signin_completed", people.cy.id, 3), {
     isNew: false, ref: "chatgpt", to: "mcp", started: "page", sameBrowser: false, confirmed: true, device: "unknown", inApp: null, startDevice: "unknown", startInApp: null,
   });
+});
+
+test("without a separate sign-in app the Roblox link page identifies the browser through camelBot", async () => {
+  const start = await startSignIn(base, "/roblox/link");
+  assert.equal(start.authorize.searchParams.get("client_id"), APP);
+  assert.equal(start.authorize.searchParams.get("redirect_uri"), `${publicUrl}/auth/discord/callback`);
+  const back = await callback(base, start, `ana:${start.state}`);
+  assert.equal(back.status, 302);
+  assert.equal(back.headers.get("location"), "/roblox/link");
+  assert.ok(cookiesOf(back).get("__Host-camel_rblx"));
+  assert.equal(sessionOf(back), undefined);
 });
