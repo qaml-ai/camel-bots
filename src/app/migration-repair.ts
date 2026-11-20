@@ -3,7 +3,7 @@ import type { Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
 import type { BotChangeKind } from "../api/bot-changes.ts";
 import { ApiError } from "../api/http.ts";
-import { restoreEdit, restorePlan, restoredManifest, setEdit, stepsRow, type RestorePlan, type StepsField, type StepsRestore, type StepsSet } from "./migration-steps.ts";
+import { RAN_PAST, restoreEdit, restorePlan, restoredManifest, setEdit, stepsRow, type RestorePlan, type StepsField, type StepsRestore, type StepsSet } from "./migration-steps.ts";
 
 /**
  * The team's repair of a bot whose live version dropped database steps its databases already ran (src/app/migration-steps.ts),
@@ -131,9 +131,7 @@ export class MigrationRepair {
   private async planOf(bot: string, live: { version: number; manifest: Steps }, versions: Array<{ version: number; manifest: Steps }>): Promise<RestorePlan> {
     const longer = versions.filter(entry => restorePlan(live, [entry]).status === "restore").map(entry => entry.version);
     if (!longer.length) return restorePlan(live, versions);
-    const { rows } = await this.deps.db.query(`select version,
-        bool_or(ok or coalesce(error, '') not like 'Database migration failed (%') as base,
-        bool_or(ok or coalesce(error, '') not like 'Database migration failed (%' or error like 'Database migration failed (shared)%') as server
+    const { rows } = await this.deps.db.query(`select version, bool_or(${RAN_PAST.base}) as base, bool_or(${RAN_PAST.server}) as server
       from bot_events where bot = $1 and version = any($2::int[]) group by version`, [bot, longer]);
     const ran = new Map(rows.map(row => [row.version as number, { server: row.server as boolean, base: row.base as boolean }]));
     return restorePlan(live, versions, (version, role) => ran.get(version)?.[role] === false);
