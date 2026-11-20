@@ -23,8 +23,8 @@ for (const [bot, name] of [["b00000000000000r1", "stepsbot"], ["b00000000000000r
 
 /** What the fake repair was asked, how many audit rows existed when it was, and what it answers or throws. */
 const asked: Array<{ bot: string; options: unknown; audits: number }> = [];
-let next: RepairView | Error = { bot: "", name: null, owner: null, live: 3, status: "restored", failures7d: 2, version: 4, restores: [{ field: "migrations", live: 1, restored: 2, from: 2 }] };
-const SCAN = { dryRun: true as const, scanned: 2, bots: [{ bot: "b00000000000000r1", name: "stepsbot", owner: OWNER, live: 3, status: "restorable" as const, failures7d: 2 }], unfixed: [] };
+let next: RepairView | Error = { bot: "", name: null, owner: null, live: 3, status: "restored", failures24h: 2, version: 4, restores: [{ field: "migrations", live: 1, restored: 2, from: 2 }] };
+const SCAN = { dryRun: true as const, scanned: 2, bots: [{ bot: "b00000000000000r1", name: "stepsbot", owner: OWNER, live: 3, status: "restorable" as const, failures24h: 2 }], unfixed: [] };
 let scans = 0;
 const audits = async () => Number((await db.query("select count(*) as n from ops_events where kind = 'ops_repair_migrations'")).rows[0].n);
 const repair = {
@@ -57,13 +57,13 @@ test("the operator API: 503 without the repair, POST only, a bot unless it's a d
   assert.deepEqual(await call("POST", { dryRun: true }), { status: 200, body: SCAN });
   assert.equal(scans, 1);
   // One bot by name, a dry run: passed through, nothing recorded.
-  next = { bot: "", name: "stepsbot", owner: OWNER, live: 3, status: "restorable", failures7d: 2, restores: [{ field: "migrations", live: 1, restored: 2, from: 2 }] };
+  next = { bot: "", name: "stepsbot", owner: OWNER, live: 3, status: "restorable", failures24h: 2, restores: [{ field: "migrations", live: 1, restored: 2, from: 2 }] };
   const dry = await call("POST", { bot: "@stepsbot", dryRun: true });
   assert.deepEqual([dry.status, dry.body.status, asked.at(-1)!.bot, asked.at(-1)!.options], [200, "restorable", "b00000000000000r1", { dryRun: true, by: "operator", via: "ops-api" }]);
   assert.equal(await one("select count(*)::int as n from ops_events where kind = 'migrations_restored'").then(row => row.n), 0);
 
   // Applied: recorded with who, why and how it went.
-  next = { bot: "", name: "stepsbot", owner: OWNER, live: 3, status: "restored", failures7d: 2, version: 4, restores: [{ field: "migrations", live: 1, restored: 2, from: 2 }] };
+  next = { bot: "", name: "stepsbot", owner: OWNER, live: 3, status: "restored", failures24h: 2, version: 4, restores: [{ field: "migrations", live: 1, restored: 2, from: 2 }] };
   const applied = await call("POST", { bot: "b00000000000000r1", reason: " servers fail on v3 " });
   assert.deepEqual([applied.status, applied.body.version, asked.at(-1)!.options], [200, 4, { dryRun: false, by: "operator", via: "ops-api", reason: "servers fail on v3" }]);
   const event = await one("select subject, detail from ops_events where kind = 'migrations_restored' order by id desc limit 1");
@@ -121,7 +121,7 @@ test("the ops MCP's repair_migrations: only the operators ban is for, a reason r
   // The scan, then one bot: the audit row is written before the repair runs, and its outcome added after.
   const scanned = (await use({ dry_run: true, reason: "which bots" })).body.result;
   assert.deepEqual([scanned.isError, scanned.structuredContent], [undefined, SCAN]);
-  next = { bot: "", name: "stepsbot", owner: OWNER, live: 3, status: "restored", failures7d: 2, version: 4, problems: [] };
+  next = { bot: "", name: "stepsbot", owner: OWNER, live: 3, status: "restored", failures24h: 2, version: 4, problems: [] };
   const done = (await use({ bot: "stepsbot", dry_run: false, reason: "owner asked in support" })).body.result;
   assert.deepEqual([done.isError, done.structuredContent.status, done.structuredContent.version], [undefined, "restored", 4]);
   assert.deepEqual(asked.at(-1), { bot: "b00000000000000r1", options: { dryRun: false, by: OPERATOR, via: "ops-mcp", reason: "owner asked in support" }, audits: auditsBefore + 2 });
