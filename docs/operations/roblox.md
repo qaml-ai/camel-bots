@@ -84,7 +84,9 @@ links made stay.
 - `discord_other_browser` (with `spent`, `device`, `inApp`): Discord's step came back to a browser it didn't start in;
   refused by design ("Start again here"). A phone that opens Discord's app and returns in another browser does this
   once; starting again from that browser works. Main sign-in sees about 1 in 300 come back in another browser, but
-  people here mostly start from a bot's button inside Discord on a phone, so read this by `device` and `inApp`. Many
+  people here mostly start from a bot's button inside Discord on a phone, so read this by `device` and `spent` (Discord's
+  own link browser doesn't name itself, so `inApp` is empty there). A browser already signed in on this page goes back
+  to its own page instead. Many
   at once could be someone sending people their finished step.
 - `discord_consent`: someone who never allowed the sign-in app was sent to Discord's consent screen (once each).
 - `roblox_userinfo_failed`: Roblox took the code but didn't say which account it was.

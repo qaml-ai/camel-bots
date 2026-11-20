@@ -134,6 +134,7 @@ const NOTICES = new Map<string, { content: Page; status: number }>([
 const HOME_NOTICES = new Map<string, string>([
   ["roblox_declined", "Roblox didn't link your account (you may have cancelled). Nothing changed."],
   ["roblox_failed", "Roblox didn't say which account is yours. Try again in a moment."],
+  ["roblox_off", "Linking with Roblox's sign-in isn't on here: use a code in your profile."],
 ]);
 const toNotice = (key: string, setCookies: string[] = []) => redirect(`${NOTICE_PATH}?why=${key}`, setCookies);
 
@@ -258,7 +259,8 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
       // Its code is spent when it can be, unread (the token is dropped).
       const spent = reason === null && !!code && await discordToken(code, claim.n) !== null;
       log("discord_other_browser", { spent, ...browserOf(request.headers.get("user-agent")) });
-      return toNotice("again");
+      // A browser the page knows already (a reload after it finished, say) goes back to its own page.
+      return who(request) ? redirect(LINK_PATH) : toNotice("again");
     }
     // Its start cookie is used once: every answer from here clears it (or, asking again, replaces it).
     const used = [cookie(START_COOKIE, "", 0)];
@@ -315,7 +317,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
       let account: Account | null = null;
       if (read) {
         const info = await fetch(`${robloxOAuth}/v1/userinfo`, { headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(10_000) });
-        account = info.ok ? await info.json() as Account : null;
+        account = info.ok ? await info.json().catch(() => null) as Account | null : null;
         if (!info.ok) log("roblox_userinfo_failed", { discordUser, status: info.status });
       }
       // Revoking the refresh token ends the whole grant.
@@ -334,7 +336,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
   async function robloxBack(request: Request, url: URL): Promise<Response> {
     const person = who(request);
     const state = unsealJson<{ k: string; d: string; e: number; n: string }>(url.searchParams.get("state") ?? "");
-    if (!config.oauth) return page({ title: "Not linked", detail: "Linking with Roblox's sign-in isn't on here.", links: [{ label: "Back", href: LINK_PATH }] }, 404);
+    if (!config.oauth) return redirect(`${LINK_PATH}?notice=roblox_off`);
     const live = !!state && state.k === "rbxo" && typeof state.e === "number" && state.e >= Date.now() && isNonce(state.n);
     const code = url.searchParams.get("code");
     // Finished only in the browser it started in, by the Discord account it started for. Anywhere else its code is
