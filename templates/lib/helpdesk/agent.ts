@@ -234,9 +234,7 @@ export async function onAgentEnd(event: AgentEvent, ctx: Ctx, core: HelpdeskCore
   const row = id && guild ? await getQuestion(ctx, guild, id) : null;
   // A rollback can give the row number to a different question. Only the attempt saved on this row owns the result.
   if (!row || row.status !== "answering" || turnState(row.prompt).key !== event.agent.key) {
-    // Bare timer keys from main are Discord member ids. Preserve the exact key even for a custom help desk send.
-    const key = event.agent.key.startsWith("hd-") ? event.agent.key : `key:${event.agent.key}`;
-    await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
+    if (event.agent.key.startsWith("hd-")) await core.timers.set({ guild, kind: "forget", key: event.agent.key, when: 0, sooner: true });
   } else if (!(await dropIfContextErased(ctx, core, guild, row, event.agent.key))) {
     await core.timers.set({ guild, kind: "forget", key: event.agent.key, when: LIMITS.followUpMs });
     if ((event.error?.limit === undefined ? event.error?.code === "budget" : event.error.limit === "day")
@@ -347,8 +345,12 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
 /** The agent's timers: `late` (a turn that never ended), `recheck` (an answer waiting to be judged), `show` (an answer's last step Discord was too busy for), `forget` (a conversation idle 30 minutes), `drain` (the line). */
 export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   if (timer.kind === "forget") {
-    // Older forget timers kept just the member id and still own the old conversation.
-    const key = timer.key.startsWith("key:") ? timer.key.slice(4) : timer.key.startsWith("hd-") ? timer.key : `hd-${timer.guild}-${timer.key}`;
+    let { key } = timer;
+    if (!key.startsWith("hd-")) {
+      // Older forget timers kept just the member id.
+      if (!/^\d+$/.test(key)) return;
+      key = `hd-${timer.guild}-${key}`;
+    }
     // Core reads a batch of due timers up front. Its drain can successfully retry a send before this same
     // batch reaches the refused attempt's cleanup. Preserve the new turn's deadline in that case.
     const [writing] = await ctx.sql.query<{ due: number }>(`select t.due from core_timers t join helpdesk_questions q

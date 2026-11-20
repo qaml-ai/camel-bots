@@ -332,6 +332,21 @@ for (const storage of ["server", "bot"] as const) {
       assert.doesNotMatch(fresh.agentSends[0]!.text, /5814/);
     });
 
+  test(`an owner's helpdesk agent conversation survives orphan cleanup (${storage} storage)`,
+    { skip, timeout: 60_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      const calls = agentCalls(t), key = "owner-conversation";
+      const end = await rig.agent({ name: "helpdesk", key, text: "An answer for the owner." }); ok(end);
+      assert.deepEqual(rig.query("select key from core_timers where module = 'helpdesk' and kind = 'forget'"), []);
+
+      // A timer saved before the fix must also leave the owner's conversation alone.
+      const wrapped = `key:${key}`;
+      rig.exec("insert into core_timers (module, guild, kind, key, due) values ('helpdesk', ?, 'forget', ?, 0)", IDS.guildA, wrapped);
+      await nextTimer(rig, "forget");
+      assert.deepEqual(calls.resets, []);
+      assert.equal(resetDue(rig, wrapped), undefined);
+    });
+
   test(`a follow-up retries once without erased context at completion, recheck, late timeout or delivery (${storage} storage)`,
     { skip, timeout: 120_000 }, async t => {
       const rig = await start({ storage }); t.after(() => rig.close());
@@ -510,14 +525,14 @@ for (const storage of ["server", "bot"] as const) {
       const rig = await start({ storage }); t.after(() => rig.close());
       settings(rig, { helpChannels: [HELP] });
       const messages = Array.from({ length: 100 }, (_, i) => String(710000000000000001n + BigInt(i)));
-      rig.exec(`insert into helpdesk_questions (guild_id, id, user_id, user_name, channel_id, message_id, text, norm, status, mode, answer_id, answer, asked_at)
+      rig.exec(`insert into helpdesk_questions (guild_id, id, user_id, user_name, channel_id, message_id, text, norm, status, mode, answer_id, answer, asked_at, prompt)
         select ?, key + 1, value, 'Member', ?, value, 'Their words', 'their words', 'answered', 'notes',
-          cast(720000000000000001 + key as text), 'An answer', ? from json_each(?)`,
-        IDS.guildA, HELP, Date.now(), JSON.stringify(messages));
+          cast(720000000000000001 + key as text), 'An answer', ?, json_object('key', ? || value) from json_each(?)`,
+        IDS.guildA, HELP, Date.now(), KEY(""), JSON.stringify(messages));
       assert.equal(questions(rig).length, 100);
       // Half still have a conversation. The other half have already had their reset.
       rig.exec(`insert into core_timers (module, guild, kind, key, due)
-        select 'helpdesk', guild_id, 'forget', 'hd-question-' || guild_id || '-' || id, ?
+        select 'helpdesk', guild_id, 'forget', json_extract(prompt, '$.key'), ?
         from helpdesk_questions where id % 2 = 0`, Date.now() + 30 * 60_000);
       const bridge = t.mock.method(Rpc.prototype, "receive");
       ok(await deleted(rig, ...messages));
@@ -525,7 +540,7 @@ for (const storage of ["server", "bot"] as const) {
       assert.equal(agentCalls.length, 0);
       assert.deepEqual(questions(rig), []);
       assert.deepEqual(rig.query<{ key: string }>("select key from core_timers where kind = 'forget' and due <= ?", Date.now()).map(t => t.key).sort(),
-        Array.from({ length: 50 }, (_, i) => `hd-question-${IDS.guildA}-${(i + 1) * 2}`).sort());
+        messages.filter((_, i) => i % 2 === 1).map(KEY).sort());
     });
 
   test(`an edited question's public answer survives rating, thanks, handoff and a failed staff post (${storage} storage)`,

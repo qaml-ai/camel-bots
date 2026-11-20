@@ -147,6 +147,8 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   Erasure updates the question and its Discord reply without calling camelRun.
   Each new question starts a fresh AI conversation keyed by its server and Discord message or interaction id.
   A rolled-back send can leave a turn running. Its result is discarded and its own key is reset.
+  If a queued follow-up rolls back after the AI accepts its turn, the asker may see their own words posted back
+  to them in the channel where they asked.
   Ratings, thanks, handoffs and staff replies act on the original question's row.
   The page says “They edited their message.” and links to Discord. Each erased question stands on its own in
   Couldn't answer. If the message also supplied a synced note, that note follows its source's edits as usual.

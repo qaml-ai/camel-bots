@@ -111,7 +111,7 @@ export async function forgetQuestion(ctx: Ctx, core: HelpdeskCore, guild: string
       return;
     }
   }
-  key ??= `hd-${askedPrivately(row) ? "private-question" : "question"}-${guild}-${row.id}`;
+  if (!key) return;
   const [timer] = await ctx.sql.query("select 1 from core_timers where module = 'helpdesk' and guild = ? and kind = 'forget' and key = ? and due > ?",
     guild, key, Date.now());
   if (timer) await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
@@ -409,8 +409,7 @@ export function unansweredGroups(ctx: Ctx, guild: string, since: number, helpCha
 const SAME_OPEN = `guild_id = ? and ${WORDING} = ? and status in ('unknown', 'unsure') and ${SHOWN}`;
 const CLOSE_SQL = `update helpdesk_questions set status = ? where ${SAME_OPEN}`;
 const FORGET_SAME_SQL = `update core_timers set due = ? where module = 'helpdesk' and guild = ? and kind = 'forget' and due > ?
-  and key in (select coalesce(case when json_valid(prompt) then json_extract(prompt, '$.key') end,
-    (case when ${NOT_PRIVATE} then 'hd-question-' else 'hd-private-question-' end) || guild_id || '-' || id)
+  and key in (select case when json_valid(prompt) then json_extract(prompt, '$.key') end
   from helpdesk_questions where ${SAME_OPEN})`;
 
 /**

@@ -530,6 +530,8 @@ summary, and the daily sweep clears old questions.
   reset immediately. So is an accepted turn whose database changes rolled back. The timer retries a refused reset.
   Erased words may stay in camelRun until the reset. The bot discards results that used those words, including a
   result waiting for Discord to accept it.
+  If a queued follow-up rolls back after the AI accepts its turn, the asker may see their own words posted back
+  to them in the channel where they asked.
 
 **Making notes from text** (imports and files):
 - A message with headings (`#`, `##`, a whole **bold** line) makes a note per heading; one with a numbered list
@@ -699,8 +701,8 @@ notes you used, separated by " · ".`
   Otherwise the member sees “I'm answering a lot of questions right now. Ask me again in a minute.” Both outcomes
   apply to public questions, private asks and questions reaching the front of the line.
 
-**When the turn ends** the help desk discards a result without a matching answering row and schedules its key for
-reset. For a matching row it checks the earlier question used, then handles the answer.
+**When the turn ends** the help desk discards a result without a matching answering row and schedules a reset if
+the key starts with `hd-`. For a matching row it checks the earlier question used, then handles the answer.
 
 1. Strip the `Notes:` line; keep the numbers. The notes it used are those numbers, or every note the turn was given
    when it wrote none or numbers it wasn't given.
@@ -715,13 +717,15 @@ reset. For a matching row it checks the earlier question used, then handles the 
    counts it, and with no note quoted the question stays on the unanswered list as "the bot wasn't sure".
 3. Clean the text: mentions (`<@…>`, `<@&…>`, `@everyone`, `@here`) are escaped; links that are in no note are
    replaced by "(link removed)"; cut to 1,800 characters.
-4. Edit the placeholder into the answer, with its sources line and buttons. Count uses, the day's `written`, and set
-   the `forget` timer.
-5. `phase: "error"` or `stopped`: the note as written when one fits strongly, else "I couldn't write an answer this
-   time." and the staff ending. Code `budget`: also the AI pause (below).
+4. Edit the placeholder into the answer, with its sources line and buttons. Count uses and the day's `written`.
+   Each question's `forget` timer is due 30 minutes after its last turn. It is due immediately when the question
+   closes or a turn posts nothing a follow-up could use.
+5. If the turn errors, stops or returns no text, show the note as written when one fits strongly, or show “I
+   couldn't write an answer this time.” with the staff ending. A daily budget error also pauses AI (below).
 
-The `late` timer, 2 minutes after a question started writing, turns a placeholder still waiting into "I couldn't
-write an answer this time." in case the turn never ends.
+The `late` timer gives the turn and any `recheck` retries 2 minutes from the send. If the earlier question was
+erased, `late` puts an intact follow-up back in line for one retry with a fresh `hd-retry-` key. For other
+timeouts it stops the turn and shows a strong note as written or “I couldn't write an answer this time.”
 
 **Is the after-check worth it?** It costs about $0.00006, a twentieth of the answer it checks, and 0.3 s in the
 `agent` event, off the message path. It catches the failure admins complain about most: a confident answer the notes
