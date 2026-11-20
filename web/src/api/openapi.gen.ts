@@ -4933,6 +4933,11 @@ export interface components {
             sourceHash: string;
             /** @description true on the Settings page made from the bot's settings, when its code has no page of its own */
             generated?: boolean;
+            /**
+             * @description true on the page that opens first when someone opens the bot inside Discord
+             * @enum {boolean}
+             */
+            activity?: true;
         };
         PageView: {
             tree: unknown;

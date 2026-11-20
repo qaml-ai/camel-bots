@@ -16599,6 +16599,13 @@
           "generated": {
             "description": "true on the Settings page made from the bot's settings, when its code has no page of its own",
             "type": "boolean"
+          },
+          "activity": {
+            "description": "true on the page that opens first when someone opens the bot inside Discord",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
           }
         },
         "required": [
