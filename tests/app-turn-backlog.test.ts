@@ -102,8 +102,9 @@ test("a retry of a delivery still running or waiting its turn joins that run: th
   assert.equal(ran.ran, true);
   assert.deepEqual(retried, ran);
   assert.deepEqual(await runs(), ["first", "clicked"]);
-  // Once it has run, a later retry finds it delivered, as before.
-  assert.deepEqual(await node.dispatcher.dispatch({ ...original }), { ran: false, reason: "the event was delivered already" });
+  // A later retry finds the committed delivery and skips it without recording a drop.
+  assert.deepEqual(await node.dispatcher.dispatch({ ...original }), { ran: false, reason: "the event was delivered already", skipped: true });
+  assert.deepEqual(await runs(), ["first", "clicked"]);
 });
 
 test("concurrent owner events share one script load and one immutable version", { skip, timeout: 60_000 }, async () => {
