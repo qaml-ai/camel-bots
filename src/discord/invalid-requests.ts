@@ -153,7 +153,7 @@ let own = new Window();
 let bots = new Map<string, Window>();
 /** A bot and a route's key → its 403s in the window. */
 let routeWindows = new Map<string, Window>();
-/** A bot and a person → their events' 403s in the window. */
+/** A bot or class of traffic and a person → their refusals in the window. */
 let memberWindows = new Map<string, Window>();
 /** A bot, a route and a person → what of theirs the route counted (ROUTE_PER_MEMBER). */
 let routeMemberWindows = new Map<string, Window>();
@@ -210,7 +210,12 @@ export function noteBotRefusal(who: string, keys: RefusalKeys, code: number | un
       theirs?.add(now);
     }
   }
-  if (keys.actor) windowOf(memberWindows, `${who}\0${keys.actor}`, now).add(now);
+  if (keys.actor) notePersonRefusal(who, keys.actor, now);
+}
+
+/** Count only the person's refusal. Everyone reads guilds on the same route, so user-token refusals must leave its window alone. */
+export function notePersonRefusal(who: string, actor: string, now = Date.now()): void {
+  windowOf(memberWindows, `${who}\0${actor}`, now).add(now);
 }
 
 /**

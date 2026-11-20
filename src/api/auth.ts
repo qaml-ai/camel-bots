@@ -5,7 +5,7 @@ import type { CreatorStatus } from "../shared/creators.ts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import { isSnowflake } from "../discord/api.ts";
-import { DiscordHeldError, discordRoom, noteDiscordResponse } from "../discord/invalid-requests.ts";
+import { DiscordHeldError, discordRoom, noteDiscordResponse, notePersonRefusal } from "../discord/invalid-requests.ts";
 import type { BotJourney } from "../journey/journey.ts";
 import { emailOf, type MeEmail } from "./contact-email.ts";
 import { ApiError, cookies } from "./http.ts";
@@ -126,6 +126,7 @@ const startCookieName = (state: string | null) => state && /^[A-Za-z0-9_-]{32}$/
 
 /** Who signed in, as Discord's GET /users/@me answers: the fields a sign-in keeps (`locale`: their Discord app's language). */
 type DiscordMe = { id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean; locale?: string | null };
+type DiscordReadOptions = { actor?: string; essential?: boolean };
 /** A sign-in's row (oauth_states) once Discord sent the person back: what saving it needs. */
 type Begun = { referral_code: string | null; next: string | null; idea_prompt: string | null; idea_ref: string | null; journey_visitor_id: string | null; terms_version: string | null };
 
@@ -362,7 +363,8 @@ export class Auth {
       stage = "token";
       const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: verifier });
       stage = "me";
-      const me = await this.discord<DiscordMe>(tokens.access, "/users/@me");
+      // A flood of dead tokens must leave people able to sign in.
+      const me = await this.discord<DiscordMe>(tokens.access, "/users/@me", { essential: true });
       stage = "save";
       // A banned Discord id (src/app/bans.ts), with an account or not yet: no account, session or held sign-in.
       await assertAccountNotBanned(this.config.db, me.id);
@@ -498,7 +500,7 @@ export class Auth {
 
   private async readSignupContext(user: string, accessToken: string): Promise<void> {
     try {
-      const guilds = await this.discord<ListedGuild[]>(accessToken, "/users/@me/guilds");
+      const guilds = await this.discord<ListedGuild[]>(accessToken, "/users/@me/guilds", { actor: user });
       if (!Array.isArray(guilds)) throw new Error("Discord's list of servers isn't a list");
       const { managesAServer, servers } = await recordSignupContext(this.config.db, this.config.team ?? [], user, guilds);
       // How many servers they manage, and in how many of those camelBot already is: counts only, never which.
@@ -677,7 +679,7 @@ export class Auth {
   async refreshUsername(session: Session): Promise<void> {
     let me: DiscordMe;
     try {
-      me = await this.discord<DiscordMe>(await this.accessToken(session), "/users/@me");
+      me = await this.discord<DiscordMe>(await this.accessToken(session), "/users/@me", { actor: session.user.id });
       if (me.id !== session.user.id || typeof me.username !== "string" || !me.username) throw new Error("invalid_discord_user");
     } catch (error) {
       console.error(JSON.stringify({ type: "bot_invite_username_refresh_failed", person: session.user.id, error: (error as Error).name, ...(error instanceof ApiError ? { code: error.code } : {}) }));
@@ -728,18 +730,18 @@ export class Auth {
    * (a 5xx, no answer) is a 503 to ask again shortly; any other answer a 502. Each failure is logged as
    * `discord_user_failed`, with Discord's status, error code, message and wait, never the token.
    */
-  async discord<T>(accessToken: string, path: string): Promise<T> {
+  async discord<T>(accessToken: string, path: string, options: DiscordReadOptions = {}): Promise<T> {
     const key = `${accessToken}\n${path}`;
     const pending = this.asking.get(key);
     if (pending) return await pending as T;
-    const asked = this.askDiscord<T>(accessToken, path);
+    const asked = this.askDiscord<T>(accessToken, path, options);
     this.asking.set(key, asked);
     try { return await asked; }
     finally { if (this.asking.get(key) === asked) this.asking.delete(key); }
   }
 
-  private async askDiscord<T>(accessToken: string, path: string, attempt = 1): Promise<T> {
-    const started = Date.now();
+  private async askDiscord<T>(accessToken: string, path: string, options: DiscordReadOptions, attempt = 1): Promise<T> {
+    const started = Date.now(), route = `GET ${path}`;
     const failed = (status: number | null, answer: { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null, extra: Record<string, unknown> = {}) =>
       console.error(JSON.stringify({
         type: "discord_user_failed", path, attempt, ms: Date.now() - started, status,
@@ -749,17 +751,20 @@ export class Auth {
     let response: Response;
     try {
       // Hold dead user tokens at 1,000 refusals in ten minutes, before the node's 1,500 would stop the bots.
-      discordRoom(`GET ${path}`, "user-tokens", false);
+      discordRoom(route, "user-tokens", options.essential === true, options.actor ? { target: path, route, actor: options.actor } : undefined);
       response = await fetch(`${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) });
     } catch (error) {
       failed(null, null, { error: (error as Error).name, ...(error instanceof DiscordHeldError ? { held: true } : {}) });
       throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again", undefined, DISCORD_RETRY_AFTER_S);
     }
-    noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), `GET ${path}`, "user-tokens");
+    const scope = response.headers.get("x-ratelimit-scope");
+    noteDiscordResponse(response.status, scope, route, "user-tokens");
+    if (options.actor && (response.status === 401 || response.status === 403 || (response.status === 429 && scope !== "shared"))) {
+      notePersonRefusal("user-tokens", options.actor);
+    }
     if (response.ok) return await response.json() as T;
     // Discord's JSON error (code, message; a 429's retry_after and global), or null when it isn't JSON (a proxy's page).
     const answer = await response.json().catch(() => null) as { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null;
-    const scope = response.headers.get("x-ratelimit-scope");
     failed(response.status, answer, { ...(scope ? { scope } : {}), ...(answer === null ? { json: false } : {}) });
     if (response.status === 401) {
       const key = sha256(accessToken), session = this.tokenSessions.get(key);
@@ -778,7 +783,7 @@ export class Auth {
       const wait = Math.max(0, Number(answer?.retry_after ?? response.headers.get("retry-after") ?? 1) * 1000) || 1000;
       if (attempt === 1 && wait <= 3000) {
         await new Promise(resolve => setTimeout(resolve, wait));
-        return this.askDiscord<T>(accessToken, path, attempt + 1);
+        return this.askDiscord<T>(accessToken, path, options, attempt + 1);
       }
       const seconds = Math.max(1, Math.ceil(wait / 1000));
       throw new DiscordAnswerError(429, "rate_limited", `Discord is rate limiting this; try again in ${seconds} s`, { status: 429 }, seconds);

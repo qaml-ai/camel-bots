@@ -586,7 +586,12 @@ Code exchanges and people's own Discord reads (the web's and the Activity's, thr
 invalid-request guard before they go out, each under a class of its own (`activity-exchange`, `user-tokens`), and
 report Discord's answer under it. A flood of refusals in one class is held at that class's own ceiling
 (src/discord/invalid-requests.ts, BOT_INVALID_MAX), below the node's, so bots' requests go on. While it's held, a
-sign-in answers 429 `activity_busy`, and a person's Discord read fails as Discord being unavailable does.
+sign-in answers 429 `activity_busy`, and a person's Discord read fails as Discord being unavailable does. People's reads
+also count per person: one account's dead token is held alone at MEMBER_INVALID_MAX (100), long before the class
+fills. The web sign-in callback's own `/users/@me` read never waits on the class. At most
+`ACTIVITY_EXCHANGES_IN_FLIGHT` (20) code exchanges are in flight per node, which bounds a burst from many addresses
+before Discord's first 429 comes back. Only codes Discord refuses (its 4xx but 429) keep their address's place, so
+real people's sign-ins during a Discord outage don't use up an address.
 
 A session in a DM or group DM is never stored: nothing is sealed, and its bearer names no one. It opens no page, and
 only POST /activity/api/app-error takes it (counted by address). The shell doesn't renew it.
@@ -671,10 +676,14 @@ time. A page with `refresh: "live"` (the default) refetches its data every 15 se
   app's one bot. That is Discord's Activity model (the app's developers already receive their users' tokens); we accept
   it. An own app's owner and editors get owner rights in their sessions, which aren't confined to one server, so their
   sessions are only as safe as the app's URL mapping. The comment in `start` says so (src/api/activity.ts).
-- **Junk codes through Discord's proxy.** Codes Discord refuses are limited per address, but Discord's proxy shares
-  its addresses with real people, so junk sent through it could still pause Activity sign-ins from those addresses for
-  a minute. The follow-up: verify Discord's proxy signature headers in real Discord, then key the limits by the signed
-  user.
+- **Activity sign-ins can be slowed.** Someone holding many IPv6 /64s, or sending junk codes through Discord's proxy
+  (whose addresses real people share), can still slow Activity sign-ins on a node, a minute at a time. No data is
+  exposed and bots are unaffected. The follow-up: verify Discord's proxy signature headers in real Discord, then key the
+  limits by the signed user.
+- **Older sign-in paths don't ask the guard yet.** Outside this feature, Auth.token (web sign-in's code exchange),
+  src/discord/install.ts, src/discord/authorizations.ts, src/discord/apps.ts's client-secret check and
+  src/api/roblox-link.ts's Discord sign-in call Discord's token endpoint without the invalid-request guard's room
+  check. That's a platform follow-up.
 - **The per-address limits' client cap.** The session route's per-address limit is a `ClientLimit`, which keeps at
   most 10,000 clients a minute and refuses new ones past that, as every ClientLimit in the API does. A flood from more
   than 10,000 /64s in one minute could refuse others' sign-ins until the minute ends. (The refused-codes count evicts

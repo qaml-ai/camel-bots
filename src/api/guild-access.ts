@@ -87,7 +87,7 @@ export class GuildAccess {
     if (typeof (viewer as GuildViewer).guilds === "function") return viewer as GuildViewer;
     const session = viewer as Session;
     return { key: session.id, user: session.user,
-      guilds: async () => this.auth.discord(await this.auth.accessToken(session), "/users/@me/guilds") };
+      guilds: async () => this.auth.discord(await this.auth.accessToken(session), "/users/@me/guilds", { actor: session.user.id }) };
   }
 
   /** The servers the person is in now (any member), from the same Discord call as `managedGuilds`, failing closed the same way. */

@@ -197,7 +197,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** The guilds the user manages (owner, Administrator or Manage Server: `managesGuild`), as Discord says now. */
   const managed = async (session: Session) => {
     if (config.guildAccess) return config.guildAccess.managedGuilds(session, { requireDiscord: true });
-    const guilds = await auth.discord<Array<{ id: string; name: string; icon: string | null; owner?: boolean; permissions?: string }>>(await auth.accessToken(session), "/users/@me/guilds");
+    const guilds = await auth.discord<Array<{ id: string; name: string; icon: string | null; owner?: boolean; permissions?: string }>>(await auth.accessToken(session), "/users/@me/guilds", { actor: session.user.id });
     return guilds.filter(managesGuild);
   };
   const managedGuild = async (session: Session, guild: string) => {

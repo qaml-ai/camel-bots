@@ -90,6 +90,7 @@ const tokenAnswer = z.object({ access_token: z.string().min(1), expires_in: z.nu
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const unauthorized = () => new ApiError(401, "unauthenticated", "Open this again in Discord.");
 const badCode = () => new ApiError(401, "activity_code", "Couldn't sign you in through Discord. Open it again.");
+const exchangeBusy = () => tooMany("activity_busy", "Too many people are opening this right now. Try again in a minute.", 60);
 const outsideInstance = () => new ApiError(403, "activity_instance", "You're not in this Activity. Open it again.");
 const discordUnavailable = () => new ApiError(503, "discord_unavailable", "Couldn't reach Discord. Try again in a moment.", undefined, 5);
 const forbidden = () => new ApiError(403, "page_forbidden", "You no longer have access");
@@ -104,11 +105,14 @@ export function checkActivityGuild(guild: string, given: string | null | undefin
 }
 
 /**
- * Code exchanges a minute per address (an IPv6 /64) that Discord didn't accept, or hasn't answered yet. Each reserves
- * its place before it goes out, so requests sent at once can't all pass, and gets it back when Discord accepts the code
- * (or when nothing was sent), so junk codes can't lock real people out.
+ * Code exchanges a minute per address (an IPv6 /64) that Discord refused (its 4xx but 429), or hasn't answered yet.
+ * Each reserves its place before it goes out, so requests sent at once can't all pass. It gets the place back when
+ * Discord accepts the code, rate-limits, fails or times out, or when nothing was sent: junk codes can't lock real people
+ * out, and an outage doesn't use up an address.
  */
 export const ACTIVITY_REFUSED_CODES_PER_MINUTE = 20;
+/** The most code exchanges in flight per node: bounds a burst from many /64s before Discord's first 429 comes back. */
+export const ACTIVITY_EXCHANGES_IN_FLIGHT = 20;
 /** Bot choices a minute per Discord user: each checks the person's rights, and may read the instance from Discord. */
 export const ACTIVITY_CHOICES_PER_MINUTE = 10;
 const MAX_REFUSED_ADDRESSES = 10_000;
@@ -118,6 +122,7 @@ function addressNetwork(address: string) {
   return isIPv6(address) ? Buffer.from(addressBytes(address)!).toString("hex", 0, 8) + "/64" : address;
 }
 
+/** Reserve by address because we only learn who sent the code after the exchange succeeds. */
 export class RefusedCodes {
   private readonly key = randomBytes(32);
   private readonly counts = new Map<string, number>();
@@ -171,6 +176,7 @@ export class Activities {
   private sweptAt = 0;
   /** A token endpoint 429 makes every app on this node wait. */
   private exchangesHeldUntil = 0;
+  private exchangesInFlight = 0;
 
   constructor(options: Options) {
     this.options = options;
@@ -201,17 +207,23 @@ export class Activities {
       issued = clock();
       // Hold refused sign-ins at 1,000 in ten minutes, before the node's 1,500 would stop the bots.
       discordRoom("POST /oauth2/token", "activity-exchange", false);
+      if (this.exchangesInFlight >= ACTIVITY_EXCHANGES_IN_FLIGHT) {
+        limitHit("activity_exchanges_in_flight", null, null, ACTIVITY_EXCHANGES_IN_FLIGHT);
+        throw exchangeBusy();
+      }
+      this.exchangesInFlight++;
       sent = true;
       response = await (this.options.fetch ?? fetch)(`${discord.apiBase ?? DEFAULT_API_BASE}/oauth2/token`, {
         method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, redirect: "error", signal: AbortSignal.timeout(10_000),
         body: new URLSearchParams({ client_id: app, client_secret: secret, grant_type: "authorization_code", code }),
       });
     } catch (error) {
-      if (error instanceof DiscordHeldError) throw tooMany("activity_busy", "Too many people are opening this right now. Try again in a minute.", 60);
+      if (error instanceof DiscordHeldError) throw exchangeBusy();
       if (sent) throw discordUnavailable();
       throw error;
     } finally {
-      if (!sent || response?.ok) this.refusedCodes.refund(network, reservedAt);
+      if (sent) this.exchangesInFlight--;
+      if (!response || response.status < 400 || response.status === 429 || response.status >= 500) this.refusedCodes.refund(network, reservedAt);
     }
     noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), "POST /oauth2/token", "activity-exchange");
     const answer: unknown = await response.json().catch(() => null); // A 4xx can be empty. A 429's wait can come in the header.
@@ -313,7 +325,7 @@ export class Activities {
     const user = { id: row.user_id, name: row.user_name || row.user_id, avatarUrl: null };
     return this.makeViewer(row, row.id, user, async () => {
       const token = await this.options.vault.open(`activity:${row.id}`, row.discord_token);
-      try { return await this.options.auth.discord<Awaited<ReturnType<GuildViewer["guilds"]>>>(token, "/users/@me/guilds"); }
+      try { return await this.options.auth.discord<Awaited<ReturnType<GuildViewer["guilds"]>>>(token, "/users/@me/guilds", { actor: row.user_id }); }
       catch (error) {
         if (!(error instanceof ApiError && error.status === 401)) throw error;
         // Activity tokens have no refresh token. The shell needs a new session.
@@ -461,7 +473,7 @@ export class Activities {
       stage = "settle";
       const bearer = randomBytes(32).toString("hex"), id = sha256(bearer);
       const user = { id: me.id, name: me.global_name ?? me.username, avatarUrl: avatarUrl(me), locale: me.locale ?? null };
-      const viewer = this.makeViewer(place, id, user, () => auth.discord(token.access_token, "/users/@me/guilds"));
+      const viewer = this.makeViewer(place, id, user, () => auth.discord(token.access_token, "/users/@me/guilds", { actor: me.id }));
       const { bot, page, empty, via } = await this.settle(place, viewer);
       let guild: Contract.ActivitySessionResponse["guild"] = null;
       let expiresAt: Date;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { Activities, ACTIVITY_REFUSED_CODES_PER_MINUTE, RefusedCodes, sweepActivities } from "../src/api/activity.ts";
+import { Activities, ACTIVITY_EXCHANGES_IN_FLIGHT, ACTIVITY_REFUSED_CODES_PER_MINUTE, RefusedCodes, sweepActivities } from "../src/api/activity.ts";
 import { createApi } from "../src/api/api.ts";
 import { Auth } from "../src/api/auth.ts";
 import type { Bots } from "../src/api/bots.ts";
@@ -164,14 +164,16 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const auth = Object.assign(new Auth({ db, publicUrl: origin, clientId: APP, clientSecret: secret, sessionSecret: secret, apiBase }), {
       session: async () => { state.cookies++; return { id: "web-session", user: { id: MEMBER, name: people[0].name, avatarUrl: null } }; },
       accessToken: async () => people[0].token,
-      discord: async (token: string, path: string) => {
+      discord: async (token: string, path: string, options?: { actor?: string; essential?: boolean }) => {
         const person = people.find(p => p.token === token);
         assert.ok(person);
         if (path === "/users/@me") {
+          assert.equal(options, undefined);
           state.meReads++;
           return { id: person.id, username: "username", global_name: person.name, avatar: "person-avatar", locale: "fr" };
         }
         assert.equal(path, "/users/@me/guilds"); state.guildReads++;
+        assert.deepEqual(options, { actor: person.id });
         if (person.revoked) throw new ApiError(401, "unauthenticated", "Discord no longer accepts this sign-in: sign in again");
         if (state.guildFailure) throw state.guildFailure;
         return structuredClone(person.guilds);
@@ -304,23 +306,26 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     assert.equal(counts.responses, 2); assert.equal(counts.limited, 1);
     assert.deepEqual(counts.routes, { "POST /oauth2/token": 1 });
 
-    // Only Discord's 429 spent a slot. The two local holds and the 2xx were refunded.
+    // The 429, the two local holds and the 2xx all left the address its full allowance.
     f.state.exchangeReply = () => Response.json({ error: "invalid_grant" }, { status: 400 });
-    for (let i = 0; i < 19; i++) badCode(await f.start());
+    for (let i = 0; i < 20; i++) badCode(await f.start());
     fails(await f.start(), 429, "activity_busy");
   });
-  await t.test("a missing own secret is refunded, while outages and timeouts spend slots", async t => {
+  await t.test("a missing own secret, outages and timeouts leave the address its full allowance", async t => {
     t.mock.method(console, "log", () => {});
     t.mock.method(apps, "clientSecret", async () => null);
     const f = fixture();
     badCode(await f.start(OWN));
     assert.equal(f.state.exchanges, 0);
     f.state.exchangeReply = () => new Response(null, { status: 503 });
-    for (let i = 0; i < 19; i++) fails(await f.start(), 503, "discord_unavailable");
+    for (let i = 0; i < 25; i++) fails(await f.start(), 503, "discord_unavailable");
     f.state.exchangeReply = () => { throw new DOMException("Timed out", "TimeoutError"); };
-    fails(await f.start(), 503, "discord_unavailable");
+    for (let i = 0; i < 25; i++) fails(await f.start(), 503, "discord_unavailable");
+    assert.equal(f.state.exchanges, 50);
+    f.state.exchangeReply = () => new Response(null, { status: 400 });
+    for (let i = 0; i < 20; i++) badCode(await f.start());
     fails(await f.start(), 429, "activity_busy");
-    assert.equal(f.state.exchanges, 20);
+    assert.equal(f.state.exchanges, 70);
   });
   await t.test("OAuth waits, bad JSON and outages give bounded retry answers", async () => {
     const g = fixture();
@@ -919,6 +924,34 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
       if (r.status === 401) badCode(r);
       else fails(r, 429, "activity_busy");
     }
+  });
+  await t.test("only 20 exchanges can be in flight across different addresses", async t => {
+    t.mock.method(console, "log", () => {});
+    const f = fixture();
+    assert.equal(ACTIVITY_EXCHANGES_IN_FLIGHT, 20);
+    f.state.exchangeReply = async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return new Response(null, { status: 400 });
+    };
+    const attempt = (i: number) => f.request("/session", { app: APP, code: f.people[0].code, instance: "voice:1" }, undefined,
+      { "cf-connecting-ip": `2001:db8:0:${i}::1` });
+    const answers = await Promise.all(Array.from({ length: 21 }, (_, i) => attempt(i)));
+    assert.equal(f.state.exchanges, 20);
+    const held = answers.findIndex(r => r.status === 429);
+    assert.ok(held >= 0);
+    for (const [i, r] of answers.entries()) {
+      if (i !== held) badCode(r);
+      else {
+        fails(r, 429, "activity_busy", "Too many people are opening this right now. Try again in a minute.");
+        assert.equal(r.retry, "60");
+      }
+    }
+    f.state.exchangeReply = null;
+    assert.equal((await attempt(held)).status, 200);
+    // The held exchange never went out. This address can still spend all 20 slots.
+    f.state.exchangeReply = () => new Response(null, { status: 400 });
+    for (let i = 0; i < 20; i++) badCode(await attempt(held));
+    assert.equal(f.state.exchanges, 41);
   });
   await t.test("the exchange guard holds sign-ins before fetch and refunds the reservation", async t => {
     t.mock.method(console, "log", () => {});
