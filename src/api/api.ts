@@ -1,5 +1,6 @@
 import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
 import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PublicPageCallInput, PublicPageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageKit, pageScope, publicPageScope, refusePublicPreview } from "./page-routes.ts";
+import { Activities, ActivityBots, ActivityChooseInput, ActivityChosen, ActivityPages, ActivityPageView, ActivitySession, ActivitySessionInput, activityGuild, checkActivityGuild, type ActivityConfig } from "./activity.ts";
 import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS } from "../shared/creators.ts";
@@ -64,6 +65,10 @@ const ConfigEmoji = z.object({ id: S.ConfigRole.shape.id, name: z.string(), anim
 const ConfigEmojis = z.object({ emojis: z.array(ConfigEmoji) }).meta({ id: "ConfigEmojis" });
 const PreviewConfigTargets = S.ConfigTargets.extend({ emojis: z.array(ConfigEmoji) }).meta({ id: "PreviewConfigTargets" });
 
+// The Activity supplies its own guild. A browser may repeat it.
+const ActivityPageDataInput = PublicPageDataInput.partial({ guild: true }).meta({ id: "ActivityPageDataInput" });
+const ActivityPageCallInput = PublicPageCallInput.partial({ guild: true }).meta({ id: "ActivityPageCallInput" });
+
 export interface ApiConfig {
   /** The clock the per-minute client limits read (default Date.now): a test pins it, so a minute never rolls mid-test. */
   now?: () => number;
@@ -124,6 +129,8 @@ export interface ApiConfig {
   creators?: Creators;
   /** Server settings and page viewers (src/api/guild-access.ts): absent, those routes answer 503. */
   guildAccess?: GuildAccess;
+  /** Discord Activities. Without this, /activity/api answers 503. */
+  activity?: ActivityConfig;
   pagesEnabled?: boolean;
   pageImageHost?: string;
   pagePictures?: PagePictures;
@@ -268,8 +275,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const testServerEvents = new ClientLimit(TEST_SERVER_EVENTS_PER_MINUTE, clock);
   const creatorVideos = new ClientLimit(10, clock);
   const rewardRedemptions = new ClientLimit(10, clock);
-  /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
+  /**
+   * POST /api/app-error and /activity/api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send
+   * one). An Activity's client is its person when it has a session: everyone in Discord comes through its proxy's addresses.
+   */
   const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT, clock);
+  const checkAppErrorLimit = (key: string) => {
+    if (!appErrors.take(key)) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
+  };
   const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
@@ -1193,7 +1206,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("POST", "/api/app-error", async (request, _params, context) => {
     const report = await body(request, S.AppError);
-    if (!appErrors.take(clientIp(request))) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
+    checkAppErrorLimit(clientIp(request));
     auth.appError(context.session?.user.id ?? null, report, request);
     return new Response(null, { status: 204 });
   });
@@ -1552,6 +1565,61 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return json(await pages.call(session, bot, { ...input, preview: false, as: undefined }));
   });
   const imageGuard = new PageGuard();
+  const activities = config.activity && pages ? new Activities({ ...config.activity, auth, pages, apps: config.apps, discord: config.discord, clock }) : null;
+  if (activities && pages) {
+    pages.setActivityViewers((hash, user, bot) => activities.viewerFromHash(hash, user, bot));
+    const pageSession = async (request: Request) => {
+      const row = await activities.session(request), guild = activityGuild(row);
+      publicPageScope(request);
+      for (const given of new URL(request.url).searchParams.getAll("guild")) checkActivityGuild(guild, given);
+      return { row, guild, bot: activities.pageBot(row), viewer: activities.viewer(row) };
+    };
+    route("POST", "/activity/api/session", async request => json(await activities.start(request)));
+    route("POST", "/activity/api/app-error", async request => {
+      const report = await body(request, S.AppError);
+      const row = await activities.session(request).catch(() => null);
+      checkAppErrorLimit(row ? `activity:${row.user_id}` : clientIp(request));
+      auth.appError(row?.user_id ?? null, report, request, "activity");
+      return new Response(null, { status: 204 });
+    });
+    route("GET", "/activity/api/bots", async request => json(await activities.bots(await activities.session(request))));
+    route("POST", "/activity/api/bot", async request => {
+      const row = await activities.session(request);
+      activityGuild(row);
+      return json(await activities.choose(row, (await body(request, ActivityChooseInput)).bot));
+    });
+    route("GET", "/activity/api/pages", async request => {
+      const { row, viewer, bot, guild } = await pageSession(request);
+      return json({ pages: await pages.list(viewer, bot, { guild, preview: false }), imageKey: activities.imageKey(row.id) });
+    });
+    route("GET", "/activity/api/pages/:page", async (request, params) => {
+      const query = new URL(request.url).searchParams;
+      if (params.page === "img" && query.has("u")) {
+        const row = await activities.imageSession(query.get("k"));
+        activityGuild(row);
+        imageGuard.take("page-images", row.user_id);
+        return pageImage(request, config.pageImageHost, fetch, row.user_id);
+      }
+      const { row, viewer, bot, guild } = await pageSession(request);
+      return json({ ...await pages.tree(viewer, bot, params.page, { guild, preview: false }, pageKit(request)),
+        ...(config.pageImageHost ? { imageHost: config.pageImageHost } : {}), imageKey: activities.imageKey(row.id) });
+    });
+    route("POST", "/activity/api/pages/data", async request => {
+      const { viewer, bot, guild } = await pageSession(request);
+      const input = await body(request, ActivityPageDataInput);
+      refusePublicPreview(input);
+      checkActivityGuild(guild, input.guild);
+      return json(await pages.data(viewer, bot, { ...input, guild, preview: false, as: undefined }));
+    });
+    route("POST", "/activity/api/pages/call", async request => {
+      const { row, viewer, bot, guild } = await pageSession(request);
+      const input = await body(request, ActivityPageCallInput);
+      refusePublicPreview(input);
+      checkActivityGuild(guild, input.guild);
+      await activities.checkInstance(row);
+      return json(await pages.call(viewer, bot, { ...input, guild, preview: false, as: undefined }));
+    });
+  }
   route("GET", "/api/pages/img", async (request, _params, context) => {
     if (config.pagesEnabled === false) throw notFound("Pages are disabled");
     const session = signedIn(context);
@@ -1943,17 +2011,26 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       }
       // The code-scoped dashboard and page routes check sign-in before resolving even the public-links service.
       if (publicRoute && !/^\/api\/public-bots\/[^/]+\/(?:dashboard$|pages(?:\/|$))/.test(path)) publicLinks();
-      const isApi = publicRoute || path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
+      const activityRoute = /^\/activity\/api(?:\/|$)/.test(path);
+      if (activityRoute && (config.pagesEnabled === false || !activities)) {
+        const error = config.pagesEnabled === false ? new ApiError(404, "pages_off", "Pages are disabled")
+          : new ApiError(503, "activity_unavailable", "Activities are not configured on this server");
+        if (path === "/activity/api/session" && request.method === "POST") console.log(JSON.stringify({ type: "activity_session_failed", app: null, stage: "app", reason: error.code }));
+        throw error;
+      }
+      const isApi = activityRoute || publicRoute || path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
         || (path === "/new" && (url.searchParams.has("prompt") || url.searchParams.has("ref")));
       if (!isApi) return null;
       // A tip's Stop these form (TIPS_STOP_PATH) is from an email, signed by its token; the held sign-in's form and the
       // install's channel picker, pages' own, check where they came from in their routes.
-      if (mutation(request.method) && path !== TIPS_STOP_PATH && path !== FINISH_SIGNIN_PATH && path !== INSTALL_PICK_PATH) {
+      // /activity/api reads no cookie: its requests carry an OAuth code, a bearer or nothing, so there's no ambient
+      // credential for another site to ride, and the cookie CSRF check doesn't apply.
+      if (!activityRoute && mutation(request.method) && path !== TIPS_STOP_PATH && path !== FINISH_SIGNIN_PATH && path !== INSTALL_PICK_PATH) {
         const from = request.headers.get("origin");
         if (!request.headers.get("x-requested-with") || (from !== null && from !== origin)) throw new ApiError(403, "csrf", "Cross-site request refused");
       }
       const handle = async () => {
-        const context: Context = { session: await auth.session(request) };
+        const context: Context = { session: activityRoute ? null : await auth.session(request) };
         // camel-builder's chat: @camelai/run's agent handler, which checks the session itself.
         if (path === CHAT_PATH || path.startsWith(CHAT_PATH + "/")) return await builder().handleChat(request, context.session?.user.id);
         const found = match(request.method, path);
@@ -1965,7 +2042,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       // nothing, except public-link's idempotent own-app insert. /auth/ and the add pages' GETs are not reads (an OAuth
       // code works once). What its routes change on a
       // bot is recorded as made on the web (src/api/bot-changes.ts).
-      return await changesVia("web", () => request.method === "GET" && path.startsWith("/api/") ? retrying(handle) : handle());
+      return await changesVia("web", () => request.method === "GET" && (activityRoute || path.startsWith("/api/")) ? retrying(handle) : handle());
     } catch (error) {
       if (error instanceof ApiError) return errorResponse(error);
       if (error instanceof AppError || error instanceof ProfileError) return errorResponse(new ApiError(error.status, error.code, error.message));
@@ -2112,6 +2189,15 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/public-bots/{code}/pages/{page}", summary: "A released page pruned for the signed-in viewer through a public code", query: { guild: "Installed server id" }, response: PageView },
   { method: "POST", path: "/api/public-bots/{code}/pages/data", summary: "Read-only page data through a public code; no preview or view-as", body: PublicPageDataInput, response: PageDataResult.array() },
   { method: "POST", path: "/api/public-bots/{code}/pages/call", summary: "Page method through a public code with fresh authorization and call-id dedupe", body: PublicPageCallInput, response: PageCallResult },
+  { method: "POST", path: "/activity/api/session", summary: "Open a session with a Discord Activity authorization code. Reads no cookie.", body: ActivitySessionInput, response: ActivitySession },
+  { method: "POST", path: "/activity/api/app-error", summary: "Report an Activity startup or page error. A live bearer identifies the person. Anonymous reports count by address. Reads no cookie. Returns 429 app_error_limited after ten reports a minute.", body: S.AppError, status: 204 },
+  { method: "GET", path: "/activity/api/bots", summary: "List bots this person can open. Takes Authorization: Bearer <session>. Reads no cookie.", response: ActivityBots },
+  { method: "POST", path: "/activity/api/bot", summary: "Choose a bot for this session. Takes Authorization: Bearer <session>. Reads no cookie.", body: ActivityChooseInput, response: ActivityChosen },
+  { method: "GET", path: "/activity/api/pages", summary: "List this bot's released pages and return the session's image key. Takes Authorization: Bearer <session>. Reads no cookie.", response: ActivityPages },
+  { method: "GET", path: "/activity/api/pages/{page}", summary: "Read a page tree and its image key. Takes Authorization: Bearer <session>. Reads no cookie.", query: { kit: "The kit the Activity draws" }, response: ActivityPageView },
+  { method: "POST", path: "/activity/api/pages/data", summary: "Read page data for this server. Takes Authorization: Bearer <session>. Reads no cookie.", body: ActivityPageDataInput, response: PageDataResult.array() },
+  { method: "POST", path: "/activity/api/pages/call", summary: "Call a page method from this Activity. Takes Authorization: Bearer <session>. Reads no cookie.", body: ActivityPageCallInput, response: PageCallResult },
+  { method: "GET", path: "/activity/api/pages/img", summary: "Read a page image. Takes the tree's image key in place of Authorization: Bearer <session>. Reads no cookie.", query: { u: "Allowed image URL", k: "This session's image key" }, produces: "image/*" },
   { method: "GET", path: "/api/pages/img", summary: "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials", query: { u: "Allowed image URL" }, produces: "image/*" },
   { method: "GET", path: "/api/bots/{id}/config", summary: "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases", response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels, roles, emojis and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only", response: PreviewConfigTargets },

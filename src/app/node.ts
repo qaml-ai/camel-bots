@@ -71,6 +71,7 @@ import { Versions } from "./versions.ts";
 import { Webhooks, WEBHOOK_LIMITS } from "./webhooks.ts";
 import { TemplateStarts, type TemplateStartsMode } from "../api/template-starts.ts";
 import { GuildAccess } from "../api/guild-access.ts";
+import { sweepActivities } from "../api/activity.ts";
 import { createApi } from "../api/api.ts";
 import { CreditLedger } from "./credit-ledger.ts";
 import { BotJourney } from "../journey/journey.ts";
@@ -1031,7 +1032,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
     const pageImageHost = process.env.PAGES_IMAGE_HOST;
-    api = createApi({ publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
+    // Discord Activities (src/api/activity.ts): their sessions seal people's Discord tokens with the own apps' vault.
+    const activity = config.apps ? { db, vault: config.apps.vault, secret: config.web.sessionSecret, rest: async (app: string) => app === config.discord.applicationId ? rest : (await apps!.client(app)).rest } : undefined;
+    api = createApi({ activity, publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -1452,6 +1455,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     void authorizations?.sweep()
       .then(gone => { if (gone) console.log(JSON.stringify({ type: "authorizations_swept", gone })); })
       .catch(error => console.error(JSON.stringify({ type: "authorizations_sweep_failed", error: (error as Error).message })));
+    void sweepActivities(db)
+      .then(gone => { if (gone.sessions || gone.launches || gone.instances) console.log(JSON.stringify({ type: "activity_swept", ...gone })); })
+      .catch(error => console.error(JSON.stringify({ type: "activity_sweep_failed", error: (error as Error).message })));
   }, 3600_000);
   prune.unref();
   // ctx.ai's counts, a minute at a time, for the watcher's ai_calls_failing; and the OAuth steps' once their hour is over.

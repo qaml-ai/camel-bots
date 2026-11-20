@@ -1,0 +1,408 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { installedBots } from "../app/bot-config.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
+import { avatarUrl, DEFAULT_API_BASE, SNOWFLAKE } from "../discord/api.ts";
+import { AppUnavailable, type DiscordApps } from "../discord/apps.ts";
+import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
+import type { TokenVault } from "../discord/vault.ts";
+import { accountBanned, accountBannedError, assertAccountNotBanned } from "../app/bans.ts";
+import { limitHit } from "../ops/limit-hits.ts";
+import { ACTIVITY_LAUNCH_MS, ACTIVITY_SCOPES, ACTIVITY_SESSION_MS } from "../shared/activity.ts";
+import type * as Contract from "../shared/activity.ts";
+import type { PageTree } from "../shared/pages/tree.ts";
+import type { BotManifest } from "../types.ts";
+import { avatarUrl as appAvatarUrl } from "./apps.ts";
+import type { Auth, User } from "./auth.ts";
+import { ClientLimit } from "./client-limit.ts";
+import type { GuildViewer } from "./guild-access.ts";
+import { ApiError, badRequest, body, tooMany } from "./http.ts";
+import { clientIp } from "./oauth.ts";
+import { PageGuard, PageSummary, PageView, type PageRoutes } from "./page-routes.ts";
+import { hasPageAt, releasedPageAvailability } from "./pages.ts";
+
+const snowflake = z.string().regex(SNOWFLAKE);
+const ActivityInstance = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/);
+export const ActivitySessionInput = z.object({ app: snowflake, code: z.string().min(1).max(512), instance: ActivityInstance }).meta({ id: "ActivitySessionInput" });
+export const ActivityBot = z.object({
+  id: z.string(), name: z.string(), avatarUrl: z.string().nullable(), avatarEmoji: z.string().nullable().optional(),
+  avatarColor: z.string().nullable().optional(), rights: z.enum(["owner", "manager", "member"]),
+}).meta({ id: "ActivityBot" });
+export const ActivitySession = z.object({
+  session: z.string(), expiresAt: z.string(), accessToken: z.string(),
+  user: z.object({ id: z.string(), name: z.string(), avatarUrl: z.string().nullable(), locale: z.string().nullable() }),
+  guild: z.object({ id: z.string(), name: z.string(), iconUrl: z.string().nullable() }).nullable(),
+  bot: ActivityBot.nullable(), page: z.string().nullable(), empty: z.enum(["dm", "no_bots"]).nullable(),
+}).meta({ id: "ActivitySession" });
+export const ActivityBots = z.object({ bots: ActivityBot.array() }).meta({ id: "ActivityBots" });
+export const ActivityChooseInput = z.object({ bot: z.string() }).meta({ id: "ActivityChooseInput" });
+export const ActivityChosen = z.object({ bot: ActivityBot, page: z.string().nullable() }).meta({ id: "ActivityChosen" });
+export const ActivityPages = z.object({ pages: PageSummary.array(), imageKey: z.string() }).meta({ id: "ActivityPages" });
+export const ActivityPageView = PageView.extend({ imageKey: z.string() }).meta({ id: "ActivityPageView" });
+
+type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
+type Check<T extends true> = T;
+type Contracts = Check<
+  Same<z.infer<typeof ActivitySessionInput>, Contract.ActivitySessionRequest> |
+  Same<z.infer<typeof ActivitySession>, Contract.ActivitySessionResponse> |
+  Same<z.infer<typeof ActivityBot>, Contract.ActivityBot> |
+  Same<z.infer<typeof ActivityBots>, Contract.ActivityBotsResponse> |
+  Same<z.infer<typeof ActivityChooseInput>, Contract.ActivityChooseRequest> |
+  Same<z.infer<typeof ActivityChosen>, Contract.ActivityChooseResponse> |
+  Same<z.infer<typeof ActivityPages>, Contract.ActivityPagesResponse<z.infer<typeof PageSummary>>> |
+  Same<z.infer<typeof ActivityPageView>, z.infer<typeof PageView> & Contract.ActivityPagesExtra>
+>;
+
+export interface ActivityConfig {
+  db: Db;
+  /** Seals each session's Discord token with the own apps' vault. */
+  vault: TokenVault;
+  /** Keys the image links' HMAC with the web's session secret. */
+  secret: string;
+  /** The shared or own app's bot REST client. */
+  rest: (app: string) => Promise<Pick<DiscordRest, "request">>;
+  /** The OAuth token endpoint's fetch. */
+  fetch?: typeof fetch;
+}
+type Options = ActivityConfig & {
+  auth: Pick<Auth, "discord">; pages: PageRoutes; apps?: Pick<DiscordApps, "clientSecret" | "dropClientSecret">;
+  discord: { clientId: string; clientSecret: string; apiBase?: string }; clock: () => number;
+};
+type Place = { app: string; instance: string; guild: string | null; channel: string | null };
+type SessionRow = Place & { id: string; user_id: string; user_name: string; bot: string | null; discord_token: string };
+type LiveRow = SessionRow & { bot_on_app: boolean };
+type BotRow = { id: string; name: string; bot_user_id: string | null; avatar: string | null; avatar_emoji: string | null; avatar_color: string | null };
+type Choice = { bot: Contract.ActivityBot | null; page: string | null; empty: Contract.ActivityEmpty | null; via: "launch" | "own_app" | "instance" | "only" | null };
+
+const discordUser = z.object({ id: snowflake, username: z.string(), global_name: z.string().nullish(), avatar: z.string().nullish(), locale: z.string().nullish() });
+const instanceAnswer = z.object({
+  application_id: snowflake, instance_id: ActivityInstance, users: z.array(snowflake),
+  location: z.object({ guild_id: snowflake.nullish(), channel_id: snowflake }),
+});
+type Instance = z.infer<typeof instanceAnswer>;
+const tokenAnswer = z.object({ access_token: z.string().min(1), expires_in: z.number().positive(), scope: z.string().default("") });
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+const unauthorized = () => new ApiError(401, "unauthenticated", "Open this again in Discord.");
+const wrongApp = () => new ApiError(403, "activity_app", "This app can't open bots' screens.");
+const badCode = () => new ApiError(401, "activity_code", "Couldn't sign you in through Discord. Open it again.");
+const discordUnavailable = () => new ApiError(503, "discord_unavailable", "Couldn't reach Discord. Try again in a moment.", undefined, 5);
+const forbidden = () => new ApiError(403, "page_forbidden", "You no longer have access");
+const liveSessions = `select s.*, b.app is not distinct from nullif(s.app, $2) as bot_on_app
+  from activity_sessions s left join discord_bots b on b.bot = s.bot where s.expires_at > now()`;
+export function activityGuild(row: Place): string {
+  if (row.guild === null) throw new ApiError(400, "activity_dm", "Bots' screens open in servers, not in DMs.");
+  return row.guild;
+}
+export function checkActivityGuild(guild: string, given: string | null | undefined) {
+  if (given != null && given !== guild) throw badRequest("This Activity is for another server.");
+}
+
+export class Activities {
+  private readonly options: Options;
+  private readonly addresses: ClientLimit;
+  private readonly users: ClientLimit;
+  private readonly guard = new PageGuard();
+  private readonly imageSecret: Buffer;
+  private readonly instances = new Map<string, { at: number; value: Instance | null }>();
+  private readonly pending = new Map<string, Promise<Instance | null>>();
+  private sweptAt = 0;
+  /** When each app can exchange codes again after a Discord 429. */
+  private readonly exchangesHeldUntil = new Map<string, number>();
+
+  constructor(options: Options) {
+    this.options = options;
+    // Discord's proxy shares one address across people. Only a flood should spend the web sign-in's OAuth budget.
+    this.addresses = new ClientLimit(600, options.clock);
+    this.users = new ClientLimit(10, options.clock);
+    this.imageSecret = createHmac("sha256", options.secret).update("activity image key").digest();
+  }
+
+  private async exchange(app: string, code: string, secret: string) {
+    const { discord, apps, clock } = this.options;
+    const now = clock();
+    for (const [id, until] of this.exchangesHeldUntil) if (until <= now) this.exchangesHeldUntil.delete(id);
+    const held = this.exchangesHeldUntil.get(app);
+    if (held !== undefined) throw tooMany("rate_limited", "Discord is busy. Try again shortly.", (held - now) / 1000);
+    let response: Response, answer: unknown;
+    try {
+      response = await (this.options.fetch ?? fetch)(`${discord.apiBase ?? DEFAULT_API_BASE}/oauth2/token`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, redirect: "error", signal: AbortSignal.timeout(10_000),
+        body: new URLSearchParams({ client_id: app, client_secret: secret, grant_type: "authorization_code", code }),
+      });
+      answer = await response.json().catch(() => {
+        if (response.status !== 429) throw discordUnavailable();
+        return null; // Discord's wait can also come in the header.
+      });
+    } catch { throw discordUnavailable(); }
+    if (response.status === 429) {
+      const said = Number((answer as { retry_after?: unknown } | null)?.retry_after ?? response.headers.get("retry-after"));
+      // At most a minute, so a wrong answer can't stop Activity sign-ins on this node for longer.
+      const wait = Math.min(60, Number.isFinite(said) && said > 0 ? said : 1);
+      this.exchangesHeldUntil.set(app, Math.max(this.exchangesHeldUntil.get(app) ?? 0, clock() + wait * 1000));
+      throw tooMany("rate_limited", "Discord is busy. Try again shortly.", wait);
+    }
+    if (response.status >= 400 && response.status < 500) {
+      if ((answer as { error?: unknown } | null)?.error === "invalid_client") {
+        if (app === discord.clientId) {
+          console.error(JSON.stringify({ type: "activity_client_rejected", app, status: response.status }));
+          throw discordUnavailable();
+        }
+        await apps!.dropClientSecret(app);
+        throw wrongApp();
+      }
+      throw badCode();
+    }
+    const token = tokenAnswer.safeParse(answer);
+    if (!response.ok || !token.success) throw discordUnavailable();
+    const scopes = token.data.scope.split(" ");
+    if (!ACTIVITY_SCOPES.every(scope => scopes.includes(scope))) throw new ApiError(403, "activity_scopes", "Allow access to your servers to open this.");
+    return token.data;
+  }
+
+  private async readInstance(app: string, instance: string) {
+    // A URL would resolve either of these to a different Discord endpoint.
+    if (instance === "." || instance === "..") return null;
+    let answer: unknown;
+    try {
+      const client = await this.options.rest(app);
+      answer = await client.request("GET", `/applications/${app}/activity-instances/${instance}`);
+    } catch (error) {
+      if (error instanceof DiscordApiError && error.status === 404) return null;
+      if (error instanceof AppUnavailable) throw wrongApp();
+      throw discordUnavailable();
+    }
+    const result = instanceAnswer.safeParse(answer);
+    if (!result.success) throw discordUnavailable();
+    return result.data.application_id === app && result.data.instance_id === instance ? result.data : null;
+  }
+
+  /** Starts and bot choices ask Discord unless a read is in flight. Page calls can use the last answer. */
+  private instance(app: string, instance: string, user: string, fresh: boolean) {
+    const key = JSON.stringify([app, instance]), now = Date.now();
+    if (now - this.sweptAt >= 1000) {
+      this.sweptAt = now;
+      for (const [key, row] of this.instances) if (now - row.at >= 15_000) this.instances.delete(key);
+    }
+    const pending = this.pending.get(key);
+    if (pending) return pending;
+    const cached = this.instances.get(key);
+    if (!fresh && cached && now - cached.at < 15_000 && (cached.value?.users.includes(user) || now - cached.at <= 2000)) return Promise.resolve(cached.value);
+    this.instances.delete(key);
+    const read = this.readInstance(app, instance).then(value => {
+      this.instances.set(key, { value, at: now });
+      return value;
+    }).finally(() => this.pending.delete(key));
+    this.pending.set(key, read);
+    return read;
+  }
+
+  async checkInstance(row: SessionRow, fresh = false) {
+    let current: Instance | null;
+    try { current = await this.instance(row.app, row.instance, row.user_id, fresh); }
+    catch { throw new ApiError(503, "page_unavailable", "Couldn't check this Activity. Try again shortly.", undefined, 5); }
+    if (!current?.users.includes(row.user_id) || (current.location.guild_id ?? null) !== row.guild || current.location.channel_id !== row.channel) {
+      throw new ApiError(403, "activity_left", "You're no longer in this Activity. Open it again.");
+    }
+  }
+
+  private makeViewer(place: Place, id: string, user: User, token: () => Promise<string>): GuildViewer {
+    return { key: `activity:${id}`, user, activity: { instance: place.instance, channel: place.channel },
+      guilds: async () => this.options.auth.discord(await token(), "/users/@me/guilds") };
+  }
+  viewer(row: SessionRow) {
+    return this.makeViewer(row, row.id, { id: row.user_id, name: row.user_name || row.user_id, avatarUrl: null },
+      () => this.options.vault.open(`activity:${row.id}`, row.discord_token));
+  }
+  async viewerFromHash(hash: string, user: User, bot: string) {
+    const { db, discord } = this.options;
+    const { rows: [row] } = await db.query<LiveRow>(`${liveSessions} and s.user_id = $1 and s.bot = $3
+      and encode(sha256(('activity:' || s.id)::bytea), 'hex') = $4`, [user.id, discord.clientId, bot, hash]);
+    if (!row || !row.bot_on_app) throw unauthorized();
+    if (await accountBanned(db, row.user_id)) throw accountBannedError();
+    return this.viewer(row);
+  }
+  private async live(id: string) {
+    const { db, discord } = this.options;
+    const { rows: [row] } = await db.query<LiveRow>(`${liveSessions} and s.id = $1`, [id, discord.clientId]);
+    if (!row) throw unauthorized();
+    if (await accountBanned(db, row.user_id)) throw accountBannedError();
+    return row;
+  }
+  async session(request: Request) {
+    const bearer = /^Bearer ([a-f0-9]{64})$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+    if (!bearer) throw unauthorized();
+    return this.live(sha256(bearer));
+  }
+  imageKey(id: string) {
+    return `${id}.${createHmac("sha256", this.imageSecret).update(id).digest("base64url")}`;
+  }
+  imageSession(key: string | null) {
+    const id = /^([a-f0-9]{64})\.[A-Za-z0-9_-]{43}$/.exec(key ?? "")?.[1];
+    if (!id || !timingSafeEqual(Buffer.from(this.imageKey(id)), Buffer.from(key!))) throw unauthorized();
+    return this.live(id);
+  }
+  pageBot(row: LiveRow) {
+    if (!row.bot) throw new ApiError(409, "activity_no_bot", "Pick a bot first.");
+    if (!row.bot_on_app) throw forbidden();
+    return row.bot;
+  }
+
+  private async botRows(app: string, ids?: string[]) {
+    return (await this.options.db.query<BotRow>(`select b.bot as id, b.name, a.bot_user_id, a.avatar, o.avatar_emoji, o.avatar_color
+      from discord_bots b left join discord_apps a on a.application_id = b.app
+      left join app_bots o on o.bot = b.bot
+      where b.app is not distinct from $1 and ($2::text[] is null or b.bot = any($2))`,
+      [app === this.options.discord.clientId ? null : app, ids ?? null])).rows;
+  }
+  private async mayOpen(viewer: GuildViewer, guild: string, row?: BotRow): Promise<Contract.ActivityBot | null> {
+    if (!row) return null;
+    const { pages, db } = this.options;
+    let actor: Awaited<ReturnType<PageRoutes["viewerRights"]>>;
+    try { actor = await pages.viewerRights(viewer, row.id, guild); }
+    catch (error) {
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return null;
+      throw error;
+    }
+    const { rights, version, closed } = actor;
+    if (version === null) return null;
+    if (rights === "owner") {
+      const { rows: [release] } = await db.query<{ pages: PageTree[] | null; manifest: BotManifest }>(
+        "select pages, manifest from bot_versions where bot = $1 and version = $2", [row.id, version]);
+      if (!release || !hasPageAt(release.pages, release.manifest.ui, release.manifest.config, "owner")) return null;
+    } else if (!(closed && rights === "manager") && !(await releasedPageAvailability(db, row.id, version))[rights]) return null;
+    return { id: row.id, name: row.name, avatarUrl: row.bot_user_id ? appAvatarUrl(row.bot_user_id, row.avatar) : null,
+      avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color, rights };
+  }
+  private async candidates(app: string, guild: string, viewer: GuildViewer) {
+    // One token before any read, the rest once counted: max(1, min(n, 60)) in all, as the member door's server list.
+    this.guard.take("activity", viewer.user.id);
+    const installed = await installedBots(this.options.db, guild);
+    const rows = await this.botRows(app, installed.map(row => row.bot));
+    if (Math.min(rows.length, 60) > 1) this.guard.take("activity", viewer.user.id, Math.min(rows.length, 60) - 1);
+    const bots: Contract.ActivityBot[] = [];
+    for (const row of rows) {
+      const bot = await this.mayOpen(viewer, guild, row);
+      if (bot) bots.push(bot);
+    }
+    return bots.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  }
+  private async settle(place: Place, viewer: GuildViewer): Promise<Choice> {
+    const { app, guild, channel, instance } = place, { db } = this.options;
+    if (!guild) return { bot: null, page: null, empty: "dm", via: null };
+    const { rows: [launch] } = await db.query<{ bot: string; page: string | null }>(`select bot, page from activity_launches where app = $1 and guild = $2
+      and channel = $3 and user_id = $4 and at > now() - $5 * interval '1 millisecond' order by at desc limit 1`, [app, guild, channel, viewer.user.id, ACTIVITY_LAUNCH_MS]);
+    if (launch) {
+      const bot = await this.mayOpen(viewer, guild, (await this.botRows(app, [launch.bot]))[0]);
+      if (bot) return { bot, page: launch.page, empty: null, via: "launch" };
+    }
+    if (app !== this.options.discord.clientId) {
+      const bot = await this.mayOpen(viewer, guild, (await this.botRows(app))[0]);
+      if (bot) return { bot, page: null, empty: null, via: "own_app" };
+    }
+    const { rows: [joined] } = await db.query<{ bot: string; page: string | null }>("select bot, page from activity_instances where app = $1 and instance = $2", [app, instance]);
+    if (joined) {
+      const bot = await this.mayOpen(viewer, guild, (await this.botRows(app, [joined.bot]))[0]);
+      if (bot) return { bot, page: joined.page, empty: null, via: "instance" };
+    }
+    const bots = await this.candidates(app, guild, viewer);
+    return bots.length === 1 ? { bot: bots[0]!, page: null, empty: null, via: "only" } : { bot: null, page: null, empty: bots.length ? null : "no_bots", via: null };
+  }
+
+  private limited(user: string | null): never {
+    limitHit(user ? "activity_sessions_user" : "activity_sessions_address", null, user, user ? 10 : 600);
+    throw tooMany("activity_rate_limited", "Too many tries. Wait a minute, then open it again.", ClientLimit.retryAfter(this.options.clock()));
+  }
+  async start(request: Request): Promise<Contract.ActivitySessionResponse> {
+    const { db, pages, discord, apps, vault, clock, auth } = this.options;
+    let stage = "limit", app: string | null = null;
+    try {
+      if (!this.addresses.take(clientIp(request))) this.limited(null);
+      stage = "app";
+      const input = await body(request, ActivitySessionInput);
+      app = input.app;
+      // An own app's owner sets its Activity's URL mapping, so their page can get this answer for someone who opens it.
+      // The session reaches only that app's bot (botRows), with the opener's rights in that server.
+      // The owner could exchange the code for the same Discord token with their own secret.
+      let secret: string | null | undefined;
+      if (app === discord.clientId) secret = discord.clientSecret;
+      else if (apps && (await db.query("select 1 from discord_apps where application_id = $1 and status = 'ready'", [app])).rowCount) secret = await apps.clientSecret(app);
+      if (!secret) throw wrongApp();
+      stage = "exchange";
+      const issued = clock(), token = await this.exchange(app, input.code, secret);
+      stage = "user";
+      const profile = discordUser.safeParse(await auth.discord(token.access_token, "/users/@me"));
+      if (!profile.success) throw discordUnavailable();
+      const me = profile.data;
+      // A banned account can't sign in on the web either (Auth.finish); a ban deletes these sessions too (src/app/bans.ts).
+      await assertAccountNotBanned(db, me.id);
+      stage = "limit";
+      if (!this.users.take(me.id)) this.limited(me.id);
+      stage = "instance";
+      const current = await this.instance(app, input.instance, me.id, true);
+      if (!current?.users.includes(me.id)) throw new ApiError(403, "activity_instance", "You're not in this Activity. Open it again.");
+      const place = { app, instance: input.instance, guild: current.location.guild_id ?? null, channel: current.location.channel_id };
+      stage = "settle";
+      const bearer = randomBytes(32).toString("hex"), id = sha256(bearer);
+      const user = { id: me.id, name: me.global_name ?? me.username, avatarUrl: avatarUrl(me), locale: me.locale ?? null };
+      const viewer = this.makeViewer(place, id, user, async () => token.access_token);
+      const { bot, page, empty, via } = await this.settle(place, viewer);
+      let guild: Contract.ActivitySessionResponse["guild"] = null;
+      if (place.guild) {
+        const entry: { id: string; name?: string; icon?: string | null } | undefined =
+          (await pages.viewerGuilds(viewer).catch(() => [])).find(entry => entry.id === place.guild);
+        guild = { id: place.guild, name: entry?.name || (await installedBots(db, place.guild))[0]?.guildName || place.guild,
+          iconUrl: entry?.icon ? `https://cdn.discordapp.com/icons/${place.guild}/${entry.icon}.png?size=256` : null };
+      }
+      const sealed = await vault.seal(viewer.key, token.access_token);
+      const expiresAt = await transaction(db, async sql => {
+        const remaining = token.expires_in * 1000 - Math.max(0, clock() - issued);
+        if (remaining < 1) throw badCode();
+        const { rows: [row] } = await sql.query<{ expires_at: Date }>(`insert into activity_sessions (id, app, instance, guild, channel, bot, page, user_id, user_name, discord_token, expires_at)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now() + $11 * interval '1 millisecond') returning expires_at`,
+          [id, app, place.instance, place.guild, place.channel, bot?.id ?? null, page, me.id, user.name, sealed, Math.min(ACTIVITY_SESSION_MS, remaining)]);
+        if (bot && via !== "instance") await rememberInstance(sql, place, bot.id, page, me.id);
+        if (app !== discord.clientId) await sql.query("update discord_apps set activity_seen_at = now() where application_id = $1", [app]);
+        return row.expires_at;
+      });
+      console.log(JSON.stringify({ type: "activity_session_started", app, bot: bot?.id ?? null, rights: bot?.rights ?? null, empty, via }));
+      return { session: bearer, expiresAt: expiresAt.toISOString(), accessToken: token.access_token, user, guild, bot, page, empty };
+    } catch (error) {
+      const failure = error instanceof ApiError ? error : stage === "user" ? discordUnavailable() : new ApiError(503, "activity_unavailable", "Couldn't open this Activity. Try again shortly.", undefined, 5);
+      console.log(JSON.stringify({ type: "activity_session_failed", app, stage, reason: failure.code }));
+      throw failure;
+    }
+  }
+  async bots(row: SessionRow): Promise<Contract.ActivityBotsResponse> {
+    return { bots: await this.candidates(row.app, activityGuild(row), this.viewer(row)) };
+  }
+  async choose(row: SessionRow, id: string): Promise<Contract.ActivityChooseResponse> {
+    const guild = activityGuild(row);
+    this.guard.take("activity", row.user_id);
+    // Someone who left can't pick the bot that later joiners land on.
+    await this.checkInstance(row, true);
+    const bot = await this.mayOpen(this.viewer(row), guild, (await this.botRows(row.app, [id]))[0]);
+    if (!bot) throw forbidden();
+    await transaction(this.options.db, async sql => {
+      const updated = await sql.query("update activity_sessions set bot = $2, page = null where id = $1 and expires_at > now()", [row.id, bot.id]);
+      if (!updated.rowCount) throw unauthorized();
+      await rememberInstance(sql, row, bot.id, null, row.user_id);
+    });
+    console.log(JSON.stringify({ type: "activity_bot_chosen", app: row.app, bot: bot.id, rights: bot.rights }));
+    return { bot, page: null };
+  }
+}
+
+async function rememberInstance(sql: Sql, place: Place, bot: string, page: string | null, user: string) {
+  await sql.query(`insert into activity_instances (app, instance, bot, page, guild, channel, set_by)
+    values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`, [place.app, place.instance, bot, page, place.guild, place.channel, user]);
+}
+
+export async function sweepActivities(db: Db): Promise<{ sessions: number; launches: number; instances: number }> {
+  return transaction(db, async sql => {
+    const sessions = await sql.query("delete from activity_sessions where expires_at < now() - interval '1 day'");
+    const launches = await sql.query("delete from activity_launches where at < now() - interval '1 day'");
+    const instances = await sql.query(`delete from activity_instances i where i.at < now() - interval '1 day'
+      and not exists (select 1 from activity_sessions s where s.app = i.app and s.instance = i.instance)`);
+    return { sessions: sessions.rowCount!, launches: launches.rowCount!, instances: instances.rowCount! };
+  });
+}

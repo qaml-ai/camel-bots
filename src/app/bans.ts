@@ -203,6 +203,8 @@ export class Bans {
         await sql.query("update bot_invites set revoked_at = now() where created_by = $1 and revoked_at is null and used_at is null", [user]);
       }
       const sessions = (await sql.query("delete from sessions where user_id = $1", [user])).rowCount ?? 0;
+      // Discord Activity sessions too (src/api/activity.ts): new ones are refused at sign-in, as on the web.
+      await sql.query("delete from activity_sessions where user_id = $1", [user]);
       // Their tokens go with their grants (mcp_tokens.grant_id cascades).
       const grants = (await sql.query("delete from mcp_grants where owner = $1", [user])).rowCount ?? 0;
       if (!already) await sql.query("insert into bans (kind, target, action, reason, by, via) values ('user', $1, 'ban', $2, $3, $4)", [user, reason, by.by, by.via]);

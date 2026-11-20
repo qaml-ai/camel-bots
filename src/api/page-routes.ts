@@ -12,9 +12,9 @@ import { limitHit } from "../ops/limit-hits.ts";
 import { pageSpec, refusalWords } from "../runtime/run.ts";
 import { PAGE_CALL_ID, PAGE_NAME, PAGE_LIMITS as CALL_LIMITS } from "../shared/bot-ui.ts";
 import { mayAccess, prunePage, resolveValue, type PageNode, type PageTree } from "../shared/pages/tree.ts";
-import type { Session } from "./auth.ts";
+import type { User } from "./auth.ts";
 import { PICKER_THREAD_CHECKS, previewPagePeople, previewPageViewer, type Bots } from "./bots.ts";
-import type { GuildAccess } from "./guild-access.ts";
+import { GuildAccess, type GuildViewer, type Viewer } from "./guild-access.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import type { ListedGuild } from "./signup-context.ts";
 import { compilePages, isGeneratedPage, sortPages } from "./pages.ts";
@@ -102,15 +102,15 @@ export class PageRoutes {
     for (const [key, entry] of this.names) if (now - entry.at >= 60_000) this.names.delete(key);
     for (const [key, entry] of this.nameBudgets) if (now - entry.at >= 60_000) this.nameBudgets.delete(key);
   }
-  private userNames(session: Session, bot: string, scope: Scope, version: number): PageUserNames {
+  private userNames(viewer: GuildViewer, bot: string, scope: Scope, version: number): PageUserNames {
     const now = Date.now();
     this.sweepNames(now);
-    const key = JSON.stringify([session.user.id, bot, scope.guild, scope.preview, version]);
+    const key = JSON.stringify([viewer.user.id, bot, scope.guild, scope.preview, version]);
     if (now - (this.names.get(key)?.at ?? now) >= 60_000) this.names.delete(key);
     if (!this.names.has(key)) {
       const values: PageUserNames = new Map();
       values.allowLookup = () => {
-        const now = Date.now(), key = JSON.stringify([session.user.id, bot]);
+        const now = Date.now(), key = JSON.stringify([viewer.user.id, bot]);
         this.sweepNames(now);
         const before = this.nameBudgets.get(key);
         const budget = before && now - before.at < 60_000 ? before : { at: now, used: 0 };
@@ -177,41 +177,66 @@ export class PageRoutes {
   private readonly bots: Bots;
   private readonly access: GuildAccess;
   private readonly pictures?: PagePictures;
+  private readonly asViewer: GuildAccess["viewer"];
+  private activityViewers: (hash: string, user: User, bot: string) => Promise<GuildViewer> = async () => {
+    throw new ApiError(401, "unauthenticated", "Open this again in Discord.");
+  };
   constructor(bots: Bots, access: GuildAccess, pictures?: PagePictures) {
+    // Partial access implementations used for page previews can use the same session adapter.
+    this.asViewer = (access.viewer ?? GuildAccess.prototype.viewer).bind(access);
     this.pictures = pictures;
     this.bots = bots; this.access = access;
     bots.setPageAuthorizer(async (event, waitMs) => {
       const proof = event.pageAuth!;
+      const user = { ...event.call.user, avatarUrl: null };
+      // A queued method may outlive its session or the person's choice of bot.
+      const activity = event.call.surface === "activity" && event.op === "method" && !event.call.preview
+        ? await this.activityViewers(proof.session, user, event.bot) : null;
       const current = await this.bots.pageRevision(event.bot);
       if (!current || (event.call.preview
         ? current.generation !== proof.generation || current.savedHash !== proof.savedHash
         : current.version !== proof.version)) throw new ApiError(409, "version_changed", "This page was updated. Reload");
       if (event.call.preview && event.op !== "method") return;
-      const session: Session = { id: proof.session, user: { ...event.call.user, avatarUrl: null } };
+      const session = { id: proof.session, user };
       // A preview is its owner's, also when they look at it as an admin or as its member: the check stays on the owner,
       // and the rights are the narrower ones the call was made with.
       const actor = event.call.preview ? null : await this.access.pageRights(session, event.bot, event.guild, event.op === "data" ? judgedServers(proof.guilds) : async () => {
-        if (waitMs > 3_000) proof.guilds = (await this.access.pageGuildsFromHash(session)).filter(guild => guild.id === event.guild);
+        if (waitMs > 3_000) {
+          const guilds = activity ? await this.access.memberGuilds(activity) : await this.access.pageGuildsFromHash(session);
+          proof.guilds = guilds.filter(guild => guild.id === event.guild);
+        }
         return judgedServers(proof.guilds)();
       });
       // A closed viewer (a stranger's server, one database) runs nothing: no data and no methods.
       if (actor?.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
-      const rights = actor?.rights ?? (await this.bots.worked(proof.viewAs?.owner ?? session.user.id, event.bot), proof.viewAs?.rights ?? "owner" as const);
+      const rights = actor?.rights ?? (await this.bots.worked(proof.viewAs?.owner ?? user.id, event.bot), proof.viewAs?.rights ?? "owner" as const);
       if (!mayAccess(rights === "manager" ? "guildAdmin" : rights, proof.access)) throw new ApiError(403, "page_forbidden", "You no longer have access");
       event.call.rights = rights;
     });
   }
 
+  /**
+   * How the page authorizer finds an Activity method's session at dispatch, every time (it may have outlived its session,
+   * the person's ban or their choice of bot), and rereads the servers through it after a wait (`pageGuildsFromHash` for
+   * the web): the live session of `user` on `bot` whose `sha256(viewer.key)` is `hash`, as a viewer. Set by src/api/activity.ts.
+   */
+  setActivityViewers(resolve: (hash: string, user: User, bot: string) => Promise<GuildViewer>): void { this.activityViewers = resolve; }
+  /** The person's servers, from this viewer's 30-second snapshot (the same one page reads use); Discord required. */
+  viewerGuilds(viewer: Viewer) { return this.snapshot(this.asViewer(viewer), true); }
+  /** The viewer's page rights for `bot` in `guild`, judged by that snapshot: the private `rights`, as page reads judge. */
+  viewerRights(viewer: Viewer, bot: string, guild: string) { return this.rights(this.asViewer(viewer), bot, guild); }
+
   // Reads and 401s last 30 seconds; retryable failures last Retry-After (at most 60 seconds). Methods refresh.
   private readonly guilds = new Map<string, { expiresAt: number; values: ReturnType<GuildAccess["memberGuilds"]> }>();
-  private snapshot(session: Session, requireDiscord = false) {
+  private snapshot(source: Viewer, requireDiscord = false) {
+    const viewer = "key" in source ? source : this.asViewer(source);
     const now = Date.now();
     for (const [key, entry] of this.guilds) if (now >= entry.expiresAt) this.guilds.delete(key);
-    let entry = this.guilds.get(session.id);
+    let entry = this.guilds.get(viewer.key);
     if (!entry) {
       // Keep the original no-Discord refusal so a page read cannot turn the dashboard's 403 into an empty list.
-      const values: ReturnType<GuildAccess["memberGuilds"]> = this.access.memberGuilds(session, { requireDiscord: true }).catch(error => {
-        const cached = this.guilds.get(session.id);
+      const values: ReturnType<GuildAccess["memberGuilds"]> = this.access.memberGuilds(viewer, { requireDiscord: true }).catch(error => {
+        const cached = this.guilds.get(viewer.key);
         const seconds = error instanceof ApiError && (error.status === 401 || error.code === "discord_required") ? 30
           : error instanceof ApiError && [429, 503].includes(error.status) ? Math.min(60, error.retryAfter ?? 5) : 0;
         if (cached?.values === values) cached.expiresAt = Date.now() + seconds * 1000;
@@ -219,7 +244,7 @@ export class PageRoutes {
         throw error;
       });
       entry = { expiresAt: now + 30_000, values };
-      this.guilds.set(session.id, entry);
+      this.guilds.set(viewer.key, entry);
     }
     return entry.values.catch(error => {
       if (!requireDiscord && error instanceof ApiError && error.code === "discord_required") return [];
@@ -231,10 +256,10 @@ export class PageRoutes {
    * already judged by. `servers` is what this check judged by (`guild`'s entry, if any), undefined when it needed none
    * (an owner): the request carries it, so no later check reads the shared snapshot another request may be replacing.
    */
-  private async rights(session: Session, bot: string, guild: string, guilds: () => Promise<ListedGuild[]> = () => this.snapshot(session)) {
+  private async rights(viewer: GuildViewer, bot: string, guild: string, guilds: () => Promise<ListedGuild[]> = () => this.snapshot(viewer)) {
     let servers: ListedGuild[] | undefined;
     try {
-      const actor = await this.access.pageRights(session, bot, guild, async () => servers = (await guilds()).filter(entry => entry.id === guild));
+      const actor = await this.access.pageRights(viewer, bot, guild, async () => servers = (await guilds()).filter(entry => entry.id === guild));
       return { ...actor, servers };
     }
     catch (error) {
@@ -243,17 +268,18 @@ export class PageRoutes {
     }
   }
 
-  async shared(session: Session, bot: string) {
-    this.guard.take(bot, session.user.id);
-    const owner = await this.access.pageOwner(session, bot);
+  async shared(source: Viewer, bot: string) {
+    const viewer = this.asViewer(source);
+    this.guard.take(bot, viewer.user.id);
+    const owner = await this.access.pageOwner(viewer, bot);
     const servers: Array<{ id: string; name: string; iconUrl: string | null; rights: "manager" | "member" }> = [];
     let closed = 0;
     if (!owner) {
-      const guilds = await this.snapshot(session, true);
+      const guilds = await this.snapshot(viewer, true);
       const installed = new Set((await this.access.installedGuilds(bot, guilds.map(guild => guild.id))).map(guild => guild.id));
       const candidates = guilds.filter(guild => installed.has(guild.id));
       const remaining = Math.min(candidates.length, 60) - 1;
-      if (remaining > 0) this.guard.take(bot, session.user.id, remaining);
+      if (remaining > 0) this.guard.take(bot, viewer.user.id, remaining);
       const allowed = await this.access.memberPageRights(bot, candidates);
       const available = allowed.size ? await this.access.pageAvailability(bot) : null;
       closed = allowed.hidden;
@@ -271,27 +297,28 @@ export class PageRoutes {
     return { owner, botId: owner || servers.some(server => server.rights === "manager") ? bot : null, servers };
   }
 
-  private async load(session: Session, bot: string, scope: Scope) {
+  private async load(viewer: GuildViewer, bot: string, scope: Scope) {
     refuseLiveAs(scope);
     // Authorize before reading source/config. A preview is always the owner's isolated test server.
-    const actor = scope.preview ? (await this.bots.worked(session.user.id, bot), null)
-      : await this.rights(session, bot, scope.guild ?? "");
-    const build = await this.bots.pageBuild(session.user.id, bot, scope.preview, scope.guild);
+    const actor = scope.preview ? (await this.bots.worked(viewer.user.id, bot), null)
+      : await this.rights(viewer, bot, scope.guild ?? "");
+    const build = await this.bots.pageBuild(viewer.user.id, bot, scope.preview, scope.guild);
     if (!scope.preview && build.version !== actor!.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     // Only after the owner check above, and only ever narrower than the owner: a server admin's rights or a member's.
     const rights = actor?.rights ?? VIEW_AS_RIGHTS[scope.as ?? "owner"];
-    const me = { id: session.user.id, name: session.user.name };
-    const viewer = scope.preview ? previewPageViewer(rights, me) : me;
+    const me = { id: viewer.user.id, name: viewer.user.name };
+    const user = scope.preview ? previewPageViewer(rights, me) : me;
     const level: "owner" | "guildAdmin" | "member" = rights === "manager" ? "guildAdmin" : rights;
     const closed = actor?.closed ?? false;
-    return { build, rights, closed, level, ...this.view(bot, scope.preview, build, level, closed), viewer, guild: actor?.guild ?? build.guild,
+    return { build, rights, closed, level, ...this.view(bot, scope.preview, build, level, closed), user, guild: actor?.guild ?? build.guild,
       servers: actor?.servers };
   }
 
-  async list(session: Session, bot: string, scope: Scope) {
-    this.guard.take(bot, session.user.id);
+  async list(source: Viewer, bot: string, scope: Scope) {
+    const viewer = this.asViewer(source);
+    this.guard.take(bot, viewer.user.id);
     // Preparation ends before names wait: neither the build nor title-fetch closures survive it.
-    const entries = await this.prepareList(session, bot, scope);
+    const entries = await this.prepareList(viewer, bot, scope);
     return Promise.all(entries.map(async ({ info, title, answer }) => {
       const data: unknown[] = [];
       if (answer && "data" in title) data[title.data] = JSON.parse((await this.finishNames(answer)).json);
@@ -299,8 +326,8 @@ export class PageRoutes {
     }));
   }
 
-  private async prepareList(session: Session, bot: string, scope: Scope) {
-    let loaded: Promise<Awaited<ReturnType<PageRoutes["load"]>>> | undefined = this.load(session, bot, scope);
+  private async prepareList(viewer: GuildViewer, bot: string, scope: Scope) {
+    let loaded: Promise<Awaited<ReturnType<PageRoutes["load"]>>> | undefined = this.load(viewer, bot, scope);
     // Resolve titles and fetch inputs before any check waits. Only the droppable memo keeps the build.
     const { version, entries } = await loaded.then(({ pages, build }) => ({ version: build.version, entries: pages.map(tree => {
       const fetch = "data" in tree.title ? tree.data[tree.title.data] : undefined;
@@ -312,31 +339,34 @@ export class PageRoutes {
           args: Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config })])) } : undefined,
       };
     }) }));
-    const request = { load: () => loaded ??= this.load(session, bot, scope), drop: () => { loaded = undefined; },
+    const request = { load: () => loaded ??= this.load(viewer, bot, scope), drop: () => { loaded = undefined; },
       budget: pageNameBudget(1 + entries.filter(entry => entry.fetch).length) };
     const turn = turns(PAGE_MENTION_LOOKUPS);
     return Promise.all(entries.map(async ({ info, title, fetch }) => {
       let answer: PageAnswer | undefined;
       if (fetch) {
-        this.guard.take(bot, session.user.id);
-        answer = await this.prepareRun(session, bot, scope, version, "data", fetch.name, fetch.args, randomUUID(), this.userNames(session, bot, scope, version), turn, request);
+        this.guard.take(bot, viewer.user.id);
+        answer = await this.prepareRun(viewer, bot, scope, version, "data", fetch.name, fetch.args, randomUUID(), this.userNames(viewer, bot, scope, version), turn, request);
       }
       return { info, title, answer };
     }));
   }
 
   /** `kit` is the tab's highest supported kit (pageKit); tabs from before kits use 1. */
-  async tree(session: Session, bot: string, page: string, scope: Scope, kit: number) {
-    this.guard.take(bot, session.user.id);
-    const { shown: pending, ...answer } = await this.prepareTree(session, bot, page, scope);
+  async tree(source: Viewer, bot: string, page: string, scope: Scope, kit: number) {
+    const viewer = this.asViewer(source);
+    this.guard.take(bot, viewer.user.id);
+    const { shown: pending, ...answer } = await this.prepareTree(viewer, bot, page, scope);
     const shown = await pending;
     // Only what is sent has the reload line: the kept tree does not.
     const root = kit < 2 && (shown.kit ?? 1) > kit ? { ...shown.root, c: [RELOAD_LINE, ...(shown.root.c ?? [])] } : shown.root;
     return { ...answer, pictures: !!this.pictures, ...(this.pictures ? { pictureHost: this.pictures.host } : {}), tree: { ...shown, root, configKeys: Object.keys(answer.config) } };
   }
 
-  private async prepareTree(session: Session, bot: string, page: string, scope: Scope) {
-    const { pages, build, rights, viewer, guild, nameFields } = await this.load(session, bot, scope);
+  private async prepareTree(source: Viewer, bot: string, page: string, scope: Scope) {
+    // A viewer already, unless a caller inside the class (or a test) passed a web session straight here.
+    const viewer = this.asViewer(source);
+    const { pages, build, rights, user, guild, nameFields } = await this.load(viewer, bot, scope);
     const tree = pages.find(tree => tree.id === page);
     if (!tree) throw notFound("No such page");
     // Recompute config keys from surviving nodes, so pruned names and values never cross the wire.
@@ -347,9 +377,12 @@ export class PageRoutes {
       for (const entry of Object.values(value)) visit(entry);
     };
     visit(tree.root); visit(tree.data);
-    const event = pageEvent({ bot, op: "data", name: "user", args: {}, callId: randomUUID() }, { user: viewer, rights, guild, surface: "web", preview: scope.preview });
-    const member = this.memberLookup(event, session.user);
-    const shown = formatPageTreeUsers(tree, build.config, this.userNames(session, bot, scope, build.version), member, nameFields);
+    const event = pageEvent({ bot, op: "data", name: "user", args: {}, callId: randomUUID() }, {
+      user, rights, guild, preview: scope.preview,
+      surface: viewer.activity ? "activity" : "web", instance: viewer.activity?.instance ?? null, channel: viewer.activity?.channel ?? null,
+    });
+    const member = this.memberLookup(event, viewer.user);
+    const shown = formatPageTreeUsers(tree, build.config, this.userNames(viewer, bot, scope, build.version), member, nameFields);
     return { shown, version: build.version,
       config: Object.fromEntries([...keys].map(key => [key, build.config[key]])),
       ...(scope.preview && "warnings" in build ? { warnings: build.warnings } : {}) };
@@ -361,7 +394,7 @@ export class PageRoutes {
   }
 
   /** These closures live outside the preparation frame, so they never capture its loaded build or answer. */
-  private memberLookup(event: Parameters<Bots["pageMember"]>[0], user: Session["user"]) {
+  private memberLookup(event: Parameters<Bots["pageMember"]>[0], user: User) {
     const people = event.call.preview ? previewPagePeople(user) : [];
     // Get Guild Member needs no manifest capability (DiscordBotHost.fetchMember); keep no build manifest here.
     return async (id: string) => (await this.bots.pageMember(event, {}, id)) ?? people.find(person => person.id === id)?.name ?? null;
@@ -375,10 +408,12 @@ export class PageRoutes {
   }
 
   /** Finish reading the trees before picker checks wait; both data and methods can have field checks. */
-  private async prepareInvocation(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string,
+  private async prepareInvocation(source: Viewer, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string,
     request?: { load: () => Promise<Awaited<ReturnType<PageRoutes["load"]>>> }) {
+    // As prepareTree: the key and the Activity below are a viewer's.
+    const viewer = this.asViewer(source);
     if (Buffer.byteLength(JSON.stringify(args)) > PAGE_ARGS_BYTES) {
-      limitHit("page_args_bytes", bot, session.user.id, PAGE_ARGS_BYTES);
+      limitHit("page_args_bytes", bot, viewer.user.id, PAGE_ARGS_BYTES);
       throw new ApiError(400, "field_invalid", "That's too much to save at once.");
     }
     // A live method asks Discord for the person's servers fresh, once, before its build loads (dedupe retries too): no
@@ -386,8 +421,8 @@ export class PageRoutes {
     // the servers the check before it judged by, so a transfer or storage change made meanwhile is refused before
     // dispatch, and no request waits for the person's servers (its own read or another request's) with its build.
     // Someone who needed no servers before the load (an owner) has none after it: a check that needs them is refused.
-    if (op === "method" && !scope.preview && !request) this.guilds.delete(session.id);
-    const loaded = { ...await (request ? request.load() : this.load(session, bot, scope)) };
+    if (op === "method" && !scope.preview && !request) this.guilds.delete(viewer.key);
+    const loaded = { ...await (request ? request.load() : this.load(viewer, bot, scope)) };
     if (loaded.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     const spec = pageSpec(loaded.build.manifest, op, name);
@@ -403,14 +438,14 @@ export class PageRoutes {
     const offered = !!spec && named && Object.keys(args).every(key => pageOfferedArgs(loaded.all, op, name).has(key));
     if (!spec || !offered || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (!scope.preview) {
-      const current = await this.rights(session, bot, loaded.guild.id, judgedServers(loaded.servers));
+      const current = await this.rights(viewer, bot, loaded.guild.id, judgedServers(loaded.servers));
       if (current.closed || !mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
       const level = current.rights === "manager" ? "guildAdmin" : current.rights;
       // What the viewer may see (and so send) follows the rights the call is made with.
       if (level !== loaded.level) Object.assign(loaded, this.view(bot, scope.preview, loaded.build, level));
       loaded.rights = current.rights;
       loaded.level = level;
-    } else await this.bots.worked(session.user.id, bot);
+    } else await this.bots.worked(viewer.user.id, bot);
     const methods = op === "method" ? [name] : pageLiveMethods(loaded.all, name);
     const checks = methods.map(method => ({ method, fields: offeredFields(loaded.all, loaded.pages, method) }));
     const refuse = (problem: string | null, field?: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), field ? { field } : {}); };
@@ -421,15 +456,15 @@ export class PageRoutes {
     }
     for (const { method, fields } of checks) args = pageNormalizedArgs(fields, pageVisibleArgs(loaded.pages, method, args));
     const event = pageEvent({ bot, op, name, args, callId: id, version }, {
-      user: loaded.viewer, rights: loaded.rights,
-      guild: loaded.guild, surface: "web", preview: scope.preview,
+      user: loaded.user, rights: loaded.rights, guild: loaded.guild, preview: scope.preview,
+      surface: viewer.activity ? "activity" : "web", instance: viewer.activity?.instance ?? null, channel: viewer.activity?.channel ?? null,
     });
     // The servers this request's rights were judged by, already only this server's entry: never the session's shared
     // snapshot read now, which another request may be replacing. A preview needs none.
-    event.pageAuth = { session: createHash("sha256").update(session.id).digest("hex"), version,
+    event.pageAuth = { session: createHash("sha256").update(viewer.key).digest("hex"), version,
       ...(loaded.servers ? { guilds: loaded.servers } : {}), access: spec.access ?? "owner",
       ...(loaded.build.generation !== undefined ? { generation: loaded.build.generation, savedHash: loaded.build.savedHash } : {}),
-      ...(scope.preview && loaded.rights !== "owner" ? { viewAs: { owner: session.user.id, rights: loaded.rights } } : {}) };
+      ...(scope.preview && loaded.rights !== "owner" ? { viewAs: { owner: viewer.user.id, rights: loaded.rights } } : {}) };
     const fields = checks.flatMap(check => pageFieldValues(check.fields, args));
     if (loaded.rights === "member" && fields.some(({ field }) => serverPicker(field) || field.type === "picture")) throw new ApiError(403, "page_forbidden", "You no longer have access.");
     // Data naming needs only this handler's name fields, not the build or all of its trees.
@@ -439,17 +474,17 @@ export class PageRoutes {
   }
 
   /** Release every request reference before a field lookup waits, then recheck only if one did. */
-  private async checkedInvocation(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames,
+  private async checkedInvocation(viewer: GuildViewer, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames,
     request?: { load: () => Promise<Awaited<ReturnType<PageRoutes["load"]>>>; drop?: () => void }) {
-    const prepared = await this.prepareInvocation(session, bot, scope, version, op, name, args, id, request);
-    await this.checkFields(session, bot, scope, prepared.event, prepared.fields, names, () => {
+    const prepared = await this.prepareInvocation(viewer, bot, scope, version, op, name, args, id, request);
+    await this.checkFields(viewer, bot, scope, prepared.event, prepared.fields, names, () => {
       prepared.loaded = undefined;
       request?.drop?.();
     });
     if (!prepared.loaded) {
       if (scope.preview) {
         // Preview execution needs its bundle. The cache serves it, but a changed draft or reset must fail closed.
-        const loaded = await this.load(session, bot, scope), proof = prepared.event.pageAuth!;
+        const loaded = await this.load(viewer, bot, scope), proof = prepared.event.pageAuth!;
         const savedHash = "savedHash" in loaded.build ? loaded.build.savedHash : undefined;
         if (loaded.build.version !== version || loaded.build.generation !== proof.generation || savedHash !== proof.savedHash) {
           throw new ApiError(409, "version_changed", "This page was updated. Reload");
@@ -457,7 +492,7 @@ export class PageRoutes {
         prepared.loaded = loaded;
       } else {
         // pageRights reads the release pointer. Live dispatch loads its own bundle and checks this version again.
-        const current = await this.rights(session, bot, prepared.event.guild);
+        const current = await this.rights(viewer, bot, prepared.event.guild);
         if (current.version !== version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
         if (current.closed || current.rights !== prepared.event.call.rights) throw new ApiError(403, "page_forbidden", "You no longer have access");
       }
@@ -473,14 +508,14 @@ export class PageRoutes {
   }
 
   /** This frame keeps only field declarations and dispatch inputs while a lookup waits. */
-  private async checkFields(session: Session, bot: string, scope: Scope,
+  private async checkFields(viewer: GuildViewer, bot: string, scope: Scope,
     event: Awaited<ReturnType<PageRoutes["prepareInvocation"]>>["event"], fields: Awaited<ReturnType<PageRoutes["prepareInvocation"]>>["fields"],
     names: PageUserNames, waiting: () => void) {
     const refuse = (problem: string | null, field?: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), field ? { field } : {}); };
-    const people = previewPagePeople(session.user);
-    const member = this.memberLookup(event, session.user);
+    const people = previewPagePeople(viewer.user);
+    const member = this.memberLookup(event, viewer.user);
     // Each Discord request a channel or role list's read sends is charged to this viewer (`pickerList` says when one is sent).
-    const spend = this.spend(bot, session.user.id);
+    const spend = this.spend(bot, viewer.user.id);
     if (fields.length) {
       // Which arguments are checked: the full build's. What each may hold: what the caller's own pages offer.
       for (const { field, value } of fields) {
@@ -502,7 +537,7 @@ export class PageRoutes {
       if (scope.preview && fields.some(({ field, value }) => (field.type === "channel" || field.type === "role") && (!field.multiple || (value as unknown[]).length)
         || field.type === "emoji" && pageEmojiId(value))) {
         waiting();
-        const { channels, roles, emojis } = await this.bots.previewConfigTargets(session.user.id, bot);
+        const { channels, roles, emojis } = await this.bots.previewConfigTargets(viewer.user.id, bot);
         targets = { ...targets, channels, roles, emojis };
       }
       // The channels and roles the call names, all its fields' together (shapes checked above): one list each answers them.
@@ -534,7 +569,7 @@ export class PageRoutes {
             if (unlisted.size) {
               const known = await serverList(() => this.bots.pickerThreadsKnown(event.guild, bot, [...unlisted]));
               for (const id of unlisted) if (!known.has(id)) paid.add(id);
-              if (paid.size) this.guard.take(bot, session.user.id, paid.size);
+              if (paid.size) this.guard.take(bot, viewer.user.id, paid.size);
             }
           }
           if (takesThreads(field)) for (const id of field.multiple ? value as string[] : [value as string]) {
@@ -549,7 +584,7 @@ export class PageRoutes {
           }
         }
         if (field.type === "role" && !empty) targets.roles ??= await serverList(() => this.bots.pickerRoles(event.guild, bot, named("role"), spend, waiting));
-        if (field.type === "member" && !scope.preview) targets.members ??= await this.present(bot, session.user.id, picked, names, member, waiting);
+        if (field.type === "member" && !scope.preview) targets.members ??= await this.present(bot, viewer.user.id, picked, names, member, waiting);
         if (field.type === "emoji" && pageEmojiId(value)) targets.emojis ??= scope.preview ? [] : await serverList(() => this.bots.pickerEmojis(event.guild, bot, emojis, spend, waiting));
         if (field.type === "picture") {
           waiting();
@@ -561,11 +596,11 @@ export class PageRoutes {
   }
 
   /** `turn`: the request's mention lookups, PAGE_MENTION_LOOKUPS at once across all its fetches. */
-  private async prepareRun(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map(), turn = turns(PAGE_MENTION_LOOKUPS), request?: { load: () => Promise<Awaited<ReturnType<PageRoutes["load"]>>>; drop?: () => void; budget: PageNameBudget }): Promise<PageAnswer> {
-    const { build, event, naming } = await this.checkedInvocation(session, bot, scope, version, op, name, args, id, names, request);
+  private async prepareRun(viewer: GuildViewer, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map(), turn = turns(PAGE_MENTION_LOOKUPS), request?: { load: () => Promise<Awaited<ReturnType<PageRoutes["load"]>>>; drop?: () => void; budget: PageNameBudget }): Promise<PageAnswer> {
+    const { build, event, naming } = await this.checkedInvocation(viewer, bot, scope, version, op, name, args, id, names, request);
     const start = Date.now();
     let outcome;
-    try { outcome = await this.bots.runPage(bot, session.user.id, build, event); }
+    try { outcome = await this.bots.runPage(bot, viewer.user.id, build, event); }
     catch (error) {
       if (error instanceof ApiError) throw error;
       throw new ApiError(503, op === "method" ? "outcome_unknown" : "page_unavailable", op === "method" ? "The answer was lost. Retry with the same call id." : "Couldn't load this. Try again.");
@@ -588,8 +623,8 @@ export class PageRoutes {
       throw busyMs !== undefined ? Object.assign(failed, { retryAfterMs: busyMs }) : failed;
     }
     if (op === "method") return { json: JSON.stringify(outcome.result ?? null) };
-    const lookup = this.nameLookup(this.memberLookup(event, session.user), turn, naming.live, bot, session.user.id);
-    const answer = this.nameData(outcome.result ?? null, naming, name, names, lookup, scope, session.user.id, bot, request?.budget ?? pageNameBudget());
+    const lookup = this.nameLookup(this.memberLookup(event, viewer.user), turn, naming.live, bot, viewer.user.id);
+    const answer = this.nameData(outcome.result ?? null, naming, name, names, lookup, scope, viewer.user.id, bot, request?.budget ?? pageNameBudget());
     const ids = pagePictureIds(outcome.result, naming.picturePaths);
     if (ids.size) answer.pictures = { ids, bot, guild: event.guild, preview: scope.preview };
     return answer;
@@ -677,39 +712,42 @@ export class PageRoutes {
   }
 
   /** Emoji browsing costs one page token per request, with the role picker's rights and the field check's shared read. */
-  async emojis(session: Session, guild: string, bot: string) {
-    this.guard.take(bot, session.user.id);
-    return this.access.emojis(session, guild, bot);
+  async emojis(source: Viewer, guild: string, bot: string) {
+    const viewer = this.asViewer(source);
+    this.guard.take(bot, viewer.user.id);
+    return this.access.emojis(viewer, guild, bot);
   }
 
   /**
    * The member search pickers use (GuildAccess.members), charged to the viewer like a page call, before its checks. The
    * same words in the same server are answered from Bots.configMembers' copy for MEMBER_SEARCH_MS.
    */
-  async members(session: Session, guild: string, bot: string, q: string) {
-    this.guard.take(bot, session.user.id);
-    return this.access.members(session, guild, bot, q);
+  async members(source: Viewer, guild: string, bot: string, q: string) {
+    const viewer = this.asViewer(source);
+    this.guard.take(bot, viewer.user.id);
+    return this.access.members(viewer, guild, bot, q);
   }
 
-  async data(session: Session, bot: string, input: z.infer<typeof PageDataInput>) {
+  async data(source: Viewer, bot: string, input: z.infer<typeof PageDataInput>) {
+    const viewer = this.asViewer(source);
     // Here too, so the request answers 400 and not one error for each fetch.
     refuseLiveAs(input);
-    this.guard.take(bot, session.user.id, Math.max(1, input.fetches.length));
+    this.guard.take(bot, viewer.user.id, Math.max(1, input.fetches.length));
     if (!input.fetches.length) return [];
-    const prepared = await this.prepareData(session, bot, input);
+    const prepared = await this.prepareData(viewer, bot, input);
     const answers = await Promise.all(prepared.map(async answer => answer.ok
       ? { ok: true as const, ...await this.finishNames(answer) } : answer));
     return answers.map(answer => answer.ok ? { ok: true as const, value: JSON.parse(answer.json),
       ...(answer.mentions ? { mentions: answer.mentions } : {}), ...(answer.pictures ? { pictures: answer.pictures } : {}) } : answer);
   }
 
-  private async prepareData(session: Session, bot: string, input: z.infer<typeof PageDataInput>) {
-    const names = this.userNames(session, bot, input, input.version), turn = turns(PAGE_MENTION_LOOKUPS);
+  private async prepareData(viewer: GuildViewer, bot: string, input: z.infer<typeof PageDataInput>) {
+    const names = this.userNames(viewer, bot, input, input.version), turn = turns(PAGE_MENTION_LOOKUPS);
     let loaded: Promise<Awaited<ReturnType<PageRoutes["load"]>>> | undefined;
-    const request = { load: () => loaded ??= this.load(session, bot, input), drop: () => { loaded = undefined; }, budget: pageNameBudget(input.fetches.length) };
+    const request = { load: () => loaded ??= this.load(viewer, bot, input), drop: () => { loaded = undefined; }, budget: pageNameBudget(input.fetches.length) };
     return Promise.all(input.fetches.map(async fetch => {
       try {
-        const answer = await this.prepareRun(session, bot, input, input.version, "data", fetch.name, fetch.args, randomUUID(), names, turn, request);
+        const answer = await this.prepareRun(viewer, bot, input, input.version, "data", fetch.name, fetch.args, randomUUID(), names, turn, request);
         return { ok: true as const, ...answer };
       }
       catch (error) {
@@ -720,9 +758,10 @@ export class PageRoutes {
       }
     }));
   }
-  async call(session: Session, bot: string, input: z.infer<typeof PageCallInput>) {
-    this.guard.take(bot, session.user.id);
-    return { ok: true, result: (await this.run(session, bot, input, input.version, "method", input.method, input.args, input.id, this.userNames(session, bot, input, input.version))).value };
+  async call(source: Viewer, bot: string, input: z.infer<typeof PageCallInput>) {
+    const viewer = this.asViewer(source);
+    this.guard.take(bot, viewer.user.id);
+    return { ok: true, result: (await this.run(viewer, bot, input, input.version, "method", input.method, input.args, input.id, this.userNames(viewer, bot, input, input.version))).value };
   }
 }
 

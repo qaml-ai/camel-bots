@@ -543,11 +543,13 @@ export class Auth {
   /**
    * The web app couldn't start, or a page showed its error (POST /api/app-error), for `user` when signed in: an ops
    * event, never waited for, with the kind of browser and the error's first 200 characters, anything like a secret
-   * removed. A node keeps at most APP_ERROR_PER_MINUTE a minute (anyone can send one).
+   * removed. A node keeps at most APP_ERROR_PER_MINUTE a minute (anyone can send one). `surface`: "activity" for the
+   * Discord Activity's shell (POST /activity/api/app-error).
    */
-  appError(user: string | null, report: { stage: string; reason: string; page: AppPage; error?: string | null }, request: Request) {
+  appError(user: string | null, report: { stage: string; reason: string; page: AppPage; error?: string | null }, request: Request, surface?: "activity") {
     void opsEvent(this.config.db, "app_error", user, {
       stage: report.stage, reason: report.reason, page: report.page, ...browserOf(request.headers.get("user-agent")),
+      ...(surface ? { surface } : {}),
       ...(report.error ? { error: scrub(report.error, 200) } : {}),
     });
   }
