@@ -79,7 +79,7 @@ export const THRESHOLDS = {
  */
 export const LIMITS = {
   notes: 250, noteChars: 1_500, wholeFaq: 24_000, searchNotes: 12, checksPerPerson: 40, checksPerServer: 3_000, waiting: 50,
-  turnChars: 16_000, answerChars: 1_800, importMessages: 300, fileBytes: 1_000_000, pings: 5, learnedPerNote: 100,
+  turnChars: 16_000, answerChars: 1_800, importMessages: 300, fileBytes: 1_000_000, pings: 5, markedQuestions: 200, learnedPerNote: 100,
   termsPerNote: 60, queryTerms: 20, cooldownMs: 15_000, followUpMs: 30 * 60_000, stepBackMs: 10 * 60_000, lateMs: 2 * 60_000,
   drainMs: 60_000, handoffMs: 15 * 60_000, tellMs: 7 * 86_400_000, keepMs: 30 * 86_400_000, daysKept: 180,
 } as const;
@@ -98,6 +98,7 @@ export const COPY = {
   // A posted answer.
   looking: "-# 🔎 Looking through the notes…",
   lookingQueued: "-# 🔎 Looking through the notes… A few questions are ahead of yours.",
+  changedWhileAnswering: "You changed your message, so ask again and I'll look.",
   sources: "-# From the notes. {titles}",
   general: "-# Not from this server's notes. I answered from what I know, so double-check it.",
   quoted: "-# This is the note as the staff wrote it.",
@@ -144,6 +145,10 @@ export const COPY = {
   gone: "That question isn't here any more.",
   /** A stale list, card or page pressed after someone else acted (staff.ts workQuestion). */
   handledAlready: "Someone answered or dismissed this question already.",
+  noteNeedsTitle: "Write a note title before saving it.",
+  answeredWithoutTitle: "Answered. No note was saved, because it had no title.",
+  editedMessage: "They edited their message.",
+  deletedMessage: "They deleted their message.",
   doneAlready: "This request is done already.",
   claimedAlready: "{staff} is on it already.",
 
@@ -182,7 +187,7 @@ export const COPY = {
   weeklyTitle: "Help desk this week",
   weeklyAnswered: "I answered **{a}** questions. **{h}** people said it helped, and **{u}** said it didn't.",
   weeklyUnknown: "**{k}** questions I couldn't answer. The ones asked most are below.",
-  weeklyLine: "• “{question}” ({times})",
+  weeklyLine: "• {question} ({times})",
   seeUnanswered: "See unanswered questions",
 
   // Notes.
@@ -241,7 +246,7 @@ export const COPY = {
   // The unanswered list.
   unansweredHeading: "Questions I couldn't answer",
   unansweredSub: "-# {n} in the last 30 days. Newest first.",
-  unansweredItem: "**“{question}”**\n-# {name} · {time} · asked {times}",
+  unansweredItem: "**{question}**\n-# {name} · {time} · asked {times}",
   unansweredEmpty: "Nothing waiting. I answered everything in the last 30 days, or nobody asked.",
 
   // First-use tips on staff commands' private replies, the first that applies.
@@ -358,6 +363,7 @@ export const PAGE = {
   /** What it said, when it posted nothing: a help channel's question it didn't know stays quiet. */
   quiet: "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
   nobody: "Nobody has taken it yet.",
+  onIt: (staff: string) => `${staff} is on it.`,
   /**
    * Teach's window: who asked this one (none in a voice call) and, when the wording was asked more than once, how often.
    * Its Tell switch tells this one's asker only, as a card's Teach tells its own question's (the switch's hint says so).
@@ -372,11 +378,17 @@ export const PAGE = {
   tellNowhere: "They asked in a voice call, so there's nowhere to tell them.",
   answerPrivate: (ask: string) => `They asked privately with ${ask}, so I can't answer where they asked. Reach them in a ticket or by DM.`,
   answerVoice: "They asked in a voice call, so there's nowhere to post an answer.",
+  staffAnsweredAlready: "Staff answered it already. Follow up with them in Discord, then clear the mark.",
 
   // What a press did.
   done: {
     take: "You're on it.",
     done: "Marked done.",
+    doneMarked: "Done. It stays in Waiting while it's marked.",
+    check: "Marked. It's in Waiting now.",
+    uncheck: "Mark cleared. It's out of Waiting.",
+    uncheckRequest: "Mark cleared. It's still waiting as a help request.",
+    markCleared: "The mark is cleared.",
     posted: (name: string) => `I posted your answer where ${name} asked, and mentioned them.`,
     postedInReply: "I couldn't post where they asked, so I added your answer to my reply there.",
     notPosted: (name: string) => `I couldn't post your answer where they asked, or add it to my reply. Send it to ${name} yourself.`,
@@ -410,6 +422,11 @@ export const PAGE = {
   // Saying no: what to do next, in at most 200 characters.
   refusal: {
     gone: "That question isn't here any more. Reload the page.",
+    checksFull: "Too many questions are marked already. Clear some first.",
+    answering: "The AI is still answering it. Try again in a moment.",
+    checkOld: "It's older than 30 days, so it can't be marked.",
+    answeredAlready: "This question was answered already.",
+    leftWaiting: "It isn't in Waiting any more.",
     noteGone: "That note isn't here any more. Reload the page.",
     reload: "This page changed. Reload it and try again.",
     staff: "Only staff can do this.",

@@ -7,7 +7,7 @@ import type { HelpdeskCore } from "./settings.ts";
 import { askedPrivately, closeSameWording, getNote, readState, refreshCounts, unlessBusy, type Question, type State } from "./store.ts";
 import { indexNote } from "./words.ts";
 import { named, notesCard, noteView } from "./views.ts";
-import { armWeekly, quoted, refuse, type Actor, type Result } from "./staff.ts";
+import { armWeekly, refuse, type Actor, type Result } from "./staff.ts";
 import { parseFile } from "./importer.ts";
 
 export interface NoteInput {
@@ -181,17 +181,18 @@ export async function teachQuestion(
   if (!answer) return refuse("nothing", "");
   const secret = askedPrivately(row);
   if (secret && work.save === false) return refuse("unsaved", COPY.privateUnsaved);
-  const title = clean({ title: work.title?.trim() || (secret ? "" : row.text), body: "" }).title;
+  const title = clean({ title: work.title ?? "", body: "" }).title;
   if (secret && !title) return refuse("untitled", COPY.privateUntitled);
-  await ensureState(ctx, core, guild);
   const saved = work.save !== false;
+  if (saved && !title) return refuse("noteNeedsTitle", COPY.noteNeedsTitle);
+  await ensureState(ctx, core, guild);
   if (saved && (await saveNote(ctx, guild, { title, body: answer, also: secret ? "" : row.text, source: "staff", author: actor })) === null) {
     return refuse("cap", named(core, COPY.noteCap));
   }
-  const same = await closeSameWording(ctx, guild, row.norm, "answered", (await core.settings(guild)).helpChannels);
+  const same = await closeSameWording(ctx, core, guild, row, "answered", (await core.settings(guild)).helpChannels);
   let told = false;
   if (work.tell !== false && Date.now() - row.asked_at < LIMITS.tellMs && !secret && row.channel_id && row.user_id) {
-    const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
+    const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${answer}`;
     told = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
       unlessBusy(`couldn't tell ${row.user_id}`)(error);
       return false;

@@ -774,6 +774,28 @@
       ],
       "data": false,
       "summary": "New leveling, economy, giveaways and trivia bots come with a dashboard on the bot's page, and every bot with them gets their fixes, such as a Starter shop that never makes its roles twice and winners always named in the channel."
+    },
+    {
+      "version": 31,
+      "kind": "normal",
+      "files": [
+        "lib/helpdesk/README.md",
+        "lib/helpdesk/agent.ts",
+        "lib/helpdesk/answers.ts",
+        "lib/helpdesk/api.ts",
+        "lib/helpdesk/ask.ts",
+        "lib/helpdesk/config.ts",
+        "lib/helpdesk/dashboard.ts",
+        "lib/helpdesk/importer.ts",
+        "lib/helpdesk/index.ts",
+        "lib/helpdesk/notes.ts",
+        "lib/helpdesk/staff.ts",
+        "lib/helpdesk/store.ts",
+        "lib/helpdesk/views.ts",
+        "ui/helpdesk.tsx"
+      ],
+      "data": false,
+      "summary": "Help desk bots let staff mark a question \"Check on them\" on the dashboard so it waits in Waiting until someone follows up, and every help desk bot gets its fixes, such as answers that no longer quote a member's words and questions a member deleted or edited that are never shown or repeated again."
     }
   ]
 }

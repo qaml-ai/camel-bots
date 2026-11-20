@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795045352037,
+  "recordedAt": 1795118734354,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "de0a9a2428cf7a0a",
+    "sourceHash": "6799355f3b5d1119",
     "root": {
       "t": "Page",
       "p": {
@@ -523,6 +523,22 @@
                         }
                       },
                       {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
                         "t": "Text",
                         "p": {
                           "quote": {
@@ -568,6 +584,23 @@
                       {
                         "t": "Text",
                         "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
                           "size": {
                             "lit": "sm"
                           },
@@ -600,9 +633,9 @@
                           "tone": {
                             "lit": "muted"
                           },
-                          "when": {
+                          "unless": {
                             "row": [
-                              "where_line"
+                              "channel_id"
                             ]
                           }
                         },
@@ -645,6 +678,11 @@
                           },
                           "tone": {
                             "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "stands_line"
+                            ]
                           }
                         },
                         "c": [
@@ -652,6 +690,38 @@
                             "row": [
                               "stands_line"
                             ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "user"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Marked by "
+                          },
+                          {
+                            "row": [
+                              "checked_by"
+                            ]
+                          },
+                          {
+                            "lit": "."
                           }
                         ]
                       },
@@ -780,6 +850,23 @@
                             ]
                           },
                           {
+                            "t": "Text",
+                            "p": {
+                              "unless": {
+                                "row": [
+                                  "said"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "where_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
                             "t": "Person",
                             "p": {
                               "name": {
@@ -836,6 +923,35 @@
                                 "lit": "Everyone can get a note's answer, so leave out anything private."
                               }
                             }
+                          },
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "title"
+                              },
+                              "label": {
+                                "lit": "Note title"
+                              },
+                              "type": {
+                                "lit": "text"
+                              },
+                              "max": {
+                                "lit": 100
+                              },
+                              "showIf": {
+                                "lit": {
+                                  "key": "save",
+                                  "equals": true
+                                }
+                              },
+                              "required": {
+                                "lit": true
+                              },
+                              "hint": {
+                                "lit": "What the note answers, in a few words."
+                              }
+                            }
                           }
                         ]
                       },
@@ -863,6 +979,34 @@
                           "when": {
                             "row": [
                               "can_done"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "uncheck"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Clear the mark"
+                          },
+                          "when": {
+                            "row": [
+                              "can_uncheck"
                             ]
                           }
                         }
@@ -1031,6 +1175,23 @@
                       {
                         "t": "Text",
                         "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
                           "size": {
                             "lit": "sm"
                           },
@@ -1063,9 +1224,9 @@
                           "tone": {
                             "lit": "muted"
                           },
-                          "when": {
+                          "unless": {
                             "row": [
-                              "where_line"
+                              "channel_id"
                             ]
                           }
                         },
@@ -1199,6 +1360,23 @@
                           {
                             "t": "Text",
                             "p": {
+                              "unless": {
+                                "row": [
+                                  "said"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "where_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
                               "when": {
                                 "row": [
                                   "teach_line"
@@ -1290,16 +1468,14 @@
                               "max": {
                                 "lit": 100
                               },
-                              "default": {
-                                "row": [
-                                  "title_default"
-                                ]
-                              },
                               "showIf": {
                                 "lit": {
                                   "key": "save",
                                   "equals": true
                                 }
+                              },
+                              "required": {
+                                "lit": true
                               },
                               "hint": {
                                 "lit": "What the note answers, in a few words."
@@ -2143,6 +2319,27 @@
                             "row": [
                               "tone"
                             ]
+                          },
+                          "unless": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
                           }
                         }
                       },
@@ -2212,6 +2409,23 @@
                       {
                         "t": "Text",
                         "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
                           "size": {
                             "lit": "sm"
                           },
@@ -2244,9 +2458,9 @@
                           "tone": {
                             "lit": "muted"
                           },
-                          "when": {
+                          "unless": {
                             "row": [
-                              "where_line"
+                              "channel_id"
                             ]
                           }
                         },
@@ -2255,6 +2469,38 @@
                             "row": [
                               "where_line"
                             ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "user"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Marked by "
+                          },
+                          {
+                            "row": [
+                              "checked_by"
+                            ]
+                          },
+                          {
+                            "lit": "."
                           }
                         ]
                       }
@@ -2987,6 +3233,51 @@
                 }
               },
               {
+                "t": "Tag",
+                "p": {
+                  "text": {
+                    "lit": "Check on them"
+                  },
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "row": [
+                      "checked"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "checked"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Marked by "
+                  },
+                  {
+                    "row": [
+                      "checked_by"
+                    ]
+                  },
+                  {
+                    "lit": "."
+                  }
+                ]
+              },
+              {
                 "t": "Text",
                 "p": {
                   "quote": {
@@ -3030,10 +3321,32 @@
                 ]
               },
               {
+                "t": "Text",
+                "p": {
+                  "unless": {
+                    "row": [
+                      "said"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "where_line"
+                    ]
+                  }
+                ]
+              },
+              {
                 "t": "Section",
                 "p": {
                   "columns": {
                     "lit": 1
+                  },
+                  "when": {
+                    "row": [
+                      "said"
+                    ]
                   }
                 },
                 "c": [
@@ -3138,9 +3451,9 @@
                   "fact": {
                     "lit": true
                   },
-                  "when": {
+                  "unless": {
                     "row": [
-                      "where_line"
+                      "channel_id"
                     ]
                   }
                 },
@@ -3305,6 +3618,55 @@
                   "args": {
                     "args": {
                       "action": {
+                        "lit": "check"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Check on them"
+                  },
+                  "when": {
+                    "row": [
+                      "can_check"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "can_check"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Puts it in Waiting with a tag until someone on staff answers it. It pings nobody, so if it's urgent, reach out to them yourself."
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
                         "lit": "take"
                       },
                       "question": {
@@ -3421,6 +3783,23 @@
                     ]
                   },
                   {
+                    "t": "Text",
+                    "p": {
+                      "unless": {
+                        "row": [
+                          "said"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "where_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
                     "t": "Person",
                     "p": {
                       "name": {
@@ -3477,6 +3856,35 @@
                         "lit": "Everyone can get a note's answer, so leave out anything private."
                       }
                     }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "title"
+                      },
+                      "label": {
+                        "lit": "Note title"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "max": {
+                        "lit": 100
+                      },
+                      "showIf": {
+                        "lit": {
+                          "key": "save",
+                          "equals": true
+                        }
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "hint": {
+                        "lit": "What the note answers, in a few words."
+                      }
+                    }
                   }
                 ]
               },
@@ -3504,6 +3912,34 @@
                   "when": {
                     "row": [
                       "can_done"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "uncheck"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Clear the mark"
+                  },
+                  "when": {
+                    "row": [
+                      "can_uncheck"
                     ]
                   }
                 }
@@ -3607,6 +4043,23 @@
                   {
                     "t": "Text",
                     "p": {
+                      "unless": {
+                        "row": [
+                          "said"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "where_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
                       "when": {
                         "row": [
                           "teach_line"
@@ -3698,16 +4151,14 @@
                       "max": {
                         "lit": 100
                       },
-                      "default": {
-                        "row": [
-                          "title_default"
-                        ]
-                      },
                       "showIf": {
                         "lit": {
                           "key": "save",
                           "equals": true
                         }
+                      },
+                      "required": {
+                        "lit": true
                       },
                       "hint": {
                         "lit": "What the note answers, in a few words."
@@ -4122,6 +4573,23 @@
                         {
                           "t": "Text",
                           "p": {
+                            "unless": {
+                              "row": [
+                                "said"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "where_line"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
                             "size": {
                               "lit": "sm"
                             },
@@ -4154,9 +4622,9 @@
                             "tone": {
                               "lit": "muted"
                             },
-                            "when": {
+                            "unless": {
                               "row": [
-                                "where_line"
+                                "channel_id"
                               ]
                             }
                           },
@@ -4556,14 +5024,6 @@
         "files_line": "To import a .txt or .md file, or download every note, use </import-notes> or </export-notes> in Discord.",
         "days": [
           {
-            "id": "2026-10-20",
-            "label": "Oct 20",
-            "written": 0,
-            "quoted": 0,
-            "unknown": 0,
-            "handed": 0
-          },
-          {
             "id": "2026-10-21",
             "label": "Oct 21",
             "written": 0,
@@ -4775,7 +5235,7 @@
             "id": "2026-11-16",
             "label": "Nov 16",
             "written": 0,
-            "quoted": 1,
+            "quoted": 0,
             "unknown": 0,
             "handed": 0
           },
@@ -4792,6 +5252,14 @@
             "label": "Nov 18",
             "written": 0,
             "quoted": 2,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-19",
+            "label": "Nov 19",
+            "written": 0,
+            "quoted": 1,
             "unknown": 0,
             "handed": 0
           }
@@ -4935,11 +5403,15 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795034552034,
+            "at": 1795107934351,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -4950,16 +5422,19 @@
             "text": "Where do I sign up for the next walk?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000001",
-            "sources_line": "Event signups",
-            "title_default": "Where do I sign up for the next walk?"
+            "sources_line": "Event signups"
           },
           {
             "id": 2,
-            "at": 1794962552034,
+            "at": 1795035934351,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -4970,16 +5445,19 @@
             "text": "When do quiet hours start?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000002",
-            "sources_line": "Quiet hours",
-            "title_default": "When do quiet hours start?"
+            "sources_line": "Quiet hours"
           },
           {
             "id": 3,
-            "at": 1794890552034,
+            "at": 1794963934351,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -4990,16 +5468,19 @@
             "text": "What happens if it rains on Saturday?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000003",
-            "sources_line": "Rain plan",
-            "title_default": "What happens if it rains on Saturday?"
+            "sources_line": "Rain plan"
           },
           {
             "id": 4,
-            "at": 1794818552034,
+            "at": 1794891934351,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5010,8 +5491,7 @@
             "text": "Can my friend visit the open studio?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000004",
-            "sources_line": "Guest passes",
-            "title_default": "Can my friend visit the open studio?"
+            "sources_line": "Guest passes"
           }
         ],
         "total": 4
@@ -5373,11 +5853,15 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795034552034,
+            "at": 1795107934351,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5388,16 +5872,19 @@
             "text": "Where do I sign up for the next walk?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000001",
-            "sources_line": "Event signups",
-            "title_default": "Where do I sign up for the next walk?"
+            "sources_line": "Event signups"
           },
           {
             "id": 2,
-            "at": 1794962552034,
+            "at": 1795035934351,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5408,16 +5895,19 @@
             "text": "When do quiet hours start?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000002",
-            "sources_line": "Quiet hours",
-            "title_default": "When do quiet hours start?"
+            "sources_line": "Quiet hours"
           },
           {
             "id": 3,
-            "at": 1794890552034,
+            "at": 1794963934351,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5428,16 +5918,19 @@
             "text": "What happens if it rains on Saturday?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000003",
-            "sources_line": "Rain plan",
-            "title_default": "What happens if it rains on Saturday?"
+            "sources_line": "Rain plan"
           },
           {
             "id": 4,
-            "at": 1794818552034,
+            "at": 1794891934351,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5448,8 +5941,7 @@
             "text": "Can my friend visit the open studio?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000004",
-            "sources_line": "Guest passes",
-            "title_default": "Can my friend visit the open studio?"
+            "sources_line": "Guest passes"
           }
         ],
         "total": 4
@@ -5543,11 +6035,15 @@
         "rows": [
           {
             "id": 1,
-            "at": 1795034552034,
+            "at": 1795107934351,
             "name": "noor",
             "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5558,16 +6054,19 @@
             "text": "Where do I sign up for the next walk?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000001",
-            "sources_line": "Event signups",
-            "title_default": "Where do I sign up for the next walk?"
+            "sources_line": "Event signups"
           },
           {
             "id": 2,
-            "at": 1794962552034,
+            "at": 1795035934351,
             "name": "tov",
             "said": "Keep music off in the shared voice rooms after ten in the evening.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5578,16 +6077,19 @@
             "text": "When do quiet hours start?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000002",
-            "sources_line": "Quiet hours",
-            "title_default": "When do quiet hours start?"
+            "sources_line": "Quiet hours"
           },
           {
             "id": 3,
-            "at": 1794890552034,
+            "at": 1794963934351,
             "name": "dax",
             "said": "If the path closes, we meet in the covered hall instead.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5598,16 +6100,19 @@
             "text": "What happens if it rains on Saturday?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000003",
-            "sources_line": "Rain plan",
-            "title_default": "What happens if it rains on Saturday?"
+            "sources_line": "Rain plan"
           },
           {
             "id": 4,
-            "at": 1794818552034,
+            "at": 1794891934351,
             "name": "quill",
             "said": "A member can invite one guest to an open studio session.",
             "tag": "Note word for word",
             "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
             "tell_ok": true,
             "can_take": false,
             "can_answer": false,
@@ -5618,8 +6123,7 @@
             "text": "Can my friend visit the open studio?",
             "channel_id": "200000000000000031",
             "message_id": "700000000000000004",
-            "sources_line": "Guest passes",
-            "title_default": "Can my friend visit the open studio?"
+            "sources_line": "Guest passes"
           }
         ],
         "total": 4

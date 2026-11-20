@@ -6,7 +6,7 @@ import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEvent } from
 import { STOP, channelMention, isDayBudget, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, type Stop } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { addQuestion, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
+import { addQuestion, agentKey, askedPrivately, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
 import { normalize, search, strongMatch } from "./words.ts";
 import { notesForCheck, runCheck, type Verdict } from "./check.ts";
 import { aiPaused, fallback, isBudget, pauseAi, quoteText, sendTurn, turnText } from "./agent.ts";
@@ -16,16 +16,16 @@ import { postCard } from "./staff.ts";
 import { following, syncPosted } from "./importer.ts";
 
 /**
- * A question as the slow path sees it: from a message (`message` its id), or `faq ask` (private, `message` "").
+ * A question as the slow path sees it. sourceId is the Discord message id or the private command's interaction id.
  * `tally`: the day's counts it adds to, written once at the end.
  */
 export interface Asking {
-  guild: string; channel: string; user: { id: string; name: string }; text: string; message: string;
+  guild: string; channel: string; user: { id: string; name: string }; text: string; sourceId: string;
   addressed: boolean; inHelp: boolean; private: boolean; images: Attachment[]; replyTo: string | null; tally: DayCounts;
 }
 
 /** What the slow path knows once the check ran. */
-interface Found { settings: HelpdeskSettings; state: State; way: Way; verdict: Verdict; earlier: Question | null; hasNotes: boolean }
+interface Found { settings: HelpdeskSettings; state: State; way: Way; verdict: Verdict; earlier: Question | null; ratingTarget: Question | null; hasNotes: boolean }
 
 const LETTERS = /[\p{L}\p{N}]/u;
 
@@ -60,7 +60,7 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: HelpdeskCor
     if (passed) return message.replyTo ? othersHelping(ctx, guild, message.replyTo, event.user.id) : undefined;
   } else if (!inHelp && (CHAT_MODULE || !settings.answerAddressed)) return;
   const judged = await ask(ctx, core, settings, {
-    guild, channel: event.channel, user: { id: event.user.id, name: event.user.name }, message: message.id,
+    guild, channel: event.channel, user: { id: event.user.id, name: event.user.name }, sourceId: message.id,
     text: message.mentionsBot ? asked(message.content, !message.replyTo) : message.content,
     addressed: message.mentionsBot, inHelp, private: false, replyTo: message.replyTo ?? null,
     images: (message.attachments ?? []).filter(file => file.contentType?.startsWith("image/")).slice(0, 4),
@@ -73,7 +73,7 @@ export async function askCommand(event: CommandEvent, ctx: Ctx, core: HelpdeskCo
   const text = String(event.options.question ?? "").trim();
   if (!text) return;
   await ask(ctx, core, await core.settings(event.guild!), {
-    guild: event.guild!, channel: event.channel, user: { id: event.user.id, name: event.user.name }, text, message: "",
+    guild: event.guild!, channel: event.channel, user: { id: event.user.id, name: event.user.name }, text, sourceId: event.interaction.id,
     addressed: true, inHelp: false, private: true, images: [], replyTo: null,
   });
 }
@@ -100,7 +100,7 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     return true;
   }
   const now = Date.now();
-  const today = await askerToday(ctx, q.guild, q.user.id, now - LIMITS.followUpMs);
+  const today = await askerToday(ctx, q, now - LIMITS.followUpMs);
   const checksUsed = today.checks >= LIMITS.checksPerPerson || (quiet && state.checked >= LIMITS.checksPerServer);
   if (today.replied >= settings.perPerson) {
     // Past their answers for today: told once when they ask the bot, silent (and left to others) in a help channel.
@@ -112,18 +112,23 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     if (q.private) await say(ctx, core, q, COPY.limit);
     return false;
   }
-  const replied = q.replyTo ? await questionBy(ctx, q.guild, "answer_id", q.replyTo) : null;
-  const earlier = replied?.user_id === q.user.id ? replied : today.last;
+  const earlier = today.earlier;
   // Someone else is helping them: wait until they address the bot.
   if (quiet && earlier && earlier.people_at > now - LIMITS.stepBackMs) return false;
   // No check when the AI is paused (the checks are what costs).
   if (aiPaused(state)) return withoutAi(ctx, core, q, way);
+  // An explicit reply can rate an old answer. Its wording still has the same 30-minute limit as other context.
+  let ratingTarget = earlier;
+  if (q.replyTo && q.replyTo !== earlier?.answer_id) {
+    const replied = await questionBy(ctx, q.guild, "answer_id", q.replyTo);
+    if (replied && replied.user_id === q.user.id && replied.channel_id === q.channel && !askedPrivately(replied)) ratingTarget = replied;
+  }
   const notes = await notesForCheck(ctx, q.guild, state, earlier ? `${earlier.text}\n${q.text}` : q.text);
   let verdict: Verdict;
   try {
     verdict = await runCheck(ctx, q.guild, {
       server: serverName(state), topic: settings.topic, question: q.text, earlier: earlier?.text ?? null,
-      answeredBefore: earlier !== null && isAnswer(earlier.mode), addressed: q.addressed, notes, confidence: settings.confidence,
+      answeredBefore: ratingTarget !== null && isAnswer(ratingTarget.mode), addressed: q.addressed, notes, confidence: settings.confidence,
     });
   } catch (error) {
     const said = errorText(error);
@@ -136,16 +141,16 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
   }
   await countCheck(ctx, q.guild, q.user.id);
   q.tally.checked = 1;
-  return act(ctx, core, q, { settings, state, way, verdict, earlier, hasNotes: notes.titles.length > 0 });
+  return act(ctx, core, q, { settings, state, way, verdict, earlier, ratingTarget, hasNotes: notes.titles.length > 0 });
 }
 
 async function act(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Promise<boolean> {
-  const { verdict, way, settings, earlier } = found;
+  const { verdict, way, settings, ratingTarget } = found;
   const server = serverName(found.state);
   const quiet = q.inHelp && !q.addressed;
   switch (verdict.kind) {
-    case "thanks": await followUp(ctx, core, q, earlier!, way, 1); return true;
-    case "unhappy": await followUp(ctx, core, q, earlier!, way, -1); return true;
+    case "thanks": await followUp(ctx, core, q, ratingTarget!, way, 1); return true;
+    case "unhappy": await followUp(ctx, core, q, ratingTarget!, way, -1); return true;
     case "chat":
       // Not a question: a greeting when addressed (unless a chat module answers those), else nothing.
       if (q.private || (q.addressed && !CHAT_MODULE)) await say(ctx, core, q, fillTemplate(COPY.greeting, { name: escapeMarkdown(q.user.name), server }));
@@ -204,7 +209,7 @@ async function record(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, reply: 
   const answerId = !reply.text ? ""
     : (await say(ctx, core, q, reply.message && !q.private ? reply.message(id) : { content: fitText(reply.text, 2_000), ...(row ? { components: [row] } : {}) })) ?? "";
   await addQuestion(ctx, q.guild, id, {
-    user: q.user, channel: q.channel, message: q.message, text: q.text, norm: normalize(q.text), status: reply.status,
+    user: q.user, channel: q.channel, message: q.private ? "" : q.sourceId, text: q.text, norm: normalize(q.text), status: reply.status,
     mode: q.private && mode ? "private" : mode, quiet: q.inHelp && !q.addressed, notes: reply.notes, answer: reply.text,
     best: reply.best, bestConf: reply.bestConf, answerId,
   });
@@ -265,16 +270,22 @@ async function answer(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Pr
   // The placeholder was refused (shown in /settings): no turn to write into it.
   if (!q.private && !answerId) return updateQuestion(ctx, q.guild, id, { status: "unknown", mode: "" });
   const row = { id, user_id: q.user.id, user_name: q.user.name, status: "answering" };
-  const sent = await sendTurn(ctx, core, q.guild, row, { text, images: q.images }, q.private);
+  const key = agentKey(q.guild, q.sourceId, q.private ? "interaction" : "message");
+  const sent = await sendTurn(ctx, core, q.guild, row, { key, text, images: q.images, earlierId: earlier?.text ? earlier.id : 0 }, q.private);
   if (sent === "sent") return;
   if (q.private) {
+    if (sent === "keysFull") {
+      const reply = await fallback(ctx, core, q.guild, id, sent);
+      await say(ctx, core, q, reply ?? COPY.answeringMany);
+      return;
+    }
     const said = sent === "budget" ? `${COPY.aiPaused} ${staffEnding(way)}` : COPY.answeringMany;
     await updateQuestion(ctx, q.guild, id, { status: "unsure", answer: said });
     return void (await say(ctx, core, q, said));
   }
   // The note about the line is only a nicety: Discord too busy for it must not undo the question and its placeholder.
   if (sent === "waiting") await ctx.discord.edit(answerId, COPY.lookingQueued).catch(error => console.warn(`[helpdesk] placeholder not edited: ${errorText(error)}`));
-  else await fallback(ctx, core, q.guild, id);
+  else await fallback(ctx, core, q.guild, id, sent);
 }
 
 /** Nothing in the notes: "I don't know" when addressed (quiet in a help channel, as set), and on the unanswered list. */

@@ -4,7 +4,7 @@
 import type { ReplaySeed } from "../page-replay.ts";
 import { IDS } from "../template-harness.ts";
 import { utcDay } from "../../templates/lib/helpdesk/store.ts";
-import { ADA, BO, CY, DEE, GENERAL, HOUR, KAI, channels, emptyDay, freshWords, isoDay, ok, people, requestProblem, seedBusy, setSettings, writeRows } from "../templates-helpdesk-page-rig.ts";
+import { ADA, BO, CY, DEE, GENERAL, HOUR, KAI, act, channels, emptyDay, freshWords, isoDay, ok, people, requestProblem, seedBusy, setSettings, writeRows } from "../templates-helpdesk-page-rig.ts";
 
 const names = { channels, users: Object.fromEntries([ADA, BO, CY, DEE, ...people].map(p => [p.id, p.name])), roles: { [IDS.roleA]: { name: "Welcome hosts", color: 0x397969 } } };
 
@@ -20,10 +20,15 @@ const replay: ReplaySeed = {
       text, user_id: by(name).id, user_name: name, asked_at: Date.now() - age, status: "answered", mode: "notes", rating: -1,
       notes: JSON.stringify([seed.noteIds[1]]), answer: "Open a billing ticket with your receipt number. Refunds usually take three working days.",
     });
-    writeRows(rig, IDS.guildA, { questions: [
+    const refunds = writeRows(rig, IDS.guildA, { questions: [
       refund("sable", "I opened a ticket but there's no billing option. Where do refunds go?", 3 * HOUR),
       refund("dax", "My refund still hasn't come after a week. Who do I ask?", 26 * HOUR),
     ] });
+    ok(await act(rig, "question", { action: "check", question: refunds.questions[1] }, "manager"));
+    // The month's other askers rotate by day of week. Keep this pictured question Noor's in every recording.
+    const noor = by("noor");
+    rig.exec("update helpdesk_questions set user_id = ?, user_name = ? where guild_id = ? and id = ?", noor.id, noor.name, IDS.guildA, seed.distress);
+    ok(await act(rig, "question", { action: "check", question: seed.distress }, "manager"));
     // The newest question was answered from a note, so the Questions tab's first window shows "From the notes".
     writeRows(rig, IDS.guildA, { questions: [{
       text: "How do I verify on my phone?", user_id: by("wren").id, user_name: "wren", asked_at: Date.now(), status: "answered", mode: "notes",

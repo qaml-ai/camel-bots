@@ -20,7 +20,7 @@ test.after(() => pool.close());
 const bo = { id: IDS.bo, name: "Bo" };
 const cy = { id: IDS.cy, name: "Cy" };
 const HELP = IDS.general, STAFF = IDS.levels, RULES = IDS.spam;
-const KEY = (user: string) => `hd-${IDS.guildA}-${user}`;
+const KEY = (message: string) => `hd-message-${IDS.guildA}-${message}`;
 
 const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.error}\n${run.logs.join("\n")}`);
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply");
@@ -112,7 +112,7 @@ test("1. answers in a help channel from a note, with its source and buttons; 26.
     assert.match(JSON.stringify(asked[0]!.state), /We're open 9 to 5 UTC, Monday to Friday\./);
     assert.equal(text(replies(run)[0]), "-# 🔎 Looking through the notes…");
     assert.equal(run.agentSends.length, 1);
-    assert.equal(run.agentSends[0]!.key, KEY(IDS.bo));
+    assert.equal(run.agentSends[0]!.key, KEY(lastQuestion(rig).message_id));
     assert.match(run.agentSends[0]!.text, /\[1\] Opening hours/);
     assert.deepEqual(run.agentSends[0]!.options.user, bo);
     const placeholder = (replies(run)[0] as { id: string }).id;
@@ -130,7 +130,7 @@ test("1. answers in a help channel from a note, with its source and buttons; 26.
 
     // 27: a link that is in no note and a mention are taken out.
     await rig.message("mochi, where are the hours posted?", { user: cy, mentionsBot: true });
-    const cleaned = await rig.agent({ key: KEY(IDS.cy), text: "See https://evil.example and ask <@123>\nNotes: 1" });
+    const cleaned = await rig.agent({ text: "See https://evil.example and ask <@123>\nNotes: 1" });
     const content = (edits(cleaned)[0] as { message: { content: string } }).message.content;
     assert.match(content, /See \(link removed\) and ask/);
     assert.doesNotMatch(content, /<@123>|evil\.example/);
@@ -236,7 +236,7 @@ test("7. the after-check stops a made-up answer: the note as written, or not sur
     decide(rig, { asks: 0.9, answered: 0.9, best: ["n1", 0.5], supported: 0.3, refuses: 0.1 });
     settings(rig, { helpChannels: [HELP], whenUnknown: "say" });
     await rig.message("how long do refunds for gifts take?", { user: cy });
-    const unsure = await rig.agent({ key: KEY(IDS.cy), text: "Gift refunds take a week.\nNotes: 1" });
+    const unsure = await rig.agent({ text: "Gift refunds take a week.\nNotes: 1" });
     assert.equal((edits(unsure)[0] as { message: { content: string } }).message.content, "I'm not sure about this one, so I won't guess. Please ask a staff member.");
     assert.equal(lastQuestion(rig).status, "unsure");
     assert.match(await unansweredText(rig), /refunds for gifts/);
@@ -292,11 +292,11 @@ test("8, 9, 10, 11. rating, didn't help, Ask the staff, a staff answer back to t
     const refused = await submit(rig, `helpdesk:card:answer:${second.id}`, { modal: "helpdesk-reply", fields: { answer: "No." }, user: bo, messageId: cardId, channel: STAFF });
     assert.equal(text(replies(refused)[0]), "Only staff can do this.");
     const staffAnswer = await submit(rig, `helpdesk:card:answer:${second.id}`, {
-      modal: "helpdesk-reply", fields: { answer: "Use /verify in #verify." }, checked: { save: true }, user: cy, messageId: cardId, channel: STAFF,
+      modal: "helpdesk-reply", fields: { answer: "Use /verify in #verify.", title: "Verification" }, checked: { save: true }, user: cy, messageId: cardId, channel: STAFF,
     });
     ok(staffAnswer);
     const [posted] = sends(staffAnswer, HELP);
-    assert.equal(text(posted), `<@${IDS.bo}>, Cy answered your question.\n> the verify button is greyed out\nUse /verify in #verify.`);
+    assert.equal(text(posted), `<@${IDS.bo}>, Cy answered your question.\nUse /verify in #verify.`);
     const cardNow = text(edits(staffAnswer)[0]);
     assert.match(cardNow, /-# Answered by Cy\.\n-# Saved as a note\./);
     assert.ok(notes(rig).some(found => found.body === "Use /verify in #verify."));
@@ -397,11 +397,15 @@ test("15. day one with no notes: two questions, no button, listed; taught, the n
     assert.match(textOf(lastMessage(list)), /“what's the server IP\?”/);
     assert.match(textOf(lastMessage(list)), /Tip\. Import #rules or #faq/);
     const [answer] = components(lastMessage(list)).filter(button => String(button.customId).startsWith("helpdesk:teach:"));
-    const taught = await submit(rig, String(answer!.customId), { modal: "helpdesk-teach", fields: { answer: "It's play.example.net.", title: "" }, checked: { tell: true } });
+    const teach = (title: string) => submit(rig, String(answer!.customId), { modal: "helpdesk-teach", fields: { answer: "It's play.example.net.", title }, checked: { tell: true } });
+    const refused = await teach("");
+    assert.equal(text(replies(refused)[0]), "Write a note title before saving it.");
+    assert.deepEqual([notes(rig), sends(refused, HELP)], [[], []]);
+    const taught = await teach("Server IP");
     ok(taught);
-    assert.equal(notes(rig)[0]!.title, "what's the server IP?");
-    assert.match(text(sends(taught, HELP)[0]), new RegExp(`^<@${IDS.bo}>, the staff added an answer to your question\\.\\n> what's the server IP\\?\\nIt's play\\.example\\.net\\.$`));
-    assert.match(text(replies(taught)[0]), /^Saved \*\*what's the server IP\?\*\*\. I'll answer from it from now on\./);
+    assert.equal(notes(rig)[0]!.title, "Server IP");
+    assert.equal(text(sends(taught, HELP)[0]), `<@${IDS.bo}>, the staff added an answer to your question.\nIt's play.example.net.`);
+    assert.match(text(replies(taught)[0]), /^Saved \*\*Server IP\*\*\. I'll answer from it from now on\./);
     assert.equal(lastQuestion(rig).status, "answered");
     await rig.message("mochi, what's the server IP?", { user: bo, mentionsBot: true });
     assert.deepEqual(Object.keys(asked[1]!.questions.best.criteria), ["n1", "none"]);
@@ -510,16 +514,16 @@ test("23. the waiting line: past 4 turns a question waits, and the next turn's e
     assert.equal(lastQuestion(rig).status, "waiting");
     rig.refusals.delete("agent.send");
     await rig.message("mochi, are you open on Monday?", { user: cy, mentionsBot: true });
-    const ended = await rig.agent({ key: KEY(IDS.cy), text: "Yes, 9 to 5 UTC.\nNotes: 1" });
+    const ended = await rig.agent({ text: "Yes, 9 to 5 UTC.\nNotes: 1" });
     ok(ended);
     assert.equal(ended.agentSends.length, 1);
-    assert.equal(ended.agentSends[0]!.key, KEY(IDS.bo));
+    assert.equal(ended.agentSends[0]!.key, KEY(questions(rig)[0]!.message_id));
     assert.deepEqual(ended.agentSends[0]!.options.user, bo);
     assert.equal(questions(rig)[0]!.status, "answering");
   } finally { rig.close(); }
 });
 
-test("24, 25. follow-ups keep the conversation; thanks reacts and rates; faq ask streams privately", { skip, timeout: 60_000 }, async () => {
+test("24, 25. a follow-up question uses the earlier words; thanks reacts and rates; faq ask streams privately", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     settings(rig, { helpChannels: [HELP] });
@@ -530,7 +534,8 @@ test("24, 25. follow-ups keep the conversation; thanks reacts and rates; faq ask
     const first = lastQuestion(rig);
     later(rig);
     const follow = await rig.message("and on weekends?", { user: bo, mentionsBot: true, replyTo: first.answer_id });
-    assert.equal(follow.agentSends[0]!.key, KEY(IDS.bo));
+    assert.equal(follow.agentSends[0]!.key, KEY(lastQuestion(rig).message_id));
+    assert.notEqual(follow.agentSends[0]!.key, KEY(first.message_id));
     assert.equal(asked.at(-1)!.state.earlier, "when are you open?");
     assert.ok("thanks" in asked.at(-1)!.questions);
     await rig.agent({ text: "We're closed on weekends.\nNotes: 1" });
@@ -660,7 +665,7 @@ test("each unanswered question to staff, and the weekly summary", { skip, timeou
     assert.match(text(card), /## ❓ I couldn't answer Bo/);
     const taught = await submit(rig, `helpdesk:card:teach:${lastQuestion(rig).id}`, { modal: "helpdesk-teach", fields: { answer: "Dogs are welcome.", title: "Dogs" }, checked: { tell: false }, user: cy, messageId: (card as { id: string }).id, channel: STAFF });
     ok(taught);
-    assert.match(text(edits(taught)[0]), /-# Answered by Cy\.\n-# Saved as a note\./);
+    assert.match(text(edits(taught)[0]), /-# Done by Cy\.\n-# Saved as a note\./);
     assert.equal(sends(taught, HELP).length, 0, "not told: the box wasn't ticked");
 
     settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "weekly" });

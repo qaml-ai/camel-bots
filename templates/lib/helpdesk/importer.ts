@@ -179,16 +179,25 @@ export async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string,
   if (!synced.includes(channel) && synced.length < 10) await core.setSetting(guild, "syncChannels", [...synced, channel]);
   await ctx.kv.set(trustKey(guild, channel), [...people].slice(0, 100));
   const existing = (await allNotes(ctx, guild)).filter(note => note.source === "import" && note.source_channel === channel);
+  // History can see an edit before its event. Existing note sources still sync; a question's edit cannot start a note.
+  const edited = messages.filter(message => message.editedAt).map(message => message.id);
+  const erased = new Set((await ctx.sql.query<{ message_id: string }>(
+    `select message_id from helpdesk_questions where guild_id = ? and channel_id = ? and message_id in (select value from json_each(?))
+     and (prompt in ('edited', 'deleted') or message_id in (select value from json_each(?)))`,
+    guild, channel, JSON.stringify(messages.map(message => message.id)), JSON.stringify(edited)))
+    .map(row => row.message_id));
   const totals = { updated: 0, added: 0, removed: 0, used: 0, skipped: 0, pictures: 0, full: false };
   let more = false;
   for (const message of messages) {
     if (outOfRoom(core)) { more = true; break; }
+    const old = existing.filter(note => note.source_message === message.id);
+    if (erased.has(message.id) && !old.length) continue;
     const text = messageText(message.content, message.embeds);
     if (!message.author.bot && !people.has(message.author.id)) totals.skipped += text.trim() ? 1 : 0;
     else if (!text.trim()) totals.pictures += message.attachments?.length ? 1 : 0;
     else {
       const pieces = splitNotes(text);
-      const done = await syncMessage(ctx, guild, channel, message.id, pieces, existing.filter(note => note.source_message === message.id), message.author);
+      const done = await syncMessage(ctx, guild, channel, message.id, pieces, old, message.author);
       totals.updated += done.updated; totals.added += done.added; totals.removed += done.removed; totals.full ||= done.full;
       if (pieces.length) totals.used++;
     }
@@ -319,19 +328,21 @@ export async function syncPosted(event: MessageEvent, ctx: Ctx): Promise<void> {
 }
 
 /** An edit in a synced channel: its notes follow (or, by a trusted author, it makes some). */
-export async function syncEdited(event: MessageEditedEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+export async function syncEdited(event: MessageEditedEvent, ctx: Ctx, core: HelpdeskCore, existingOnly = false): Promise<void> {
   const guild = event.guild;
   if (!guild || !following(await core.settings(guild), event.channel)) return;
   const old = await notesFromMessage(ctx, guild, event.message.id);
-  if (!old.length && !(await trusted(ctx, guild, event.channel, event.user.id))) return;
+  if (!old.length && (existingOnly || !(await trusted(ctx, guild, event.channel, event.user.id)))) return;
   await syncMessage(ctx, guild, event.channel, event.message.id, splitNotes(messageText(event.message.content, event.message.embeds)), old, event.user);
 }
 
 /** Messages deleted in a synced channel: their notes go. */
-export async function syncDeleted(event: MessageDeletedEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+export async function syncDeleted(event: Pick<MessageDeletedEvent, "guild" | "channel" | "messages">, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  const messages = event.messages?.filter(Boolean);
+  if (!messages?.length) return;
   if (!(await core.settings(event.guild)).syncChannels.includes(event.channel)) return;
   const notes = await ctx.sql.query<{ id: number }>(
-    "select id from helpdesk_notes where guild_id = ? and source_message in (select value from json_each(?))", event.guild, JSON.stringify(event.messages));
+    "select id from helpdesk_notes where guild_id = ? and source_message in (select value from json_each(?))", event.guild, JSON.stringify(messages));
   await removeNotes(ctx, event.guild, notes.map(note => note.id));
 }
 

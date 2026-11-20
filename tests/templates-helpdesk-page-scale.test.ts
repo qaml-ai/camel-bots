@@ -185,7 +185,7 @@ for (const escaped of [true, false]) test(`ten ${escaped ? "quote-and-newline" :
       assert.ok(row.text.length <= 500 && row.text.endsWith("…"), view);
       assert.equal(row.text, fitText(questions[ids.indexOf(row.id)]!.text, 500));
       assert.deepEqual([row.said, row.staff_answer, row.sources_line, row.stands_line],
-        [fitText(answer, 500), fitText(staff, 500), fitText(sources, 300), presses.join(" ")]);
+        [fitText(answer, 500), fitText(staff, 500), fitText(sources, 300), view === "unanswered" ? undefined : presses.join(" ")]);
       assert.ok(!Object.hasOwn(row, "question_md"));
     }
   }

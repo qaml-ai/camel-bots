@@ -4,7 +4,7 @@ import type { Ctx } from "camel-bots";
 import type { Apis } from "../core/index.ts";
 import { LIMITS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { allNotes, readState, type Question } from "./store.ts";
+import { allNotes, questionMessage, questionWords, readState, type Question } from "./store.ts";
 import { search } from "./words.ts";
 import { isAnswer, messageLink } from "./answers.ts";
 import { ensureState } from "./notes.ts";
@@ -38,7 +38,7 @@ export function helpdeskApi(ctx: Ctx, core: HelpdeskCore): Apis["helpdesk"] {
         "select * from helpdesk_questions where guild_id = ? and user_id = ? and (handoff_at > ? or handed_at > ?) order by max(handoff_at, handed_at) desc limit 1",
         guild, user, since, since);
       if (!row) return null;
-      return { question: row.text, answer: isAnswer(row.mode) ? row.answer : "", link: row.message_id ? messageLink(guild, row.channel_id, row.message_id) : "" };
+      return { question: questionWords(row), answer: isAnswer(row.mode) ? row.answer : "", link: questionMessage(row) ? messageLink(guild, row.channel_id, row.message_id) : "" };
     },
     noteCount: async guild => (await readState(ctx, guild))?.notes ?? 0,
   };
