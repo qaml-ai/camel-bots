@@ -6,6 +6,7 @@ import { avatarUrl, DEFAULT_API_BASE, SNOWFLAKE } from "../discord/api.ts";
 import { AppUnavailable, type DiscordApps } from "../discord/apps.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { TokenVault } from "../discord/vault.ts";
+import { assertAccountNotBanned } from "../app/bans.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { ACTIVITY_LAUNCH_MS, ACTIVITY_SCOPES, ACTIVITY_SESSION_MS } from "../shared/activity.ts";
 import type * as Contract from "../shared/activity.ts";
@@ -98,6 +99,8 @@ export class Activities {
   private readonly instances = new Map<string, { at: number; value: Instance | null }>();
   private readonly pending = new Map<string, Promise<Instance | null>>();
   private sweptAt = 0;
+  /** Until when Discord's token endpoint told this node to wait: no exchange goes out before, so sign-ins keep their room. */
+  private exchangesHeldUntil = 0;
 
   constructor(options: Options) {
     this.options = options;
@@ -108,7 +111,9 @@ export class Activities {
   }
 
   private async exchange(app: string, code: string, secret: string) {
-    const { discord, apps } = this.options;
+    const { discord, apps, clock } = this.options;
+    const held = this.exchangesHeldUntil - clock();
+    if (held > 0) throw tooMany("rate_limited", "Discord is busy. Try again shortly.", held / 1000);
     let response: Response, answer: unknown;
     try {
       response = await (this.options.fetch ?? fetch)(`${discord.apiBase ?? DEFAULT_API_BASE}/oauth2/token`, {
@@ -121,8 +126,11 @@ export class Activities {
       });
     } catch { throw discordUnavailable(); }
     if (response.status === 429) {
-      const wait = Number((answer as { retry_after?: unknown } | null)?.retry_after ?? response.headers.get("retry-after"));
-      throw tooMany("rate_limited", "Discord is busy. Try again shortly.", Number.isFinite(wait) && wait > 0 ? wait : 1);
+      const said = Number((answer as { retry_after?: unknown } | null)?.retry_after ?? response.headers.get("retry-after"));
+      // At most a minute, so a wrong answer can't stop Activity sign-ins on this node for longer.
+      const wait = Math.min(60, Number.isFinite(said) && said > 0 ? said : 1);
+      this.exchangesHeldUntil = Math.max(this.exchangesHeldUntil, clock() + wait * 1000);
+      throw tooMany("rate_limited", "Discord is busy. Try again shortly.", wait);
     }
     if (response.status >= 400 && response.status < 500) {
       if ((answer as { error?: unknown } | null)?.error === "invalid_client") {
@@ -252,9 +260,11 @@ export class Activities {
     return { id: row.id, name: row.name, avatarUrl: row.bot_user_id ? appAvatarUrl(row.bot_user_id, row.avatar) : null, rights };
   }
   private async candidates(app: string, guild: string, viewer: GuildViewer) {
+    // One token before any read, the rest once counted: max(1, min(n, 60)) in all, as the member door's server list.
+    this.guard.take("activity", viewer.user.id);
     const installed = await installedBots(this.options.db, guild);
     const rows = await this.botRows(app, installed.map(row => row.bot));
-    this.guard.take("activity", viewer.user.id, Math.max(1, Math.min(rows.length, 60)));
+    if (Math.min(rows.length, 60) > 1) this.guard.take("activity", viewer.user.id, Math.min(rows.length, 60) - 1);
     const bots: Contract.ActivityBot[] = [];
     for (const row of rows) {
       const bot = await this.mayOpen(viewer, guild, row);
@@ -296,6 +306,9 @@ export class Activities {
       stage = "app";
       const input = await body(request, ActivitySessionInput);
       app = input.app;
+      // An own app's owner sets its Activity's URL mapping, so a page of theirs could get this answer for someone who
+      // opens it. That session reaches only their app's bots (botRows), where they have owner rights already, and they
+      // could exchange the code with their own secret for the same Discord token. Nothing more is open to them.
       let secret: string | null | undefined;
       if (app === discord.clientId) secret = discord.clientSecret;
       else if (apps && (await db.query("select 1 from discord_apps where application_id = $1 and status = 'ready'", [app])).rowCount) secret = await apps.clientSecret(app);
@@ -306,6 +319,8 @@ export class Activities {
       const profile = discordUser.safeParse(await auth.discord(token.access_token, "/users/@me"));
       if (!profile.success) throw discordUnavailable();
       const me = profile.data;
+      // A banned account can't sign in on the web either (Auth.finish); a ban deletes these sessions too (src/app/bans.ts).
+      await assertAccountNotBanned(db, me.id);
       stage = "limit";
       if (!this.users.take(me.id)) this.limited(me.id);
       stage = "instance";
@@ -349,6 +364,8 @@ export class Activities {
   async choose(row: SessionRow, id: string): Promise<Contract.ActivityChooseResponse> {
     const guild = activityGuild(row);
     this.guard.take("activity", row.user_id);
+    // Someone who left can't pick the bot that later joiners land on.
+    await this.checkInstance(row);
     const bot = await this.mayOpen(this.viewer(row), guild, (await this.botRows(row.app, [id]))[0]);
     if (!bot) throw forbidden();
     await transaction(this.options.db, async sql => {

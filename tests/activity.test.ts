@@ -8,6 +8,7 @@ import type { Bots } from "../src/api/bots.ts";
 import { GuildAccess } from "../src/api/guild-access.ts";
 import { ApiError } from "../src/api/http.ts";
 import { compilePages } from "../src/api/pages.ts";
+import { Bans } from "../src/app/bans.ts";
 import { AppUnavailable, DiscordApps } from "../src/discord/apps.ts";
 import { DiscordApiError } from "../src/discord/rest.ts";
 import { LocalTokenVault } from "../src/discord/vault.ts";
@@ -221,9 +222,16 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const f = fixture();
     f.state.exchangeReply = () => Response.json({ retry_after: 3.1 }, { status: 429 });
     const limited = await f.start(); assert.equal(limited.status, 429); assert.equal(limited.retry, "4");
-    f.state.exchangeReply = () => new Response(null, { status: 429, headers: { "retry-after": "9" } });
-    assert.equal((await f.start()).retry, "9");
+    // Discord's wait holds this node's next exchanges (the test's clock is stopped): they don't ask Discord again.
+    const held = await f.start(); assert.equal(held.status, 429); assert.equal(held.retry, "4"); assert.equal(f.state.exchanges, 1);
+    const g = fixture();
+    g.state.exchangeReply = () => new Response(null, { status: 429, headers: { "retry-after": "9" } });
+    assert.equal((await g.start()).retry, "9");
+    const h = fixture();
+    h.state.exchangeReply = () => new Response(null, { status: 429, headers: { "retry-after": "3600" } });
+    assert.equal((await h.start()).retry, "60", "a hold lasts at most a minute");
     for (const reply of [() => new Response("{"), () => Response.json({}, { status: 502 }), () => { throw new Error("network"); }]) {
+      const f = fixture();
       f.state.exchangeReply = reply;
       const answer = await f.start(); fails(answer, 503, "discord_unavailable"); assert.equal(answer.retry, "5");
     }
@@ -309,6 +317,27 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     assert.deepEqual((await db.query("select bot, page from activity_sessions")).rows, [{ bot: ALPHA, page: null }]);
     assert.equal((await f.request("/bot", { bot: ZEBRA }, r.session)).status, 200);
     assert.equal((await instances())[0].bot, ALPHA);
+  });
+  await t.test("someone who left can't choose a bot, or set the instance's bot for joiners", async t => {
+    let time = now; t.mock.method(Date, "now", () => time);
+    const f = fixture(), place = f.place(), r = await f.open();
+    assert.equal(r.bot, null);
+    place.users = [JOINER]; time += 15_001;
+    fails(await f.request("/bot", { bot: ALPHA }, r.session), 403, "activity_left", "You're no longer in this Activity. Open it again.");
+    assert.deepEqual(await instances(), []);
+    assert.deepEqual((await db.query("select bot from activity_sessions")).rows, [{ bot: null }]);
+  });
+  await t.test("a banned account can't start a session, and a ban ends the ones it has", async t => {
+    t.after(async () => { await db.query("update users set banned_at = null, ban_reason = null, banned_by = null, rewards_blocked_at = null where id = $1", [JOINER]); });
+    const f = fixture(); f.place(APP, "one", SINGLE);
+    const { session } = await f.open(APP, "one", JOINER);
+    assert.equal((await f.request("/pages", undefined, session)).status, 200);
+    await new Bans({ db }).banUser(JOINER, { by: "operator", via: "ops-api", reason: "test" });
+    unauthenticated(await f.request("/pages", undefined, session));
+    const reads = f.state.instanceReads;
+    fails(await f.start(APP, "one", JOINER), 403, "account_banned", "This account can't use camelBots.");
+    assert.equal(f.state.instanceReads, reads, "refused before the instance is read");
+    assert.equal((await f.start(APP, "one", MEMBER)).status, 200, "others are not affected");
   });
   await t.test("a bot moved off its app cannot serve an existing session", async t => {
     const f = fixture(), { session } = await f.open(OWN);
