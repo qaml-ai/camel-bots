@@ -214,7 +214,7 @@ export function checkMemberScoping(files: Files): Check {
   }
   const detail = member.length
     ? `${member.map(handler => `${handler.kind} ${handler.name}`).join(", ")}${perServer ? "; storage: server" : ""}${problems.length ? `; ${problems.join("; ")}` : ""}`
-    : `no member handlers (${all.map(handler => `${handler.kind} ${handler.name}[${handler.access}]`).join(", ") || "no handlers"})`;
+    : `no member handlers (${all.map(handler => `${handler.kind} ${handler.name}[${handler.access}]`).join(", ") || "none of its own"}${Object.keys(files).some(path => /^lib\//.test(path)) ? "; template modules' pages are composed by lib/core, which this does not read" : ""})`;
   return { name: "member handlers scoped to call.user and call.guild (heuristic)", pass: !problems.length, detail };
 }
 

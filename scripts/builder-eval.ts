@@ -26,6 +26,11 @@
 // pass, firstReplySeconds, `workingPreviewSeconds` (from the prompt to the first preview of the bot that ran clean, by
 // camel-builder or the manager agent) and totalCostUsd (the builder's turns, and the manager agent's runs).
 //
+// The Discord Activity tasks (tournament, leaderboard, shop, poll, wordle, automod: scripts/builder-eval-activity.ts) and
+// MANAGER_MODEL / MANAGER_THINKING, which set a shared bot's manager agent's model and thinking apart from camel-builder's
+// (production: BUILDER_MODEL at thinking high, while new builders run BUILDER_V2_MODEL). docs/operations/builder-eval.md,
+// "Activities". Production's new builders are v2; this harness makes v1 builders (the eval key is refused by v2).
+//
 // BUILDER_PROMPT (PR #191's src/api/guides.ts, where it exists): `full` (the default) or `lean`. Each build records `reads`: how many times it
 // called read_guide (and which topics) and read_sdk_reference, to see whether the model reads guides when it should.
 //
