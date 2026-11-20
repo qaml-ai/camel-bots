@@ -1,8 +1,10 @@
 // The Roblox link page and the website share Discord's sign-in app and callback.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { sealWith } from "../src/api/auth.ts";
+import { createHash, randomBytes } from "node:crypto";
+import { Auth, sealWith } from "../src/api/auth.ts";
+import { createApi, type ApiConfig } from "../src/api/api.ts";
+import { robloxLinkPages } from "../src/api/roblox-link.ts";
 import { createNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -144,4 +146,86 @@ test("an old Roblox state asks to start over at either callback, and never leave
   }
   assert.equal(exchanges().length, count);
   assert.match(await (await fetch(`${base}/roblox/link/notice?why=expired`)).text(), /This page expired/);
+});
+
+// Sign-up must not change: the sign-in callback asks the Roblox page first, so anything that isn't a Roblox step's
+// state must go on to sign-in, and sign-in must answer exactly as it does without the Roblox page.
+const sealedOf = (value: unknown) => sealWith(sessionSecret, Buffer.from(JSON.stringify(value)).toString("base64url"));
+const NOT_ROBLOX: Array<[string, string | null]> = [
+  ["no state", null], ["an empty state", ""], ["garbage", "x"], ["dots", "..."], ["not base64", "%%%not*base64%%%"],
+  // Long, but under what a request line may carry (Node refuses headers over 16 KB before any route sees them).
+  ["over-long", "a".repeat(6_000)], ["over-long with a dot", `${"b".repeat(3_000)}.${"c".repeat(3_000)}`],
+  ["a sign-in's state", randomBytes(24).toString("base64url")],
+  ["a bad seal", `${Buffer.from(JSON.stringify({ k: "rblx", e: Date.now() + 60_000, n: "0123456789abcdef", c: signin.clientId })).toString("base64url")}.forged`],
+  ["an own app's authorize state", sealedOf({ k: "authz", b: "b1", e: Date.now() + 60_000 })],
+  ["a public link's install state", sealedOf({ k: "use", p: "abc", e: Date.now() + 60_000 })],
+  ["an install state", sealedOf({ b: "b1", u: "u1", e: Date.now() + 60_000 })],
+  ["a Roblox who cookie", sealedOf({ k: "rbxw", d: people.ana.id, u: "ana", e: Date.now() + 60_000 })],
+  ["a Roblox sign-in state", sealedOf({ k: "rbxo", d: people.ana.id, e: Date.now() + 60_000, n: "0123456789abcdef" })],
+  ["another case", sealedOf({ k: "RBLX", e: Date.now() + 60_000, n: "0123456789abcdef", c: signin.clientId })],
+  ["sealed null", sealedOf(null)], ["a sealed list", sealedOf([{ k: "rblx" }])], ["a sealed string", sealWith(sessionSecret, "rblx")],
+];
+
+test("only a Roblox step's sealed state goes to the Roblox page: anything else never throws and goes on to sign-in", async () => {
+  const auth = new Auth({ db, publicUrl, clientId: signin.clientId, clientSecret: signin.clientSecret, sessionSecret });
+  const pages = robloxLinkPages({
+    links: {} as never, roblox: {} as never, publicUrl, seal: value => auth.seal(value), unseal: value => auth.unseal(value),
+    discord: { clientId: signin.clientId, clientSecret: signin.clientSecret },
+  });
+  for (const [what, state] of NOT_ROBLOX) assert.equal(pages.claimOf(state), null, what);
+  const count = exchanges().length;
+  for (const [what, state] of NOT_ROBLOX) {
+    const back = await fetch(`${base}/auth/discord/callback?code=ana:x${state === null ? "" : `&state=${encodeURIComponent(state)}`}`, { redirect: "manual" });
+    assert.equal(back.status, 302, what);
+    // Sign-in's own answer for a state it doesn't have: home, saying why.
+    assert.equal(back.headers.get("location"), `/?signinError=${state ? "signin_expired" : "invalid_callback"}`, what);
+  }
+  assert.equal(exchanges().length, count, "no code exchanged");
+});
+
+test("main sign-in answers the same with the Roblox page wired into its callback and without it", async () => {
+  const auth = new Auth({ db, publicUrl, clientId: signin.clientId, clientSecret: signin.clientSecret, sessionSecret, oauthBase: "https://discord.test", apiBase: discord.url });
+  const base: ApiConfig = { auth, publicUrl, discord: { clientId: APP, clientSecret: "client-secret" }, bots: {} as ApiConfig["bots"], ideas: {} as ApiConfig["ideas"], directory: {} as ApiConfig["directory"] };
+  const robloxLink = robloxLinkPages({
+    links: {} as never, roblox: {} as never, publicUrl, seal: value => auth.seal(value), unseal: value => auth.unseal(value),
+    discord: { clientId: signin.clientId, clientSecret: signin.clientSecret, apiBase: discord.url, oauthBase: "https://discord.test" },
+  });
+  const apis = { without: createApi(base), with: createApi({ ...base, robloxLink }) };
+  /** What a browser sees of an answer: its status and location, and its cookies' names and settings (values vary). */
+  const seen = (response: Response) => ({
+    status: response.status,
+    location: response.headers.get("location"),
+    cookies: response.headers.getSetCookie().map(line => line.replace(/^([^=]+)=([^;]*)/, (_all, name: string, value: string) =>
+      `${name.replace(/^__Host-camel_signin_[\w-]{16}$/, "__Host-camel_signin_<state>")}=${value ? "<value>" : ""}`)).sort(),
+  });
+  const authorizeSeen = (location: string) => {
+    const url = new URL(location);
+    return { at: url.origin + url.pathname, keys: [...url.searchParams.keys()].sort(), ...Object.fromEntries(["client_id", "redirect_uri", "scope", "response_type", "code_challenge_method"].map(key => [key, url.searchParams.get(key)])) };
+  };
+  const signIn = async (api: (request: Request) => Promise<Response | null>, sameBrowser: boolean) => {
+    const start = (await api(new Request(`${publicUrl}/auth/discord?next=/bots`)))!;
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const jar = cookiesOf(start);
+    const back = (await api(new Request(`${publicUrl}/auth/discord/callback?code=${encodeURIComponent(`ben:${state}`)}&state=${state}`,
+      { headers: sameBrowser ? { cookie: cookieHeader(jar) } : {} })))!;
+    return { start: { ...seen(start), location: authorizeSeen(start.headers.get("location")!) }, back };
+  };
+  const answers: Record<string, unknown> = {};
+  // ben has an account before either runs, so both see the same.
+  await signIn(apis.without, true);
+  for (const [name, api] of Object.entries(apis)) {
+    const same = await signIn(api, true);
+    const other = await signIn(api, false);
+    const hold = cookiesOf(other.back).get("__Host-camel_hold") ?? "";
+    answers[name] = {
+      start: same.start, sameBrowser: seen(same.back), session: !!sessionOf(same.back),
+      otherBrowser: { ...seen(other.back), page: (await other.back.text()).split(hold).join("<hold>"), session: !!sessionOf(other.back) },
+    };
+  }
+  assert.deepEqual(answers.with, answers.without);
+  const shown = answers.with as { sameBrowser: { status: number; location: string }; session: boolean; otherBrowser: { status: number; page: string; session: boolean } };
+  assert.deepEqual([shown.sameBrowser.status, shown.sameBrowser.location, shown.session], [302, "/bots", true]);
+  assert.equal(shown.otherBrowser.status, 200);
+  assert.equal(shown.otherBrowser.session, false);
+  assert.match(shown.otherBrowser.page, /Finish signing in/);
 });
