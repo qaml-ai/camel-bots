@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Builder } from "../src/api/builder.ts";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
 import { BuilderReadUnavailable, readBuilder } from "../src/app/builder-read.ts";
@@ -9,6 +9,17 @@ const owner = "300000000000000001";
 const config = { owner, tenantId: "test", agentId: "agt_test", apiKey: "test-key" };
 const origin = "https://bots.example";
 const failed = () => new TypeError("fetch failed", { cause: Object.assign(new Error("private error detail"), { code: "ECONNRESET" }) });
+
+/** This read's only abort listener is the one installed by the actual timers/promises backoff. */
+function backoffEntered(t: TestContext, signal: AbortSignal): Promise<void> {
+  const addEventListener = signal.addEventListener.bind(signal);
+  return new Promise(resolve => {
+    t.mock.method(signal, "addEventListener", (...args: Parameters<AbortSignal["addEventListener"]>) => {
+      addEventListener(...args);
+      if (args[0] === "abort") resolve();
+    });
+  });
+}
 
 function builder(fetcher: typeof fetch, runtime: "v1" | "v2" = "v2", credits: unknown = {}) {
   const writes: string[] = [];
@@ -58,10 +69,14 @@ test("HTTP failures, invalid JSON, TLS rejection and application errors are not 
   }
 });
 
-test("caller cancellation during backoff stops before a second request", async () => {
+test("caller cancellation during backoff stops before a second request", { timeout: 1_000 }, async t => {
   const abort = new AbortController();
+  const entered = backoffEntered(t, abort.signal);
   let calls = 0;
   const pending = readBuilder("state", abort.signal, async () => { calls++; throw failed(); });
+  await entered;
+  assert.equal(calls, 1);
+  assert.equal(abort.signal.aborted, false);
   abort.abort();
   await assert.rejects(pending, { name: "AbortError" });
   assert.equal(calls, 1);
@@ -80,11 +95,15 @@ test("deadline during an open read preserves its reason and never starts another
   assert.equal(calls, 1);
 });
 
-test("deadline during backoff preserves the timeout reason", async () => {
+test("deadline during backoff preserves the timeout reason", { timeout: 1_000 }, async t => {
   const abort = new AbortController();
+  const entered = backoffEntered(t, abort.signal);
   const reason = new DOMException("Deadline", "TimeoutError");
   let calls = 0;
   const pending = readBuilder("state", abort.signal, async () => { calls++; throw failed(); });
+  await entered;
+  assert.equal(calls, 1);
+  assert.equal(abort.signal.aborted, false);
   abort.abort(reason);
   await assert.rejects(pending, error => error === reason);
   assert.equal(calls, 1);
@@ -170,6 +189,8 @@ test("caller cancellation stops native send preadmission with no retry or turn",
   assert.deepEqual(writes, []);
 });
 
+// This mock counts outer readBuilder attempts. Production EndUserCredits.today also uses the unchanged node-wide
+// retryHandoffs wrapper: up to four fetches for the exact ownership-handoff 503, within the same call's signal.
 test("legacy builder budget retries only its credit read and returns no invented values", async () => {
   const signals: Array<AbortSignal | undefined> = [];
   const { app } = builder(async () => { throw new Error("Unexpected native call"); }, "v1", {
