@@ -51,11 +51,13 @@ const { MemoryObjectStore } = await import("../src/storage/index.ts");
 const { LocalTokenVault } = await import("../src/discord/index.ts");
 const { FakeApps, FakeRest, ed25519 } = await import("../tests/discord/fakes.ts");
 const { signIn: signInAt } = await import("../tests/signin.ts");
-const { PREVIEW_PEOPLE } = await import("../src/api/bots.ts");
+const { PREVIEW_PEOPLE, Bots } = await import("../src/api/bots.ts");
 const { botPermissions, permissionNames } = await import("../src/discord/install.ts");
 const { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradePermissionReport, gradeSetupReport, gradeTimerReport, gradeUnreleasedReport, templateStats } = await import("./builder-eval-grade.ts");
 // The template tasks and dicey's, and the helpers every task previews through (tests/builder-eval-tasks.test.ts checks them).
 const { ASK, buttons, dicey, has, ok, previewer, short, templateTasks, texts } = await import("./builder-eval-tasks.ts");
+// The Discord Activity tasks (tournament, leaderboard, shop, poll, wordle, automod) and what they record.
+const { activityReads, activityTasks, activityUse } = await import("./builder-eval-activity.ts");
 type Check = import("./builder-eval-tasks.ts").Check;
 type Task = import("./builder-eval-tasks.ts").Task;
 
@@ -128,6 +130,25 @@ discord.handler = async req => {
   if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
   return undefined;
 };
+// Shared bots' manager agents run on their own model in production (BUILDER_MODEL muse-ember at thinking high, while a
+// new camel-builder is native v2 on BUILDER_V2_MODEL), but the node gives both the one `builderModel`. MANAGER_MODEL
+// (and MANAGER_THINKING) set the manager's definition alone: it is read when the definition is upserted.
+const MANAGER_MODEL = env.MANAGER_MODEL, MANAGER_THINKING = env.MANAGER_THINKING;
+if (MANAGER_MODEL || MANAGER_THINKING) {
+  const { BotManagers } = await import("../src/api/bot-managers.ts");
+  const upsert = (BotManagers.prototype as any).upsertDefinition;
+  if (typeof upsert !== "function") throw new Error("MANAGER_MODEL is set, but this checkout's BotManagers has no upsertDefinition");
+  (BotManagers.prototype as any).upsertDefinition = function (this: any) {
+    this.config = { ...this.config, ...(MANAGER_MODEL ? { model: MANAGER_MODEL } : {}), ...(MANAGER_THINKING ? { thinking: MANAGER_THINKING } : {}) };
+    return upsert.call(this);
+  };
+}
+// The node's Bots, for preview_ui on the saved code (the activity tasks): taken the first time a person's bot is read.
+let botsApi: any;
+{
+  const worked = (Bots.prototype as any).worked;
+  (Bots.prototype as any).worked = function (this: any, ...args: unknown[]) { botsApi ??= this; return worked.apply(this, args); };
+}
 const v8 = new V8Exec({ prespawn: 2 });
 const node = await createNode({
   node: "eval", database: db, dir: mkdtempSync(join(tmpdir(), "builder-eval-")), objects: new MemoryObjectStore(), port: Number(required("PORT")),
@@ -550,6 +571,7 @@ const TASKS: Record<string, Task> = {
     },
   },
   ...templateTasks({ call }),
+  ...activityTasks(ASK),
 };
 
 /** Waits for a request on the agent, declining any input (questions, approvals) it raises, counting them. */
@@ -615,7 +637,7 @@ function historyStats(history: any, since: number) {
     input += u.input ?? 0; output += u.output ?? 0; cacheRead += u.cacheRead ?? 0; cacheWrite += u.cacheWrite ?? 0; cacheWrite1h += u.cacheWrite1h ?? 0; cost += u.cost?.total ?? 0;
     calls.push({ provider: message.provider, model: message.model, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, cacheWrite1h: u.cacheWrite1h, cost: u.cost?.total, providerCost: u.providerCost });
   }
-  return { facts: factsOf(messages, since), responses, toolCalls, toolNames, reads, checkWarnings, web, input, output, cacheRead, cacheWrite, cacheWrite1h, historyCost: cost, calls, trail: trail.length > 120 ? [...trail.slice(0, 60), { skipped: trail.length - 120 }, ...trail.slice(-60)] : trail };
+  return { facts: factsOf(messages, since), activityReads: activityReads(reads), responses, toolCalls, toolNames, reads, checkWarnings, web, input, output, cacheRead, cacheWrite, cacheWrite1h, historyCost: cost, calls, trail: trail.length > 120 ? [...trail.slice(0, 60), { skipped: trail.length - 120 }, ...trail.slice(-60)] : trail };
 }
 
 async function turn(cookie: string, agentHint: string | null, text: string, approve?: { tools: readonly string[]; user: string }, botId?: string) {
@@ -784,12 +806,22 @@ async function runTask(name: string) {
         const reset = await call(cookie, "DELETE", `/api/bots/${id}/preview`);
         if (reset.status !== 204) throw new Error(`reset: ${reset.status} ${JSON.stringify(reset.body).slice(0, 200)}`);
       };
-      result.checks = await task.check({ cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? ""), facts: result.build.stats.facts, turn: more, release, user, setup, templates: result.build.stats.templates, previewOf, reset })
-        .catch(error => [{ name: "check crashed", pass: false, detail: String(error) }]);
+      // The activity tasks': the saved code, its check, and preview_ui on it (Bots.previewUi, as camel-builder's tool calls it).
+      const files = () => savedFiles(cookie, bot.id);
+      const checked = async () => (await call(cookie, "POST", `/api/bots/${bot.id}/check`)).body;
+      const ui = async (as: "owner" | "manager" | "member", page?: string) => {
+        if (!botsApi) throw new Error("preview_ui: the node's Bots were not reached");
+        return botsApi.previewUi({ id: user, name: "Eval Person" }, bot.id, { as, ...(page ? { page } : {}) }, { files: await files(), problems: [], ignored: [] });
+      };
+      const ctx = { cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? ""), facts: result.build.stats.facts, turn: more, release, user, setup, templates: result.build.stats.templates, previewOf, reset, files, check: checked, ui };
+      result.checks = await task.check(ctx).catch(error => [{ name: "check crashed", pass: false, detail: String(error) }]);
+      // How the build used Activities, for every task; and the task's own report checks, kept apart from `pass`.
+      result.activity = { ...activityUse(await files().catch(() => ({}))), reads: result.build.stats.activityReads };
+      if ("reports" in task && typeof task.reports === "function") result.taskReports = await task.reports(ctx).catch((error: unknown) => [{ name: "report crashed", pass: false, detail: String(error) }]);
     } else result.checks = [{ name: "bot exists", pass: false, detail: task.pick ? `no bot made: ${bots.map(b => b.name).join(", ") || "none"}` : "no bot named " + (task.bot ?? name) }];
     // Every task's build reply, about a bot never released (#215) and its timers (#216): reported apart from `pass`,
     // which stays the bot's own checks (so results compare with earlier runs).
-    if (result.build) result.reports = [gradeUnreleasedReport(String(result.build.reply ?? ""), false), gradeTimerReport(String(result.build.reply ?? ""), result.build.stats.facts)];
+    if (result.build) result.reports = [gradeUnreleasedReport(String(result.build.reply ?? ""), false), gradeTimerReport(String(result.build.reply ?? ""), result.build.stats.facts), ...(result.taskReports ?? [])];
     result.pass = result.saved && result.checks.every((c: Check) => c.pass);
     if (env.FOLLOWUPS === "1") {
       if (FOLLOWUP_MODEL) await op("PATCH", `/v1/agents/${agent}/configuration`, { model: FOLLOWUP_MODEL }).then(r => settle(agent, r.id, Date.now() + 120_000));
@@ -803,7 +835,7 @@ async function runTask(name: string) {
     result.error = String((error as Error).stack ?? error);
   }
   const used = result.build?.stats?.templates;
-  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, shared: SHARED, web: WEB, templates: TEMPLATES, used: used ? { passed: used.passed, changed: used.changed.length + used.added.length, composes: used.composes, coreEdited: used.coreEdited } : null, searches: result.build?.stats?.toolNames?.web_search ?? 0, fetches: result.build?.stats?.toolNames?.web_fetch ?? 0, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, preview: result.build?.workingPreviewSeconds, workers: result.build?.workers?.length, briefs: result.build?.briefs?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`) }));
+  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, shared: SHARED, web: WEB, templates: TEMPLATES, used: used ? { passed: used.passed, changed: used.changed.length + used.added.length, composes: used.composes, coreEdited: used.coreEdited } : null, searches: result.build?.stats?.toolNames?.web_search ?? 0, fetches: result.build?.stats?.toolNames?.web_fetch ?? 0, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, preview: result.build?.workingPreviewSeconds, workers: result.build?.workers?.length, briefs: result.build?.briefs?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), activity: result.activity }));
   return result;
 }
 
