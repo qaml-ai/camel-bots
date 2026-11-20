@@ -930,8 +930,9 @@ export class Bots {
   }
 
   async get(user: string, bot: string, options: { ownServers?: boolean } = {}) {
-    await this.worked(user, bot);
-    return (await this.list(user, bot, options))[0];
+    const [found] = await this.list(user, bot, options);
+    if (!found) throw notFound("No such bot");
+    return found;
   }
 
   /**
