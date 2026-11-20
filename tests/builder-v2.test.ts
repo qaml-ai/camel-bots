@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, userAgentKey } from "../src/api/builder.ts";
 import { BuilderV2, builderV2FromEnv, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME } from "../src/app/builder-v2.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
+import { nodeListener } from "../src/discord/http.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const config = {
@@ -347,9 +350,11 @@ const packet = (event: ReturnType<typeof nativeEvent>) =>
 function nativeStream(signal?: AbortSignal, genericAbort = false) {
   let stream!: ReadableStreamDefaultController<Uint8Array>;
   let cancelled = false;
+  let didCancel!: () => void;
+  const cancellation = new Promise<void>(resolve => { didCancel = resolve; });
   const body = new ReadableStream<Uint8Array>({
     start(controller) { stream = controller; },
-    cancel() { cancelled = true; },
+    cancel() { cancelled = true; didCancel(); },
   });
   if (genericAbort) signal?.addEventListener("abort", () => stream.error(new Error("generic upstream abort")), { once: true });
   return {
@@ -357,12 +362,14 @@ function nativeStream(signal?: AbortSignal, genericAbort = false) {
     write(text: string) { stream.enqueue(streamEncoder.encode(text)); },
     end() { stream.close(); },
     cancelled: () => cancelled,
+    cancellation,
   };
 }
 
-test("a replacement builder viewer resumes the native subscription without sending the original request again", async () => {
+test("the app event proxy forwards a real idle heartbeat and resumes across two predecessors", { timeout: 25_000 }, async t => {
   const runId = "run_native";
   const requestId = "same-builder-request";
+  const legacyAgent = "agent_existing";
   const running = { id: runId, idempotencyKey: requestId, status: "running", startedAt: 1000, usage: { costUsd: 0 } };
   const streams: ReturnType<typeof nativeStream>[] = [];
   const cursors: string[] = [];
@@ -397,11 +404,53 @@ test("a replacement builder viewer resumes the native subscription without sendi
     assert.equal(url.searchParams.get("after"), "latest");
     return Response.json({ nextAfter: 1, events: [] });
   };
-  const original = new BuilderV2(config, fetchV2);
-  await original.send({ text: "original turn", requestId });
-  const first = await original.chatFetch(eventsUrl);
-  assert.match(first.headers.get("content-type")!, /text\/event-stream/);
-  const firstReader = first.body!.getReader();
+  const app = () => {
+    const builder = new Builder({
+      db: { query: async (sql: string, [owner]: string[]) => {
+        assert.equal(owner, config.owner);
+        if (sql.includes("select banned_at")) return { rows: [{ banned_at: null }] };
+        assert.match(sql, /from builder_agents/);
+        return { rows: [{ agent: legacyAgent, v2_agent: config.agentId, runtime: "v2" }] };
+      } } as never,
+      bots: {} as never,
+      auth: { session: async () => ({ user: { id: config.owner, name: "Test owner" } }) } as never,
+      credits: {} as never,
+      publicUrl,
+      camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2 },
+      v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey },
+    });
+    builder.admit = async () => null;
+    builder.lead = async () => ({ text: null, team: [] });
+    return builder;
+  };
+  let currentApp = app();
+  const server = createServer(nodeListener(request => currentApp.handleChat(request, config.owner)));
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const chatUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/api/builder/chat";
+  const attach = async (cursor?: string) => {
+    const abort = new AbortController();
+    t.after(() => abort.abort());
+    const headers = new Headers({ accept: "text/event-stream" });
+    if (cursor !== undefined) headers.set("last-event-id", cursor);
+    const response = await fetch(chatUrl + "/v1/agents/" + legacyAgent + "/events", {
+      headers, signal: abort.signal,
+    });
+    assert.equal(response.status, 200, response.status === 200 ? undefined : await response.text());
+    assert.match(response.headers.get("content-type")!, /text\/event-stream/);
+    assert.equal(response.headers.get("x-accel-buffering"), "no");
+    return { reader: response.body!.getReader(), abort };
+  };
+  const accepted = await fetch(chatUrl, {
+    method: "POST", headers: { origin: publicUrl, "content-type": "application/json" },
+    body: JSON.stringify({ action: "send", clientId: requestId, text: "original turn" }),
+  });
+  assert.equal(accepted.status, 200, accepted.status === 200 ? undefined : await accepted.text());
+  assert.equal((await accepted.json()).requestId, requestId);
+  const { reader: firstReader, abort: firstAbort } = await attach();
   const decoder = new TextDecoder();
   const read = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
     const item = await reader.read();
@@ -409,8 +458,17 @@ test("a replacement builder viewer resumes the native subscription without sendi
     return decoder.decode(item.value);
   };
   assert.match(await read(firstReader), /event: ready[\s\S]*id: 1[\s\S]*"type":"snapshot"[\s\S]*same-builder-request/);
+  streams[0]!.write(": connected\n\n");
+  assert.equal(await read(firstReader), ": connected\n\n");
+  const heartbeat = read(firstReader);
+  globalThis.gc?.();
+  await new Promise(resolve => setTimeout(resolve, 10_050));
+  globalThis.gc?.();
+  assert.equal(pageCalls, 1);
+  assert.equal(stateCalls, 1);
+  assert.deepEqual(cursors, ["1"]);
   streams[0]!.write(": heartbeat\n\n");
-  assert.equal(await read(firstReader), ": heartbeat\n\n");
+  assert.equal(await heartbeat, ": heartbeat\n\n");
   const started = packet(nativeEvent(2, runId, "run_started"));
   streams[0]!.write(started.slice(0, 17));
   streams[0]!.write(started.slice(17) + packet(nativeEvent(3, runId, "text_delta", { delta: "first" })));
@@ -419,37 +477,55 @@ test("a replacement builder viewer resumes the native subscription without sendi
   assert.match(firstText, /id: 2[\s\S]*"message_start"[\s\S]*id: 3[\s\S]*"delta":"first"/);
   const lastEventId = [...firstText.matchAll(/^id: (\d+)$/gm)].at(-1)?.[1];
   assert.equal(lastEventId, "3");
-  await firstReader.cancel();
-  assert.equal(streams[0]!.cancelled(), true);
+  firstAbort.abort();
+  await assert.rejects(() => firstReader.read(), { name: "AbortError" });
+  await streams[0]!.cancellation;
 
-  const replacement = new BuilderV2(config, fetchV2);
-  const second = await replacement.chatFetch(eventsUrl, { headers: { "last-event-id": lastEventId! } });
-  const secondReader = second.body!.getReader();
+  currentApp = app();
+  const { reader: secondReader } = await attach(lastEventId);
   assert.equal(await read(secondReader), "event: ready\ndata: {}\n\n");
   streams[1]!.write(
     packet(nativeEvent(3, runId, "text_delta", { delta: "old replay" })) +
-    packet(nativeEvent(4, runId, "text_delta", { delta: "continued" })) +
-    packet(nativeEvent(5, runId, "run_completed")),
+    packet(nativeEvent(4, runId, "text_delta", { delta: "continued" })),
   );
   const continued = await read(secondReader);
   assert.doesNotMatch(continued, /old replay/);
   assert.match(continued, /"message_start"[\s\S]*id: 4[\s\S]*"requestId":"same-builder-request"[\s\S]*"delta":"continued"/);
-  assert.match(continued, /id: 5\ndata: {"type":"response","id":"same-builder-request"}/);
-  assert.equal((continued.match(/"type":"response"/g) ?? []).length, 1);
+  const resumedId = [...continued.matchAll(/^id: (\d+)$/gm)].at(-1)?.[1];
+  assert.equal(resumedId, "4");
   await secondReader.cancel();
-  assert.equal(streams[1]!.cancelled(), true);
-  assert.deepEqual(cursors, ["1", "3"]);
+  await streams[1]!.cancellation;
+
+  currentApp = app();
+  const { reader: thirdReader } = await attach(resumedId);
+  assert.equal(await read(thirdReader), "event: ready\ndata: {}\n\n");
+  streams[2]!.write(
+    packet(nativeEvent(4, runId, "text_delta", { delta: "old replay" })) +
+    packet(nativeEvent(5, runId, "run_completed")),
+  );
+  const completed = await read(thirdReader);
+  assert.doesNotMatch(completed, /old replay/);
+  assert.match(completed, /id: 5\ndata: {"type":"response","id":"same-builder-request"}/);
+  assert.equal((completed.match(/"type":"response"/g) ?? []).length, 1);
+  await thirdReader.cancel();
+  await streams[2]!.cancellation;
+  assert.deepEqual(cursors, ["1", "3", "4"]);
   assert.equal(sends, 1);
   assert.equal(pageCalls, 1);
   assert.equal(stateCalls, 1);
 });
 
-test("an empty browser poll waits on one subscription and rereads the canonical page after activity", async () => {
+test("a browser poll wake near the deadline preserves canonical batching", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const runId = "run_wake";
   const requestId = "same-request-on-wake";
   const source = nativeStream();
   let opened!: () => void;
   const subscribed = new Promise<void>(resolve => { opened = resolve; });
+  let requested!: (signal: AbortSignal) => void;
+  const rereading = new Promise<AbortSignal>(resolve => { requested = resolve; });
+  let sendPage!: (response: Response) => void;
+  const finalPage = new Promise<Response>(resolve => { sendPage = resolve; });
   const calls: string[] = [];
   const page = [
     nativeEvent(10, runId, "tool_call_start", { name: "bot__list_bots", callId: "tool" }),
@@ -466,14 +542,22 @@ test("an empty browser poll waits on one subscription and rereads the canonical 
       opened();
       return source.response;
     }
-    return Response.json(calls.length === 1 ? { events: [], nextAfter: 9 } : { events: page, nextAfter: 12 });
+    if (calls.length === 1) return Response.json({ events: [], nextAfter: 9 });
+    requested(init!.signal!);
+    return finalPage;
   });
   const response = v2.chatFetch(eventsUrl + "?poll=1&wait=2", { headers: { "last-event-id": "9" } });
   await subscribed;
   source.write(": heartbeat\r\n\r\n");
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ["?after=9", "?after=9&follow=1"]);
+  t.mock.timers.tick(1999);
   source.write(packet(page[0]!));
+  const canonicalSignal = await rereading;
+  t.mock.timers.tick(2);
+  assert.equal(canonicalSignal.aborted, false);
+  assert.equal(source.cancelled(), true);
+  sendPage(Response.json({ events: page, nextAfter: 12 }));
   const result = await response.then(value => value.json());
   assert.equal(result.cursor, "12");
   assert.deepEqual(result.events.map(({ data }: { data: { type: string; event?: { type: string } } }) => data.event?.type ?? data.type),
@@ -483,7 +567,8 @@ test("an empty browser poll waits on one subscription and rereads the canonical 
 });
 
 test("a browser poll distinguishes disconnect, early EOF, failed open and its own idle deadline", async t => {
-  for (const mode of ["client-abort", "early-eof", "failed-open", "deadline"] as const) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const mode of ["client-abort", "early-eof", "failed-open", "unauthorized", "forbidden", "deadline", "deadline-replay"] as const) {
     await t.test(mode, async () => {
       const downstream = new AbortController();
       let stream: ReturnType<typeof nativeStream> | undefined;
@@ -492,14 +577,24 @@ test("a browser poll distinguishes disconnect, early EOF, failed open and its ow
       const calls: string[] = [];
       const v2 = new BuilderV2(config, async (input, init) => {
         const url = new URL(String(input));
+        if (url.pathname.endsWith("/runs/run_idle_poll")) return Response.json({ id: "run_idle_poll", idempotencyKey: "same-idle-request" });
         calls.push(url.search);
-        if (!url.searchParams.has("follow")) return Response.json({ nextAfter: 0, events: [] });
+        if (!url.searchParams.has("follow")) {
+          if (calls.length === 3) {
+            assert.equal(init?.signal?.aborted, false);
+            if (mode === "deadline-replay") return Response.json({ nextAfter: 1, events: [nativeEvent(1, "run_idle_poll", "run_started")] });
+          }
+          return Response.json({ nextAfter: 0, events: [] });
+        }
         opened();
         if (mode === "failed-open") return Response.json({ error: "upstream conflict" }, { status: 503 });
-        stream = nativeStream(init?.signal ?? undefined, mode === "deadline");
+        if (mode === "unauthorized" || mode === "forbidden") {
+          return Response.json({ error: "private upstream text" }, { status: mode === "unauthorized" ? 401 : 403 });
+        }
+        stream = nativeStream(init?.signal ?? undefined, mode.startsWith("deadline"));
         return stream.response;
       });
-      const response = v2.chatFetch(eventsUrl + "?poll=1&wait=" + (mode === "deadline" ? "0.03" : "2"), {
+      const response = v2.chatFetch(eventsUrl + "?poll=1&wait=2", {
         headers: { "last-event-id": "0" }, signal: downstream.signal,
       });
       await subscribed;
@@ -509,16 +604,27 @@ test("a browser poll distinguishes disconnect, early EOF, failed open and its ow
         downstream.abort();
         await assert.rejects(response, { name: "AbortError" });
         assert.equal(stream?.cancelled(), true);
-      } else if (mode === "deadline") {
+      } else if (mode === "deadline" || mode === "deadline-replay") {
+        await new Promise(resolve => setImmediate(resolve));
+        t.mock.timers.tick(2000);
         const result = await response;
         assert.equal(result.status, 200);
-        assert.deepEqual(await result.json(), { cursor: "0", events: [] });
+        const value = await result.json();
+        if (mode === "deadline") assert.deepEqual(value, { cursor: "0", events: [] });
+        else {
+          assert.equal(value.cursor, "1");
+          assert.equal(value.events[0].data.type, "snapshot");
+        }
+      } else if (mode === "unauthorized" || mode === "forbidden") {
+        const result = await response;
+        assert.equal(result.status, mode === "unauthorized" ? 401 : 403);
+        assert.deepEqual(await result.json(), { error: "Builder v2 denied access to the event stream", code: "builder_v2_event_stream" });
       } else {
         const result = await response;
         assert.equal(result.status, 502);
         assert.match((await result.json()).error, mode === "early-eof" ? /ended unexpectedly/ : /Could not open/);
       }
-      assert.deepEqual(calls, ["?after=0", "?after=0&follow=1"]);
+      assert.deepEqual(calls, ["?after=0", "?after=0&follow=1", ...(mode.startsWith("deadline") ? ["?after=0"] : [])]);
     });
   }
 });

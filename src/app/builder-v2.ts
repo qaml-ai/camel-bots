@@ -497,6 +497,9 @@ export class BuilderV2 {
           response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "text/event-stream") {
         void response.body?.cancel().catch(() => {});
         signal.throwIfAborted();
+        if (!handshake.signal.aborted && (response.status === 401 || response.status === 403)) {
+          throw new CamelRunError(response.status, "Builder v2 denied access to the event stream", "builder_v2_event_stream");
+        }
         throw eventStreamError("Could not open the builder v2 event stream");
       }
       return response.body;
@@ -518,27 +521,34 @@ export class BuilderV2 {
     const deadline = new AbortController();
     const polling = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
     const timer = setTimeout(() => deadline.abort(), wait * 1000);
-    let listening = false;
-    let next = cursor;
     try {
       const page = await this.eventPage(cursor, polling);
-      next = String(page.nextAfter);
-      if (page.events.length) return { cursor: next, events: await this.projectEvents(page.events, polling) };
-      const body = await this.followEvents(next, polling);
-      listening = true;
-      for await (const batch of readNativeEvents(body, polling)) {
-        if (!batch.events.some(event => event.seq > Number(next))) continue;
-        listening = false;
-        // Read the canonical page once after a wake. A native packet can contain only the first
-        // of several persisted deltas. Keeping the page intact also keeps one tool snapshot per page.
-        const woke = await this.eventPage(next, polling);
-        if (!woke.events.length) throw eventStreamError("Builder v2 event could not be read after wakeup");
-        return { cursor: String(woke.nextAfter), events: await this.projectEvents(woke.events, polling) };
+      const next = String(page.nextAfter);
+      if (page.events.length) {
+        clearTimeout(timer);
+        return { cursor: next, events: await this.projectEvents(page.events, signal) };
       }
-      throw eventStreamError("Builder v2 event stream ended unexpectedly");
+      const body = await this.followEvents(next, polling);
+      let woke = false;
+      try {
+        for await (const batch of readNativeEvents(body, polling)) {
+          if (!batch.events.some(event => event.seq > Number(next))) continue;
+          woke = true;
+          clearTimeout(timer);
+          break;
+        }
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (!deadline.signal.aborted) throw error;
+      }
+      signal?.throwIfAborted();
+      // A wake can precede other deltas on the same page. At idle expiry, also read once
+      // in case events were persisted before their socket notification arrived.
+      const final = await this.eventPage(next, signal);
+      if (woke && !final.events.length) throw eventStreamError("Builder v2 event could not be read after wakeup");
+      return { cursor: String(final.nextAfter), events: await this.projectEvents(final.events, signal) };
     } catch (error) {
       signal?.throwIfAborted();
-      if (listening && deadline.signal.aborted) return { cursor: next, events: [] };
       if (error instanceof CamelRunError) throw error;
       throw eventStreamError("Could not read builder v2 events");
     } finally {
@@ -693,7 +703,8 @@ export class BuilderV2 {
     const request = new Request(input, init);
     const url = new URL(request.url);
     const path = "/v1/agents/" + encodeURIComponent(this.publicAgentId);
-    const signal = request.signal;
+    // Preserve the SDK proxy's incoming signal past the lifetime of this Request wrapper.
+    const signal = init?.signal ?? (input instanceof Request && init?.signal !== null ? input.signal : request.signal);
     const cursor = request.headers.get("last-event-id");
     try {
       if (url.origin !== BUILDER_V2_CHAT_ORIGIN) throw new CamelRunError(403, "Unexpected builder chat origin");
