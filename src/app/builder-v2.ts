@@ -404,6 +404,15 @@ export class BuilderV2 {
     return this.call(this.agentPath + "/abort", {}, signal);
   }
 
+  async delete(signal?: AbortSignal) {
+    try {
+      await builderRequest(this.fetcher, this.config.apiKey, "DELETE", this.agentPath, undefined, signal);
+    } catch (error) {
+      if (error instanceof CamelRunError && error.status === 404) return;
+      throw error;
+    }
+  }
+
   billing(signal?: AbortSignal) {
     return this.call<{ balanceUsd: number; usage: Array<{ day: string; costUsd: number }> }>("/billing", undefined, signal);
   }

@@ -344,6 +344,8 @@ export class CamelRun {
    * segment, is asked for (AGENT_FILE_PATH, as Builder.agentFile takes them). At most `maxBytes`, or it throws.
    */
   async download(agentId: string, file: { url?: string; path: string }, maxBytes: number): Promise<Uint8Array> {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) return (await builder.read(file.path, maxBytes)).data;
     const doFetch = this.config.fetch ?? fetch;
     const agent = `/v1/agents/${encodeURIComponent(agentId)}`;
     const signFor = agentFilePath(file.path);
@@ -421,6 +423,8 @@ export class CamelRun {
 
   /** Delete the agent, its history and its files (an agent already gone is fine). */
   async deleteAgent(agentId: string) {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) { await builder.delete(); return; }
     await this.call("DELETE", `/v1/agents/${encodeURIComponent(agentId)}`, { ok404: true });
   }
 

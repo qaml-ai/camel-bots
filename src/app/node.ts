@@ -133,6 +133,7 @@ export interface NodeConfig {
   builderV2Tenant?: BuilderV2Tenant;
   builderV2New?: boolean;
   nativeBotAiText?: boolean;
+  nativeBotAgents?: boolean;
   /** The AZ this node runs in, on ECS: its NAT gateway's, so the address Discord sees (src/discord/invalid-requests.ts). */
   az?: string;
   /** This node's name in the cluster (ownership, events). */
@@ -434,6 +435,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 
 async function bootNode(config: NodeConfig, started: Array<() => void>): Promise<BotsNode> {
   if (config.nativeBotAiText && !config.builderV2Tenant) throw new Error("BOT_AI_V2_TEXT requires BUILDER_V2_TENANT");
+  if (config.nativeBotAgents && !config.builderV2Tenant) throw new Error("BOT_AGENTS_V2 requires BUILDER_V2_TENANT");
   const bootStarted = Date.now();
   const bootPhase = (phase: string) => console.log(JSON.stringify({ type: "boot_phase", node: config.node, phase, ms: Date.now() - bootStarted }));
   // camelRun's 503 while an agent's ownership moves between its nodes is retried on every path (camelrun.ts).
@@ -620,6 +622,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const agents = new BotAgents({
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
     runs, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}),
+    ...(config.builderV2Tenant ? { v2Tenant: config.builderV2Tenant } : {}),
+    ...(config.nativeBotAgents ? { v2Agents: true } : {}),
     previewTranscribe: (owner, bot, audio) => ai.transcribe({ bot, preview: { owner } }, audio),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
@@ -949,6 +953,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       db, versions, dispatch: event => dispatcher.dispatch(event), runtime: config.camelRun.url, publicUrl: config.web.publicUrl,
       ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       tenant: () => agents.tenant(),
+      ...(config.builderV2Tenant ? { v2Tenant: config.builderV2Tenant } : {}),
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
       previewTool: input => bots.previewTool(input),
     });

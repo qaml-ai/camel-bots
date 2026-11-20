@@ -5,10 +5,22 @@ import type { ToolEvent } from "../types.ts";
 import type { Dispatched } from "../app/dispatcher.ts";
 import type { Versions } from "../app/versions.ts";
 import { toolsAudience, type PreviewTurn } from "../app/agents.ts";
+import { BUILDER_V2_RUNTIME, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import type { PreviewRun } from "../app/preview-runs.ts";
 import type { BotToolSpec } from "../types.ts";
 
 export const AGENT_TOOLS_PATH = /^\/agents\/mcp\/([A-Za-z0-9_-]{1,64})$/;
+
+function isV2RuntimeToken(request: Request): boolean {
+  const auth = request.headers.get("authorization");
+  if (!auth?.startsWith("Bearer ")) return false;
+  const parts = auth.slice(7).split(".");
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as { iss?: unknown };
+    return payload?.iss === BUILDER_V2_RUNTIME;
+  } catch { return false; }
+}
 
 export interface AgentToolsConfig {
   db: pg.Pool;
@@ -18,6 +30,7 @@ export interface AgentToolsConfig {
   /** camelRun: its URL (its keys sign the identity tokens) and this app's tenant there. */
   runtime: string;
   tenant: () => Promise<string>;
+  v2Tenant?: BuilderV2Tenant;
   publicUrl: string;
   publicAliases?: string[];
   fetch?: typeof globalThis.fetch;
@@ -135,6 +148,14 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
   });
 
   return async (request, bot) => {
+    if (config.v2Tenant && isV2RuntimeToken(request)) {
+      const tenant = config.v2Tenant.tenantId;
+      return serveTools(server(bot), {
+        runtime: BUILDER_V2_RUNTIME, tenant, audience: audience(tenant, bot), metadata: false,
+        serverInfo: { name: "camel-bots", version: "1" },
+        ...(config.fetch ? { fetch: config.fetch } : {}),
+      })(request);
+    }
     const tenant = await config.tenant();
     return serveTools(server(bot), {
       runtime: config.runtime, tenant, audience: audience(tenant, bot), metadata: false,

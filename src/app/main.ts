@@ -33,6 +33,7 @@ const builderV2Canary = builderV2FromEnv(env.BUILDER_V2_CANARY);
 const builderV2Tenant = builderV2TenantFromEnv(env.BUILDER_V2_TENANT);
 const builderV2New = env.BUILDER_V2_NEW === "on";
 const nativeBotAiText = env.BOT_AI_V2_TEXT === "on";
+const nativeBotAgents = env.BOT_AGENTS_V2 === "on";
 const required = (name: string) => {
   const value = env[name];
   if (!value) throw new Error(`Set ${name} (see the README's "Run locally")`);
@@ -188,6 +189,7 @@ const node = await createNode({
   ...(builderV2Tenant ? { builderV2Tenant } : {}),
   ...(builderV2New ? { builderV2New } : {}),
   ...(nativeBotAiText ? { nativeBotAiText } : {}),
+  ...(nativeBotAgents ? { nativeBotAgents } : {}),
   discord: {
     token: required("DISCORD_TOKEN"), applicationId: required("DISCORD_APPLICATION_ID"), publicKey: required("DISCORD_PUBLIC_KEY"),
     ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
