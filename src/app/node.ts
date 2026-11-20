@@ -131,6 +131,7 @@ export interface NodeConfig {
   builderV2Canary?: readonly BuilderV2Config[];
   builderV2Tenant?: BuilderV2Tenant;
   builderV2New?: boolean;
+  nativeBotAiText?: boolean;
   /** The AZ this node runs in, on ECS: its NAT gateway's, so the address Discord sees (src/discord/invalid-requests.ts). */
   az?: string;
   /** This node's name in the cluster (ownership, events). */
@@ -431,6 +432,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 }
 
 async function bootNode(config: NodeConfig, started: Array<() => void>): Promise<BotsNode> {
+  if (config.nativeBotAiText && !config.builderV2Tenant) throw new Error("BOT_AI_V2_TEXT requires BUILDER_V2_TENANT");
   const bootStarted = Date.now();
   const bootPhase = (phase: string) => console.log(JSON.stringify({ type: "boot_phase", node: config.node, phase, ms: Date.now() - bootStarted }));
   // camelRun's 503 while an agent's ownership moves between its nodes is retried on every path (camelrun.ts).
@@ -581,7 +583,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const aiStats = new AiCallStats();
   // The MCP OAuth server's steps by hour (src/api/oauth-counts.ts), written when the hour turns (the minute tick below).
   const oauthCounts = new OAuthCounts({ db, node: config.node });
-  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
+  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats,
+    ...(config.nativeBotAiText && config.builderV2Tenant ? { nativeTextApiKey: config.builderV2Tenant.apiKey } : {}),
+    ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
   // Page pictures are read on every node that posts, including nodes without the web API.
