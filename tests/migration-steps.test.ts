@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { stepsFor } from "../src/app/migration-steps.ts";
 import assert from "node:assert/strict";
 import { stripTypeScriptTypes } from "node:module";
 import { migrationStepsProblem, restoreEdit, restorePlan, restoredManifest, sharedSteps, stepsOf, type StepsRestore } from "../src/app/migration-steps.ts";
@@ -194,4 +195,16 @@ test("restoreEdit appends one block per restored field, keeps the source above i
     migrations: ["create table a (id integer)", "create table b (id integer)", "create table c (id integer)"],
     sharedMigrations: ["create table s (id integer)"],
   });
+});
+
+test("stepsFor keeps one database's list, with the storage, and leaves out the other's", () => {
+  const both = { storage: "server" as const, migrations: ["a"], sharedMigrations: ["s"] };
+  assert.deepEqual(stepsFor(both, "server"), { storage: "server", migrations: ["a"] });
+  assert.deepEqual(stepsFor(both, "base"), { storage: "server", sharedMigrations: ["s"] });
+  assert.deepEqual(stepsOf(stepsFor(both, "server")), { server: ["a"], base: [] });
+  assert.deepEqual(stepsOf(stepsFor(both, "base")), { server: [], base: ["s"] });
+  // One database is the bot-wide one: it runs `migrations`, and no server database has steps.
+  assert.deepEqual(stepsFor({ migrations: ["a"], sharedMigrations: ["ignored"] }, "base"), { migrations: ["a"] });
+  assert.deepEqual(stepsFor({ storage: "bot", migrations: ["a"] }, "server"), { storage: "bot" });
+  assert.deepEqual(stepsFor({ storage: "server" }, "server"), { storage: "server" });
 });

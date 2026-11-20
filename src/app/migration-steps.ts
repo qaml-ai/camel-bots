@@ -206,3 +206,13 @@ export function setEdit(source: string, sets: readonly StepsSet[], day: string):
   }
   return `${source.replace(/\s*$/, "\n")}${lines.join("\n")}\n`;
 }
+
+/** `manifest`'s steps for one database alone, with its storage: the other database's list is left out (none to check). */
+export function stepsFor(manifest: Steps, role: StepsRole): Steps {
+  const only: Steps = manifest.storage ? { storage: manifest.storage } : {};
+  // One database: it is the bot-wide one, and no server database has steps.
+  if (role === "server" && manifest.storage !== "server") return only;
+  const field = stepsField(manifest, role), steps = manifest[field];
+  if (steps) only[field] = steps;
+  return only;
+}

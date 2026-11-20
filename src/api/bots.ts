@@ -38,7 +38,7 @@ import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { camelLookingName, PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
 import { OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { publicStorageProblem } from "../discord/public-consent.ts";
-import { migrationStepsProblem, sharedSteps, stepsRow } from "../app/migration-steps.ts";
+import { migrationStepsProblem, sharedSteps, stepsFor, stepsOf, stepsRow, type StepsRole } from "../app/migration-steps.ts";
 import type { CommandWorkLane } from "../discord/command-work.ts";
 import { botAccess, ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
@@ -118,6 +118,17 @@ export const missingColumnsSql = (count: number) => `with d(t, c) as (values ${A
 const LIVE_SCHEMA_WAIT_MS = 3_000;
 /** The most declared columns asked about at once (two parameters each). */
 const LIVE_SCHEMA_PAIRS = 1_000;
+
+/**
+ * A bot_events row that ran past one database's steps: it was ok, or failed on something else (src/app/event-stores.ts
+ * `prepare`). An event with a server runs that server's database's steps first ("Database migration failed (<server>)"),
+ * then the bot-wide one's ("(shared)"); one without a server (a manifest schedule, a DM) runs only the bot-wide one's.
+ * With one database, every event runs its steps as the bot-wide one.
+ */
+const RAN_PAST: Record<StepsRole, string> = {
+  server: "guild is not null and (ok or coalesce(error, '') not like 'Database migration failed (%' or error like 'Database migration failed (shared)%')",
+  base: "ok or coalesce(error, '') not like 'Database migration failed (%'",
+};
 
 /** How long a deleted bot's id and name are kept for its owner's camel-builder (deleted_bots, migrations/132). */
 const DELETED_KEEP = "48 hours";
@@ -1875,18 +1886,33 @@ export class Bots {
     const liveSteps = stepsRow(live);
     const problem = migrationStepsProblem({ version: live.version, manifest: liveSteps }, manifest, subject);
     if (!problem) return null;
-    // When the live version's latest events all failed on its steps (a step SQLite refused, or lists that already
-    // conflict with what the databases ran), its steps aren't what the databases hold, and the fix (a changed step,
-    // going back) must not be refused. Then only the steps it shares with the newest version whose events ran past its
-    // steps are kept; none when no version's did. The bot's newest 500 events, so a long history costs nothing here.
-    const { rows: [ran] } = await this.deps.db.query(`select bool_or(ok or coalesce(error, '') not like 'Database migration failed (%') as past,
-      bool_or(not ok and error like 'Database migration failed (%') as failing
-      from (select ok, error, version from bot_events where bot = $1 order by id desc limit 500) e where version = $2`, [bot, live.version]);
-    if (!ran?.failing || ran.past) return problem;
-    const { rows: [clean] } = await this.deps.db.query(`select v.version, v.manifest->>'storage' as storage, v.manifest->'migrations' as migrations,
-      v.manifest->'sharedMigrations' as shared from bot_versions v where v.bot = $1 and v.version = (select max(version) from bot_events
-        where bot = $1 and version <> $2 and (ok or coalesce(error, '') not like 'Database migration failed (%'))`, [bot, live.version]);
-    return clean ? migrationStepsProblem({ version: clean.version, manifest: sharedSteps(liveSteps, stepsRow(clean)) }, manifest, subject) : null;
+    // When the live version's latest events that run a database's steps all failed on them (a step SQLite refused, or
+    // lists that already conflict with what the database ran), its list for that database isn't what the database
+    // holds, and the fix (a changed step, going back) must not be refused. Then only the steps that list shares with the
+    // newest version whose events ran past them are kept; none when no version's did. The bot's newest 500 events, so
+    // a long history costs nothing here. Per database, as each event runs them (RAN_PAST): a server-storage bot's ok
+    // events without a server ran only the bot-wide database's steps, so they never keep a server step that no server's
+    // database ran.
+    const { rows: [ran] } = await this.deps.db.query(`select bool_or(${RAN_PAST.server}) as server, bool_or(${RAN_PAST.base}) as base,
+      count(guild)::int as server_events, count(*)::int as base_events
+      from (select ok, error, version, guild from bot_events where bot = $1 order by id desc limit 500) e where version = $2`, [bot, live.version]);
+    const waived = (role: StepsRole) => ran?.[`${role}_events`] > 0 && !ran[role];
+    if (!waived("server") && !waived("base")) return problem;
+    const problems: string[] = [];
+    for (const role of ["server", "base"] as const) {
+      const own = stepsFor(liveSteps, role);
+      if (!stepsOf(own)[role]?.length) continue;
+      let kept: Parameters<typeof migrationStepsProblem>[0] = { version: live.version, manifest: own };
+      if (waived(role)) {
+        const { rows: [clean] } = await this.deps.db.query(`select v.version, v.manifest->>'storage' as storage, v.manifest->'migrations' as migrations,
+          v.manifest->'sharedMigrations' as shared from bot_versions v where v.bot = $1 and v.version = (select max(version) from bot_events
+            where bot = $1 and version <> $2 and (${RAN_PAST[role]}))`, [bot, live.version]);
+        kept = clean ? { version: clean.version, manifest: sharedSteps(own, stepsRow(clean)) } : null;
+      }
+      const found = migrationStepsProblem(kept, manifest, subject);
+      if (found) problems.push(found);
+    }
+    return problems.length ? problems.join(" ") : null;
   }
 
   /** Typecheck the draft's files: what the compiler says, or the limit the check ran into. */

@@ -71,9 +71,9 @@ const TRADE_CORE = `This version drops database steps your servers already ran (
 /** What checkDraft says of a draft with this manifest, for the bot. */
 const problems = async (bot: string, manifest: Partial<BotManifest>) =>
   (await bots.checkDraft({ files: source(manifest), problems: [], ignored: [] }, bot)).problems.map(problem => problem.message);
-/** `n` events of the bot's version, ok or failing with `error`. */
-const events = (bot: string, version: number, n: number, ok: boolean, error: string | null = null) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node)
-  select $1, $2, 'message', $3, $4, 5, 'node' from generate_series(1, $5)`, [bot, version, ok, error, n]);
+/** `n` events of the bot's version, ok or failing with `error`, in server `guild` (null: a DM or a manifest schedule). */
+const events = (bot: string, version: number, n: number, ok: boolean, error: string | null = null, guild: string | null = "g1") => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, guild)
+  select $1, $2, 'message', $3, $4, 5, 'node', $6 from generate_series(1, $5)`, [bot, version, ok, error, n, guild]);
 
 test("saving and checking refuse code that drops the live version's steps, and keep the saved code; previews still bundle", { timeout: 120_000 }, async () => {
   const bot = await tradeCore();
@@ -258,4 +258,111 @@ test("a live version that changed a step in place, whose events all fail on it, 
   await events(bot, 2, 3, false, "Database migration failed (bot): Storage migration failed: Migration 1 changed after it was applied");
   assert.equal((await bots.rollback(bot, 1, "owner")).version, 3);
   assert.deepEqual(released(bot), [3]);
+});
+
+// Per database: each event runs its server's database's steps, then the bot-wide one's (src/app/event-stores.ts), and
+// one without a server runs only the bot-wide one's. So the waiver is decided for each list on its own.
+const CHANGED = "Database migration failed (g1): Storage migration failed: Migration 1 changed after it was applied";
+const SHARED_KEEP = "Keep them first in manifest.sharedMigrations, the same text and order, and add new ones after them.";
+/** cake's step 1: v2 moved v1's text into a constant with other indents, so it is a different step. */
+const BIRTHDAYS = "create table if not exists birthdays (\n      user_id text primary key,\n      day integer not null\n    )";
+const BIRTHDAYS_V2 = "create table if not exists birthdays (\n  user_id text primary key,\n  day integer not null\n)";
+
+test("cake: a server step edited in place, its server events all failing, its bot-wide events ok: v1's text and a rollback pass", { timeout: 120_000 }, async () => {
+  const bot = await newBot();
+  await version(bot, { storage: "server", migrations: [BIRTHDAYS] }, true);
+  await events(bot, 1, 4, true);
+  await version(bot, { storage: "server", migrations: [BIRTHDAYS_V2] }, true);
+  await events(bot, 2, 50, false, CHANGED);
+  await events(bot, 2, 100, true, null, null); // the manifest schedule, on the bot-wide database, whose list is empty
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [BIRTHDAYS] }), []);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [BIRTHDAYS, MORE] }), []);
+  assert.equal((await bots.saveDraft(bot, source({ storage: "server", migrations: [BIRTHDAYS] }), { id: "cake-fix", seq: 1 })).saved, true);
+  assert.equal((await bots.rollback(bot, 1, "owner")).version, 3);
+  assert.deepEqual(released(bot), [3]);
+});
+
+test("ok events without a server keep the bot-wide list and never the server list; steps both versions share stay", { timeout: 120_000 }, async () => {
+  const bot = await newBot();
+  await version(bot, { storage: "server", migrations: [NOTES, BIRTHDAYS], sharedMigrations: [NOTES] }, true);
+  await events(bot, 1, 4, true);
+  await version(bot, { storage: "server", migrations: [NOTES, BIRTHDAYS_V2], sharedMigrations: [NOTES, FIXED] }, true);
+  await events(bot, 2, 50, false, CHANGED.replace("Migration 1", "Migration 2"));
+  await events(bot, 2, 100, true, null, null);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, BIRTHDAYS], sharedMigrations: [NOTES, FIXED] }), []);
+  // The bot-wide database ran v2's 2 steps, so dropping one is refused, cited from v2; servers ran v1's NOTES.
+  const dropsShared = `This version drops shared database steps your bot already ran (1 of 2 from v2). ${SHARED_KEEP} Version 2 has them.`;
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, BIRTHDAYS], sharedMigrations: [NOTES] }), [dropsShared]);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [MORE], sharedMigrations: [NOTES] }),
+    [`This version changes database steps your servers already ran (step 1 of 1 from v1). ${KEEP} Version 1 has them. ${dropsShared}`]);
+  assert.deepEqual(await problems(bot, { storage: "server", sharedMigrations: [NOTES, FIXED] }),
+    [`This version drops database steps your servers already ran (1 from v1). ${KEEP} Version 1 has them.`]);
+
+  // Failing on the bot-wide steps waives only that list. An event with a server ran its server's steps first, so the
+  // server list stays; with no event with a server, nothing says the servers' steps failed, so it stays too.
+  for (const guild of ["g1", null]) {
+    const shared = await newBot();
+    await version(shared, { storage: "server", migrations: [NOTES], sharedMigrations: [NOTES] }, true);
+    await events(shared, 1, 4, true);
+    await version(shared, { storage: "server", migrations: [NOTES, MORE], sharedMigrations: [NOTES, BAD] }, true);
+    await events(shared, 2, 3, false, 'Database migration failed (shared): Storage migration failed: SQLITE_ERROR: near "tabel": syntax error', guild);
+    assert.deepEqual(await problems(shared, { storage: "server", migrations: [NOTES, MORE], sharedMigrations: [NOTES, FIXED] }), [], `${guild}`);
+    assert.deepEqual(await problems(shared, { storage: "server", migrations: [NOTES], sharedMigrations: [NOTES, FIXED] }),
+      [`This version drops database steps your servers already ran (1 of 2 from v2). ${KEEP} Version 2 has them.`], `${guild}`);
+    assert.deepEqual(await problems(shared, { storage: "server", migrations: [NOTES, MORE], sharedMigrations: [FIXED] }),
+      [`This version changes shared database steps your bot already ran (step 1 of 1 from v1). ${SHARED_KEEP} Version 1 has them.`], `${guild}`);
+  }
+});
+
+test("one database: the waiver is as before, whether its events have a server or not", { timeout: 120_000 }, async () => {
+  const bot = await newBot();
+  await version(bot, { migrations: [NOTES] }, true);
+  await events(bot, 1, 3, true);
+  await version(bot, { migrations: [NOTES, BAD] }, true);
+  const SQLITE_ONE = 'Database migration failed (shared): Storage migration failed: SQLITE_ERROR: near "tabel": syntax error';
+  await events(bot, 2, 3, false, SQLITE_ONE);
+  await events(bot, 2, 3, false, SQLITE_ONE, null);
+  const ONE_KEEP = "Keep them first in manifest.migrations, the same text and order, and add new ones after them.";
+  assert.deepEqual(await problems(bot, { migrations: [NOTES, FIXED] }), []);
+  assert.deepEqual(await problems(bot, { migrations: [MORE] }),
+    [`This version changes database steps your bot already ran (step 1 of 1 from v1). ${ONE_KEEP} Version 1 has them.`]);
+  // One ok event, with no server, ran them: the live version's steps are kept.
+  await events(bot, 2, 1, true, null, null);
+  assert.deepEqual(await problems(bot, { migrations: [NOTES, FIXED] }),
+    [`This version changes database steps your bot already ran (step 2 of 2 from v2). ${ONE_KEEP} Version 2 has them.`]);
+});
+
+/** drdoombot's lists: v2 added a column to step 1 of v1's 2 server steps, and 2 shared steps after v1's 2. */
+const SETTINGS = "create table if not exists settings (guild text primary key, channel text)";
+const SETTINGS_V2 = "create table if not exists settings (guild text primary key, channel text, target TEXT)";
+const PROMOS = "create table if not exists promos (id integer primary key, code text)";
+const ALTER = "alter table settings add column target TEXT";
+const SHARED = ["a", "b", "c", "d"].map(table => `create table if not exists shared_${table} (id integer primary key)`);
+async function drdoombot(): Promise<string> {
+  const bot = await newBot();
+  await version(bot, { storage: "server", migrations: [SETTINGS, PROMOS], sharedMigrations: SHARED.slice(0, 2) }, true);
+  await events(bot, 1, 2, true);
+  await version(bot, { storage: "server", migrations: [SETTINGS_V2, PROMOS], sharedMigrations: SHARED }, true);
+  await events(bot, 2, 7, false, CHANGED);
+  return bot;
+}
+const DRDOOM_FIX = { storage: "server" as const, migrations: [SETTINGS, PROMOS, ALTER], sharedMigrations: SHARED };
+
+test("drdoombot: only server events, all failing on an edited step: v1's steps plus an alter pass, shared steps cited from v1", { timeout: 120_000 }, async () => {
+  const bot = await drdoombot();
+  assert.deepEqual(await problems(bot, DRDOOM_FIX), []);
+  // The server failure comes first, so no database ran v2's shared steps 3 and 4: only v1's 2 are kept.
+  assert.deepEqual(await problems(bot, { ...DRDOOM_FIX, sharedMigrations: SHARED.slice(0, 2) }), []);
+  assert.deepEqual(await problems(bot, { ...DRDOOM_FIX, sharedMigrations: SHARED.slice(0, 1) }),
+    [`This version drops shared database steps your bot already ran (1 of 2 from v1). ${SHARED_KEEP} Version 1 has them.`]);
+});
+
+test("drdoombot: an ok event without a server keeps v2's shared steps, and its fix still passes", { timeout: 120_000 }, async () => {
+  const bot = await drdoombot();
+  await events(bot, 2, 1, true, null, null); // a DM /help: it ran the bot-wide database's 4 steps
+  assert.deepEqual(await problems(bot, DRDOOM_FIX), []);
+  assert.deepEqual(await problems(bot, { ...DRDOOM_FIX, sharedMigrations: SHARED.slice(0, 2) }),
+    [`This version drops shared database steps your bot already ran (2 of 4 from v2). ${SHARED_KEEP} Version 2 has them.`]);
+  assert.equal((await bots.saveDraft(bot, source(DRDOOM_FIX), { id: "drdoom-fix", seq: 1 })).saved, true);
+  assert.deepEqual(released(bot), []);
 });
