@@ -172,3 +172,37 @@ export function restoreEdit(source: string, restores: readonly StepsRestore[], d
   }
   return `${source.replace(/\s*$/, "\n")}${lines.join("\n")}\n`;
 }
+
+/** A list the team gives for one manifest field (MigrationRepair's `steps`): the whole list, in place of the live version's. */
+export interface StepsSet {
+  field: StepsField;
+  /** The live version's list, which it replaces. */
+  replaced: string[];
+  /** The whole list after the repair. */
+  steps: string[];
+}
+
+/**
+ * The repair's edit of bot.ts for lists the team gives: a block at its end that sets each list on the exported manifest,
+ * in place of the manifest's own. Steps the code's own manifest adds beyond the live version's list are kept after
+ * them, as restoreEdit keeps them, so a step added later in the manifest still runs. As with restoreEdit, bundling and
+ * the manifest check prove it worked, and the release check (migrationStepsProblem) still refuses a list that drops or
+ * changes a step a database ran.
+ */
+export function setEdit(source: string, sets: readonly StepsSet[], day: string): string {
+  const list = (steps: readonly string[]) => JSON.stringify(steps, null, 2).replace(/\n/g, "\n  ");
+  const lines = [
+    "",
+    `// The camelBots team, ${day}: the database steps this bot's databases run, set by the team in place of the manifest's`,
+    "// own. They stay first, the same text and order. Add new steps to the manifest as usual: they run after these.",
+  ];
+  for (const set of sets) {
+    lines.push("{",
+      `  const set: string[] = ${list(set.steps)};`,
+      `  const replaced: string[] = ${list(set.replaced)};`,
+      `  const own: readonly string[] = (manifest as unknown as { ${set.field}?: readonly string[] }).${set.field} ?? [];`,
+      `  Object.assign(manifest, { ${set.field}: [...set, ...own.filter(step => !set.includes(step) && !replaced.includes(step))] });`,
+      "}");
+  }
+  return `${source.replace(/\s*$/, "\n")}${lines.join("\n")}\n`;
+}

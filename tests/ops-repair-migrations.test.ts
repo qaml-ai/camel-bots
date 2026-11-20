@@ -137,3 +137,59 @@ test("the ops MCP's repair_migrations: only the operators ban is for, a reason r
   assert.equal((await use({ bot: "nobody", dry_run: true, reason: "check" })).body.result.isError, true);
   assert.equal((await one("select detail from ops_events where kind = 'ops_repair_migrations' and subject = 'nobody'")).detail.outcome, "failed");
 });
+
+test("given steps: the operator API passes them through for one bot byte for byte, refuses a bad list or steps without a bot, and records the counts", async () => {
+  const token = "ops-test-token-for-repairs";
+  const call = (body: unknown) => opsHandler({ db, token, migrationRepair: repair })(new Request("https://bots.example/ops/repair/migrations", {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body),
+  })).then(async response => ({ status: response!.status, body: await response!.json() }));
+  const [askedBefore, scansBefore] = [asked.length, scans];
+  for (const steps of [[], {}, null, "x", { other: ["x"] }, { migrations: "x" }, { migrations: [""] }, { migrations: ["  "] }, { migrations: [1] }, { migrations: ["a"], sharedMigrations: [""] }]) {
+    assert.equal((await call({ bot: "stepsbot", dryRun: true, steps })).status, 400, JSON.stringify(steps));
+  }
+  assert.deepEqual(await call({ dryRun: true, steps: { migrations: ["a"] } }), { status: 400, body: { error: "steps are one bot's: name it" } });
+  assert.deepEqual([asked.length, scans], [askedBefore, scansBefore]);
+
+  // Kept exactly as given: whitespace is part of a step's text.
+  const STEPS = { migrations: ["create table if not exists settings (\n      guild text\n    )", "alter table settings add column target TEXT "] };
+  const SETS = [{ field: "migrations" as const, live: 2, set: 2 }];
+  next = { bot: "", name: "stepsbot", owner: OWNER, live: 3, status: "restorable", failures24h: 7, sets: SETS };
+  const dry = await call({ bot: "stepsbot", dryRun: true, steps: STEPS });
+  assert.deepEqual([dry.status, dry.body.sets, asked.at(-1)!.options], [200, SETS, { dryRun: true, by: "operator", via: "ops-api", steps: STEPS }]);
+  next = { bot: "", name: "stepsbot", owner: OWNER, live: 3, status: "restored", failures24h: 7, version: 4, sets: SETS };
+  const applied = await call({ bot: "stepsbot", reason: "v2 edited step 1", steps: STEPS });
+  assert.deepEqual([applied.status, applied.body.version, asked.at(-1)!.options], [200, 4, { dryRun: false, by: "operator", via: "ops-api", reason: "v2 edited step 1", steps: STEPS }]);
+  const event = await one("select subject, detail from ops_events where kind = 'migrations_restored' order by id desc limit 1");
+  assert.deepEqual([event.subject, event.detail], ["b00000000000000r1", { by: "operator", via: "ops-api", reason: "v2 edited step 1", status: "restored", version: 4, restores: [], sets: SETS }]);
+});
+
+test("given steps: the ops MCP's repair_migrations passes them through for one bot as given, refuses bad ones before any audit, and audits the counts", async () => {
+  const oauth = {
+    authenticate: async (header: string | null, resource: string) => header === "Bearer ops-oauth" && resource === "ops" ? { owner: OPERATOR } : undefined,
+    opsUser: (id: string) => [OPERATOR, READER].includes(id), reached: () => "https://bots.example",
+  } as unknown as OAuth;
+  const handle = createOpsMcp({ db, oauth, team: [OPERATOR, READER], codeUsers: [OPERATOR], migrationRepair: repair, node: "repair-test" });
+  const rpc = async (method: string, params: object) => {
+    const response = await handle(new Request("https://bots.example/ops/mcp", { method: "POST", headers: { authorization: "Bearer ops-oauth", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }));
+    return (await response.json()).result;
+  };
+  const use = (args: object) => rpc("tools/call", { name: "repair_migrations", arguments: args });
+  const tool = (await rpc("tools/list", {})).tools.find((entry: any) => entry.name === "repair_migrations");
+  assert.deepEqual(Object.keys(tool.inputSchema.properties.steps.properties).sort(), ["migrations", "sharedMigrations"]);
+  assert.ok(!tool.inputSchema.required.includes("steps"));
+
+  const [askedBefore, auditsBefore] = [asked.length, await audits()];
+  for (const steps of [{}, { other: ["x"] }, { migrations: "x" }, { migrations: ["  "] }, { migrations: [1] }]) {
+    assert.equal((await use({ bot: "stepsbot", dry_run: true, reason: "edited step", steps })).isError, true, JSON.stringify(steps));
+  }
+  assert.equal((await use({ dry_run: true, reason: "edited step", steps: { migrations: ["a"] } })).isError, true, "steps without a bot");
+  assert.deepEqual([asked.length, await audits()], [askedBefore, auditsBefore]);
+
+  const STEPS = { migrations: ["  create table if not exists settings (id integer primary key)", "alter table settings add column target TEXT"] };
+  next = { bot: "", name: "stepsbot", owner: OWNER, live: 2, status: "restored", failures24h: 7, version: 3, sets: [{ field: "migrations", live: 2, set: 2 }] };
+  const done = await use({ bot: "stepsbot", dry_run: false, reason: "founder asked", steps: STEPS });
+  assert.deepEqual([done.isError, done.structuredContent.status, done.structuredContent.sets], [undefined, "restored", [{ field: "migrations", live: 2, set: 2 }]]);
+  assert.deepEqual(asked.at(-1)!.options, { dryRun: false, by: OPERATOR, via: "ops-mcp", reason: "founder asked", steps: STEPS });
+  const audit = await one("select detail from ops_events where kind = 'ops_repair_migrations' order by id desc limit 1");
+  assert.deepEqual(audit.detail, { by: OPERATOR, via: "mcp", bot: "stepsbot", dry_run: false, reason: "founder asked", steps: { migrations: 2 }, outcome: "ok", resolved: "b00000000000000r1", status: "restored", version: 3, problems: 0 });
+});
