@@ -1599,7 +1599,8 @@ export class Builder {
    * kept for the team's dashboard: the bucket's day, less what previews and drawings spent of it (their own row,
    * builder_preview_spend), as the builder's (builder_spend_daily; recordBuilderSpend, not waited for). A read that
    * fails lets the message through (camelRun still refuses it if it must). A banned account (src/app/bans.ts) is
-   * refused first, before anything is read or counted.
+   * refused first, before anything is read or counted. Tenant balances for our v2 builder connections are service
+   * accounting. A verified v2 route still checks the account ban and message rate above.
    */
   async admit(owner: string, agent: string, source: BuilderSource | "heal", count = true): Promise<Refusal | null> {
     const { db } = this.config;
@@ -1613,10 +1614,7 @@ export class Builder {
       return { text: `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, credit: false };
     }
     const v2 = await this.v2ForAgent(agent);
-    if (v2?.config.owner === owner) {
-      if ((await v2.billing()).balanceUsd <= 0) return { text: "Your builder v2 credit is used up.", credit: false };
-      return count ? this.counted(owner, source) : null;
-    }
+    if (v2?.config.owner === owner) return count ? this.counted(owner, source) : null;
     let user;
     try {
       user = await this.config.credits.today(owner, [BUILDER_BUCKET], AbortSignal.timeout(INPUTS_CALL_MS));
