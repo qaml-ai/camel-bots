@@ -53,11 +53,17 @@ export async function body<S extends z.ZodType>(request: Request, schema: S,
   return parsed.data;
 }
 
+/**
+ * The request's cookies by name. A value that isn't valid percent-encoding is left out: any site under the same
+ * domain can set one, and it must not fail the request (at a sign-in callback, an error page would keep the address's
+ * code there for someone to copy).
+ */
 export function cookies(request: Request): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of (request.headers.get("cookie") ?? "").split(";")) {
     const at = part.indexOf("=");
-    if (at > 0) out[part.slice(0, at).trim()] = decodeURIComponent(part.slice(at + 1).trim());
+    if (at <= 0) continue;
+    try { out[part.slice(0, at).trim()] = decodeURIComponent(part.slice(at + 1).trim()); } catch { /* left out */ }
   }
   return out;
 }

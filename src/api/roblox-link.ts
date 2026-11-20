@@ -23,8 +23,7 @@ import type { RobloxLink, RobloxLinks } from "../app/roblox-links.ts";
  *    soon as it said who they are: nothing of Roblox's is kept.
  * 3. The link (roblox_links) replaces any they had. The page shows it, says who sees it, and unlinks it.
  *
- * Both callbacks answer only with redirects (or, once a code is used, the page saying so), never a page at their own
- * address: a code is bound to the PKCE challenge of the link Discord or Roblox was opened with, not to its state, so
+ * Both callbacks answer only with redirects, never a page at their own address: a code is bound to the PKCE challenge of the link Discord or Roblox was opened with, not to its state, so
  * someone could send a person a link with their own challenge and another state, and ask them to paste back the
  * address they land on. A code that comes back to the wrong browser is also spent when it can be (its token dropped,
  * Roblox's grant revoked).
@@ -195,7 +194,8 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
       prompt: again ? "consent" : "none", state: sealJson(claim),
       code_challenge: createHash("sha256").update(discordVerifier(claim.n)).digest("base64url"), code_challenge_method: "S256",
     }).toString();
-    return redirect(url.toString(), [cookie(START_COOKIE, startMark(claim.n), LINK_MS), ...(again ? [cookie(WHO_COOKIE, "", 0)] : [])]);
+    // A few minutes past its state, so a step that ran out of time says so, not "another browser".
+    return redirect(url.toString(), [cookie(START_COOKIE, startMark(claim.n), LINK_MS + 5 * 60_000), ...(again ? [cookie(WHO_COOKIE, "", 0)] : [])]);
   };
 
   /** A form's answer when the page no longer knows who they are: start over (it forgets who the browser was). */
@@ -268,7 +268,10 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     }
     if (!code) {
       // prompt=none for someone who never allowed the app: ask once with its screen.
-      if (url.searchParams.get("error") === "consent_required" || url.searchParams.get("error") === "interaction_required") return toDiscord(true);
+      if (url.searchParams.get("error") === "consent_required" || url.searchParams.get("error") === "interaction_required") {
+        log("discord_consent");
+        return toDiscord(true);
+      }
       log("discord_declined", { error: url.searchParams.get("error")?.slice(0, 40) ?? null });
       return toNotice("declined", used);
     }
@@ -279,7 +282,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
       try {
         const user = await fetch(`${discordApi}/users/@me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
         if (user.ok) me = await user.json() as Me;
-        else log("discord_me_failed", { status: user.status });
+        if (!me?.id) log("discord_me_failed", { status: user.status });
       } catch (error) {
         log("discord_me_failed", { error: (error as Error).message });
       }
@@ -313,6 +316,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
       if (read) {
         const info = await fetch(`${robloxOAuth}/v1/userinfo`, { headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(10_000) });
         account = info.ok ? await info.json() as Account : null;
+        if (!info.ok) log("roblox_userinfo_failed", { discordUser, status: info.status });
       }
       // Revoking the refresh token ends the whole grant.
       void fetch(`${robloxOAuth}/v1/token/revoke`, {
@@ -352,11 +356,14 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     const id = Number(account?.sub);
     // Its code was tried with this step's own verifier, but if it came with someone else's challenge it may still work
     // for them: away from this address too.
-    if (!account || !Number.isSafeInteger(id) || id <= 0) return redirect(`${LINK_PATH}?notice=roblox_failed`);
+    if (!account || !Number.isSafeInteger(id) || id <= 0) {
+      if (account) log("roblox_userinfo_failed", { discordUser: person.d, reason: "no_id" });
+      return redirect(`${LINK_PATH}?notice=roblox_failed`);
+    }
     const name = account.preferred_username ?? "", displayName = account.nickname || name;
-    const link = await config.links.set(person.d, { id, name, displayName }, "oauth");
+    await config.links.set(person.d, { id, name, displayName }, "oauth");
     log("linked", { discordUser: person.d, robloxUser: id, via: "oauth" });
-    return done(person, link);
+    return redirect(`${LINK_PATH}?notice=linked`);
   }
 
   async function handle(request: Request): Promise<Response | null> {
@@ -366,7 +373,10 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     if (request.method === "GET" && path === LINK_PATH) {
       const person = who(request);
       if (url.searchParams.has("switch") || !person) return toDiscord(url.searchParams.has("switch"));
-      return home(person, HOME_NOTICES.get(url.searchParams.get("notice") ?? ""));
+      const notice = url.searchParams.get("notice") ?? "";
+      // Roblox's sign-in just linked them (robloxBack): the page saying so.
+      const link = notice === "linked" ? await config.links.get(person.d) : null;
+      return link ? done(person, link) : home(person, HOME_NOTICES.get(notice));
     }
     if (request.method === "GET" && path === ROBLOX_CALLBACK_PATH) return robloxBack(request, url);
     if (request.method === "GET" && path === NOTICE_PATH) {

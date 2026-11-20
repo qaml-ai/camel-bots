@@ -390,7 +390,8 @@ test("the link page: Discord says who, Roblox's sign-in says which account, and 
   assert.equal(links.rows.size, 0);
   const again = new URL((await ana.post(`${LINK_PATH}/roblox`)).headers.get("location")!).searchParams.get("state")!;
   const back = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode3&state=${encodeURIComponent(again)}`);
-  assert.match(await back.text(), /Linked to Builder/);
+  assert.equal(back.headers.get("location"), `${LINK_PATH}?notice=linked`, "away from the callback's address");
+  assert.match(await (await ana.get(back.headers.get("location")!)).text(), /Linked to Builder/);
   assert.deepEqual({ ...links.rows.get(ANA), linkedAt: "" }, { id: 156, name: "builderman", displayName: "Builder", via: "oauth", linkedAt: "" });
   const exchange = outside.requests.find(r => r.url.pathname === "/oauth/v1/token")!;
   assert.ok(new URLSearchParams(exchange.body).get("code_verifier"), "PKCE's verifier sent");

@@ -23,8 +23,8 @@ Roblox's sign-in.
   (dev, tests) it uses camelBot. It asks for `identify` only and comes back through main sign-in's redirect
   (`/auth/discord/callback`, which every app the website signs in with lists), so it needs no portal change; that
   route hands states of kind `rblx` to the link page before main sign-in looks at them. It makes no camel bots account
-  or session. Like main sign-in it uses PKCE and a start cookie (`__Host-camel_rblx_start`, 30 minutes, one at a
-  time): it finishes only in the browser it started in, so a link to someone else's finished step can't make a browser
+  or session. Like main sign-in it uses PKCE and a start cookie (`__Host-camel_rblx_start`, one at a time):
+  it finishes only in the browser it started in, so a link to someone else's finished step can't make a browser
   "be" that Discord account and link it to the victim's Roblox account. Anywhere else the page says "Start again here".
   Both callbacks (Discord's and Roblox's) answer only with redirects, never a page at their own address: a code is
   bound to the PKCE challenge of the link it was opened with, not to its state, so a code left in the address bar
@@ -83,8 +83,11 @@ links made stay.
 - `roblox_wrong_person`: a sign-in finished in another Discord account's browser; refused by design.
 - `discord_other_browser` (with `spent`, `device`, `inApp`): Discord's step came back to a browser it didn't start in;
   refused by design ("Start again here"). A phone that opens Discord's app and returns in another browser does this
-  once (main sign-in sees about 1 in 300); starting again from that browser works. Many of them at once could be
-  someone sending people their finished step.
+  once; starting again from that browser works. Main sign-in sees about 1 in 300 come back in another browser, but
+  people here mostly start from a bot's button inside Discord on a phone, so read this by `device` and `inApp`. Many
+  at once could be someone sending people their finished step.
+- `discord_consent`: someone who never allowed the sign-in app was sent to Discord's consent screen (once each).
+- `roblox_userinfo_failed`: Roblox took the code but didn't say which account it was.
 - `discord_exchange_failed` with Discord's `error`: `invalid_grant` is a used, expired or mismatched code (PKCE, the
   redirect); `invalid_client` is the app's secret. A callback opened twice logs one too (its code was spent).
   `discord_me_failed`: Discord took the code but didn't say who it was for.

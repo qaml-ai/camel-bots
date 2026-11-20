@@ -49,6 +49,8 @@ const node = await createNode({
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", signin, sessionSecret, oauthBase: "https://discord.test" },
+  // Roblox's sign-in on, so its callback runs (never reached: no test here gets that far with Roblox).
+  roblox: { oauth: { clientId: "rbx", clientSecret: "rsecret" }, oauthBase: "https://roblox-oauth.invalid/oauth" },
 });
 after(async () => {
   await node.crash().catch(() => {});
@@ -70,7 +72,7 @@ test("the Roblox link page asks the website's sign-in app who the person is", as
   assert.ok(cookie);
   assert.match(cookie, /^__Host-camel_rblx_start=[\w-]{43};/);
   const attributes = cookie.split("; ");
-  for (const flag of ["Path=/", "Secure", "HttpOnly", "SameSite=Lax"]) assert.ok(attributes.includes(flag), flag);
+  for (const flag of ["Path=/", "Secure", "HttpOnly", "SameSite=Lax", "Max-Age=2100"]) assert.ok(attributes.includes(flag), flag);
   assert.doesNotMatch(cookie, /;\s*Domain=/i);
 });
 
@@ -228,4 +230,24 @@ test("main sign-in answers the same with the Roblox page wired into its callback
   assert.equal(shown.otherBrowser.status, 200);
   assert.equal(shown.otherBrowser.session, false);
   assert.match(shown.otherBrowser.page, /Finish signing in/);
+});
+
+test("a cookie that won't decode, which any site under the domain could set, doesn't turn a callback into an error page", async () => {
+  // An error page at a callback's address would keep its code there for someone to copy.
+  const bad = "z=%; other=%E0%A4%A";
+  const roblox = await startSignIn(base, "/roblox/link");
+  const back = await callback(base, roblox, `ana:${roblox.state}`, { cookies: `${roblox.cookies}; ${bad}` });
+  assert.equal(back.status, 302);
+  assert.equal(back.headers.get("location"), "/roblox/link");
+  const stranger = await fetch(`${base}/auth/discord/callback?code=ana:x&state=${roblox.state}`, { redirect: "manual", headers: { cookie: bad } });
+  assert.equal(stranger.headers.get("location"), "/roblox/link/notice?why=again");
+  const robloxBack = await fetch(`${base}/roblox/link/callback?code=rcode&state=junk`, { redirect: "manual", headers: { cookie: bad } });
+  assert.equal(robloxBack.status, 302);
+  assert.equal(robloxBack.headers.get("location"), "/roblox/link/notice?why=expired");
+  const signingIn = await startSignIn(base);
+  const signedIn = await callback(base, signingIn, `ben:${signingIn.state}`, { cookies: `${signingIn.cookies}; ${bad}` });
+  assert.equal(signedIn.status, 302);
+  assert.ok(sessionOf(signedIn));
+  const junk = await fetch(`${base}/auth/discord/callback?code=ana:x&state=junk`, { redirect: "manual", headers: { cookie: bad } });
+  assert.equal(junk.headers.get("location"), "/?signinError=signin_expired");
 });
