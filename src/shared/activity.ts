@@ -53,6 +53,8 @@ export interface ActivitySessionRequest {
   app: string;
   code: string;
   instance: string;
+  /** The frame's ancestor origins, from `location.ancestorOrigins` where the browser has it: origins only, at most 5. Only logged. */
+  ancestors?: string[];
 }
 
 export interface ActivitySessionResponse {

@@ -938,9 +938,11 @@ export class DiscordBotHost implements DiscordHost {
   async #checkChannel(channel: unknown): Promise<Snowflake> {
     if (!isSnowflake(channel)) throw new HostError("channel must be a Discord channel id");
     await this.#publicChannel(channel);
-    if (channel === this.#event.channel) return channel;
+    // An Activity's channel tells us where the page opened. The bot still needs to be added there.
+    const eventsOwn = this.#event.kind !== "page";
+    if (eventsOwn && channel === this.#event.channel) return channel;
     if (await this.#place(channel)) return channel;
-    throw new HostError(notAddedMessage(channel, await this.#channelName(channel)));
+    throw new HostError(notAddedMessage(channel, await this.#channelName(channel), { eventsOwn }));
   }
 
   /**

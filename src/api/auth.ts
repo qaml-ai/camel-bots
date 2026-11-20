@@ -4,6 +4,7 @@ import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
 import type { CreatorStatus } from "../shared/creators.ts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
+import { noteDiscordResponse } from "../discord/invalid-requests.ts";
 import type { BotJourney } from "../journey/journey.ts";
 import { emailOf, type MeEmail } from "./contact-email.ts";
 import { ApiError, cookies } from "./http.ts";
@@ -739,6 +740,7 @@ export class Auth {
       failed(null, null, { error: (error as Error).name });
       throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again", undefined, DISCORD_RETRY_AFTER_S);
     }
+    noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), `GET ${path}`);
     if (response.ok) return await response.json() as T;
     // Discord's JSON error (code, message; a 429's retry_after and global), or null when it isn't JSON (a proxy's page).
     const answer = await response.json().catch(() => null) as { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null;

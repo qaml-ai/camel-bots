@@ -2068,9 +2068,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         return await found.route.handler(request, found.params, context);
       };
       // A read is asked again when the database connection failed (a failover, a restart): the API's GETs change
-      // nothing, except public-link's idempotent own-app insert. /auth/ and the add pages' GETs are not reads (an OAuth
-      // code works once). What its routes change on a
-      // bot is recorded as made on the web (src/api/bot-changes.ts).
+      // nothing, except public-link's idempotent own-app insert, and an Activity GET deleting its own session (an ended
+      // instance, a revoked Discord token), which is idempotent too. /auth/ and the add pages' GETs are not reads (an
+      // OAuth code works once). What its routes change on a bot is recorded as made on the web (src/api/bot-changes.ts).
       return await changesVia("web", () => request.method === "GET" && (activityRoute || path.startsWith("/api/")) ? retrying(handle) : handle());
     } catch (error) {
       if (error instanceof ApiError) return errorResponse(error);

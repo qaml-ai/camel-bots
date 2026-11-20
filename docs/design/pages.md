@@ -557,37 +557,63 @@ null`. A press while it is off answers "This screen can't open in Discord yet." 
 get "Turn on Activities for this bot's app first. Its Dashboard tab in camelBots shows how." The shell is served
 either way. It does nothing without Discord's SDK handshake.
 
-**D6. Sessions.** POST /activity/api/session `{app, code, instance}` (src/api/activity.ts:315):
-1. The app must be the shared app, or a ready own app with a client secret. Every other case gets the same 403.
-2. The code is exchanged with that app's secret (src/api/activity.ts:120). Both scopes, `identify` and `guilds`, must
-   come back. A 429 from Discord holds that app's exchanges for at most a minute. An own app's `invalid_client` drops
-   its stored secret.
-3. GET /users/@me with the token. A banned account is refused here.
-4. The instance read (src/api/activity.ts:162) must list the person. With no `guild_id`, the answer is a session with
+**D6. Sessions.** POST /activity/api/session `{app, code, instance, ancestors?}` (src/api/activity.ts:366):
+1. The cheap checks come first, before anything is counted or asked: the body's shape, with a code shaped like
+   Discord's (20 to 64 letters and digits; else 400), then the app. It must be the shared app, or a ready own app with
+   a stored client secret. An unknown app gets the same 401 `activity_code` as a code Discord refuses, so nobody can
+   tell which apps have a secret here.
+2. The code is exchanged with that app's secret (src/api/activity.ts:139), decrypted only now. Both scopes, `identify`
+   and `guilds`, must come back. An own app's `invalid_client` drops its stored secret. Every answer is counted by the
+   invalid-request guard (src/discord/invalid-requests.ts).
+3. GET /users/@me with the token. A banned account is refused here, and at every later lookup.
+4. The instance read (src/api/activity.ts:183) must list the person. With no `guild_id`, the answer is a session with
    `guild: null` and `empty: "dm"`.
 5. Settle the bot (D3). Store `activity_sessions`: the sha256 of a random 32-byte bearer, and the Discord token sealed
    with TokenVault under `activity:<id>`. It lasts at most an hour, and never past Discord's token. An own app's
    `activity_seen_at` is set.
 6. Answer with ActivitySessionResponse (src/shared/activity.ts).
 
-Guards, each through `limitHit`: 10 starts a minute per Discord user, and 600 per address, since Discord's proxy shares
-addresses. The sweep deletes sessions, launches and instances a day old (src/api/activity.ts:402, run from
-src/app/node.ts:1464). A ban deletes the person's sessions (src/app/bans.ts:207).
+Guards, each through `limitHit`, after the cheap checks: 600 starts a minute per address (Discord's proxy shares
+addresses), then at most `ACTIVITY_EXCHANGES_PER_MINUTE` (60) exchanges a minute per node across every app
+(src/api/activity.ts:108: they share Discord's OAuth limits with web sign-in), and 10 starts a minute per Discord user
+after /users/@me. Any 429 from Discord's token endpoint holds every exchange on the node for its Retry-After, at most
+a minute.
+
+A session ends early, so nothing asks Discord about it again:
+- when Discord answers 404 for its instance: every session of that instance goes, and the node remembers the instance
+  as ended for a day (an instance id is never reused);
+- when an instance read no longer lists the person, or names another server or channel: that person's session goes;
+- at the first 401 from Discord on the session's own token (it can't be refreshed: src/api/activity.ts:254);
+- when the person is banned (src/app/bans.ts:207).
+
+Later requests get our own 401, and the shell's renewal makes a fresh start. The hourly sweep deletes expired sessions,
+and their sealed tokens with them; launches and instance rows go after a day (src/api/activity.ts:466, run from
+src/app/node.ts:1464). A renewal doesn't revoke the old session's Discord token in v1: the SDK may still be using it.
 
 **D7. Page routes behind a session.** `/activity/api/pages`, `/pages/:page`, `/pages/data`, `/pages/call` and
-`/pages/img` take the members' routes' bodies (src/api/api.ts:1577-1621). The bot and the server are the session's. A
+`/pages/img` take the members' routes' bodies (src/api/api.ts:1577-1651). The bot and the server are the session's. A
 `guild` in a query or a body must be the session's. Calls carry `surface: "activity"` and the session's instance and
-channel. Every `pages/call` reads the instance again (cached 15 seconds, src/api/activity.ts:199) and the rights
-fresh. A queued call finds its session again by hash (src/api/page-routes.ts:223). There's no preview, view-as or
-picture upload. Images use `?k=`, an HMAC of the session id (src/api/activity.ts:236), never the bearer.
-`PAGES_ENABLED=false` turns all of it off. Members may call a method only when the bot declares it `access: "member"`
-(Miguel, 2026-11-08), and `check` warns about each one.
+channel. `call.instance` was checked when the session started and is checked before every method; reads don't check it
+again. Every `pages/call` reads the instance again (cached 15 seconds, src/api/activity.ts:237) and the rights fresh.
+A queued method finds its session again by hash at dispatch, every time (src/api/page-routes.ts:223). The Activity's
+channel tells a page call which server it is in, but a method still needs the bot added to a channel to post there, as
+on the web (src/discord/host.ts `#checkChannel`). There's no preview, view-as or picture upload. Images use `?k=`, an
+HMAC of the session id (src/api/activity.ts:287), never the bearer. A Form's pickers have their own routes,
+`/activity/api/servers/:guild/bots/:bot/{channels,threads,roles,emojis,members}`: the web's answers, for the session's
+viewer, with the web's rights (the bot's owner in that server, or its admins) and guards; the server and bot in the
+address must be the session's. `PAGES_ENABLED=false` turns all of it off. Members may call a method only when the bot
+declares it `access: "member"` (Miguel, 2026-11-08), and `check` warns about each one.
 
 **D8. Serving.** `GET /activity` and `/activity/` serve dist/web/activity.html. `/activity/assets/*` serve the same
 files as `/assets/*`. Any other `/activity/...` outside `/activity/api/` is a 404, with no SPA fallback
 (src/app/static.ts:62-108). Activity responses carry the Activity CSP (src/app/static.ts:19) and no X-Frame-Options.
 The main app keeps `X-Frame-Options: DENY`. `/activity/api/*` reads no cookie and is outside the cookie CSRF rule
-(src/api/api.ts:2026). Everything but POST /session needs `Authorization: Bearer`.
+(src/api/api.ts:2055). Everything but POST /session needs `Authorization: Bearer`.
+
+`frame-ancestors` lets discordsays.com pages frame the shell, as well as discord.com, because we can't yet confirm
+that mobile and the popout never nest the Activity inside one. To decide with data, the shell sends its frame's
+`location.ancestorOrigins` (origins only, at most 5) as `ancestors` in POST /session, and `activity_session_started`
+logs the valid ones. Once real logs show no discordsays.com ancestors, we tighten it to discord.com.
 
 **D9. The shell.** web/activity.html → web/src/activity/main.tsx. It draws a bot's pages with `MemberDashboard`
 (web/src/pages/discord/bot/page/member-dashboard.tsx:61), which the members' door (`/b/<code>/dashboard`) draws with
@@ -628,19 +654,19 @@ time. A page with `refresh: "live"` (the default) refetches its data every 15 se
 
 ### Accepted (founder, 2026-11-20)
 
-- **Own-app sessions.** An own app's owner controls its URL mapping, so a page of theirs could receive a manager's
-  OAuth code and turn it into a session for that app's bot. This is accepted. Discord already gives an app's owner
-  every user token their Activity is authorized for. The session reaches only the owner's own bot, whose code the owner
-  writes and which already acts in that server with its own permissions. Page calls stay in that server. The comment in
-  `start` says so (src/api/activity.ts:323).
+- **Own-app sessions.** A session reaches only its app's bot, and an own app's owner and editors get owner rights in
+  theirs, which aren't confined to one server. So a session is only as safe as the app's URL mapping. The residual
+  risk: someone who controls that mapping without being the camel owner or an editor (another member of the app's
+  Discord team, who already holds its bot token) could catch the owner's code and run owner-only page methods. This is
+  accepted. The comment in `start` says so (src/api/activity.ts:372).
 - **Shared-app bots show their emoji**, not their picture, in v1. Own-app bots show their app's Discord avatar.
 - **Kit 5 page pictures don't load** in the Activity in v1.
 
 ### Not in v1
 
 - A settings form (the card opens them on the web), preview, view-as and picture upload.
-- A Form picker's lists (channels, threads, roles, members, emojis). Their routes are the web's
-  (`/api/servers/:guild/bots/:bot/...`) and have no `/activity/api` twin, so they don't load in an Activity.
+- Revoking a session's Discord token when the shell renews it (the SDK may still be using the old one). Expired
+  sessions and their sealed tokens are deleted within the hour (D6).
 - Discord's proxy signatures (§7's optional check).
 - A guide or prompt line for camel-builder. It learns the prop and the button from the SDK reference's doc comments
   (src/runtime/bot-sdk.d.ts). The eval is docs/operations/builder-eval.md, "Activities".

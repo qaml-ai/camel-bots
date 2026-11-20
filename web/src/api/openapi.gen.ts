@@ -5076,6 +5076,7 @@ export interface components {
             app: string;
             code: string;
             instance: string;
+            ancestors?: string[];
         };
         ActivityBot: {
             id: string;

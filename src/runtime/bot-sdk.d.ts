@@ -1801,6 +1801,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     guild: { id: string; name: string };
     channel: string | null;
     surface: "web" | "activity";
+    /** Where the call came from: checked when the session started and before every method; reads don't check it again. */
     instance: string | null;
     preview: boolean;
     /**

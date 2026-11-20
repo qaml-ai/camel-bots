@@ -17014,12 +17014,19 @@
           },
           "code": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 512
+            "pattern": "^[A-Za-z0-9]{20,64}$"
           },
           "instance": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "ancestors": {
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
           }
         },
         "required": [

@@ -130,7 +130,10 @@ export class ActivitySession {
 
   private async newSession(discord: DiscordLink, run: number): Promise<ActivitySessionResponse> {
     const code = await discord.authorize();
-    const answer = await (await this.api()).session({ app: discord.clientId, code, instance: discord.instanceId });
+    // Some browsers omit ancestorOrigins. Send only the HTTP(S) origins that fit the session request.
+    const ancestors = Array.from(globalThis.location?.ancestorOrigins ?? [])
+      .filter(origin => /^https?:\/\//.test(origin) && origin.length <= 200).slice(0, 5);
+    const answer = await (await this.api()).session({ app: discord.clientId, code, instance: discord.instanceId, ...(ancestors.length ? { ancestors } : {}) });
     if (run !== this.run) throw new Error("A newer start");
     configureApi({ bearer: answer.session });
     this.expiresAt = Date.parse(answer.expiresAt) || Date.now();

@@ -777,7 +777,7 @@ test("10b. lookupChannel remembers a 403 or 404 before charging it: a charge tha
   assert.equal(fake.find("GET", `/channels/${other}`).length, 0);
 });
 
-test("11. a channel the directory knows in the page's server needs no lookup: bound, made, and an Activity's own", async () => {
+test("11. bound and made channels need no server lookup. An Activity's own channel still needs the bot.", async () => {
   const h = host(SHARED, page("shared1", "member"));
   await h.send(BOUND, "hi");
   await h.fetchMessages(BOUND, {});
@@ -793,11 +793,15 @@ test("11. a channel the directory knows in the page's server needs no lookup: bo
   // getChannel returns what Discord says now: its one read is its own, not the check's; no listing was read.
   assert.deepEqual(fake.requests.filter(r => r.method === "GET" && /^\/channels\/\d+$/.test(r.path)).map(said), [`GET /channels/${BOUND}`]);
   assert.equal(listingReads(), 0);
-  // An Activity's page: its channel (call.channel) is its server's.
+  // Opening the Activity in a channel tells us its server. A message there still gets its event's own channel.
   fake.requests.length = 0;
-  const ACTIVITY = snowflake();
-  await host(SHARED, page("shared1", "member", { channel: ACTIVITY, surface: "activity", instance: "i-1" })).send(ACTIVITY, "hi");
-  assert.deepEqual(fake.requests.map(said), [`POST /channels/${ACTIVITY}/messages`]);
+  const activity = host(SHARED, page("shared1", "member", { channel: UNLISTED, surface: "activity", instance: "i-1" }));
+  await assert.rejects(activity.send(UNLISTED, "hi"), /this bot isn't added to channel/);
+  assert.deepEqual(fake.requests.filter(r => r.method === "POST"), []);
+  assert.equal(listingReads(), 0);
+  await activity.send(BOUND, "hi");
+  await host(SHARED, { ...message("shared1"), channel: UNLISTED }).send(UNLISTED, "hi");
+  assert.deepEqual(fake.requests.filter(r => r.method === "POST").map(said), [`POST /channels/${BOUND}/messages`, `POST /channels/${UNLISTED}/messages`]);
 });
 
 test("12. other events reach other servers as before: a message in GUILD sends, moderates and DMs in OTHER", async (t) => {
