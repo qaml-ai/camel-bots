@@ -6,6 +6,28 @@ import { Bot as BotSchema } from "../src/api/schemas.ts";
 import type { BotManifest } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
+test("bot details require a directory row and current access", async () => {
+  const { pool } = await testDatabase(), db = pool();
+  const bots = new Bots({ db } as ConstructorParameters<typeof Bots>[0]);
+  const owner = "300000000000000001", collaborator = "300000000000000002", bot = "b000000000000001";
+  const missing = { status: 404, code: "not_found", message: "No such bot" };
+  await db.query("insert into users (id, name) values ($1, 'Owner'), ($2, 'Collaborator')", [owner, collaborator]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, owner]);
+
+  assert.equal((await bots.worked(owner, bot)).bot, bot);
+  await assert.rejects(bots.get(owner, bot), missing);
+
+  await db.query("insert into discord_bots (bot, name) values ($1, 'detailbot')", [bot]);
+  assert.equal((await bots.get(owner, bot)).id, bot);
+  await assert.rejects(bots.get(collaborator, bot), missing);
+
+  await db.query("insert into bot_shares (bot) values ($1)", [bot]);
+  await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [bot, collaborator]);
+  assert.equal((await bots.get(collaborator, bot)).sharing?.role, "collaborator");
+  await db.query("delete from bot_shares where bot = $1", [bot]);
+  await assert.rejects(bots.get(collaborator, bot), missing);
+});
+
 test("strangerPagesHidden follows the released storage and custom pages visible to non-owners", async () => {
   const { pool } = await testDatabase(), db = pool();
   const owner = "300000000000000001";
