@@ -1,5 +1,6 @@
 import type { ActivityBot, ActivityBotsResponse, ActivityChooseResponse, ActivitySessionResponse } from "@shared/activity";
-import type { BotPageSummary, PageScope } from "../pages";
+import { PAGE_KIT } from "@shared/pages";
+import type { BotPageSummary, BotPageView, PageScope } from "../pages";
 import { ApiError } from "../types";
 import { GUILDS, ME, PEBBLE_PICTURE } from "./db";
 
@@ -15,7 +16,8 @@ import { GUILDS, ME, PEBBLE_PICTURE } from "./db";
  *
  * And: `mockActivityPage=<id>` (a button's page), `mockActivityMark=<id>` (the page the bot marked `activity`),
  * `mockActivityExpires=<seconds>` (how long a session lasts), `mockActivityRenew=fail` (renewing it is refused),
- * `mockActivityLocale=<Discord locale>`. `window.mockActivity` counts what reached it, for the tests.
+ * `mockActivityLocale=<Discord locale>`, `mockActivityBots=1` (one bot for them here: no Switch bot) and
+ * `mockActivityStale` (pages need a newer build). `window.mockActivity` counts what reached it, for the tests.
  */
 const params = new URLSearchParams(window.location.search);
 export const mockActivityMode = params.get("mockActivity") ?? "member";
@@ -27,12 +29,17 @@ const locale = params.get("mockActivityLocale") ?? "en-US";
 
 const DICE_GOBLINS = GUILDS[1];
 const rightsOf = (mode: string): ActivityBot["rights"] => (mode === "manager" ? "manager" : mode === "owner" ? "owner" : "member");
-const MOCHI: ActivityBot = { id: "bot_mochi", name: "mochi", avatarUrl: null, rights: rightsOf(mockActivityMode) };
+// Each way a bot is drawn: an emoji on its colour (mochi), a first letter (quizzy, an older node's answer), a picture.
+const MOCHI: ActivityBot = { id: "bot_mochi", name: "mochi", avatarUrl: null, avatarEmoji: "🎲", avatarColor: null, rights: rightsOf(mockActivityMode) };
 const PICKABLE: ActivityBot[] = [
-  { ...MOCHI, rights: "member" },
+  MOCHI,
   { id: "bot_quizzy", name: "quizzy", avatarUrl: null, rights: "manager" },
-  { id: "bot_pebble", name: "Pebble", avatarUrl: PEBBLE_PICTURE, rights: "manager" },
+  { id: "bot_pebble", name: "Pebble", avatarUrl: PEBBLE_PICTURE, avatarEmoji: "🪨", avatarColor: "#3b82a0", rights: "manager" },
 ];
+/** `mockActivityBots=1`: the server has only the session's bot for them, so no Switch bot. */
+const oneBot = params.get("mockActivityBots") === "1";
+/** `mockActivityStale`: every page needs a newer build than this one draws. */
+const stale = params.has("mockActivityStale");
 
 /** What reached the mock server, read by e2e/activity.spec.ts. */
 export interface MockActivityCalls { sessions: number; authorizations: number; authentications: number; links: string[]; bearers: string[] }
@@ -62,7 +69,7 @@ export const mockActivity = {
     };
   },
   bots(): ActivityBotsResponse {
-    return { bots: PICKABLE };
+    return { bots: oneBot ? [chosen ?? MOCHI] : PICKABLE };
   },
   choose(bot: string): ActivityChooseResponse {
     const found = PICKABLE.find(entry => entry.id === bot) ?? (chosen?.id === bot ? chosen : undefined);
@@ -80,5 +87,9 @@ export const mockActivity = {
   /** The page list as the server sends it: with the bot's `activity` page marked. */
   marked(pages: BotPageSummary[]): BotPageSummary[] {
     return pages.map(page => (page.id === marked ? { ...page, activity: true as const } : page));
+  },
+  /** A page as the server sends it; with `mockActivityStale`, one of a kit newer than this build. */
+  view(view: BotPageView): BotPageView {
+    return stale ? { ...view, tree: { ...view.tree, kit: PAGE_KIT + 1 } } : view;
   },
 };

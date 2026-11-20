@@ -44,8 +44,8 @@ const session = new ActivitySession({
   },
 });
 configureApi({ base: activityBase(window.location.hostname), onUnauthorized: session.lost });
-// The page's Reload starts the session again: the frame is Discord's to load.
-setTabReload(() => void session.start());
+// The frame is Discord's to load: a page that needs a newer build asks them to close it and open it again.
+setTabReload(null);
 sendLinksThroughDiscord(session.openLink);
 void session.start();
 

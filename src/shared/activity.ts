@@ -32,6 +32,9 @@ export interface ActivityBot {
   id: string;
   name: string;
   avatarUrl: string | null;
+  /** What stands in for a bot with no picture, as on the web: its emoji on its colour. Optional for deploy safety. */
+  avatarEmoji?: string | null;
+  avatarColor?: string | null;
   rights: PageRights;
 }
 

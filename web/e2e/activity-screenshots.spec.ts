@@ -39,8 +39,23 @@ for (const size of SIZES) {
     await open(page, "mockActivity=manager");
     await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
     await page.getByRole("tab", { name: "Manage" }).click();
-    await expect(page.getByLabel("Greeting", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open settings" })).toBeVisible();
     await shot("02-manager-settings");
+    // The Settings card on its own page, the one a bot is given: in view at every size.
+    await open(page, "mockActivity=picker");
+    await page.getByRole("button", { name: "quizzy" }).click();
+    await expect(page.getByRole("button", { name: "Open settings" })).toBeVisible();
+    await shot("07-settings-card");
+
+    await open(page, "mockActivity=member");
+    await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+    await page.getByRole("button", { name: "Switch bot" }).click();
+    await expect(page.getByRole("dialog", { name: "Pick a bot" })).toBeVisible();
+    await shot("08-switch-bot");
+
+    await open(page, "mockActivityStale");
+    await expect(page.getByText("This screen was updated", { exact: true })).toBeVisible();
+    await shot("09-updated");
 
     await open(page, "mockActivity=picker");
     await expect(page.getByRole("heading", { name: "Pick a bot" })).toBeVisible();

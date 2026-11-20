@@ -3706,5 +3706,10 @@
   "Bots' screens open in servers, not in DMs.": "बॉट की स्क्रीन DM में नहीं, सर्वर में खुलती हैं।",
   "Nothing to open here": "यहाँ खोलने के लिए कुछ नहीं है",
   "No bot in this server has a screen you can open yet.": "इस सर्वर के किसी भी बॉट में अभी ऐसी स्क्रीन नहीं है जिसे आप खोल सकें।",
-  "Pick a bot": "एक बॉट चुनें"
+  "Pick a bot": "एक बॉट चुनें",
+  "Switch bot": "बॉट बदलें",
+  "Change this bot's settings on the web.": "इस बॉट की सेटिंग वेब पर बदलें।",
+  "Open settings": "सेटिंग खोलें",
+  "This screen was updated": "यह स्क्रीन अपडेट हो गई है",
+  "Close it and open it again to see the newest version.": "नया संस्करण देखने के लिए इसे बंद करके फिर से खोलें।"
 }

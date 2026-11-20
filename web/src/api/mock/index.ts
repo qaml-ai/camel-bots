@@ -1042,7 +1042,7 @@ export const mockApi: Api = {
     }
     if (scope.activity) {
       const at = mockActivity.pagesAt(scope);
-      return mockPages.page(at.bot, page, scope, at.viewer, true);
+      return mockActivity.view(mockPages.page(at.bot, page, scope, at.viewer, true));
     }
     return mockPages.page(id, page, scope, pageViewer(id, scope), true);
   },

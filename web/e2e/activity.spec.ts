@@ -35,17 +35,34 @@ test("A member: Discord's sign-in and a session, then the bot's pages for everyo
   expect(new URL(page.url()).pathname).toBe("/activity.html");
 });
 
-test("A manager: the admins' pages under their heading, and the Settings block for their server", async ({ page }) => {
+test("A manager: the admins' pages under their heading, and in place of Settings a card that opens them on the web", async ({ page }) => {
   await open(page, "mockActivity=manager");
   const nav = pages(page);
   await expect(nav.getByRole("button")).toHaveText(["Leaderboard", "Tickets"]);
   await expect(nav.getByRole("heading", { name: "For admins" })).toBeVisible();
   await expect(page.getByText("Admin", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Manage" }).click();
-  await expect(page.getByLabel("Greeting", { exact: true })).toHaveValue("Hello!");
+  const card = page.getByRole("region", { name: "Settings" });
+  await expect(card.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(card.getByText("Change this bot's settings on the web.")).toBeVisible();
+  // No settings form in an Activity (v1).
+  await expect(page.getByLabel("Greeting")).toHaveCount(0);
+  await card.getByRole("button", { name: "Open settings" }).click();
+  await expect.poll(async () => (await calls(page)).links).toEqual(["https://bots.camelai.com/settings/servers"]);
   await nav.getByRole("button", { name: "Tickets" }).click();
   await expect(nav.getByRole("button", { name: "Tickets" })).toHaveAttribute("aria-current", "page");
   await expect(nav.getByRole("button", { name: "Leaderboard" })).not.toHaveAttribute("aria-current", "page");
+});
+
+test("The Settings card: its owner goes to the bot's own dashboard in this server; a member has none", async ({ page }) => {
+  await open(page, "mockActivity=owner");
+  await expect(page.getByText("Owner", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Manage" }).click();
+  await page.getByRole("button", { name: "Open settings" }).click();
+  await expect.poll(async () => (await calls(page)).links).toEqual(["https://bots.camelai.com/bots/bot_mochi/dashboard?server=900000000000000002"]);
+  await open(page, "mockActivity=member");
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open settings" })).toHaveCount(0);
 });
 
 test("The page that opens first: a button's page, else the one the bot marked, else the first it has for them", async ({ page }) => {
@@ -68,8 +85,9 @@ test("No bot yet: Pick a bot lists the server's bots by picture and name, and th
   const card = page.getByRole("region", { name: "Pick a bot" });
   await expect(card.getByRole("heading", { name: "Pick a bot" })).toBeVisible();
   await expect(card.getByRole("button")).toHaveText(["mochi", "quizzy", "Pebble"]);
-  // Pebble's picture; the others' first letters, as the dashboard draws a bot with none.
-  await expect(card.getByRole("listitem").nth(0).locator(".dash-pic")).toHaveText("m");
+  // mochi's emoji on its colour, quizzy's first letter (no emoji sent), Pebble's picture.
+  await expect(card.getByRole("listitem").nth(0).locator(".dash-pic-emoji")).toHaveText("🎲");
+  await expect(card.getByRole("listitem").nth(1).locator(".dash-pic")).toHaveText("q");
   await expect(card.getByRole("listitem").nth(2).locator("img")).toHaveAttribute("src", /^data:image\/svg\+xml/);
   // The whole row opens it.
   await card.getByRole("listitem").nth(2).click({ position: { x: 300, y: 20 } });
@@ -77,6 +95,50 @@ test("No bot yet: Pick a bot lists the server's bots by picture and name, and th
   await expect(page.getByText("Pebble", { exact: true }).first()).toBeVisible();
   await expect(pages(page).getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("Admin", { exact: true })).toBeVisible();
+  // The Settings page a bot is given: the same card.
+  await expect(page.getByRole("button", { name: "Open settings" })).toBeVisible();
+});
+
+test("Switch bot, where the server menu sits: the picker over the page, the bot on screen checked; another one opens", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await page.getByRole("button", { name: "Switch bot" }).click();
+  const dialog = page.getByRole("dialog", { name: "Pick a bot" });
+  await expect(dialog.getByRole("button", { name: /^(mochi|quizzy|Pebble)$/ })).toHaveText(["mochi", "quizzy", "Pebble"]);
+  await expect(dialog.getByRole("button", { name: "mochi" })).toHaveAttribute("aria-current", "true");
+  // The one on screen only closes it; so do Escape and Close.
+  await dialog.getByRole("button", { name: "mochi" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Switch bot" }).click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Switch bot" }).click();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  // Another: this session's bot from now on, and its pages.
+  await page.getByRole("button", { name: "Switch bot" }).click();
+  await dialog.getByRole("button", { name: "quizzy" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("quizzy", { exact: true }).first()).toBeVisible();
+  await expect(pages(page).getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("cell", { name: "@mika" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Switch bot" }).click();
+  await expect(dialog.getByRole("button", { name: "quizzy" })).toHaveAttribute("aria-current", "true");
+});
+
+test("With only one bot for them in this server there is no Switch bot", async ({ page }) => {
+  await open(page, "mockActivityBots=1");
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Switch bot" })).toHaveCount(0);
+});
+
+test("A page that needs a newer build asks them to close it and open it again, with no Reload that can't help", async ({ page }) => {
+  await open(page, "mockActivityStale");
+  await expect(page.getByText("This screen was updated", { exact: true })).toBeVisible();
+  await expect(page.getByText("Close it and open it again to see the newest version.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reload" })).toHaveCount(0);
+  // The page is still drawn under it.
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
 });
 
 test("A DM, no bots here, and a session that can't be had each say so in a card of their own", async ({ page }) => {
@@ -159,7 +221,9 @@ test("It runs under the Activity's Content-Security-Policy (src/app/static.ts) w
   await open(page, "mockActivity=manager");
   await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
   await page.getByRole("tab", { name: "Manage" }).click();
-  await expect(page.getByLabel("Greeting", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open settings" })).toBeVisible();
+  await page.getByRole("button", { name: "Switch bot" }).click();
+  await expect(page.getByRole("dialog", { name: "Pick a bot" })).toBeVisible();
   expect(await refused()).toEqual([]);
   await open(page, "mockActivity=picker");
   await expect(page.getByRole("listitem").nth(2).locator("img")).toBeVisible();

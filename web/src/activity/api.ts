@@ -16,10 +16,12 @@ export interface ActivityApi {
   /** The session bot's pages this person may open, and the `k=` their images load with. */
   pages(guild: string, bot: string): Promise<ActivityPages>;
 }
-export interface ActivityPages { pages: BotPageSummary[]; imageKey: string | null }
+export interface ActivityPages { pages: BotPageSummary[]; imageKey: string }
 
 const botSchema = z.object({
-  id: z.string(), name: z.string(), avatarUrl: z.string().nullable().catch(null), rights: z.enum(["owner", "manager", "member"]),
+  id: z.string(), name: z.string(), avatarUrl: z.string().nullable().catch(null),
+  avatarEmoji: z.string().nullable().optional().catch(undefined), avatarColor: z.string().nullable().optional().catch(undefined),
+  rights: z.enum(["owner", "manager", "member"]),
 });
 const sessionSchema = z.object({
   session: z.string(),
@@ -32,11 +34,8 @@ const sessionSchema = z.object({
   empty: z.enum(["dm", "no_bots"]).nullable().catch(null),
 });
 const chooseSchema = z.object({ bot: botSchema, page: z.string().nullable().catch(null) });
-/** The members' list with the key beside it; a plain list (the members' own shape) is read too, with no key. */
-const pagesSchema = z.union([
-  z.object({ pages: botPageSummarySchema.array(), imageKey: z.string().nullable().optional() }).transform(({ pages, imageKey }) => ({ pages, imageKey: imageKey ?? null })),
-  botPageSummarySchema.array().transform(pages => ({ pages, imageKey: null })),
-]);
+/** The members' list, with the key its images load with beside it. */
+const pagesSchema = z.object({ pages: botPageSummarySchema.array(), imageKey: z.string() });
 
 /** One of our routes, as real.ts asks: the bearer once there is one, and the server's error as an ApiError. */
 async function ask<T extends z.ZodType>(schema: T, method: string, path: string, body?: unknown): Promise<z.infer<T>> {

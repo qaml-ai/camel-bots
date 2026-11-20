@@ -3706,5 +3706,10 @@
   "Bots' screens open in servers, not in DMs.": "Bots' screens open in servers, not in DMs.",
   "Nothing to open here": "Nothing to open here",
   "No bot in this server has a screen you can open yet.": "No bot in this server has a screen you can open yet.",
-  "Pick a bot": "Pick a bot"
+  "Pick a bot": "Pick a bot",
+  "Switch bot": "Switch bot",
+  "Change this bot's settings on the web.": "Change this bot's settings on the web.",
+  "Open settings": "Open settings",
+  "This screen was updated": "This screen was updated",
+  "Close it and open it again to see the newest version.": "Close it and open it again to see the newest version."
 }
