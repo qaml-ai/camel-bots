@@ -3699,5 +3699,19 @@
   "One Camel bot at a time can be in a server's voice calls.": "Solo un bot de Camel a la vez puede estar en las llamadas de voz de un servidor.",
   "It has its own voice connection.": "Tiene su propia conexión de voz.",
   "Turn on its link in its Settings, then share it. It can't be listed in Discord's App Directory.": "Activa el enlace en los ajustes del bot y compártelo. El bot no puede aparecer en el Directorio de aplicaciones de Discord.",
-  "Share its link. You can also apply to list it in Discord's App Directory.": "Comparte el enlace. También puedes solicitar que el bot aparezca en el Directorio de aplicaciones de Discord."
+  "Share its link. You can also apply to list it in Discord's App Directory.": "Comparte el enlace. También puedes solicitar que el bot aparezca en el Directorio de aplicaciones de Discord.",
+  "Show it in Discord": "Mostrarlo en Discord",
+  "People can open this bot's dashboard inside Discord, without a command. Your app needs three things first.": "La gente puede abrir el panel de este bot dentro de Discord, sin ningún comando. Tu app necesita primero tres cosas.",
+  "Turn on Activities": "Activa las Actividades",
+  "In the Discord Developer Portal, open your app, then Activities → Settings, and turn on Enable Activities. Tick iOS and Android too.": "En el Discord Developer Portal, abre tu app, ve a Activities → Settings y activa Enable Activities. Marca también iOS y Android.",
+  "Point it at camelBots": "Apúntala a camelBots",
+  "In Activities → URL Mappings, set the root mapping (/) to bots.camelai.com/activity. In OAuth2 → Redirects, add https://127.0.0.1.": "En Activities → URL Mappings, pon la asignación raíz (/) en bots.camelai.com/activity. En OAuth2 → Redirects, añade https://127.0.0.1.",
+  "This ticks once someone opens it in Discord.": "Se marca cuando alguien la abra en Discord.",
+  "Give camelBots your app's client secret": "Dale a camelBots el client secret de tu app",
+  "It lets people sign in to the screen.": "Permite que la gente inicie sesión en la pantalla.",
+  "Until Discord verifies your app, only you, your app's team and up to 50 testers can open it, and only in servers under 25 members. To open it for everyone, verify the app in the portal's App Verification tab. Discord checks the app owner's ID.": "Hasta que Discord verifique tu app, solo tú, el equipo de tu app y hasta 50 testers podrán abrirla, y solo en servidores de menos de 25 miembros. Para abrirla a todo el mundo, verifica la app en la pestaña App Verification del portal. Discord comprueba el documento de identidad del propietario de la app.",
+  "Open your app in the Developer Portal": "Abrir tu app en el Developer Portal",
+  "On in Discord": "Activado en Discord",
+  "Show steps": "Mostrar pasos",
+  "Hide steps": "Ocultar pasos"
 }

@@ -551,6 +551,8 @@ export const botAppSchema = z.object({
   commandsFixUrl: z.string().optional(),
   /** Its app's Discord Activity entry point command, which camel keeps beside the bot's commands (absent: none). */
   entryPoint: z.string().optional(),
+  /** The owner's checklist for showing the bot's dashboard inside Discord (absent from older servers). */
+  activity: z.object({ on: z.boolean(), seen: z.boolean(), clientSecret: z.boolean() }).optional(),
 });
 export type BotApp = z.infer<typeof botAppSchema>;
 

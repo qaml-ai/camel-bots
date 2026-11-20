@@ -31,6 +31,15 @@ export function appView(app: AppRecord, interactionsUrl: string, permissions?: b
   };
 }
 
+/**
+ * The owner's checklist for showing a bot's dashboard inside Discord (the Dashboard tab's "Show it in Discord"): Activities
+ * is on (`entryPoint`: its entry point command exists), its Activity has signed someone in (`seen`: `activity_seen_at`,
+ * which proves the URL mapping and redirect), and camelBots holds its client secret.
+ */
+export function activityChecklist(app: { entryPoint: string | null; seen: boolean; clientSecret: boolean }) {
+  return { on: app.entryPoint !== null, seen: app.seen, clientSecret: app.clientSecret };
+}
+
 /** How long a connection may be reconnecting before it counts as a problem (its own retries usually take seconds). */
 const RECONNECT_GRACE_MS = 2 * 60_000;
 

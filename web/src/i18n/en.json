@@ -3699,5 +3699,19 @@
   "One Camel bot at a time can be in a server's voice calls.": "One Camel bot at a time can be in a server's voice calls.",
   "It has its own voice connection.": "It has its own voice connection.",
   "Turn on its link in its Settings, then share it. It can't be listed in Discord's App Directory.": "Turn on its link in its Settings, then share it. It can't be listed in Discord's App Directory.",
-  "Share its link. You can also apply to list it in Discord's App Directory.": "Share its link. You can also apply to list it in Discord's App Directory."
+  "Share its link. You can also apply to list it in Discord's App Directory.": "Share its link. You can also apply to list it in Discord's App Directory.",
+  "Show it in Discord": "Show it in Discord",
+  "People can open this bot's dashboard inside Discord, without a command. Your app needs three things first.": "People can open this bot's dashboard inside Discord, without a command. Your app needs three things first.",
+  "Turn on Activities": "Turn on Activities",
+  "In the Discord Developer Portal, open your app, then Activities → Settings, and turn on Enable Activities. Tick iOS and Android too.": "In the Discord Developer Portal, open your app, then Activities → Settings, and turn on Enable Activities. Tick iOS and Android too.",
+  "Point it at camelBots": "Point it at camelBots",
+  "In Activities → URL Mappings, set the root mapping (/) to bots.camelai.com/activity. In OAuth2 → Redirects, add https://127.0.0.1.": "In Activities → URL Mappings, set the root mapping (/) to bots.camelai.com/activity. In OAuth2 → Redirects, add https://127.0.0.1.",
+  "This ticks once someone opens it in Discord.": "This ticks once someone opens it in Discord.",
+  "Give camelBots your app's client secret": "Give camelBots your app's client secret",
+  "It lets people sign in to the screen.": "It lets people sign in to the screen.",
+  "Until Discord verifies your app, only you, your app's team and up to 50 testers can open it, and only in servers under 25 members. To open it for everyone, verify the app in the portal's App Verification tab. Discord checks the app owner's ID.": "Until Discord verifies your app, only you, your app's team and up to 50 testers can open it, and only in servers under 25 members. To open it for everyone, verify the app in the portal's App Verification tab. Discord checks the app owner's ID.",
+  "Open your app in the Developer Portal": "Open your app in the Developer Portal",
+  "On in Discord": "On in Discord",
+  "Show steps": "Show steps",
+  "Hide steps": "Hide steps"
 }
