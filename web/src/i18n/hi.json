@@ -3699,5 +3699,12 @@
   "One Camel bot at a time can be in a server's voice calls.": "एक सर्वर की वॉइस कॉल में एक बार में एक ही Camel बॉट शामिल हो सकता है।",
   "It has its own voice connection.": "इसका अपना वॉइस कनेक्शन होता है।",
   "Turn on its link in its Settings, then share it. It can't be listed in Discord's App Directory.": "बॉट की सेटिंग में उसका लिंक चालू करें और शेयर करें। यह Discord के App Directory में लिस्ट नहीं हो सकता।",
-  "Share its link. You can also apply to list it in Discord's App Directory.": "इसका लिंक शेयर करें। आप इसे Discord के App Directory में लिस्ट करने के लिए आवेदन भी कर सकते हैं।"
+  "Share its link. You can also apply to list it in Discord's App Directory.": "इसका लिंक शेयर करें। आप इसे Discord के App Directory में लिस्ट करने के लिए आवेदन भी कर सकते हैं।",
+  "Couldn't open this": "यह खुल नहीं सका",
+  "Something went wrong. Try again in a moment.": "कुछ गड़बड़ हो गई। थोड़ी देर में फिर कोशिश करें।",
+  "Open this in a server": "इसे किसी सर्वर में खोलें",
+  "Bots' screens open in servers, not in DMs.": "बॉट की स्क्रीन DM में नहीं, सर्वर में खुलती हैं।",
+  "Nothing to open here": "यहाँ खोलने के लिए कुछ नहीं है",
+  "No bot in this server has a screen you can open yet.": "इस सर्वर के किसी भी बॉट में अभी ऐसी स्क्रीन नहीं है जिसे आप खोल सकें।",
+  "Pick a bot": "एक बॉट चुनें"
 }

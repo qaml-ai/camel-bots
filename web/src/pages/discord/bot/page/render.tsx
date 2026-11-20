@@ -4,6 +4,7 @@ import { Tabs as TabsPrimitive } from "radix-ui";
 import { isPageNode, PAGE_KIT, PAGE_LIMITS, PAGE_MISSING_TEXT, resolvePath, resolveProp, resolveProps, resolveValue, type PageFormat, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { reloadTab } from "@/lib/reload-tab";
 import { cn } from "@/lib/utils";
 import { ActionButton, BTN, ErrorDetails, FormBlock, formButtons, GREY } from "./actions";
 import { DiscordLinkView, PersonView, TagView } from "./cells";
@@ -143,7 +144,7 @@ function PageFailed({ reset }: { reset: () => void }) {
   return <div className="dash-page"><div className="dash-card"><div role="alert" className="dash-empty is-error">
     <span className="dash-empty-icon"><CircleAlert aria-hidden="true" /></span>
     <p className="dash-empty-title">{t("Couldn't load this. Try again.")}</p>
-    <Button type="button" variant="grey" className={cn(BTN, GREY)} onClick={() => { if (host.reload) { host.reload(); reset(); } else window.location.reload(); }}>
+    <Button type="button" variant="grey" className={cn(BTN, GREY)} onClick={() => { if (host.reload) { host.reload(); reset(); } else reloadTab(); }}>
       <RefreshCw aria-hidden="true" />{t("Reload")}
     </Button>
   </div></div></div>;
@@ -154,7 +155,7 @@ function ReloadLine() {
   const { t } = usePageHost();
   return <div role="status" className="dash-reload">
     <p className="dash-reload-text">{t("This page has parts this tab can't show yet. Reload the page.")}</p>
-    <Button type="button" size="sm" variant="grey" className={cn(BTN, GREY)} onClick={() => window.location.reload()}>{t("Reload")}</Button>
+    <Button type="button" size="sm" variant="grey" className={cn(BTN, GREY)} onClick={reloadTab}>{t("Reload")}</Button>
   </div>;
 }
 

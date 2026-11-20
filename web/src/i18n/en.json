@@ -3699,5 +3699,12 @@
   "One Camel bot at a time can be in a server's voice calls.": "One Camel bot at a time can be in a server's voice calls.",
   "It has its own voice connection.": "It has its own voice connection.",
   "Turn on its link in its Settings, then share it. It can't be listed in Discord's App Directory.": "Turn on its link in its Settings, then share it. It can't be listed in Discord's App Directory.",
-  "Share its link. You can also apply to list it in Discord's App Directory.": "Share its link. You can also apply to list it in Discord's App Directory."
+  "Share its link. You can also apply to list it in Discord's App Directory.": "Share its link. You can also apply to list it in Discord's App Directory.",
+  "Couldn't open this": "Couldn't open this",
+  "Something went wrong. Try again in a moment.": "Something went wrong. Try again in a moment.",
+  "Open this in a server": "Open this in a server",
+  "Bots' screens open in servers, not in DMs.": "Bots' screens open in servers, not in DMs.",
+  "Nothing to open here": "Nothing to open here",
+  "No bot in this server has a screen you can open yet.": "No bot in this server has a screen you can open yet.",
+  "Pick a bot": "Pick a bot"
 }

@@ -329,7 +329,7 @@ function seedBot(id: string, name: string, emoji: string, description: string, k
 }
 
 /** A picture for an own app's bot, as Discord would serve it. */
-const PEBBLE_PICTURE = `data:image/svg+xml,${encodeURIComponent(
+export const PEBBLE_PICTURE = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#3b82a0"/><ellipse cx="32" cy="38" rx="20" ry="14" fill="#d9dde3"/><ellipse cx="25" cy="33" rx="7" ry="3.5" fill="#fff" opacity=".7"/></svg>',
 )}`;
 
