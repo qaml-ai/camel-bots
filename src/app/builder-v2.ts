@@ -313,10 +313,10 @@ export class BuilderV2 {
     ));
   }
 
-  async send(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[] }, signal?: AbortSignal) {
+  async send(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal) {
     const run = await this.call<V2Run>(this.agentPath + "/runs", {
       prompt: input.text, idempotencyKey: input.requestId, whileRunning: input.whileRunning,
-      files: input.files, wait: false,
+      files: input.files, spendLimitUsd: input.spendLimit?.usd, wait: false,
     }, signal);
     return record(run, this.remember(run));
   }
@@ -565,9 +565,9 @@ export class BuilderV2 {
     }
   }
 
-  async prompt(input: { text: string; requestId: string; files?: PromptFile[] }, signal?: AbortSignal) {
+  async prompt(input: { text: string; requestId: string; files?: PromptFile[]; spendLimit?: { usd: number } }, signal?: AbortSignal) {
     const attachments = input.files ?? [];
-    if (!attachments.length) return this.send({ text: input.text, requestId: input.requestId }, signal);
+    if (!attachments.length) return this.send({ text: input.text, requestId: input.requestId, spendLimit: input.spendLimit }, signal);
     const folder = "uploads/" + input.requestId;
     if (!/^[a-zA-Z0-9_-]{8,80}$/.test(input.requestId)) throw new CamelRunError(400, "Invalid request ID");
     try { return await this.request(input.requestId, 0, signal); }

@@ -170,6 +170,7 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
         setups++;
         const body = JSON.parse(String(init?.body));
         assert.equal(body.model, "azure/gpt-6.2-sol");
+        assert.equal(body.spendLimitUsd, 0);
         assert.equal(body.thinkingLevel, undefined);
         assert.equal(body.thinking, undefined);
         assert.deepEqual(body.toolIdentity, { subject: config.owner, context: { builder: "user" } });
@@ -282,6 +283,42 @@ test("the shared Camel Bots client sends the selected builder to v2 and keeps ot
   assert.equal((await client.request(config.agentId, requestId)).outcome?.result?.reply, "reply");
   assert.equal((await client.prompt(other.agentId, { text: "hello", requestId })).id, requestId);
   assert.equal((await client.prompt("other", { text: "hello", requestId })).state, "running");
+});
+
+test("native builder prompts retain explicit run caps and credit refusals", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const commit = "b".repeat(64);
+  const v2 = new BuilderV2(config, async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + config.apiKey);
+    if (path.endsWith("/runs")) {
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      if (body.idempotencyKey === "refused-credit") return Response.json({
+        error: { code: "insufficient_credits", message: "Insufficient credits" },
+      }, { status: 402 });
+      return Response.json({ id: "run_" + body.idempotencyKey, idempotencyKey: body.idempotencyKey, status: "queued" });
+    }
+    if (path.endsWith("/runs/with-file")) return Response.json({
+      error: { code: "run_not_found", message: "Run not found" },
+    }, { status: 404 });
+    if (path.endsWith("/" + config.agentId)) return Response.json({ repoId: "repo_v2", branch: "refs/heads/main" });
+    if (path === "/v2/repos/repo_v2/write") return Response.json({ commit });
+    assert.fail("Unexpected builder request");
+  });
+  const client = new CamelRun({ url: "https://v1.example", apiKey: "v1-key", builderV2: async () => v2 });
+  for (const [requestId, usd] of [["uncapped", undefined], ["capped", 0.75], ["zero-cap", 0]] as const) {
+    await client.prompt(config.agentId, { text: "hello", requestId, ...(usd === undefined ? {} : { spendLimit: { usd } }) });
+  }
+  await client.prompt(config.agentId, { text: "read it", requestId: "with-file", spendLimit: { usd: 0.25 },
+    files: [{ name: "note.txt", data: new TextEncoder().encode("synthetic fixture") }] });
+  await assert.rejects(() => client.prompt(config.agentId, { text: "hello", requestId: "refused-credit" }),
+    { status: 402, code: "insufficient_credits" });
+  assert.deepEqual(bodies.map(body => [body.idempotencyKey, body.spendLimitUsd]), [
+    ["uncapped", undefined], ["capped", 0.75], ["zero-cap", 0], ["with-file", 0.25], ["refused-credit", undefined],
+  ]);
+  assert.equal(bodies[3]?.files instanceof Array, true);
+  assert.equal((bodies[3]?.files as { commit: string }[])[0]?.commit, commit);
 });
 
 test("the v2 browser bridge preserves imported messages and pins attachments to the uploaded commit", async () => {

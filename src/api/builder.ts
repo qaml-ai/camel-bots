@@ -808,6 +808,8 @@ export class Builder {
     ].join("\n\n");
     const agent = await BuilderV2.provision(tenant, userAgentKey(config.publicUrl, owner), {
       instructions,
+      // MONEY: v1 builders have no agent cap; credits and explicit per-run limits still apply.
+      spendLimitUsd: 0,
       ...(model ? { model } : {}),
       builtins: web ? ["files", "human", "web_search", "web_fetch"] : ["files", "human"],
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, audience: toolsUrl }],
