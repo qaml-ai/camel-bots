@@ -1141,6 +1141,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/activity/api/app-error": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report an Activity startup or page error. A live bearer identifies the person. Anonymous reports count by address. Reads no cookie. Returns 429 app_error_limited after ten reports a minute. */
+        post: operations["postActivityApiApperror"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/activity/api/bots": {
         parameters: {
             query?: never;
@@ -1182,7 +1199,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List this bot's released pages. Takes Authorization: Bearer <session>. Reads no cookie. */
+        /** List this bot's released pages and return the session's image key. Takes Authorization: Bearer <session>. Reads no cookie. */
         get: operations["getActivityApiPages"];
         put?: never;
         post?: never;
@@ -4965,6 +4982,8 @@ export interface components {
             id: string;
             name: string;
             avatarUrl: string | null;
+            avatarEmoji?: string | null;
+            avatarColor?: string | null;
             /** @enum {string} */
             rights: "owner" | "manager" | "member";
         };
@@ -4997,6 +5016,10 @@ export interface components {
         ActivityChosen: {
             bot: components["schemas"]["ActivityBot"];
             page: string | null;
+        };
+        ActivityPages: {
+            pages: components["schemas"]["PageSummary"][];
+            imageKey: string;
         };
         ActivityPageView: {
             tree: unknown;
@@ -7725,6 +7748,37 @@ export interface operations {
             };
         };
     };
+    postActivityApiApperror: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppError"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getActivityApiBots: {
         parameters: {
             query?: never;
@@ -7802,7 +7856,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PageSummary"][];
+                    "application/json": components["schemas"]["ActivityPages"];
                 };
             };
             /** @description An error */

@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { Activities, sweepActivities } from "../src/api/activity.ts";
 import { createApi } from "../src/api/api.ts";
-import type { Auth } from "../src/api/auth.ts";
+import { Auth } from "../src/api/auth.ts";
 import type { Bots } from "../src/api/bots.ts";
 import { GuildAccess } from "../src/api/guild-access.ts";
 import { ApiError } from "../src/api/http.ts";
@@ -22,10 +22,12 @@ const CHANNEL = "200000000000000001", OTHER_CHANNEL = "200000000000000002";
 const OWNER = "300000000000000001", MEMBER = "300000000000000002", JOINER = "300000000000000003";
 const ALPHA = "b0000000000000002", ZEBRA = "b0000000000000001", ADMIN = "b0000000000000003";
 const OWN_BOT = "b0000000000000004", OTHER = "b0000000000000005";
+const alphaBot = { id: ALPHA, name: "Alpha", avatarUrl: null, avatarEmoji: "🦊", avatarColor: "#884422", rights: "member" };
 const origin = "https://example.test", apiBase = "https://discord.example.test/api/v10", now = Date.parse("2026-11-20T12:00:12Z");
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const data = { version: 1, fetches: [{ name: "rows", args: {} }] };
 const call = { version: 1, id: "member-join-1", method: "join", args: {} };
+const appError = { stage: "render", reason: "error", page: "bot" };
 const pages: Array<[string, unknown?]> = [["/pages"], ["/pages/index"], ["/pages/data", data], ["/pages/call", call]];
 const routes: Array<[string, unknown?]> = [["/bots"], ["/bot", { bot: ALPHA }], ...pages];
 const image = (key = "") => `/pages/img?u=https://other.example.test/p.png&k=${key}`;
@@ -69,6 +71,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     await db.query("insert into bot_releases (bot, version) values ($1,1)", [bot]);
     for (const guild of installations) await db.query("insert into discord_bindings (bot, guild) values ($1,$2)", [bot, guild]);
   }
+  await db.query("update app_bots set avatar_emoji = $2, avatar_color = $3 where bot = $1", [ALPHA, alphaBot.avatarEmoji, alphaBot.avatarColor]);
   t.beforeEach(async () => {
     await db.query("truncate activity_launches, activity_sessions, activity_instances");
     await db.query("update discord_apps set status = 'ready', activity_seen_at = null, client_secret = case when application_id = $1 then $2 end", [OWN, ownSealed]);
@@ -93,6 +96,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const state = { exchanges: 0, instanceReads: 0, guildReads: 0, meReads: 0, cookies: 0, scope: "identify guilds", expires: 7200,
       guildFailure: null as ApiError | null, instanceFailure: null as Error | null, instanceWait: null as Promise<void> | null,
       exchangeReply: null as (() => Response) | null,
+      beforeAuthorize: null as (() => Promise<unknown>) | null,
       builds: [] as Array<{ bot: string; guild: string | null; preview: boolean }>, runs: [] as PageEvent[], wait: 0 };
     let authorize!: Parameters<Bots["setPageAuthorizer"]>[0];
     const bots = {
@@ -104,11 +108,12 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
       runPage: async (bot: string, user: string, _build: unknown, event: PageEvent) => {
         assert.equal(bot, event.bot); assert.equal(user, event.call.user.id);
         state.runs.push(event);
+        await state.beforeAuthorize?.();
         await authorize(event, state.wait);
         return { ok: true, result: event.op === "method" ? "joined" : "rows" };
       },
     } as unknown as Bots;
-    const auth = {
+    const auth = Object.assign(new Auth({ db, publicUrl: origin, clientId: APP, clientSecret: secret, sessionSecret: secret, apiBase }), {
       session: async () => { state.cookies++; return { id: "web-session", user: { id: MEMBER, name: people[0].name, avatarUrl: null } }; },
       accessToken: async () => people[0].token,
       discord: async (token: string, path: string) => {
@@ -122,7 +127,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
         if (state.guildFailure) throw state.guildFailure;
         return structuredClone(person.guilds);
       },
-    } as unknown as Auth;
+    });
     const api = createApi({ publicUrl: origin, bots, auth, apps, publicLinks: { page: async () => ({ bot: ALPHA }) }, now: () => now, discord: { clientId: APP, clientSecret: secret, apiBase },
       pagesEnabled: options.pagesEnabled, pageImageHost: "images.example.test", guildAccess: options.access === false ? undefined : new GuildAccess({ db, auth }),
       activity: options.activity === false ? undefined : { db, vault, secret,
@@ -163,7 +168,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
           ...(session ? { authorization: `Bearer ${session}` } : {}), ...headers },
       }));
       assert.ok(response);
-      return { status: response.status, value: await response.json(), retry: response.headers.get("retry-after") };
+      return { status: response.status, value: response.status === 204 ? null : await response.json(), retry: response.headers.get("retry-after") };
     }
     function start(app = APP, id = "voice:1", user = MEMBER) {
       const person = people.find(p => p.id === user)!;
@@ -221,9 +226,10 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
   await t.test("OAuth waits, bad JSON and outages give bounded retry answers", async () => {
     const f = fixture();
     f.state.exchangeReply = () => Response.json({ retry_after: 3.1 }, { status: 429 });
-    const limited = await f.start(); assert.equal(limited.status, 429); assert.equal(limited.retry, "4");
-    // Discord's wait holds this node's next exchanges (the test's clock is stopped): they don't ask Discord again.
-    const held = await f.start(); assert.equal(held.status, 429); assert.equal(held.retry, "4"); assert.equal(f.state.exchanges, 1);
+    const limited = await f.start(OWN); assert.equal(limited.status, 429); assert.equal(limited.retry, "4");
+    f.state.exchangeReply = null;
+    const held = await f.start(OWN); assert.equal(held.status, 429); assert.equal(held.retry, "4"); assert.equal(f.state.exchanges, 1);
+    assert.equal((await f.start(APP)).status, 200); assert.equal(f.state.exchanges, 2);
     const g = fixture();
     g.state.exchangeReply = () => new Response(null, { status: 429, headers: { "retry-after": "9" } });
     assert.equal((await g.start()).retry, "9");
@@ -250,7 +256,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
   });
   await t.test("a press wins over an existing instance and never replaces the first choice", async () => {
     const f = fixture(); await joined(ZEBRA, "index"); await press(ALPHA);
-    const first = await f.open(); assert.equal(first.bot?.id, ALPHA); assert.equal(first.page, "img");
+    const first = await f.open(); assert.deepEqual(first.bot, alphaBot); assert.equal(first.page, "img");
     const joiner = await f.open(APP, "voice:1", JOINER); assert.equal(joiner.bot?.id, ZEBRA); assert.equal(joiner.page, "index");
     assert.deepEqual(await instances(), [{ app: APP, bot: ZEBRA, page: "index", set_by: JOINER }]);
   });
@@ -273,7 +279,8 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
   });
   await t.test("an own app settles on its one bot and its Discord avatar", async () => {
     const f = fixture(), r = await f.open(OWN);
-    assert.deepEqual(r.bot, { id: OWN_BOT, name: "Own bot", avatarUrl: `https://cdn.discordapp.com/avatars/${OWN}/bot-avatar.png?size=256`, rights: "member" });
+    assert.deepEqual(r.bot, { id: OWN_BOT, name: "Own bot", avatarUrl: `https://cdn.discordapp.com/avatars/${OWN}/bot-avatar.png?size=256`,
+      avatarEmoji: "🤖", avatarColor: null, rights: "member" });
     assert.equal(r.page, null); assert.deepEqual(await instances(), [{ app: OWN, bot: OWN_BOT, page: null, set_by: MEMBER }]);
     assert.deepEqual((await f.request("/bots", undefined, r.session)).value.bots, [r.bot]);
   });
@@ -287,7 +294,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
   await t.test("two openable bots give a sorted picker and page reads wait for a choice", async () => {
     const f = fixture(), r = await f.open(); assert.equal(r.bot, null); assert.equal(r.empty, null);
     const list = await f.request("/bots", undefined, r.session);
-    assert.deepEqual(list.value.bots, [{ id: ALPHA, name: "Alpha", avatarUrl: null, rights: "member" }, { id: ZEBRA, name: "Zebra", avatarUrl: null, rights: "member" }]);
+    assert.deepEqual(list.value.bots, [alphaBot, { id: ZEBRA, name: "Zebra", avatarUrl: null, avatarEmoji: "🤖", avatarColor: null, rights: "member" }]);
     for (const [path, input] of pages) fails(await f.request(path, input, r.session), 409, "activity_no_bot", "Pick a bot first.");
     assert.deepEqual(await instances(), []);
   });
@@ -311,18 +318,20 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
   await t.test("choosing a bot checks its app, installation and visible pages", async () => {
     const f = fixture(), r = await f.open();
     for (const bot of [OTHER, OWN_BOT, ADMIN]) fails(await f.request("/bot", { bot }, r.session), 403, "page_forbidden", "You no longer have access");
+    assert.equal(f.state.instanceReads, 4);
     const choice = await f.request("/bot", { bot: ALPHA }, r.session);
-    assert.deepEqual(choice.value, { bot: { id: ALPHA, name: "Alpha", avatarUrl: null, rights: "member" }, page: null });
+    assert.equal(f.state.instanceReads, 5);
+    assert.deepEqual(choice.value, { bot: alphaBot, page: null });
     assert.deepEqual(await instances(), [{ app: APP, bot: ALPHA, page: null, set_by: MEMBER }]);
     assert.deepEqual((await db.query("select bot, page from activity_sessions")).rows, [{ bot: ALPHA, page: null }]);
     assert.equal((await f.request("/bot", { bot: ZEBRA }, r.session)).status, 200);
+    assert.equal(f.state.instanceReads, 6);
     assert.equal((await instances())[0].bot, ALPHA);
   });
-  await t.test("someone who left can't choose a bot, or set the instance's bot for joiners", async t => {
-    let time = now; t.mock.method(Date, "now", () => time);
+  await t.test("someone who left can't choose a bot, or set the instance's bot for joiners", async () => {
     const f = fixture(), place = f.place(), r = await f.open();
     assert.equal(r.bot, null);
-    place.users = [JOINER]; time += 15_001;
+    place.users = [JOINER];
     fails(await f.request("/bot", { bot: ALPHA }, r.session), 403, "activity_left", "You're no longer in this Activity. Open it again.");
     assert.deepEqual(await instances(), []);
     assert.deepEqual((await db.query("select bot from activity_sessions")).rows, [{ bot: null }]);
@@ -339,12 +348,35 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     assert.equal(f.state.instanceReads, reads, "refused before the instance is read");
     assert.equal((await f.start(APP, "one", MEMBER)).status, 200, "others are not affected");
   });
+  await t.test("a ban refuses a session that survived it, including a dispatched method and images", async t => {
+    const f = fixture(); f.place(APP, "one", SINGLE);
+    const { session } = await f.open(APP, "one");
+    const key = (await f.request("/pages", undefined, session)).value.imageKey;
+    t.after(async () => { await db.query("update users set banned_at = null where id = $1", [MEMBER]); });
+    f.state.beforeAuthorize = () => db.query("update users set banned_at = now() where id = $1", [MEMBER]);
+    fails(await f.request("/pages/call", call, session), 403, "account_banned");
+    for (const [path, input] of pages) fails(await f.request(path, input, session), 403, "account_banned");
+    fails(await f.request(image(key)), 403, "account_banned");
+    assert.equal(f.state.runs.length, 1);
+  });
+  await t.test("switching bots refuses a method dispatched for the previous choice", async () => {
+    const f = fixture(); await press(ALPHA);
+    const { session } = await f.open();
+    f.state.beforeAuthorize = async () => { assert.equal((await f.request("/bot", { bot: ZEBRA }, session)).status, 200); };
+    unauthenticated(await f.request("/pages/call", call, session));
+    assert.equal(f.state.runs[0].bot, ALPHA);
+    f.state.beforeAuthorize = null;
+    assert.equal((await f.request("/pages/call", call, session)).status, 200);
+    assert.equal(f.state.runs[1].bot, ZEBRA);
+  });
   await t.test("a bot moved off its app cannot serve an existing session", async t => {
     const f = fixture(), { session } = await f.open(OWN);
     t.after(async () => { await db.query("update discord_bots set app = $1 where bot = $2", [OWN, OWN_BOT]); });
-    await db.query("update discord_bots set app = null where bot = $1", [OWN_BOT]);
+    f.state.beforeAuthorize = () => db.query("update discord_bots set app = null where bot = $1", [OWN_BOT]);
+    unauthenticated(await f.request("/pages/call", call, session));
+    const builds = f.state.builds.length;
     for (const [path, input] of pages) fails(await f.request(path, input, session), 403, "page_forbidden");
-    assert.equal(f.state.builds.length, 0);
+    assert.equal(f.state.builds.length, builds);
   });
   await t.test("a closed manager can open generated Settings in a stranger's own-app server", async t => {
     const closed: BotManifest = { storage: "bot", config: { title: { type: "text", label: "Title", default: "" } } };
@@ -381,8 +413,9 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const list = await f.request("/pages", undefined, r.session), tree = await f.request("/pages/index?kit=5", undefined, r.session);
     assert.equal(list.status, 200); assert.equal(tree.status, 200);
     assert.equal(f.state.guildReads, 1, "page reads reuse the snapshot taken at sign-in");
-    assert.deepEqual(list.value, (await f.request(`/api/public-bots/dashboard1/pages?guild=${SINGLE}`)).value);
+    assert.deepEqual(list.value.pages, (await f.request(`/api/public-bots/dashboard1/pages?guild=${SINGLE}`)).value);
     const { imageKey, ...view } = tree.value; assert.ok(imageKey);
+    assert.ok(list.value.imageKey === imageKey);
     assert.deepEqual(view, (await f.request(`/api/public-bots/dashboard1/pages/index?guild=${SINGLE}&kit=5`)).value);
     assert.equal(view.imageHost, "images.example.test");
     assert.deepEqual((await f.request("/pages/data", { ...data, guild: null }, r.session)).value, [{ ok: true, value: "rows" }]);
@@ -451,7 +484,9 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
   await t.test("expiry takes effect on every request including images", async () => {
     const f = fixture(); f.place(APP, "one", SINGLE); const { session } = await f.open(APP, "one");
     const key = (await f.request("/pages/index", undefined, session)).value.imageKey;
-    await db.query("update activity_sessions set expires_at = now() - interval '1 second'");
+    f.state.beforeAuthorize = () => db.query("update activity_sessions set expires_at = now() - interval '1 second'");
+    unauthenticated(await f.request("/pages/call", call, session));
+    assert.equal(f.state.runs.length, 1);
     for (const [path, input] of routes) unauthenticated(await f.request(path, input, session));
     unauthenticated(await f.request(image(key))); assert.equal(f.state.cookies, 0);
   });
@@ -465,6 +500,43 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     unauthenticated(await f.request("/bots", undefined, undefined, { authorization: session }));
     assert.equal((await f.request("/bot", { bot: ALPHA }, session)).status, 200);
     assert.equal(f.state.cookies, 0, "Activity POSTs need no CSRF header and never resolve the cookie");
+  });
+  await t.test("Activity errors name the person only with a live bearer", async () => {
+    const f = fixture(), live = await f.open(), expired = await f.open();
+    await db.query("update activity_sessions set expires_at = now() where id = $1", [hash(expired.session)]);
+    for (const [error, bearer] of [["live", live.session], ["missing", undefined], ["bad", "malformed"], ["expired", expired.session]] as const) {
+      assert.equal((await f.request("/app-error", { ...appError, error }, bearer)).status, 204);
+    }
+    fails(await f.request("/app-error", { ...appError, stage: "invalid" }, live.session), 400, "invalid_request");
+    assert.equal(f.state.cookies, 0);
+    // The response can arrive before the event is written.
+    for (let tries = 0; tries < 250; tries++) {
+      const { rows } = await db.query(`select subject, detail->>'surface' as surface, detail->>'error' as error
+        from ops_events where kind = 'app_error' order by detail->>'error'`);
+      if (rows.length >= 4) {
+        assert.deepEqual(rows, [
+          { error: "bad", subject: null, surface: "activity" }, { error: "expired", subject: null, surface: "activity" },
+          { error: "live", subject: MEMBER, surface: "activity" }, { error: "missing", subject: null, surface: "activity" },
+        ]);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail("Missing Activity error reports.");
+  });
+  await t.test("Activity error reports share a limit across one person's sessions", async () => {
+    const f = fixture(), first = await f.open(), second = await f.open(), other = await f.open(APP, "voice:1", JOINER);
+    for (let i = 0; i < 10; i++) assert.equal((await f.request("/app-error", appError, first.session)).status, 204);
+    const limited = await f.request("/app-error", appError, second.session);
+    fails(limited, 429, "app_error_limited", "Too many at once. Try again in a minute."); assert.equal(limited.retry, "48");
+    assert.equal((await f.request("/app-error", appError, other.session)).status, 204);
+  });
+  await t.test("anonymous Activity errors share the web limit for that address", async () => {
+    const f = fixture();
+    assert.equal((await f.request("/api/app-error", appError, undefined, { origin, "x-requested-with": "fetch" })).status, 204);
+    for (let i = 0; i < 9; i++) assert.equal((await f.request("/app-error", appError)).status, 204);
+    fails(await f.request("/app-error", appError, "malformed"), 429, "app_error_limited");
+    assert.equal((await f.request("/app-error", appError, undefined, { "cf-connecting-ip": "192.0.2.2" })).status, 204);
   });
   await t.test("only the hash and a context-sealed Discord token are stored, and expiry respects Discord's lifetime", async () => {
     const f = fixture(); f.state.expires = 125;
@@ -530,7 +602,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
   });
   for (const kind of ["pages off", "no Activity config", "no guild access"]) await t.test(`${kind} applies to all Activity endpoints`, async () => {
     const f = fixture({ pagesEnabled: kind !== "pages off", activity: kind !== "no Activity config", access: kind !== "no guild access" });
-    for (const [path, input] of [["/session", {}], ...routes, [image()]] as Array<[string, unknown?]>) {
+    for (const [path, input] of [["/session", {}], ["/app-error", {}], ...routes, [image()]] as Array<[string, unknown?]>) {
       const r = await f.request(path, input);
       if (kind === "pages off") fails(r, 404, "pages_off"); else fails(r, 503, "activity_unavailable");
     }

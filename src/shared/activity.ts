@@ -32,6 +32,9 @@ export interface ActivityBot {
   id: string;
   name: string;
   avatarUrl: string | null;
+  /** For a bot with no picture: its emoji and the colour behind it (#rrggbb; null: the emoji's own), as the web shows it. */
+  avatarEmoji?: string | null;
+  avatarColor?: string | null;
   rights: PageRights;
 }
 
@@ -83,10 +86,13 @@ export interface ActivityChooseResponse {
 /**
  * The page routes behind a session take the shapes of the members' routes (`/api/public-bots/:code/pages…`,
  * src/api/page-routes.ts), with the session's server as `guild`: GET /activity/api/pages, GET /activity/api/pages/:page,
- * POST /activity/api/pages/data, POST /activity/api/pages/call. Images: GET /activity/api/pages/img?u=…&k=<imageKey>,
- * since an <img> can't send the bearer; `imageKey` is in the page list's answer, works only for that session's images
- * and is never the bearer.
+ * POST /activity/api/pages/data, POST /activity/api/pages/call. The list answers `{ pages, imageKey }`.
+ * The tree has `imageKey` beside `imageHost` too. An <img> can't send the bearer, so it uses
+ * GET /activity/api/pages/img?u=…&k=<imageKey>. The key works only for that session's images.
  */
 export interface ActivityPagesExtra {
   imageKey: string;
 }
+
+/** GET /activity/api/pages. */
+export interface ActivityPagesResponse<Page = unknown> extends ActivityPagesExtra { pages: Page[] }

@@ -1,6 +1,6 @@
 import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
 import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PublicPageCallInput, PublicPageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageKit, pageScope, publicPageScope, refusePublicPreview } from "./page-routes.ts";
-import { Activities, ActivityBots, ActivityChooseInput, ActivityChosen, ActivityPageView, ActivitySession, ActivitySessionInput, activityGuild, checkActivityGuild, type ActivityConfig } from "./activity.ts";
+import { Activities, ActivityBots, ActivityChooseInput, ActivityChosen, ActivityPages, ActivityPageView, ActivitySession, ActivitySessionInput, activityGuild, checkActivityGuild, type ActivityConfig } from "./activity.ts";
 import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS } from "../shared/creators.ts";
@@ -275,8 +275,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const testServerEvents = new ClientLimit(TEST_SERVER_EVENTS_PER_MINUTE, clock);
   const creatorVideos = new ClientLimit(10, clock);
   const rewardRedemptions = new ClientLimit(10, clock);
-  /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
+  /**
+   * POST /api/app-error and /activity/api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send
+   * one). An Activity's client is its person when it has a session: everyone in Discord comes through its proxy's addresses.
+   */
   const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT, clock);
+  const checkAppErrorLimit = (key: string) => {
+    if (!appErrors.take(key)) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
+  };
   const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
@@ -1200,7 +1206,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("POST", "/api/app-error", async (request, _params, context) => {
     const report = await body(request, S.AppError);
-    if (!appErrors.take(clientIp(request))) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
+    checkAppErrorLimit(clientIp(request));
     auth.appError(context.session?.user.id ?? null, report, request);
     return new Response(null, { status: 204 });
   });
@@ -1561,7 +1567,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const imageGuard = new PageGuard();
   const activities = config.activity && pages ? new Activities({ ...config.activity, auth, pages, apps: config.apps, discord: config.discord, clock }) : null;
   if (activities && pages) {
-    pages.setActivityViewers((hash, user) => activities.viewerFromHash(hash, user));
+    pages.setActivityViewers((hash, user, bot) => activities.viewerFromHash(hash, user, bot));
     const pageSession = async (request: Request) => {
       const row = await activities.session(request), guild = activityGuild(row);
       publicPageScope(request);
@@ -1569,6 +1575,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return { row, guild, bot: activities.pageBot(row), viewer: activities.viewer(row) };
     };
     route("POST", "/activity/api/session", async request => json(await activities.start(request)));
+    route("POST", "/activity/api/app-error", async request => {
+      const report = await body(request, S.AppError);
+      const row = await activities.session(request).catch(() => null);
+      checkAppErrorLimit(row ? `activity:${row.user_id}` : clientIp(request));
+      auth.appError(row?.user_id ?? null, report, request, "activity");
+      return new Response(null, { status: 204 });
+    });
     route("GET", "/activity/api/bots", async request => json(await activities.bots(await activities.session(request))));
     route("POST", "/activity/api/bot", async request => {
       const row = await activities.session(request);
@@ -1576,8 +1589,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return json(await activities.choose(row, (await body(request, ActivityChooseInput)).bot));
     });
     route("GET", "/activity/api/pages", async request => {
-      const { viewer, bot, guild } = await pageSession(request);
-      return json(await pages.list(viewer, bot, { guild, preview: false }));
+      const { row, viewer, bot, guild } = await pageSession(request);
+      return json({ pages: await pages.list(viewer, bot, { guild, preview: false }), imageKey: activities.imageKey(row.id) });
     });
     route("GET", "/activity/api/pages/:page", async (request, params) => {
       const query = new URL(request.url).searchParams;
@@ -2010,7 +2023,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       if (!isApi) return null;
       // A tip's Stop these form (TIPS_STOP_PATH) is from an email, signed by its token; the held sign-in's form and the
       // install's channel picker, pages' own, check where they came from in their routes.
-      // Activities read no cookie. Their POSTs use an OAuth code or a bearer, so cookie CSRF checks do not apply.
+      // /activity/api reads no cookie: its requests carry an OAuth code, a bearer or nothing, so there's no ambient
+      // credential for another site to ride, and the cookie CSRF check doesn't apply.
       if (!activityRoute && mutation(request.method) && path !== TIPS_STOP_PATH && path !== FINISH_SIGNIN_PATH && path !== INSTALL_PICK_PATH) {
         const from = request.headers.get("origin");
         if (!request.headers.get("x-requested-with") || (from !== null && from !== origin)) throw new ApiError(403, "csrf", "Cross-site request refused");
@@ -2176,9 +2190,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/public-bots/{code}/pages/data", summary: "Read-only page data through a public code; no preview or view-as", body: PublicPageDataInput, response: PageDataResult.array() },
   { method: "POST", path: "/api/public-bots/{code}/pages/call", summary: "Page method through a public code with fresh authorization and call-id dedupe", body: PublicPageCallInput, response: PageCallResult },
   { method: "POST", path: "/activity/api/session", summary: "Open a session with a Discord Activity authorization code. Reads no cookie.", body: ActivitySessionInput, response: ActivitySession },
+  { method: "POST", path: "/activity/api/app-error", summary: "Report an Activity startup or page error. A live bearer identifies the person. Anonymous reports count by address. Reads no cookie. Returns 429 app_error_limited after ten reports a minute.", body: S.AppError, status: 204 },
   { method: "GET", path: "/activity/api/bots", summary: "List bots this person can open. Takes Authorization: Bearer <session>. Reads no cookie.", response: ActivityBots },
   { method: "POST", path: "/activity/api/bot", summary: "Choose a bot for this session. Takes Authorization: Bearer <session>. Reads no cookie.", body: ActivityChooseInput, response: ActivityChosen },
-  { method: "GET", path: "/activity/api/pages", summary: "List this bot's released pages. Takes Authorization: Bearer <session>. Reads no cookie.", response: PageSummary.array() },
+  { method: "GET", path: "/activity/api/pages", summary: "List this bot's released pages and return the session's image key. Takes Authorization: Bearer <session>. Reads no cookie.", response: ActivityPages },
   { method: "GET", path: "/activity/api/pages/{page}", summary: "Read a page tree and its image key. Takes Authorization: Bearer <session>. Reads no cookie.", query: { kit: "The kit the Activity draws" }, response: ActivityPageView },
   { method: "POST", path: "/activity/api/pages/data", summary: "Read page data for this server. Takes Authorization: Bearer <session>. Reads no cookie.", body: ActivityPageDataInput, response: PageDataResult.array() },
   { method: "POST", path: "/activity/api/pages/call", summary: "Call a page method from this Activity. Takes Authorization: Bearer <session>. Reads no cookie.", body: ActivityPageCallInput, response: PageCallResult },

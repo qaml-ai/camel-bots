@@ -138,22 +138,23 @@ test("a queued Activity method resolves its session hash and checks current memb
   const { routes, viewer, events, authorize, state } = pageFixture();
   await routes.call(viewer, "bot", call);
   const [event] = events;
-  await authorize(event, 3000);
-  await assert.rejects(authorize(event, 3001), { status: 401, code: "unauthenticated", message: "Open this again in Discord." });
+  await assert.rejects(authorize(event, 0), { status: 401, code: "unauthenticated", message: "Open this again in Discord." });
   let resolved = 0, reads = 0, joined = true;
-  routes.setActivityViewers(async (key, who) => {
-    assert.equal(key, hash(viewer.key)); assert.deepEqual(who, user);
+  routes.setActivityViewers(async (key, who, bot) => {
+    assert.equal(key, hash(viewer.key)); assert.deepEqual(who, user); assert.equal(bot, event.bot);
     resolved++;
     return { ...viewer, guilds: async () => {
       reads++;
       return joined ? [server, { ...server, id: "100000000000000002" }] : [];
     } };
   });
+  await authorize(event, 3000);
+  assert.equal(resolved, 1); assert.equal(reads, 0);
   await authorize(event, 3001);
   assert.deepEqual(event.pageAuth?.guilds, [server]);
   joined = false;
   await assert.rejects(authorize(event, 3001), { status: 403, code: "page_forbidden" });
-  assert.equal(resolved, 2); assert.equal(reads, 2);
+  assert.equal(resolved, 3); assert.equal(reads, 2);
   assert.equal(state.activityReads, 1);
   assert.equal(state.sessions, 0); assert.deepEqual(state.steps, []);
 });
@@ -162,6 +163,7 @@ test("a queued web method still resolves its hash through web sessions", async (
   const { routes, events, authorize, state } = pageFixture();
   routes.setActivityViewers(async () => assert.fail("A web call used the Activity resolver"));
   await routes.call(session, "bot", call);
+  await authorize(events[0], 0);
   await authorize(events[0], 3000);
   assert.equal(state.sessions, 0);
   await authorize(events[0], 3001);

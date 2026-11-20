@@ -178,7 +178,7 @@ export class PageRoutes {
   private readonly access: GuildAccess;
   private readonly pictures?: PagePictures;
   private readonly asViewer: GuildAccess["viewer"];
-  private activityViewers: (hash: string, user: User) => Promise<GuildViewer> = async () => {
+  private activityViewers: (hash: string, user: User, bot: string) => Promise<GuildViewer> = async () => {
     throw new ApiError(401, "unauthenticated", "Open this again in Discord.");
   };
   constructor(bots: Bots, access: GuildAccess, pictures?: PagePictures) {
@@ -188,19 +188,21 @@ export class PageRoutes {
     this.bots = bots; this.access = access;
     bots.setPageAuthorizer(async (event, waitMs) => {
       const proof = event.pageAuth!;
+      const user = { ...event.call.user, avatarUrl: null };
+      // A queued method may outlive its session or the person's choice of bot.
+      const activity = event.call.surface === "activity" && event.op === "method" && !event.call.preview
+        ? await this.activityViewers(proof.session, user, event.bot) : null;
       const current = await this.bots.pageRevision(event.bot);
       if (!current || (event.call.preview
         ? current.generation !== proof.generation || current.savedHash !== proof.savedHash
         : current.version !== proof.version)) throw new ApiError(409, "version_changed", "This page was updated. Reload");
       if (event.call.preview && event.op !== "method") return;
-      const user = { ...event.call.user, avatarUrl: null };
       const session = { id: proof.session, user };
       // A preview is its owner's, also when they look at it as an admin or as its member: the check stays on the owner,
       // and the rights are the narrower ones the call was made with.
       const actor = event.call.preview ? null : await this.access.pageRights(session, event.bot, event.guild, event.op === "data" ? judgedServers(proof.guilds) : async () => {
         if (waitMs > 3_000) {
-          const guilds = event.call.surface === "activity" ? await this.access.memberGuilds(await this.activityViewers(proof.session, user))
-            : await this.access.pageGuildsFromHash(session);
+          const guilds = activity ? await this.access.memberGuilds(activity) : await this.access.pageGuildsFromHash(session);
           proof.guilds = guilds.filter(guild => guild.id === event.guild);
         }
         return judgedServers(proof.guilds)();
@@ -214,10 +216,11 @@ export class PageRoutes {
   }
 
   /**
-   * Where the page authorizer reads the servers again for an Activity's call that waited (as `pageGuildsFromHash` does
-   * for the web): the Activity session whose `sha256(viewer.key)` is `hash`, as a viewer. Set by src/api/activity.ts.
+   * How the page authorizer finds an Activity method's session at dispatch, every time (it may have outlived its session,
+   * the person's ban or their choice of bot), and rereads the servers through it after a wait (`pageGuildsFromHash` for
+   * the web): the live session of `user` on `bot` whose `sha256(viewer.key)` is `hash`, as a viewer. Set by src/api/activity.ts.
    */
-  setActivityViewers(resolve: (hash: string, user: User) => Promise<GuildViewer>): void { this.activityViewers = resolve; }
+  setActivityViewers(resolve: (hash: string, user: User, bot: string) => Promise<GuildViewer>): void { this.activityViewers = resolve; }
   /** The person's servers, from this viewer's 30-second snapshot (the same one page reads use); Discord required. */
   viewerGuilds(viewer: Viewer) { return this.snapshot(this.asViewer(viewer), true); }
   /** The viewer's page rights for `bot` in `guild`, judged by that snapshot: the private `rights`, as page reads judge. */

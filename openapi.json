@@ -3422,6 +3422,37 @@
         }
       }
     },
+    "/activity/api/app-error": {
+      "post": {
+        "summary": "Report an Activity startup or page error. A live bearer identifies the person. Anonymous reports count by address. Reads no cookie. Returns 429 app_error_limited after ten reports a minute.",
+        "operationId": "postActivityApiApperror",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppError"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/activity/api/bots": {
       "get": {
         "summary": "List bots this person can open. Takes Authorization: Bearer <session>. Reads no cookie.",
@@ -3490,7 +3521,7 @@
     },
     "/activity/api/pages": {
       "get": {
-        "summary": "List this bot's released pages. Takes Authorization: Bearer <session>. Reads no cookie.",
+        "summary": "List this bot's released pages and return the session's image key. Takes Authorization: Bearer <session>. Reads no cookie.",
         "operationId": "getActivityApiPages",
         "responses": {
           "200": {
@@ -3498,10 +3529,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/PageSummary"
-                  }
+                  "$ref": "#/components/schemas/ActivityPages"
                 }
               }
             }
@@ -16744,6 +16772,14 @@
             "nullable": true,
             "type": "string"
           },
+          "avatarEmoji": {
+            "nullable": true,
+            "type": "string"
+          },
+          "avatarColor": {
+            "nullable": true,
+            "type": "string"
+          },
           "rights": {
             "type": "string",
             "enum": [
@@ -16889,6 +16925,24 @@
         "required": [
           "bot",
           "page"
+        ]
+      },
+      "ActivityPages": {
+        "type": "object",
+        "properties": {
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageSummary"
+            }
+          },
+          "imageKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pages",
+          "imageKey"
         ]
       },
       "ActivityPageView": {
