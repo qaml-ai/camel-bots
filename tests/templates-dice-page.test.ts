@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, type PageItemAccess, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
-import { checkBotClean } from "./template-harness.ts";
+import { checkBotClean, unacknowledged } from "./template-harness.ts";
 import { DATA, DAY, EMPTY, HELP, NO_PLAYERS, NO_ROLLS, NOTHING, diceFiles, diceRig, ok, read, reply, seedRig, type List, type Overview, type PersonRow, type RollRow } from "./templates-dice-page-rig.ts";
 import { COPY, PAGE } from "../templates/lib/dice/copy.ts";
 import { escapeMarkdown, localDate } from "../templates/lib/core/index.ts";
@@ -36,7 +36,8 @@ const compiled = () => compiling ??= compile();
 test("dice alone and the games combo check cleanly and both have the dice page", options, async () => {
   await compiled();
   const checked = await checkBotClean(await diceFiles(["games"]), { pool });
-  assert.deepEqual([checked.problems, checked.warnings], [[], []]);
+  // The games combo holds trivia, whose one member method is acknowledged in MEMBER_METHODS.
+  assert.deepEqual([checked.problems, unacknowledged(checked.warnings)], [[], []]);
   assert.ok(checked.pages?.some(page => page.id === "dice"));
 });
 

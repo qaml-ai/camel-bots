@@ -14,6 +14,9 @@ const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not b
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
+/** check's warning for the dashboard's member method (Join, Leave and Claim for the presser alone), until the catalog lists it. */
+const MEMBER_METHOD = "ui.methods.giveaways_entry: members can call this: make sure it only touches the caller's rows (call.user.id) and this server's (call.guild.id)";
+const otherWarnings = (warnings: readonly string[]) => warnings.filter(warning => warning !== MEMBER_METHOD);
 const DAY = 86_400_000;
 const bo = { id: IDS.bo, name: "Bo" };
 const cy = { id: IDS.cy, name: "Cy" };
@@ -840,7 +843,8 @@ test("composition and limits: giveaways alone and with other modules check clean
     assert.deepEqual(problems, []);
     const checked = await checkBotClean(made, { pool });
     assert.deepEqual(checked.problems, [], ids.join(" "));
-    assert.deepEqual(checked.warnings, [], ids.join(" "));
+    // Past the dashboard's member method (giveaways_entry, proven in templates-giveaways-page-who.test.ts), nothing.
+    assert.deepEqual(otherWarnings(checked.warnings), [], ids.join(" "));
     assert.ok(!checked.handlers!.includes("message") || ids.length > 1, "no message handler of its own");
     console.log(JSON.stringify({ ids, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: checked.commands?.characters }));
   }
@@ -1004,7 +1008,7 @@ test("the README's recipes as camel-builder would follow them: Manage Server onl
   required.push(["index.ts", "    if (!(await core.isStaff(guild, event.user.id))) return ctx.reply(privately(TEXT.notStaff));\n", ""]);
   const made = await files([], required);
   const checked = await checkBotClean(made, { pool });
-  assert.deepEqual([checked.problems, checked.warnings], [[], []]);
+  assert.deepEqual([checked.problems, otherWarnings(checked.warnings)], [[], []]);
   const rig = await TemplateRig.start(made, pool);
   try {
     for (const name of ["start", "end", "reroll", "cancel"]) {
@@ -1019,7 +1023,7 @@ test("the README's recipes as camel-builder would follow them: Manage Server onl
     ["rules.ts", `import { TEXT } from "./config.ts";`, `import { EXTRA_BY_ROLE, TEXT } from "./config.ts";`],
     ["rules.ts", "  return 1 + (hasAnyRole(roles, s.bonusRoles) ? s.bonusEntries : 0);", "  return 1 + Math.max(hasAnyRole(roles, s.bonusRoles) ? s.bonusEntries : 0, ...roles.map(role => EXTRA_BY_ROLE[role] ?? 0));"],
     // The whole line, as the README tells camel-builder to find it.
-    ["rules.ts", "const needsMember = (g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || g.level > 0 || s.memberAge > 0 || s.blockedRoles.length || s.bonusRoles.length);", "const needsMember = (g: Giveaway, s: GiveawaySettings) => Boolean(g.role_id || g.level > 0 || s.memberAge > 0 || s.blockedRoles.length || s.bonusRoles.length || Object.keys(EXTRA_BY_ROLE).length);"],
+    ["rules.ts", "const needsMember = (g: Giveaway, s: GiveawaySettings) => needsRules(g, s) || s.bonusRoles.length > 0;", "const needsMember = (g: Giveaway, s: GiveawaySettings) => needsRules(g, s) || s.bonusRoles.length > 0 || Object.keys(EXTRA_BY_ROLE).length > 0;"],
   ];
   const extra = await TemplateRig.start(await files([], perRole), pool);
   try {
@@ -1044,7 +1048,7 @@ test("the entries file can't carry a formula; DMs Discord slowed down are tried 
     dm.refusals.set("dm", "Discord POST /users/@me/channels failed: 403 (50007) Cannot send messages to this user");
     dm.exec("update core_queue set not_before = 0");
     const closed = await fireUntil(dm, () => dm.query("select * from core_queue where module = 'giveaways'").length === 0);
-    assert.match(textOf(closed.flatMap(sends).map(send => send.message)), /Couldn't DM Bo\. Their DMs are closed\./);
+    assert.match(textOf(closed.flatMap(sends).map(send => send.message)), /Couldn't DM Bo\. They were mentioned in the channel\./);
   } finally { dm.close(); }
 });
 
@@ -1092,4 +1096,18 @@ test("tidying and switches: an edit refused backs off; the daily sweep keeps num
     assert.match(textOf(sends(run)[0]!.message), /^<@&400000000000000003>$/m);
     assert.doesNotMatch(said(run), /To ping a role|can't ping roles/);
   } finally { on.close(); }
+});
+
+test("a Winner message without {winners} still mentions the winners in the channel, on a line of its own", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await files(), pool);
+  try {
+    setGiveaways(rig, { message: "We have a winner for **{prize}**!" });
+    const { post } = await start(rig, { duration: "2d" });
+    await rig.click("giveaways:join:1", { messageId: post, user: cy });
+    const end = await rig.command("giveaway end", { giveaway: 1 });
+    ok(end);
+    const announced = sends(end).map(send => textOf(send.message)).find(text => text.includes("We have a winner"));
+    assert.ok(announced, "the announcement was sent");
+    assert.match(announced, new RegExp(`We have a winner for \\*\\*Nitro\\*\\*!\\n<@${IDS.cy}>`));
+  } finally { rig.close(); }
 });

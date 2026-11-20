@@ -13,6 +13,10 @@ export const WALK_MS = 60_000;
 export const WALK_START_MS = 1_000;
 export const MIN_CALLS_LEFT = 100;
 export const MIN_TIME_LEFT_MS = 16_000;
+/** How long a reward role Discord refused is skipped, never asked again. Nothing clears it sooner: not Check reward roles, /settings' Recheck or a change of that reward. */
+export const REFUSED_MS = 10 * 60_000;
+/** The page's gap between one person's XP changes, Check reward roles or reward changes. */
+export const PRESS_GAP_MS = 3_000;
 export const PAGE_SIZE = 10;
 export const POWERS: readonly string[] = ["administrator", "manageServer", "manageRoles", "manageChannels", "manageMessages", "kick", "ban", "timeout", "mentionEveryone", "manageNicknames", "manageThreads"];
 
@@ -38,6 +42,7 @@ export const TEXT = {
   tooManyRewards: "A server can have {max} role rewards. Remove one first.",
   belowYours: "You can only pick roles below your own highest role.",
   managedRole: "{role} belongs to Discord or a bot. Nobody can give it, so pick another role.",
+  aboveBot: "{role} isn't below the bot's role, so the bot can't give it. Move the bot's role above it in Server Settings, or pick a lower role.",
   powersRole: "{role} has staff powers, so chatting shouldn't earn it. Pick another role.",
   staffRole: "{role} is a staff role, so chatting shouldn't earn it. Pick another role.",
   verifiedRole: "{role} is the Verified role, so chatting shouldn't earn it. Pick another role.",
@@ -60,6 +65,8 @@ export const TEXT = {
   // Existing copy, kept here so changing the words needs only this file.
   recheckPost: "Cleared. The bot tries again next time.",
   recheckWalk: "Checking members now, about {rate} role changes a minute.",
+  // Added to recheckWalk while a reward role is marked (rewards.ts's roleRun): Recheck never clears a mark.
+  recheckMarked: "A role Discord refused in the last 10 minutes is tried again after that.",
   belowYoursOld: "That reward is a role above your own highest role, so you can't change it.",
   title: "Leveling", description: "XP for chatting, levels, role rewards and a leaderboard.",
   resetButton: "Reset everyone", thatMember: "That member", member: "member",
@@ -83,9 +90,82 @@ export const TEXT = {
     channelHelp: "Where level-up messages go. The bot must be added there.", rewardMode: "Reward roles kept",
     stack: "Every reward role earned", replace: "Only the highest reward role",
     bonusRoles: "Bonus XP roles", bonusHelp: "Members with one of these earn more XP (server boosters, say).",
-    multiplier: "Bonus XP multiplier", multiplierHelp: "How many times the XP bonus roles earn.",
+    multiplier: "Bonus XP multiplier", multiplierHelp: "Bonus roles earn this many times the XP.",
     ignoredChannels: "No-XP channels", ignoredRoles: "No-XP roles", ignoredRolesHelp: "Members with one of these earn nothing.",
   },
 } as const;
 
 export const say = (text: string, values: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (match, key: string) => String(values[key] ?? match));
+
+/**
+ * The dashboard's words (page.tsx shows them through dashboard.ts), in the cards' voice. Names, never mentions: a page
+ * shows no Discord markup (the Rewards table's role cell alone is a role mention, which the page draws as Discord does).
+ * Where a card's sentence holds no mention, the page says the card's own (TEXT).
+ */
+export const PAGE = {
+  noXp: `${TEXT.noRank}. ${TEXT.noXpYet}`,
+  rankOf: "of {members}",
+  progress: "{xp} XP to level {next}",
+  // Markdown: the role's name in bold, escaped (the page's Text shows it as markdown).
+  nextReward: "The next reward is **{name}**, at level {level}.",
+  nextRewardUnnamed: "The next reward is at level {level}.",
+  reached: "Reached",
+  toGo: "{levels} to go",
+  // A board row's name when it is the viewer's.
+  you: "{name} (you)",
+  // A reward's Change window (markdown: the role is its mention, drawn as Discord draws it).
+  changeLine: "It gives {role} now. {members} reached level {level}.",
+  stack: "Members keep every reward role they reach.",
+  replace: "Members keep only their highest reward role.",
+  // How XP is earned, from the server's settings.
+  earns: "Each message earns {xp} XP, at most once {every}.",
+  earnsAlways: "Each message earns {xp} XP.",
+  bonus: "Members with a bonus role earn {times} times as much.",
+  ignoredChannels: "Messages in some channels earn none.",
+  ignoredRoles: "Members with some roles earn none.",
+  channels: "XP counts only in channels the bot is in. To count every message, pick All channels on the bot's page (only the bot's owner can).",
+  announceOff: "Level-up messages are off. Nobody is told when they reach a new level.",
+  // The Rewards tab, for staff.
+  needRoles: "Changing rewards takes Manage Roles as well as Manage Server.",
+  cantCheck: "Couldn't check your permissions. Reload in a minute.",
+  full: "A server can have {max} role rewards. Remove one to add another.",
+  walking: "Updating members' reward roles now, about {rate} role changes a minute.",
+  zeroing: "Everyone's XP is going back to 0 now.",
+  cleaning: "Finishing the XP reset.",
+  held: "Reward roles are on hold. The bot couldn't give or take one. Move the bot's role above every reward role in Server Settings > Roles, then press Check reward roles.",
+  recheckLine: "Moved the bot's role or changed a reward role? Check everyone's reward roles again.",
+  // The XP tab, for staff.
+  // The stat's own count first, then the people who left ("12 people who left keep theirs").
+  resetCount: "{members} XP.",
+  resetLeft: "{members} XP, and {left} who left {keep} theirs.",
+  // The reset window's line: who it resets, those who left included.
+  resetWho: "This resets {members} and {left} who left.",
+  resetWhoAll: "This resets {members}.",
+  resetWhoLeft: "This resets {left} who left.",
+  noReset: "Nobody has XP to reset.",
+  noXpRole: "They had a no-XP role at their last message, so it earned nothing.",
+  bonusRole: "They had a bonus XP role at their last message.",
+  // Done words and refusals.
+  xpDone: "{name} now has {xp} XP. That's level {level}.",
+  them: "They",
+  rewardSet: "Level {level} gives {name} now.",
+  rewardMoved: "{name} is the reward for level {level} now, not level {from}.",
+  rewardCleared: TEXT.rewardCleared,
+  rewardWalk: "Members past it are updated at about {rate} roles a minute.",
+  keepAbove: "The bot's role must stay above it in Server Settings > Roles.",
+  rewardTaken: "{name} is already the reward for level {level}. Remove it there first.",
+  thatRole: "That role",
+  rewardGone: "That level has no reward now.",
+  changeGone: "That level has no reward now. Add it again with Add a reward.",
+  saved: "Saved.",
+  unchanged: "Nothing changed.",
+  modeWalk: "Their reward roles are updated at about {rate} role changes a minute.",
+  announceOn: "Level-up messages are on.",
+  announceOffDone: "Level-up messages are off.",
+  nothingToCheck: "There are no reward roles to check.",
+  notIn: "They aren't in this server.",
+  pickMember: "Pick a member.",
+  pickRole: "Pick a role.",
+  reload: "That didn't work. Reload the page and try again.",
+  oneAtATime: "One at a time. Try again in a few seconds.",
+} as const;

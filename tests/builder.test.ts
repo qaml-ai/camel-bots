@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
-import { BUILDER_INSTRUCTIONS, Builder, builderInstructions, builderTemplates, builderThinking, builderWeb, definitionKey, serverSetup, sizeText, userAgentKey, type BuilderThinking } from "../src/api/builder.ts";
+import { BUILDER_INSTRUCTIONS, Builder, builderInstructions, builderTemplates, builderThinking, builderWeb, definitionKey, serverSetup, sizeText, userAgentKey, type BuilderConfig, type BuilderThinking } from "../src/api/builder.ts";
 import { WORKER_INSTRUCTIONS, workerInstructions } from "../src/api/bot-workers.ts";
 import { leanBuilderInstructions } from "../src/api/guides.ts";
 import { PREVIEW_FILE_LIMITS } from "../src/app/preview-files.ts";
@@ -47,12 +47,14 @@ async function fakeCamelRun() {
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
 
-const builder = (options: { publicAliases?: string[]; fetch?: typeof fetch; publicUrl?: string; thinking?: BuilderThinking; web?: boolean; twitch?: boolean; templates?: boolean; prompt?: "full" | "lean" } = {}) => new Builder({
+const builder = (options: Pick<BuilderConfig, "model" | "v2Model" | "thinking" | "publicAliases" | "web" | "twitch" | "templates" | "prompt"> & { publicUrl?: string; fetch?: typeof fetch } = {}) => new Builder({
   db: null as never, auth: null as never, credits: null as never,
   // Every bot belongs to someone else: a call that gets past the token check is answered with that error.
   bots: { owned: async () => { throw new Error("not yours"); } } as never,
   camelRun: { url: camelRun.url, apiKey: "camelrun-key", ...(options.fetch ? { fetch: options.fetch } : {}) },
   publicUrl: options.publicUrl ?? "https://bots.camelai.com",
+  ...(options.model ? { model: options.model } : {}),
+  ...(options.v2Model ? { v2Model: options.v2Model } : {}),
   ...(options.publicAliases ? { publicAliases: options.publicAliases } : {}),
   ...(options.thinking ? { thinking: options.thinking } : {}),
   ...(options.web !== undefined ? { web: options.web } : {}),
@@ -137,6 +139,17 @@ test("BUILDER_THINKING sets the definition's thinking level: the upserted body d
   assert.deepEqual(levels.map(builderThinking), levels);
   assert.throws(() => builderThinking("HIGH"), /BUILDER_THINKING is one of off, minimal, low, medium, high, xhigh, max: not "HIGH"/);
   assert.throws(() => builderThinking("medium-high"), /not "medium-high"/);
+});
+
+test("changing the native builder model leaves the legacy definition identical", async () => {
+  const legacy = { model: "openrouter/meta/muse-ember", thinking: "high" } as const;
+  const before = camelRun.bodies.length;
+  await builder(legacy).definitionId();
+  await builder({ ...legacy, v2Model: "azure/gpt-6.2-sol" }).definitionId();
+  const [previous, current] = camelRun.bodies.slice(before);
+  assert.deepEqual(current, previous);
+  assert.equal(current.model, legacy.model);
+  assert.equal(current.thinkingLevel, legacy.thinking);
 });
 
 test("each user's agent key is per environment too: a dev tunnel never shares production's agents", () => {

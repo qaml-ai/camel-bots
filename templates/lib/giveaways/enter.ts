@@ -8,7 +8,7 @@ import { escapeMarkdown, privately } from "../core/index.ts";
 import { LIST_ENDED, LIST_ENDED_MS, LIST_RUNNING, REFRESH_MS, TEXT } from "./config.ts";
 import type { GiveawaySettings, GiveawaysCore } from "./settings.ts";
 import { addEntry, getGiveaway, getWithEntry, listGiveaways, moveCounts, removeEntry, updateGiveaway, winnersOf, type Giveaway } from "./store.ts";
-import { checkJoin } from "./rules.ts";
+import { accountRefusal, checkJoin, type JoinRefusal } from "./rules.ts";
 import { cancelGiveaway, editPost, healIfStuck, showCancelled } from "./finish.ts";
 import { entryReply, listCard, resultsCard, runningPost } from "./views.ts";
 
@@ -22,50 +22,93 @@ async function answer(event: InteractionEvent, ctx: Ctx, g: Giveaway | null, tex
   else await ctx.reply({ ...message, ephemeral: true });
 }
 
-/** Why a Join or Leave can't change anything now: cancelled, gone, drawn, or past its end time. */
-function closed(g: Giveaway | null, now: number): string | null {
-  if (!g) return TEXT.notRunning;
-  if (g.status === "cancelled") return TEXT.cancelled;
-  if (g.status === "ended") return TEXT.ended;
-  return now >= g.ends_at || g.step !== "" ? TEXT.drawing : null;
+/** Why a Join or Leave can't change anything now: gone, cancelled, drawn, or past its end time (being drawn). */
+export type Shut = "gone" | "cancelled" | "ended" | "drawing";
+const SHUT_TEXT: Record<Shut, string> = { gone: TEXT.notRunning, cancelled: TEXT.cancelled, ended: TEXT.ended, drawing: TEXT.drawing };
+
+function closed(g: Giveaway | null, now: number): Shut | null {
+  if (!g) return "gone";
+  if (g.status === "cancelled") return "cancelled";
+  if (g.status === "ended") return "ended";
+  return now >= g.ends_at || g.step !== "" ? "drawing" : null;
+}
+
+/**
+ * A Join, as the button makes it and the dashboard: the free checks first (this server's giveaway, running, drawn
+ * nothing yet, before its end, not in yet), then `before` (the dashboard's own check, which may read Discord: after the
+ * account age, which is free too), then the rules (checkJoin: a member read only when a rule needs it), then the entry
+ * (its key makes a second impossible) and the counters. The card's reply and the post's count are the caller's.
+ */
+export type Joined =
+  | { ok: true; g: Giveaway; s: GiveawaySettings; tickets: number }
+  | { ok: false; why: Shut; g: Giveaway | null }
+  | { ok: false; why: "already"; g: Giveaway }
+  | { ok: false; why: "before"; g: Giveaway }
+  | ({ ok: false; g: Giveaway } & JoinRefusal);
+
+export async function joinGiveaway(ctx: Ctx, core: GiveawaysCore, guild: string, user: { id: string; name: string }, number: number, now: number, before?: (g: Giveaway) => Promise<boolean>): Promise<Joined> {
+  const g = await getWithEntry(ctx, guild, number, user.id);
+  const shut = closed(g, now);
+  if (!g || shut) {
+    if (g) await healIfStuck(core, g, now);
+    return { ok: false, why: shut ?? "gone", g };
+  }
+  if (g.mine) return { ok: false, why: "already", g };
+  const s = await core.settings(guild);
+  if (before) {
+    const account = accountRefusal(g, s, user.id, now);
+    if (account) return { ok: false, g, ...account };
+    if (!(await before(g))) return { ok: false, why: "before", g };
+  }
+  const check = await checkJoin(core, g, s, user.id, now);
+  if ("refused" in check) return { ok: false, g, ...check };
+  if (!(await addEntry(ctx, g, user.id, user.name, check.tickets, now))) return { ok: false, why: "already", g };
+  const counts = await moveCounts(ctx, g, 1, check.tickets);
+  return { ok: true, g: { ...g, ...counts }, s, tickets: check.tickets };
 }
 
 export async function joinClick(event: InteractionEvent, ctx: Ctx, core: GiveawaysCore, guild: string, number: number): Promise<void> {
   const now = Date.now();
-  const g = await getWithEntry(ctx, guild, number, event.user.id);
-  const shut = closed(g, now);
-  if (!g || shut) {
-    if (g) await healIfStuck(core, g, now);
-    return answer(event, ctx, g, shut ?? TEXT.notRunning, null);
+  const joined = await joinGiveaway(ctx, core, guild, event.user, number, now);
+  if (!joined.ok) {
+    if (joined.why === "already") return answer(event, ctx, joined.g, TEXT.already, "leave");
+    return answer(event, ctx, joined.g, "refused" in joined ? joined.refused : joined.why === "before" ? TEXT.notRunning : SHUT_TEXT[joined.why], null);
   }
-  if (g.mine) return answer(event, ctx, g, TEXT.already, "leave");
-  const s = await core.settings(guild);
-  const check = await checkJoin(core, g, s, event.user.id, now);
-  if ("refused" in check) return answer(event, ctx, g, check.refused, null);
-  if (!(await addEntry(ctx, g, event.user.id, event.user.name, check.tickets, now))) return answer(event, ctx, g, TEXT.already, "leave");
-  const counts = await moveCounts(ctx, g, 1, check.tickets);
-  await answer(event, ctx, g, check.tickets > 1 ? `${TEXT.joined}\n${TEXT.joinedExtra(check.tickets)}` : TEXT.joined, "leave");
-  await showCount(ctx, core, { ...g, ...counts }, s, now);
+  await answer(event, ctx, joined.g, joined.tickets > 1 ? `${TEXT.joined}\n${TEXT.joinedExtra(joined.tickets)}` : TEXT.joined, "leave");
+  await showCount(ctx, core, joined.g, joined.s, now);
+}
+
+/**
+ * A Leave, as the button makes it and the dashboard: nothing changes once it's closed (after the end time, a
+ * cancel or the draw). `tickets` is what their entry had: 0 when they weren't in (the card says "You left" anyway).
+ */
+export type Left = { ok: true; g: Giveaway; tickets: number; counted: Giveaway | null } | { ok: false; why: Shut; g: Giveaway | null };
+
+export async function leaveGiveaway(ctx: Ctx, guild: string, user: string, number: number, now: number): Promise<Left> {
+  const g = await getGiveaway(ctx, guild, number);
+  const shut = closed(g, now);
+  if (!g || shut) return { ok: false, why: shut ?? "gone", g };
+  const tickets = await removeEntry(ctx, g, user);
+  const counts = tickets ? await moveCounts(ctx, g, -1, -tickets) : null;
+  return { ok: true, g, tickets, counted: counts ? { ...g, ...counts } : null };
 }
 
 export async function leaveClick(event: InteractionEvent, ctx: Ctx, core: GiveawaysCore, guild: string, number: number): Promise<void> {
   const now = Date.now();
-  const g = await getGiveaway(ctx, guild, number);
-  const shut = closed(g, now);
+  const left = await leaveGiveaway(ctx, guild, event.user.id, number, now);
   // After the end time Leave changes nothing.
-  if (!g || shut) return answer(event, ctx, g, shut === TEXT.drawing ? TEXT.ended : shut ?? TEXT.notRunning, null);
-  const tickets = await removeEntry(ctx, g, event.user.id);
-  const counts = tickets ? await moveCounts(ctx, g, -1, -tickets) : null;
-  await answer(event, ctx, g, TEXT.left(escapeMarkdown(g.prize)), "join");
-  if (counts) await showCount(ctx, core, { ...g, ...counts }, await core.settings(guild), now);
+  if (!left.ok) return answer(event, ctx, left.g, left.why === "drawing" ? TEXT.ended : SHUT_TEXT[left.why], null);
+  await answer(event, ctx, left.g, TEXT.left(escapeMarkdown(left.g.prize)), "join");
+  if (left.counted) await showCount(ctx, core, left.counted, await core.settings(guild), now);
 }
 
 /**
  * The post's entry count after a change: edited at once when it was last edited REFRESH_MS ago or more (or shows no
  * entries yet, its first), else once by a `refresh` timer at that time (`sooner`: more presses never push it later).
- * An edit Discord refused counts as one tried (`shown_at` moves), so a rush doesn't retry it on every press.
+ * An edit Discord refused counts as one tried (`shown_at` moves), so a rush doesn't retry it on every press, and it
+ * marks the channel (editPost): for 10 minutes no post there is edited, so the count waits and Join and Leave go on.
  */
-async function showCount(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, now: number): Promise<void> {
+export async function showCount(ctx: Ctx, core: GiveawaysCore, g: Giveaway, s: GiveawaySettings, now: number): Promise<void> {
   const tried = g.shown_entries > 0 || g.shown_at > g.starts_at;
   if (tried && now - g.shown_at < REFRESH_MS) {
     await core.timers.set({ guild: g.guild_id, kind: "refresh", key: String(g.number), when: new Date(g.shown_at + REFRESH_MS), sooner: true });

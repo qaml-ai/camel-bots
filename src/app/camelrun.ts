@@ -24,7 +24,7 @@ export const lotsOf = (user: EndUser): EndUserLot[] => {
   return Array.isArray(lots) ? lots as EndUserLot[] : [];
 };
 
-export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch; builderV2?: ReadonlyMap<string, BuilderV2> }
+export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch; builderV2?: (agent: string) => Promise<BuilderV2 | undefined> }
 
 /** A camelRun answer that was not 2xx: its status, its code and message when it gave them, and its Retry-After. */
 /** A track of audio a voice session plays (camelRun's POST …/audio), and its queue. */
@@ -193,13 +193,13 @@ export class CamelRun {
    * `files` by URL are fetched by camelRun into the agent's workspace (audio among them transcribed for the model);
    * bytes go with the message, as base64 (4 MiB across its files).
    */
-  prompt(agentId: string, input: {
+  async prompt(agentId: string, input: {
     text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string>;
     /** The bucket of the agent's subject's end-user credit (src/app/credits.ts) this run spends from, instead of the agent's. */
     bucket?: string;
     files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
   }, signal?: AbortSignal) {
-    const builder = this.config.builderV2?.get(agentId);
+    const builder = await this.config.builderV2?.(agentId);
     if (builder) return builder.prompt(input, signal);
     const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
     return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}) }) as Promise<RequestRecord>;
@@ -284,8 +284,8 @@ export class CamelRun {
   }
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */
-  request(agentId: string, requestId: string, wait = 0, signal?: AbortSignal) {
-    const builder = this.config.builderV2?.get(agentId);
+  async request(agentId: string, requestId: string, wait = 0, signal?: AbortSignal) {
+    const builder = await this.config.builderV2?.(agentId);
     if (builder) return builder.request(requestId, wait, signal);
     return this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}${wait ? `?wait=${wait}` : ""}`, {
       ...(signal ? { signal } : {}),
@@ -294,7 +294,7 @@ export class CamelRun {
 
   /** A request's record now, or null when camelRun has none of that id (a run that was never queued). */
   async requestOrNull(agentId: string, requestId: string, signal?: AbortSignal): Promise<RequestRecord | null> {
-    const builder = this.config.builderV2?.get(agentId);
+    const builder = await this.config.builderV2?.(agentId);
     if (builder) {
       try { return await builder.request(requestId, 0, signal); }
       catch (error) {
@@ -310,7 +310,7 @@ export class CamelRun {
    * with `subagents`, its sub-agents' too (subagent_start, subagent_end, ...).
    */
   async events(agentId: string, cursor: string | null, wait: number, signal?: AbortSignal, options: { subagents?: boolean } = {}): Promise<{ cursor: string | null; events: EventFrame[] }> {
-    const builder = this.config.builderV2?.get(agentId);
+    const builder = await this.config.builderV2?.(agentId);
     if (builder) return builder.events(cursor, wait, signal);
     const answer = await this.call<{ cursor?: string | number | null; events?: Array<{ id?: string | number; data: unknown }> }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/events?poll=1&wait=${wait}${options.subagents ? "&subagents=1" : ""}`, {
       headers: cursor ? { "last-event-id": cursor } : {},
@@ -414,7 +414,7 @@ export class CamelRun {
 
   /** Stop the agent's running turn and the ones queued behind it. */
   async abort(agentId: string) {
-    const builder = this.config.builderV2?.get(agentId);
+    const builder = await this.config.builderV2?.(agentId);
     if (builder) { await builder.abort(); return; }
     await this.call("POST", `/v1/agents/${encodeURIComponent(agentId)}/abort`, { body: {}, ok404: true });
   }

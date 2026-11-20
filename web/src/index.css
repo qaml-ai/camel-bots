@@ -1324,6 +1324,9 @@
   .dash-save-slot:empty { display: none; }
   .dash-save { position: sticky; bottom: 16px; z-index: 4; min-width: 0; pointer-events: none; }
   .dash-save-slot > .dash-save { position: static; }
+  /* More than one bar: 8px between them, and no shadow of a lower bar over the one above. */
+  .dash-save-slot > .dash-save + .dash-save { margin-top: 8px; }
+  .dash-save-slot > .dash-save + .dash-save .dash-save-box { box-shadow: none; }
   /* A field the keyboard brings into view stops above the bar, never under it: the bar with its buttons under its
      sentence (94px, 54px while they share a line: nothing here can tell which), its 16 or 20px from the bottom and
      16px of air, and more when the bar carries a note. The room is asked for by the fields, not by what scrolls, so

@@ -73,20 +73,29 @@ export async function questionsClick(event: InteractionEvent, ctx: Ctx, guild: s
   if (id === "trivia:q:bench") return void (await edit(await benchedCard(ctx, guild, event.values?.[0] ?? "")));
   const key = id.replace(/^trivia:q:(keep|drop):/, "");
   if (id.startsWith("trivia:q:keep:")) {
-    await ctx.sql.exec("update trivia_benched set state = 'kept' where guild_id = ? and qkey = ?", guild, key);
-    await ctx.sql.exec("delete from trivia_reports where guild_id = ? and qkey = ?", guild, key);
+    await keepReported(ctx, guild, key);
     return void (await edit(await questionsCard(ctx, guild, 0, COPY.kept)));
   }
   if (id.startsWith("trivia:q:drop:")) {
-    // An own question goes with everything about it; a built-in or AI one is never asked in this server again.
-    if (key.startsWith("q:")) await forgetOwn(ctx, guild, Number(key.slice(2)));
-    else await ctx.sql.exec("insert into trivia_benched (guild_id, qkey, state) values (?, ?, 'removed') on conflict (guild_id, qkey) do update set state = 'removed'", guild, key);
+    await removeReported(ctx, guild, key);
     return void (await edit(await questionsCard(ctx, guild, 0, COPY.dropped)));
   }
 }
 
+/** Keep it, on a benched or reported question: back in this server's rounds, its reports cleared. */
+export async function keepReported(ctx: Ctx, guild: string, key: string): Promise<void> {
+  await ctx.sql.exec("update trivia_benched set state = 'kept' where guild_id = ? and qkey = ?", guild, key);
+  await ctx.sql.exec("delete from trivia_reports where guild_id = ? and qkey = ?", guild, key);
+}
+
+/** Remove it: an own question goes with everything about it; a built-in or AI one is never asked in this server again. */
+export async function removeReported(ctx: Ctx, guild: string, key: string): Promise<void> {
+  if (key.startsWith("q:")) await forgetOwn(ctx, guild, Number(key.slice(2)));
+  else await ctx.sql.exec("insert into trivia_benched (guild_id, qkey, state) values (?, ?, 'removed') on conflict (guild_id, qkey) do update set state = 'removed'", guild, key);
+}
+
 /** An own question gone for good: its benched, report and seen rows go with it (its id never comes back). */
-async function forgetOwn(ctx: Ctx, guild: string, id: number): Promise<void> {
+export async function forgetOwn(ctx: Ctx, guild: string, id: number): Promise<void> {
   await ctx.sql.exec("delete from trivia_questions where guild_id = ? and source = 'own' and id = ?", guild, id);
   await ctx.sql.exec("delete from trivia_benched where guild_id = ? and qkey = ?", guild, `q:${id}`);
   await ctx.sql.exec("delete from trivia_reports where guild_id = ? and qkey = ?", guild, `q:${id}`);
@@ -95,20 +104,40 @@ async function forgetOwn(ctx: Ctx, guild: string, id: number): Promise<void> {
 
 /** The Add a trivia question form. */
 async function addOne(ctx: Ctx, guild: string, fields: Record<string, string>, by: string, at: number): Promise<string> {
-  const item: NewQuestion = {
-    question: (fields.question ?? "").trim(), answer: (fields.answer ?? "").trim(), category: (fields.category ?? "").trim().slice(0, 40),
-    also: (fields.also ?? "").split(",").map(text => text.trim()).filter(Boolean),
-    wrong: (fields.wrong ?? "").split("\n").map(text => text.trim()).filter(Boolean),
+  const item = questionOf({
+    question: fields.question ?? "", answer: fields.answer ?? "", category: fields.category ?? "",
+    also: (fields.also ?? "").split(","), wrong: (fields.wrong ?? "").split("\n"),
+  });
+  return addedWords(await addQuestion(ctx, guild, item, by, at));
+}
+
+/** A new question's parts as the add form takes them: trimmed, empty options dropped, the category 40 characters at most. */
+export function questionOf(parts: { question: string; answer: string; category: string; also: readonly string[]; wrong: readonly string[] }): NewQuestion {
+  return {
+    question: parts.question.trim(), answer: parts.answer.trim(), category: parts.category.trim().slice(0, 40),
+    also: parts.also.map(text => text.trim()).filter(Boolean), wrong: parts.wrong.map(text => text.trim()).filter(Boolean),
   };
+}
+
+/** What adding one of the server's own questions did: its new id, or why it wasn't added. */
+export type Added = { ok: true; id: number; typed: boolean } | { ok: false; why: "count" | "right" | "full" | "duplicate"; id?: number };
+
+/** Add one of the server's own questions (the add form, and the page): checked first, 500 at most, no repeats. */
+export async function addQuestion(ctx: Ctx, guild: string, item: NewQuestion, by: string, at: number): Promise<Added> {
   const problem = newQuestionProblem(item);
-  if (problem === "wrong count") return COPY.needThree;
-  if (problem === "wrong is right") return COPY.wrongIsRight;
-  if (problem) return COPY.needThree;
-  if ((await ownCount(ctx, guild)) >= OWN_MAX) return COPY.full;
+  if (problem === "wrong is right") return { ok: false, why: "right" };
+  if (problem) return { ok: false, why: "count" };
+  if ((await ownCount(ctx, guild)) >= OWN_MAX) return { ok: false, why: "full" };
   const already = await findOwn(ctx, guild, item.question);
-  if (already !== null) return COPY.duplicate(already);
+  if (already !== null) return { ok: false, why: "duplicate", id: already };
   const [id] = await addQuestions(ctx, guild, [{ ...item, source: "own", d: "m", by }], at);
-  return item.wrong.length ? COPY.added(id!) : COPY.addedTyped(id!);
+  return { ok: true, id: id!, typed: !item.wrong.length };
+}
+
+/** The add form's answer, in the card's words. */
+export function addedWords(added: Added): string {
+  if (added.ok) return added.typed ? COPY.addedTyped(added.id) : COPY.added(added.id);
+  return added.why === "right" ? COPY.wrongIsRight : added.why === "full" ? COPY.full : added.why === "duplicate" ? COPY.duplicate(added.id!) : COPY.needThree;
 }
 
 const ownCount = async (ctx: Ctx, guild: string) => (await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_questions where guild_id = ? and source = 'own'", guild))[0]?.count ?? 0;
@@ -173,14 +202,22 @@ async function importFile(ctx: Ctx, guild: string, file: { url: string; size: nu
 
 /** Add an import file's questions: what's new is stored, duplicates and bad lines are skipped with a reason. */
 async function importText(ctx: Ctx, guild: string, text: string, by: string, at: number): Promise<string> {
+  return (await importQuestions(ctx, guild, text, by, at)).reply;
+}
+
+/** An import's questions stored (the file, and the page's paste): what was added and skipped, as planImport says. */
+export async function importQuestions(ctx: Ctx, guild: string, text: string, by: string, at: number): Promise<ReturnType<typeof planImport>> {
   const known = (await ctx.sql.query<{ question: string }>("select question from trivia_questions where guild_id = ? and source = 'own'", guild)).map(row => row.question);
   const plan = planImport(text, known);
   await addQuestions(ctx, guild, plan.adding.map(item => ({ ...item, source: "own" as const, d: "m" as const, by })), at);
-  return plan.reply;
+  return plan;
 }
 
-/** What an import adds (new questions, while there is room) and its reply: the count, then up to 5 reasons for skips. */
-export function planImport(text: string, known: readonly string[]): { adding: NewQuestion[]; reply: string } {
+/**
+ * What an import adds (new questions, while there is room) and its reply: the count, then up to 5 reasons for skips.
+ * `skipped`: every reason, in line order.
+ */
+export function planImport(text: string, known: readonly string[]): { adding: NewQuestion[]; reply: string; skipped: string[] } {
   const seen = new Set(known.map(normalize));
   let room = OWN_MAX - seen.size;
   const skipped: string[] = [];
@@ -195,7 +232,7 @@ export function planImport(text: string, known: readonly string[]): { adding: Ne
   }
   const reasons = skipped.slice(0, 5);
   if (skipped.length > 5) reasons.push(COPY.importMore(skipped.length - 5));
-  return { adding, reply: [COPY.imported(adding.length, skipped.length), ...reasons].join("\n") };
+  return { adding, reply: [COPY.imported(adding.length, skipped.length), ...reasons].join("\n"), skipped };
 }
 
 /** Report a question from a round's end card: 2 people (or the server's owner) bench it in this server. */
@@ -223,29 +260,48 @@ export async function pointsCommand(event: CommandEvent, ctx: Ctx, core: TriviaC
   }
   if (!member) return void (await ctx.reply(privately(COPY.pointsPickMember)));
   if (action === "reset") {
-    await ctx.sql.exec("delete from trivia_scores where guild_id = ? and user_id = ?", guild, member);
-    await ctx.sql.exec("delete from trivia_periods where guild_id = ? and user_id = ?", guild, member);
+    await resetMember(ctx, guild, member);
     return void (await ctx.reply(privately(COPY.pointsReset(userMention(member)))));
   }
   if (!Number.isInteger(amount) || amount < 1 || amount > 100_000) return void (await ctx.reply(privately(COPY.pointsAmount)));
+  const after = await changePoints(ctx, core, guild, { id: member, name: event.resolved?.users?.[member]?.name ?? "" }, action === "give" ? amount : -amount, event.at);
+  await ctx.reply(privately(COPY.pointsNow(userMention(member), after.all, after.week)));
+}
+
+/**
+ * Give (`change` above 0) or take points (below 0): all time, this week and this month, never below 0. Their points
+ * after, all time and this week. Giving keeps `name` on their row; taking leaves the row's name as it is.
+ */
+export async function changePoints(ctx: Ctx, core: TriviaCore, guild: string, member: { id: string; name: string }, change: number, at: number): Promise<{ all: number; week: number }> {
   const zone = await core.timezone(guild);
-  const { week, month } = periodsAt(event.at, zone);
-  if (action === "give") {
-    await addPoints(ctx, guild, zone, event.at, [{ user: member, name: event.resolved?.users?.[member]?.name ?? "", points: amount, right: 0, answered: 0 }]);
+  const { week, month } = periodsAt(at, zone);
+  if (change > 0) {
+    await addPoints(ctx, guild, zone, at, [{ user: member.id, name: member.name, points: change, right: 0, answered: 0 }]);
   } else {
-    await ctx.sql.exec("update trivia_scores set points = max(0, points - ?) where guild_id = ? and user_id = ?", amount, guild, member);
-    await ctx.sql.exec("update trivia_periods set points = max(0, points - ?) where guild_id = ? and user_id = ? and period in (?, ?)", amount, guild, member, week, month);
+    await ctx.sql.exec("update trivia_scores set points = max(0, points - ?) where guild_id = ? and user_id = ?", -change, guild, member.id);
+    await ctx.sql.exec("update trivia_periods set points = max(0, points - ?) where guild_id = ? and user_id = ? and period in (?, ?)", -change, guild, member.id, week, month);
   }
-  const [all] = await ctx.sql.query<{ points: number }>("select points from trivia_scores where guild_id = ? and user_id = ?", guild, member);
-  const [thisWeek] = await ctx.sql.query<{ points: number }>("select points from trivia_periods where guild_id = ? and user_id = ? and period = ?", guild, member, week);
-  await ctx.reply(privately(COPY.pointsNow(userMention(member), all?.points ?? 0, thisWeek?.points ?? 0)));
+  const [all] = await ctx.sql.query<{ points: number }>("select points from trivia_scores where guild_id = ? and user_id = ?", guild, member.id);
+  const [thisWeek] = await ctx.sql.query<{ points: number }>("select points from trivia_periods where guild_id = ? and user_id = ? and period = ?", guild, member.id, week);
+  return { all: all?.points ?? 0, week: thisWeek?.points ?? 0 };
+}
+
+/** One member's trivia points and streaks, gone: all time, and every week and month. */
+export async function resetMember(ctx: Ctx, guild: string, member: string): Promise<void> {
+  await ctx.sql.exec("delete from trivia_scores where guild_id = ? and user_id = ?", guild, member);
+  await ctx.sql.exec("delete from trivia_periods where guild_id = ? and user_id = ?", guild, member);
+}
+
+/** Everyone's trivia points and streaks, gone: how many members had them. */
+export async function resetEveryone(ctx: Ctx, guild: string): Promise<number> {
+  const { changes } = await ctx.sql.exec("delete from trivia_scores where guild_id = ?", guild);
+  await ctx.sql.exec("delete from trivia_periods where guild_id = ?", guild);
+  return changes;
 }
 
 /** The Reset everyone button (on a private card only the staff member who asked sees). */
 export async function resetAll(event: InteractionEvent, ctx: Ctx, guild: string): Promise<void> {
-  const { changes } = await ctx.sql.exec("delete from trivia_scores where guild_id = ?", guild);
-  await ctx.sql.exec("delete from trivia_periods where guild_id = ?", guild);
-  const done = card({ text: COPY.resetAllDone(changes), color: COLORS.good });
+  const done = card({ text: COPY.resetAllDone(await resetEveryone(ctx, guild)), color: COLORS.good });
   if (event.message) await ctx.discord.edit(event.message.id, done);
   else await ctx.reply(done);
 }

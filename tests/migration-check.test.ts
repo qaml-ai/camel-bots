@@ -1,0 +1,261 @@
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import { Bots, type BotsDeps } from "../src/api/bots.ts";
+import type { Drafts } from "../src/api/drafts.ts";
+import { Versions } from "../src/app/versions.ts";
+import { V8Exec } from "../src/runtime/index.ts";
+import { builds } from "../src/runtime/build.ts";
+import type { BotManifest } from "../src/types.ts";
+import { testDatabase } from "./storage-helpers.ts";
+
+// Saving, releasing and rolling back refuse a version that drops or changes database steps the live version's
+// databases already ran (Bots.stepsProblem, src/app/migration-steps.ts), with real bundles and Postgres.
+const pool = new V8Exec({ prespawn: 0 });
+after(async () => { pool.close(); await builds.close(); });
+
+const db = (await testDatabase()).pool();
+await db.query("insert into users (id, name) values ('owner', 'Owner')");
+const versions = new Versions(db);
+const STEPS = ["trades", "offers", "items", "wallets", "prices", "history", "users", "guilds", "settings", "logs", "alerts", "stats"]
+  .map(table => `create table if not exists ${table} (id integer primary key, data text)`);
+const MORE = "create table if not exists more (id integer primary key)";
+const KEEP = "Keep them first in manifest.migrations, the same text and order, and add new ones after them.";
+
+/** A small real bot with this manifest. */
+const source = (manifest: Partial<BotManifest>) => ({ "bot.ts": `export const manifest = ${JSON.stringify(manifest)};\nexport default { async message() {} };\n` });
+
+/** Each bot's saved code (drafts.saved), and the node's releases. */
+const saved = new Map<string, Record<string, string>>();
+const releases: Array<[string, number]> = [];
+const bots = new Bots({ db, pool, versions,
+  drafts: {
+    saved: async (bot: string) => ({ files: saved.get(bot) ?? {}, snapshot: `saved-${bot}` }),
+    withReleaseSnapshot: async (...args: Parameters<Drafts["withReleaseSnapshot"]>) => args[3](async version => `pinned-${version}`),
+    restore: async () => 1,
+  },
+  release: async (bot: string, version: number) => { releases.push([bot, version]); await versions.release(bot, version); },
+} as unknown as BotsDeps);
+
+let count = 0;
+async function newBot(): Promise<string> {
+  const bot = `mig${++count}`;
+  await db.query("insert into discord_bots (bot, name) values ($1, $1)", [bot]);
+  await db.query("insert into app_bots (bot, owner) values ($1, 'owner')", [bot]);
+  return bot;
+}
+const scripts = new Map<string, Awaited<ReturnType<typeof bots.bundle>>>();
+/** The bot's next version, built from real code (a rollback loads its script), and live when `live`. */
+async function version(bot: string, manifest: Partial<BotManifest>, live = false): Promise<number> {
+  const key = JSON.stringify(manifest);
+  if (!scripts.has(key)) scripts.set(key, await bots.bundle("", source(manifest)));
+  const built = scripts.get(key)!;
+  assert.ok(built.ok, JSON.stringify(built));
+  const made = await versions.create(bot, built.script, built.manifest, { snapshot: `snap-${bot}`, handlers: built.handlers });
+  if (live) await setLive(bot, made.version);
+  return made.version;
+}
+const setLive = (bot: string, version: number) => db.query(`insert into bot_releases (bot, version) values ($1, $2)
+  on conflict (bot) do update set version = excluded.version`, [bot, version]);
+const versionCount = async (bot: string) => (await db.query("select count(*)::int as n from bot_versions where bot = $1", [bot])).rows[0].n as number;
+const liveVersion = async (bot: string) => (await db.query("select version from bot_releases where bot = $1", [bot])).rows[0]?.version as number | undefined;
+const released = (bot: string) => releases.filter(([id]) => id === bot).map(([, version]) => version);
+
+/** A live v5 whose servers ran the 12 steps, as trade-core's did. */
+async function tradeCore(): Promise<string> {
+  const bot = await newBot();
+  for (let i = 1; i <= 4; i++) await version(bot, i === 3 ? { storage: "server" } : { storage: "server", migrations: STEPS });
+  await version(bot, { storage: "server", migrations: STEPS }, true);
+  return bot;
+}
+const TRADE_CORE = `This version drops database steps your servers already ran (12 from v5). ${KEEP} Version 5 has them.`;
+/** What checkDraft says of a draft with this manifest, for the bot. */
+const problems = async (bot: string, manifest: Partial<BotManifest>) =>
+  (await bots.checkDraft({ files: source(manifest), problems: [], ignored: [] }, bot)).problems.map(problem => problem.message);
+/** `n` events of the bot's version, ok or failing with `error`. */
+const events = (bot: string, version: number, n: number, ok: boolean, error: string | null = null) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node)
+  select $1, $2, 'message', $3, $4, 5, 'node' from generate_series(1, $5)`, [bot, version, ok, error, n]);
+
+test("saving and checking refuse code that drops the live version's steps, and keep the saved code; previews still bundle", { timeout: 120_000 }, async () => {
+  const bot = await tradeCore();
+  const dropped = source({ storage: "server" });
+  // A preview's database never ran the live steps: bundling (what previews run) isn't refused.
+  assert.equal((await bots.bundle(bot, dropped)).ok, true);
+  const checked = await bots.checkDraft({ files: dropped, problems: [], ignored: [] }, bot);
+  assert.equal(checked.ok, false);
+  assert.deepEqual(checked.problems, [{ file: "bot.ts", message: TRADE_CORE }]);
+  // Without a bot, checkDraft has no live version to compare with.
+  assert.equal((await bots.checkDraft({ files: dropped, problems: [], ignored: [] })).ok, true);
+
+  // Adding a step after them saves; dropping them after that doesn't, and the saved code stays.
+  assert.equal((await bots.saveDraft(bot, source({ storage: "server", migrations: [...STEPS, MORE] }), { id: "good", seq: 1 })).saved, true);
+  await assert.rejects(bots.saveDraft(bot, dropped, { id: "bad", seq: 2 }), { status: 400, message: TRADE_CORE });
+  const changed = source({ storage: "server", migrations: STEPS.map((step, i) => i === 2 ? `${step} ` : step) });
+  await assert.rejects(bots.saveDraft(bot, changed, { id: "bad", seq: 3 }), { status: 400, message: /^This version changes database steps your servers already ran \(step 3 of 12 from v5\)/ });
+  assert.equal((await db.query("select saved_snapshot from app_bots where bot = $1", [bot])).rows[0].saved_snapshot, "good");
+});
+
+test("releasing saved code that drops them is refused before a version is made", { timeout: 120_000 }, async () => {
+  const bot = await tradeCore();
+  saved.set(bot, source({ storage: "server", migrations: STEPS.slice(0, 10) }));
+  const error = await bots.release(bot, undefined, "owner").then(() => null, failed => failed);
+  assert.equal(error?.status, 422);
+  assert.equal(error?.code, "draft_invalid");
+  assert.deepEqual(error.problems, [{ file: "bot.ts", message: `This version drops database steps your servers already ran (2 of 12 from v5). ${KEEP} Version 5 has them.` }]);
+  assert.equal(await versionCount(bot), 5);
+  assert.deepEqual(released(bot), []);
+
+  // With the steps kept (and one added), it releases.
+  saved.set(bot, source({ storage: "server", migrations: [...STEPS, MORE] }));
+  assert.equal((await bots.release(bot, undefined, "owner")).version, 6);
+  assert.deepEqual(released(bot), [6]);
+});
+
+test("releasing an existing older version without them is refused by publish", { timeout: 120_000 }, async () => {
+  const bot = await tradeCore();
+  await assert.rejects(bots.release(bot, 3, "owner"), { status: 422, code: "database_steps_dropped", message: TRADE_CORE });
+  assert.deepEqual(released(bot), []);
+  assert.equal(await liveVersion(bot), 5);
+  // One that has them releases again.
+  await bots.release(bot, 4, "owner");
+  assert.deepEqual(released(bot), [4]);
+});
+
+test("rolling back to a version without them is refused before its copy is made; one with them goes past the check", { timeout: 120_000 }, async () => {
+  const bot = await tradeCore();
+  await assert.rejects(bots.rollback(bot, 3, "owner"), {
+    status: 422, code: "database_steps_dropped",
+    message: `Version 3 drops database steps your servers already ran (12 from v5). ${KEEP} Version 5 has them.`,
+  });
+  assert.equal(await versionCount(bot), 5);
+  assert.deepEqual(released(bot), []);
+
+  const copy = await bots.rollback(bot, 4, "owner");
+  assert.equal(copy.version, 6);
+  assert.deepEqual(released(bot), [6]);
+  assert.deepEqual((await versions.get(bot, 6))?.manifest, { storage: "server", migrations: STEPS });
+});
+
+test("a bot without database steps is unaffected", { timeout: 120_000 }, async () => {
+  const bot = await newBot();
+  await version(bot, { storage: "server" });
+  await version(bot, { storage: "server", commands: [{ name: "hello", description: "Say hello" }] }, true);
+  assert.deepEqual(await problems(bot, { storage: "server" }), []);
+  assert.equal((await bots.saveDraft(bot, source({ storage: "server" }), { id: "plain", seq: 1 })).saved, true);
+  assert.equal((await bots.rollback(bot, 1, "owner")).version, 3);
+  assert.deepEqual(released(bot), [3]);
+});
+
+test("only the live version counts: older steps never block a bot", { timeout: 120_000 }, async () => {
+  // Live without steps, an older version with some: any list saves, and rolling back to the older one goes.
+  const bot = await newBot();
+  await version(bot, { storage: "server", migrations: ["create table if not exists old_a (id integer)"] });
+  await version(bot, { storage: "server" }, true);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: ["create table if not exists new_b (id integer)"] }), []);
+  assert.equal((await bots.rollback(bot, 1, "owner")).version, 3);
+
+  // Live history that already conflicts: what is live now is what must be kept.
+  const other = await newBot();
+  await version(other, { storage: "server", migrations: ["create table if not exists x (id integer)", "create table if not exists y (id integer)"] });
+  await version(other, { storage: "server", migrations: ["create table if not exists x (id integer)", "create table if not exists z (id integer)"] }, true);
+  assert.deepEqual(await problems(other, { storage: "server", migrations: ["create table if not exists x (id integer)", "create table if not exists z (id integer)", MORE] }), []);
+  const refused = await problems(other, { storage: "server", migrations: ["create table if not exists x (id integer)", "create table if not exists y (id integer)"] });
+  assert.equal(refused.length, 1);
+  assert.match(refused[0]!, /^This version changes database steps your servers already ran \(step 2 of 2 from v2\)/);
+});
+
+test("a bot moving to server storage keeps its one database's steps first in sharedMigrations", { timeout: 120_000 }, async () => {
+  const bot = await newBot();
+  const ran = ["create table if not exists notes (id integer primary key)"];
+  await version(bot, { migrations: ran }, true);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: ran }),
+    ["This version drops database steps your bot already ran (1 from v1). Keep them first in manifest.sharedMigrations, the same text and order, and add new ones after them. Version 1 has them."]);
+  assert.deepEqual(await problems(bot, { storage: "server", sharedMigrations: ran, migrations: [MORE] }), []);
+  // Staying on one database without the key: its events check nothing, so it isn't refused; an explicit [] is.
+  assert.deepEqual(await problems(bot, {}), []);
+  assert.match((await problems(bot, { migrations: [] }))[0]!, /^This version drops database steps your bot already ran \(1 from v1\)/);
+});
+
+// The waiver: when the live version's recent events all failed on its steps, they aren't what the databases hold, so
+// the fix (a changed step, dropping it, going back) is not refused.
+const NOTES = "create table if not exists notes (id integer primary key)";
+const BAD = "create tabel if not exists tags (id integer primary key)";
+const FIXED = "create table if not exists tags (id integer primary key)";
+const SQLITE = 'Database migration failed (g1): Storage migration failed: SQLITE_ERROR: near "tabel": syntax error';
+/** v1 ran NOTES; the live v2 adds a step SQLite refuses. */
+async function badStep(): Promise<string> {
+  const bot = await newBot();
+  await version(bot, { storage: "server", migrations: [NOTES] });
+  await version(bot, { storage: "server", migrations: [NOTES, BAD] }, true);
+  return bot;
+}
+const CHANGES_BAD = `This version changes database steps your servers already ran (step 2 of 2 from v2). ${KEEP} Version 2 has them.`;
+
+test("a live step whose events all fail can be changed, dropped or rolled back", { timeout: 120_000 }, async () => {
+  const bot = await badStep();
+  await events(bot, 1, 3, true); // the version before went fine: only the live version's events count
+  await events(bot, 2, 4, false, SQLITE);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, FIXED] }), []);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES] }), []);
+  assert.equal((await bots.saveDraft(bot, source({ storage: "server", migrations: [NOTES, FIXED] }), { id: "fixed", seq: 1 })).saved, true);
+  assert.equal((await bots.rollback(bot, 1, "owner")).version, 3);
+  assert.deepEqual(released(bot), [3]);
+});
+
+test("while the waiver is on, the steps the newest version that ran shares with the live one stay", { timeout: 120_000 }, async () => {
+  const bot = await badStep();
+  await events(bot, 1, 3, true);
+  await events(bot, 2, 4, false, SQLITE);
+  // v1 ran NOTES, so dropping or changing it is still refused, cited from v1.
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [] }),
+    [`This version drops database steps your servers already ran (1 from v1). ${KEEP} Version 1 has them.`]);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [MORE] }),
+    [`This version changes database steps your servers already ran (step 1 of 1 from v1). ${KEEP} Version 1 has them.`]);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, FIXED] }), []);
+  // No version that ran: nothing is kept.
+  const none = await badStep();
+  await events(none, 2, 4, false, SQLITE);
+  assert.deepEqual(await problems(none, { storage: "server", migrations: [] }), []);
+});
+
+test("the waiver doesn't apply once one of the live version's events got past its steps", { timeout: 120_000 }, async () => {
+  const succeeded = await badStep();
+  await events(succeeded, 2, 4, false, SQLITE);
+  await events(succeeded, 2, 1, true);
+  assert.deepEqual(await problems(succeeded, { storage: "server", migrations: [NOTES, FIXED] }), [CHANGES_BAD]);
+  await assert.rejects(bots.rollback(succeeded, 1, "owner"), { status: 422, code: "database_steps_dropped" });
+
+  // Failing on something else is getting past them too.
+  const other = await badStep();
+  await events(other, 2, 4, false, SQLITE);
+  await events(other, 2, 1, false, "TypeError: cannot read properties of undefined");
+  assert.deepEqual(await problems(other, { storage: "server", migrations: [NOTES, FIXED] }), [CHANGES_BAD]);
+  assert.deepEqual(released(succeeded), []);
+  assert.deepEqual(released(other), []);
+});
+
+test("without failed events of the live version, the check still refuses", { timeout: 120_000 }, async () => {
+  const bot = await badStep();
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, FIXED] }), [CHANGES_BAD]);
+  // An older version's failures don't count.
+  await events(bot, 1, 3, false, SQLITE);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, FIXED] }), [CHANGES_BAD]);
+  await assert.rejects(bots.rollback(bot, 1, "owner"), { status: 422, code: "database_steps_dropped" });
+  await assert.rejects(bots.saveDraft(bot, source({ storage: "server", migrations: [NOTES] }), { id: "dropped", seq: 1 }), { status: 400 });
+});
+
+test("only the bot's newest 500 events count", { timeout: 120_000 }, async () => {
+  const bot = await badStep();
+  await events(bot, 2, 1, true);
+  await events(bot, 2, 500, false, SQLITE);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, FIXED] }), []);
+});
+
+test("a live version that changed a step in place, whose events all fail on it, can be rolled back", { timeout: 120_000 }, async () => {
+  const bot = await newBot();
+  await version(bot, { storage: "server", migrations: [NOTES] });
+  await version(bot, { storage: "server", migrations: [NOTES.replace("primary key", "primary key, title text")] }, true);
+  await assert.rejects(bots.rollback(bot, 1, "owner"), { status: 422, code: "database_steps_dropped", message: /^Version 1 changes .* \(step 1 of 1 from v2\)/ });
+  await events(bot, 2, 3, false, "Database migration failed (bot): Storage migration failed: Migration 1 changed after it was applied");
+  assert.equal((await bots.rollback(bot, 1, "owner")).version, 3);
+  assert.deepEqual(released(bot), [3]);
+});

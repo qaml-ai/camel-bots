@@ -30,7 +30,7 @@ import { isSpoiler, textParts } from "./message";
 import { useWidthMarks } from "./own-width";
 import { fieldFirst } from "./room";
 import { UnsavedBar } from "./unsaved-bar";
-import { useHeldPress, useUnsavedReport } from "./unsaved-guard";
+import { useHeldPress, useUnsavedReport, useWatchSave } from "./unsaved-guard";
 
 /**
  * Button and Form (docs/design/pages.md §1, and Kit 2's "Button children"): they call a method; every click carries a
@@ -1267,6 +1267,16 @@ export function FormBlock({ node, at, props, place = "page", draw }: {
   const report = useUnsavedReport();
   useEffect(() => report(dirty), [report, dirty]);
   useEffect(() => () => report(false), [report]);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  useWatchSave(saveButton, dirty && !footed, report);
+  // What names this Form in its bar (while more than one shows): the title of the Section it is in (its `aria-label`, render.tsx), else its window's title.
+  const [formName, setFormName] = useState<string>();
+  useEffect(() => {
+    if (!dirty) return;
+    const own = form.current;
+    const titled = own?.closest("section[aria-label]")?.getAttribute("aria-label") || own?.closest('[role="dialog"]')?.querySelector("h2")?.textContent;
+    setFormName(titled?.trim() || undefined);
+  }, [dirty]);
   const formId = `${base}-form`;
   /** The bar's Reset: the form as it opened (or was last saved), with nothing said under its fields. */
   const reset = () => { setValues({}); setRows({}); setProblems({}); setRefused(null); };
@@ -1392,7 +1402,7 @@ export function FormBlock({ node, at, props, place = "page", draw }: {
     const words = <Words busy={calling} done={done}>{button.label}</Words>;
     // The form's own button sends the form, from the window's footer too (`form`); a Submit is a button of its own.
     return button.primary
-      ? <Button key={button.key} type="submit" form={footed ? formId : undefined} size={footed ? "sm" : "default"} variant={flat ? "grey" : "blurple"} className={look} aria-disabled={busy || undefined} aria-busy={calling || undefined}>{words}</Button>
+      ? <Button key={button.key} ref={footed ? undefined : saveButton} type="submit" form={footed ? formId : undefined} size={footed ? "sm" : "default"} variant={flat ? "grey" : "blurple"} className={look} aria-disabled={busy || undefined} aria-busy={calling || undefined}>{words}</Button>
       : <Button key={button.key} type="button" size={footed ? "sm" : "default"} variant="grey" className={look} aria-disabled={busy || undefined} aria-busy={calling || undefined} onClick={() => send(button)}>{words}</Button>;
   };
   // Kit 4's one button as it was, when there is no Submit; the row of them when there is.
@@ -1412,7 +1422,7 @@ export function FormBlock({ node, at, props, place = "page", draw }: {
     {footed && (foot.main ?? foot.slot) ? createPortal(<>{problemLine}{drawButton(own)}</>, (foot.main ?? foot.slot)!) : null}
     {asked?.confirm ? <Confirm question={asked.confirm} action={asked.label} tone="default" busy={running === asked.key} onCancel={() => setAsking(null)}
       onConfirm={() => void run(asked).then(ran => { if (ran) setAsking(null); }, () => setAsking(null))} /> : null}
-    {dirty ? <UnsavedBar form={formId} saving={running === own.key} waiting={busy && running !== own.key} save={!footed} alert={refused ?? undefined} onReset={reset} /> : null}
+    {dirty ? <UnsavedBar form={formId} who={report.who} name={formName ?? t("This form")} saving={running === own.key} waiting={busy && running !== own.key} save={!footed} alert={refused ?? undefined} onReset={reset} /> : null}
   </form>;
 }
 

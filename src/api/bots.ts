@@ -38,6 +38,7 @@ import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { camelLookingName, PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
 import { OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { publicStorageProblem } from "../discord/public-consent.ts";
+import { migrationStepsProblem, sharedSteps, stepsRow } from "../app/migration-steps.ts";
 import type { CommandWorkLane } from "../discord/command-work.ts";
 import { botAccess, ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
@@ -1804,6 +1805,8 @@ export class Bots {
   async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq: number }, by?: string): Promise<{ saved: boolean; files: string[] }> {
     const built = await this.bundle(bot, files);
     if (!built.ok) throw badRequest(built.problems.map(problem => problem.message).join("; "));
+    const steps = await this.stepsProblem(bot, built.manifest);
+    if (steps) throw badRequest(steps);
     const hash = sourceHash(files);
     const { rowCount } = await this.deps.db.query(`
       update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now(),
@@ -1856,6 +1859,33 @@ export class Bots {
     return state?.required
       ? "This change would mix data from different servers. Keep each server's data separate."
       : null;
+  }
+
+  /**
+   * Its databases already ran the live version's steps (manifest.migrations, sharedMigrations): a version that drops or
+   * changes one fails every event (src/app/migration-steps.ts). Saving, checking, releasing and rolling back refuse it,
+   * in words camel-builder can act on; previews don't (their databases never ran them). Only the live version counts,
+   * so older history that already conflicts never blocks a bot.
+   */
+  private async stepsProblem(bot: string, manifest: BotManifest, subject?: string): Promise<string | null> {
+    const { rows: [live] } = await this.deps.db.query(`select v.version, v.manifest->>'storage' as storage, v.manifest->'migrations' as migrations,
+      v.manifest->'sharedMigrations' as shared from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
+    if (!live || (!Array.isArray(live.migrations) && !Array.isArray(live.shared))) return null;
+    const liveSteps = stepsRow(live);
+    const problem = migrationStepsProblem({ version: live.version, manifest: liveSteps }, manifest, subject);
+    if (!problem) return null;
+    // When the live version's latest events all failed on its steps (a step SQLite refused, or lists that already
+    // conflict with what the databases ran), its steps aren't what the databases hold, and the fix (a changed step,
+    // going back) must not be refused. Then only the steps it shares with the newest version whose events ran past its
+    // steps are kept; none when no version's did. The bot's newest 500 events, so a long history costs nothing here.
+    const { rows: [ran] } = await this.deps.db.query(`select bool_or(ok or coalesce(error, '') not like 'Database migration failed (%') as past,
+      bool_or(not ok and error like 'Database migration failed (%') as failing
+      from (select ok, error, version from bot_events where bot = $1 order by id desc limit 500) e where version = $2`, [bot, live.version]);
+    if (!ran?.failing || ran.past) return problem;
+    const { rows: [clean] } = await this.deps.db.query(`select v.version, v.manifest->>'storage' as storage, v.manifest->'migrations' as migrations,
+      v.manifest->'sharedMigrations' as shared from bot_versions v where v.bot = $1 and v.version = (select max(version) from bot_events
+        where bot = $1 and version <> $2 and (ok or coalesce(error, '') not like 'Database migration failed (%'))`, [bot, live.version]);
+    return clean ? migrationStepsProblem({ version: clean.version, manifest: sharedSteps(liveSteps, stepsRow(clean)) }, manifest, subject) : null;
   }
 
   /** Typecheck the draft's files: what the compiler says, or the limit the check ran into. */
@@ -1953,7 +1983,8 @@ export class Bots {
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft.files);
     // Page refusals still block preview and release, but a JS bundle that built can report its type errors now too.
     const types = bundled.ok || ("built" in bundled && bundled.built) ? await this.types(sources) : [];
-    const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
+    const steps = bot && bundled.ok ? await this.stepsProblem(bot, bundled.manifest) : null;
+    const problems = [...(bundled.ok ? [] : bundled.problems), ...(steps ? [{ file: ENTRY, message: steps }] : []), ...types];
     const voice = bundled.ok && this.deps.voiceLibrary ? await validateVoice(this.deps.voiceLibrary, bundled.manifest.voiceCharacter) : { problems: [], warnings: [] };
     problems.push(...voice.problems);
     if (bot) void recordPageRefusals(this.deps.db, bot, problems);
@@ -2818,7 +2849,8 @@ export class Bots {
     const sources = codeOf(files);
     const sizes = options.sizes ? sizeProblems(files).map(message => ({ message })) : [];
     const bundled = sizes.length ? { ok: false as const, problems: sizes } : await this.bundle(bot, files);
-    const problems = bundled.ok ? await this.types(sources) : bundled.problems;
+    const steps = bundled.ok ? await this.stepsProblem(bot, bundled.manifest) : null;
+    const problems = !bundled.ok ? bundled.problems : steps ? [{ file: ENTRY, message: steps }] : await this.types(sources);
     if (!bundled.ok || problems.length) {
       void recordPageRefusals(this.deps.db, bot, problems);
       throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
@@ -2849,6 +2881,8 @@ export class Bots {
    */
   async releaseSources(bot: string, files: Record<string, string>, options: {
     user?: string; expectedVersion: number; beforePublish?: () => Promise<void>; unchangedManifest?: boolean; removed?: readonly string[];
+    /** What bot_changes records (by default a template update's "released"), and a check of the built manifest before a version is made. */
+    change?: { kind: BotChangeKind; detail: Record<string, unknown> }; checkManifest?: (manifest: BotManifest) => void;
   }) {
     await assertBotNotBanned(this.deps.db, bot);
     const { rows: [base] } = await this.deps.db.query("select snapshot, manifest from bot_versions where bot = $1 and version = $2", [bot, options.expectedVersion]);
@@ -2860,6 +2894,7 @@ export class Bots {
         if (options.unchangedManifest && changes.changed) {
           throw new ApiError(409, "manifest_changed", "The update changes the bot's manifest and needs the owner's request.");
         }
+        options.checkManifest?.(manifest);
       },
     });
     const made = { ...prepared, manifestChanges: changes };
@@ -2867,8 +2902,10 @@ export class Bots {
     if ((await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
       throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; nothing was published.");
     }
-    // A template update's (src/templates/update.ts): by the person who asked, or nobody for an automatic one.
-    const record = () => recordChange(this.deps.db, bot, options.user, "released", { version: made.version, templateUpdate: true });
+    // A template update's (src/templates/update.ts): by the person who asked, or nobody for an automatic one. The team's
+    // repair of database steps (src/app/migration-repair.ts) says its own.
+    const record = () => recordChange(this.deps.db, bot, options.user, options.change?.kind ?? "released",
+      { version: made.version, ...(options.change ? options.change.detail : { templateUpdate: true }) });
     try { await this.publish(bot, made.version, options.expectedVersion); }
     catch (error) {
       // Node.release changes the live pointer before its Discord/agent sync finishes. Keep that release undoable;
@@ -2909,6 +2946,8 @@ export class Bots {
     if (target) {
       const problem = await this.storageProblem(bot, target.manifest) ?? await publicStorageProblem(this.deps.db, bot, target.manifest);
       if (problem) throw new ApiError(422, "needs_server_storage", problem);
+      const steps = await this.stepsProblem(bot, target.manifest);
+      if (steps) throw new ApiError(422, "database_steps_dropped", steps);
     }
     try { await this.deps.release(bot, version, healBase); }
     catch (error) {
@@ -2959,6 +2998,9 @@ export class Bots {
         : "Ask the builder to bring its code back instead, then publish.";
       throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
+    // Before a copy is made: going back to a version without the steps the databases ran fails every event.
+    const steps = await this.stepsProblem(bot, target.manifest, `Version ${version}`);
+    if (steps) throw new ApiError(422, "database_steps_dropped", steps);
     const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers, pages: target.pages, ...(target.sourceMap ? { sourceMap: target.sourceMap } : {}) });
     await options.beforePublish?.();
     if (options.expectedVersion !== undefined && (await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {

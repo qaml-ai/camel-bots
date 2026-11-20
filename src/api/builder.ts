@@ -2,6 +2,7 @@ import { FREE_TIER } from "../shared/free-tier.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { FREE_CREDIT_DAYS, REWARDS } from "../shared/rewards.ts";
 import { createHash, randomBytes } from "node:crypto";
+import { setTimeout as pause } from "node:timers/promises";
 import { Agents, InputRequired, publishTool, schema, tool, type ProjectFile, type ProjectVersion, type Project, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
@@ -16,7 +17,7 @@ import { maskSecrets } from "../shared/secrets.ts";
 import { noServerHelp } from "../shared/no-server.ts";
 import type { TestServerCounter, TestServerKind } from "../app/test-server-counts.ts";
 import { CamelRun, type RequestRecord } from "../app/camelrun.ts";
-import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, isBuilderV2Identity, type BuilderV2Config } from "../app/builder-v2.ts";
+import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, isBuilderV2Identity, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
@@ -136,6 +137,10 @@ export interface BuilderConfig {
   auth: Auth;
   camelRun: { url: string; apiKey: string; fetch?: typeof globalThis.fetch };
   v2Canary?: readonly BuilderV2Config[];
+  v2Tenant?: BuilderV2Tenant;
+  v2New?: boolean;
+  /** The native v2 builder can take a new default while legacy v1 turns drain. */
+  v2Model?: string;
   /** Where camelRun reaches this app's tools: `<publicUrl>/builder/mcp`. */
   publicUrl: string;
   /**
@@ -617,7 +622,13 @@ function capped<T extends { problems: unknown[]; ignored?: string[] }>(result: T
  * Who a tool call is for: a person's camel-builder (`owner`, its person), one of its workers or a self-healing attempt's
  * (`bot`, `heal`), or a shared bot's manager agent (`bot`, and `brief`, whose person is `owner`).
  */
-type Actor = { owner: string; agent: string; bot?: string; heal?: { volume: string }; brief?: string };
+type Actor = { owner: string; agent: string; v2?: true; bot?: string; heal?: { volume: string }; brief?: string };
+const BUILDER_ADMISSION_WAIT_MS = 15_000;
+
+const builderMoving = () => new ApiError(503, "builder_moving", "Your builder is moving. Try again shortly.", undefined, 2);
+
+type BuilderRoute = { runtime: "v1" | "hold" | "v2"; agent: string; v2_agent: string | null };
+type BuilderV2Entry = { client: BuilderV2; chat: AgentHandler };
 
 /**
  * camel-builder: one camelRun agent per user, which builds and looks after all of the user's bots in one conversation.
@@ -639,8 +650,8 @@ export class Builder {
   private readonly config: BuilderConfig;
   readonly agents: Agents;
   readonly drafts: Drafts;
-  readonly v2ByAgent: ReadonlyMap<string, BuilderV2>;
-  private readonly v2ByOwner = new Map<string, { client: BuilderV2; chat: AgentHandler }>();
+  private readonly v2ByAgent: ReadonlyMap<string, BuilderV2>;
+  private readonly v2ByOwner = new Map<string, BuilderV2Entry>();
   private definition?: Promise<{ id: string; revision: number }>;
   private vision?: Promise<boolean>;
   private looker?: Promise<string | null>;
@@ -669,6 +680,7 @@ export class Builder {
   readonly chat: AgentHandler;
 
   constructor(config: BuilderConfig) {
+    if (config.v2New && !config.v2Tenant) throw new Error("BUILDER_V2_NEW requires BUILDER_V2_TENANT");
     this.config = config;
     this.limits = { ...BUILDER_LIMITS, ...config.limits };
     this.agents = new Agents({ apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
@@ -710,54 +722,131 @@ export class Builder {
       // Behind a proxy the request's own URL is not the app's: name the app's origin.
       allowedOrigins: [new URL(config.publicUrl).origin],
     });
-    for (const entry of config.v2Canary ?? []) {
-      const client = new BuilderV2(entry, config.camelRun.fetch ?? fetch);
-      const chat = createAgentHandler({
-        apiKey: "builder-v2-proxy",
-        url: BUILDER_V2_CHAT_ORIGIN,
-        fetch: client.chatFetch,
-        existingAgent: entry.agentId,
-        proxy: true,
-        linkAnyMountedPath: true,
-        authorize: async request => {
-          const session = await config.auth.session(request);
-          if (session?.user.id !== entry.owner) return null;
-          await assertAccountNotBanned(config.db, session.user.id);
-          return { userId: session.user.id, name: session.user.name };
-        },
-        onSend: event => this.onSend(event, "v2"),
-        allowedOrigins: [new URL(config.publicUrl).origin],
-      });
-      this.v2ByOwner.set(entry.owner, { client, chat });
-    }
+    for (const entry of config.v2Canary ?? []) this.v2ByOwner.set(entry.owner, this.v2Entry(entry));
     this.v2ByAgent = new Map(Array.from(this.v2ByOwner.values(), ({ client }) => [client.config.agentId, client]));
   }
 
-  private async runtimeForOwner(owner: string, sql: Sql | Db = this.config.db): Promise<"v1" | "v2"> {
-    const { rows: [row] } = await sql.query<{ runtime: "v1" | "hold" | "v2" }>(
-      "select runtime from builder_agents where owner = $1", [owner],
-    );
-    if (row?.runtime === "hold") throw new ApiError(503, "builder_moving", "Your builder is moving. Try again shortly.");
-    if (row?.runtime === "v2" && !this.v2ByOwner.has(owner)) {
-      throw new ApiError(503, "builder_unavailable", "Your v2 builder is temporarily unavailable.");
-    }
-    return row?.runtime === "v2" ? "v2" : "v1";
+  private v2Entry(entry: BuilderV2Config): BuilderV2Entry {
+    const { config } = this;
+    const client = new BuilderV2(entry, config.camelRun.fetch ?? fetch);
+    const chat = createAgentHandler({
+      apiKey: "builder-v2-proxy",
+      url: BUILDER_V2_CHAT_ORIGIN,
+      fetch: client.chatFetch,
+      existingAgent: client.publicAgentId,
+      proxy: true,
+      linkAnyMountedPath: true,
+      authorize: async request => {
+        const session = await config.auth.session(request);
+        if (session?.user.id !== entry.owner) return null;
+        await assertAccountNotBanned(config.db, session.user.id);
+        return { userId: session.user.id, name: session.user.name };
+      },
+      onSend: event => this.onSend(event, "v2"),
+      allowedOrigins: [new URL(config.publicUrl).origin],
+    });
+    return { client, chat };
   }
 
-  private async activeV2(owner: string) {
-    return await this.runtimeForOwner(owner) === "v2" ? this.v2ByOwner.get(owner) : undefined;
+  private async readOwnerRoute(owner: string, sql: Sql | Db = this.config.db) {
+    const { rows: [row] } = await sql.query<BuilderRoute>("select runtime, agent, v2_agent from builder_agents where owner = $1", [owner]);
+    return row;
+  }
+
+  private async ownerRoute(owner: string, sql?: Sql) {
+    const row = await this.readOwnerRoute(owner, sql);
+    if (row?.runtime === "hold") throw builderMoving();
+    return row;
+  }
+
+  /** Keep the incoming request intact across a short migration hold. Wait between checks without holding a database connection or owner lock. */
+  async waitForAdmission(owner: string, signal?: AbortSignal) {
+    const deadline = performance.now() + BUILDER_ADMISSION_WAIT_MS;
+    let delay = 100;
+    while (true) {
+      signal?.throwIfAborted();
+      if ((await this.readOwnerRoute(owner))?.runtime !== "hold") return;
+      const left = deadline - performance.now();
+      if (left <= 0) throw builderMoving();
+      await pause(Math.min(left, delay), undefined, { signal });
+      delay = Math.min(1_000, delay * 2);
+    }
+  }
+
+  private v2Config(owner: string, row: BuilderRoute): BuilderV2Config {
+    const canary = this.v2ByOwner.get(owner);
+    if (!row.v2_agent && canary) return canary.client.config;
+    const tenant = this.config.v2Tenant;
+    if (!tenant || !row.v2_agent) throw new ApiError(503, "builder_unavailable", "Your v2 builder is temporarily unavailable.");
+    return { ...tenant, owner, agentId: row.v2_agent, legacyAgentId: row.agent };
+  }
+
+  private async runtimeForOwner(owner: string, sql?: Sql): Promise<"v1" | "v2"> {
+    return (await this.ownerRoute(owner, sql))?.runtime === "v2" ? "v2" : "v1";
+  }
+
+  private async activeV2(owner: string, create = false): Promise<BuilderV2Entry | undefined> {
+    let row = await this.ownerRoute(owner);
+    if (!row && create && this.config.v2New && this.config.v2Tenant && !this.v2ByOwner.has(owner)) {
+      row = await this.prepareNewV2(owner, this.config.v2Tenant);
+    }
+    if (row?.runtime !== "v2") return undefined;
+    return (!row.v2_agent && this.v2ByOwner.get(owner)) || this.v2Entry(this.v2Config(owner, row));
+  }
+
+  private async prepareNewV2(owner: string, tenant: BuilderV2Tenant): Promise<BuilderRoute> {
+    await assertAccountNotBanned(this.config.db, owner);
+    const { config } = this;
+    const web = config.web !== false;
+    const templates = config.templates !== false;
+    const model = config.v2Model ?? config.model;
+    const toolsUrl = new URL(BUILDER_V2_TOOLS_PATH, config.publicUrl).toString();
+    const instructions = [
+      "Use open_bot to select the bot's draft. Where the guide refers to files in /bot, use read_draft_file and write_draft_file with their relative paths. Pass the version from the read when writing. The workspace file tools are for /workspace. For features with no callable tool, direct the person to their bot's page in Camel Bots.",
+      withMadeWithSwitch(config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, config.twitch === true, templates), config.madeWithOff === true, "builder"),
+    ].join("\n\n");
+    const agent = await BuilderV2.provision(tenant, userAgentKey(config.publicUrl, owner), {
+      instructions,
+      ...(model ? { model } : {}),
+      builtins: web ? ["files", "human", "web_search", "web_fetch"] : ["files", "human"],
+      mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, audience: toolsUrl }],
+      toolIdentity: { subject: owner, context: { builder: "user" } },
+    }, config.camelRun.fetch);
+    // Upserting the same key and ensuring the repo are idempotent. Publish only the ready destination, under the same
+    // owner lock as v1 setup, so two app nodes always return the same placement.
+    return this.forOwner(owner, async sql => {
+      const existing = await this.ownerRoute(owner, sql);
+      if (existing) return existing;
+      const { rows: [created] } = await sql.query<BuilderRoute>(`
+        insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v2', $2)
+        returning runtime, agent, v2_agent`, [owner, agent]);
+      return created!;
+    });
+  }
+
+  async v2ForAgent(agent: string) {
+    const canary = this.v2ByAgent.get(agent);
+    if (canary) return canary;
+    const { rows: [row] } = await this.config.db.query<BuilderRoute & { owner: string }>(
+      "select owner, runtime, agent, v2_agent from builder_agents where agent = $1 and runtime = 'v2' and v2_agent is not null", [agent],
+    );
+    return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch) : undefined;
   }
 
   async assertCurrentRuntime(owner: string, agent: string, sql?: Sql): Promise<void> {
     const entry = this.v2ByOwner.get(owner);
-    if (entry && (await this.runtimeForOwner(owner, sql) === "v2") !== (entry.client.config.agentId === agent)) {
+    const row = (entry || this.config.v2Tenant) ? await this.ownerRoute(owner, sql) : undefined;
+    const current = row?.runtime === "v2" ? this.v2Config(owner, row) : undefined;
+    if ((current && (current.legacyAgentId ?? current.agentId) !== agent) ||
+        (!current && entry?.client.publicAgentId === agent)) {
       throw new ApiError(409, "builder_moved", "Your builder moved. Send the message again.");
     }
   }
 
   async handleChat(request: Request, owner?: string): Promise<Response> {
     const path = new URL(request.url).pathname;
-    const v2 = owner ? await this.activeV2(owner) : undefined;
+    if (owner && (request.method === "POST" || path === CHAT_PATH)) await this.waitForAdmission(owner, request.signal);
+    const v2 = owner ? await this.activeV2(owner, path === CHAT_PATH && (request.method === "POST" || request.method === "GET")) : undefined;
     if (owner && v2) {
       if (path === CHAT_PATH + "/v2-file" && request.method === "GET") {
         await assertAccountNotBanned(this.config.db, owner);
@@ -806,7 +895,7 @@ export class Builder {
     const lead = await this.lead(auth.userId, masked.text, typeof viewing === "string" ? viewing : undefined);
     const own = ownWords(masked.text);
     const theirs = typeof viewing === "string" && !!(await botAccess(this.config.db, auth.userId, viewing));
-    const canary = this.v2ByOwner.get(auth.userId)?.client;
+    const canary = runtime === "v2" ? (await this.activeV2(auth.userId))?.client : undefined;
     if (canary && runtime === "v2") {
       const wanted = data && typeof data === "object" ? (data as { files?: unknown }).files : undefined;
       const paths = Array.isArray(wanted) ? wanted.map(file => file?.path) : [];
@@ -1077,8 +1166,8 @@ export class Builder {
    * that is unchanged (the definition's revision, the owner) camelRun is not asked again.
    */
   async ensureAgent(owner: string): Promise<string> {
-    const v2 = await this.activeV2(owner);
-    if (v2) return v2.client.config.agentId;
+    const v2 = await this.activeV2(owner, true);
+    if (v2) return v2.client.publicAgentId;
     const [definition, { rows }, { rows: [user] }] = await Promise.all([
       this.defined(),
       this.config.db.query("select agent, setup from builder_agents where owner = $1", [owner]),
@@ -1098,7 +1187,12 @@ export class Builder {
     // The language goes by PATCH: @camelai/run 0.22's upsert drops it, and camelRun keeps it through upserts without one.
     await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`,
       { bucket: BUILDER_BUCKET, spendLimit: null, ...language ? { language } : hadLanguage ? { language: null } : {} }, INPUTS_CALL_MS, "set the agent's credit bucket and language");
-    await this.forOwner(owner, async sql => {
+    return this.forOwner(owner, async sql => {
+      const route = await this.ownerRoute(owner, sql);
+      if (route?.runtime === "v2") {
+        const current = this.v2Config(owner, route);
+        return current.legacyAgentId ?? current.agentId;
+      }
       // Only a bot they still work on (a shared bot's collaborator removed since gets nothing back at /bot).
       const { rows: [open] } = await sql.query(`select b.bot, b.draft_volume
         from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and ${workedBy("b", "$1")}`, [owner]);
@@ -1111,8 +1205,8 @@ export class Builder {
           sdk_read = case when builder_agents.agent = excluded.agent then builder_agents.sdk_read end,
           sdk_read_at = case when builder_agents.agent = excluded.agent then builder_agents.sdk_read_at end,
           sdk_told = case when builder_agents.agent = excluded.agent then builder_agents.sdk_told end`, [owner, session.id, setup]);
+      return session.id;
     });
-    return session.id;
   }
 
   /**
@@ -1163,8 +1257,9 @@ export class Builder {
       return live && live.version === version && live.saved_is_live && !live.active && !live.attempted && !live.running;
     };
     if (!await idle(db)) return null;
-    const existing = (await db.query("select agent from builder_agents where owner = $1", [owner])).rows[0]?.agent;
-    if (existing && (await this.workers.busy(existing) || (await this.pendingInputs(existing)).length)) return null;
+    const { rows: [existing] } = await db.query<Pick<BuilderRoute, "agent" | "runtime">>("select agent, runtime from builder_agents where owner = $1", [owner]);
+    if (existing && existing.runtime !== "v1") return null;
+    if (existing && (await this.workers.busy(existing.agent) || (await this.pendingInputs(existing.agent)).length)) return null;
     const { rows: workers } = await db.query(`select agent, started_at,
       started_at > now() - make_interval(secs => $2) as starting from bot_workers
       where owner = $1 and started_at is not null`, [owner, STARTING_SECONDS]);
@@ -1174,6 +1269,7 @@ export class Builder {
     const budget = await this.budget(owner);
     if (budget.dailyUsd - budget.spentUsd < Math.max(0.5, budget.dailyUsd * 0.1)) return null;
     const agent = await this.ensureAgent(owner);
+    if (await this.v2ForAgent(agent)) return null;
     if (await this.admit(owner, agent, "heal", false)) return null;
     return this.forOwner(owner, async sql => {
       if (!await idle(sql)) return null;
@@ -1483,15 +1579,14 @@ export class Builder {
    */
   async state(owner: string) {
     const [{ rows }, teamMessages, templateStart] = await Promise.all([
-      this.config.db.query<{ agent: string; open_bot: string | null; runtime: string }>("select agent, open_bot, runtime from builder_agents where owner = $1", [owner]),
+      this.config.db.query<BuilderRoute & { open_bot: string | null }>("select agent, open_bot, runtime, v2_agent from builder_agents where owner = $1", [owner]),
       // Shown in the chat from now on, as the camel team's: they go to camel-builder with the next message.
       pendingTeamMessages(this.config.db, owner),
       new TemplateStarts(this.config.db).pending(owner),
     ]);
     const row = rows[0];
-    const v2 = this.v2ByOwner.get(owner)?.client;
-    if (row?.runtime === "v2" && !v2) throw new ApiError(503, "builder_unavailable", "Your v2 builder is temporarily unavailable.");
-    const agentId = row?.runtime === "v2" ? v2!.config.agentId : row?.agent ?? null;
+    const v2 = row?.runtime === "v2" ? this.v2Config(owner, row) : undefined;
+    const agentId = v2?.legacyAgentId ?? v2?.agentId ?? row?.agent ?? null;
     return { endpoint: CHAT_PATH, agentId, openBot: row?.open_bot ?? null, teamMessages, templateStart };
   }
 
@@ -1517,8 +1612,8 @@ export class Builder {
       limitHit("builder_messages", null, owner, messages);
       return { text: `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, credit: false };
     }
-    const v2 = this.v2ByOwner.get(owner)?.client;
-    if (v2?.config.agentId === agent) {
+    const v2 = await this.v2ForAgent(agent);
+    if (v2?.config.owner === owner) {
       if ((await v2.billing()).balanceUsd <= 0) return { text: "Your builder v2 credit is used up.", credit: false };
       return count ? this.counted(owner, source) : null;
     }
@@ -1600,7 +1695,7 @@ export class Builder {
    */
   async budget(owner: string, tell = false): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; freeLow?: string }> {
     const v2 = await this.activeV2(owner);
-    if (v2) {
+    if (v2 && v2.client.config.legacyAgentId === undefined) {
       const { balanceUsd, usage } = await v2.client.billing();
       const today = new Date().toISOString().slice(0, 10);
       const spentUsd = usage.filter(row => row.day === today).reduce((total, row) => total + row.costUsd, 0);
@@ -1615,7 +1710,7 @@ export class Builder {
       previewSpent(this.config.db, owner),
       this.drawingsToday(owner),
     ]);
-    const freeLow = tell ? await this.freeLow(owner, user) : null;
+    const freeLow = tell && !v2 ? await this.freeLow(owner, user) : null;
     // Previews' own: today's drawings are on the same row (draw_picture records them there), and are camel-builder's work.
     return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6, ...(freeLow ? { freeLow } : {}) };
   }
@@ -1653,7 +1748,7 @@ export class Builder {
 
   /** The agent's pending inputs (an agent camelRun no longer has waits on nothing). */
   async pendingInputs(agent: string): Promise<AgentInput[]> {
-    const v2 = this.v2ByAgent.get(agent);
+    const v2 = await this.v2ForAgent(agent);
     if (v2) return v2.pendingInputs();
     try { return await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/inputs?state=pending`, undefined, INPUTS_CALL_MS, "list the agent's questions") as AgentInput[]; }
     catch (error) {
@@ -1668,7 +1763,7 @@ export class Builder {
    */
   async answerInput(agent: string, input: string, answer: { action: "accept" | "decline"; content?: unknown }, from: { id: string; name?: string }) {
     await assertAccountNotBanned(this.config.db, from.id);
-    const v2 = this.v2ByAgent.get(agent);
+    const v2 = await this.v2ForAgent(agent);
     if (v2) {
       if (v2.config.owner !== from.id) throw notFound();
       return v2.answer(input, answer);
@@ -1788,8 +1883,8 @@ export class Builder {
   }
 
   /** Bytes written into the agent's own workspace, in `folder`, under a name of their own: the path the agent sees. */
-  private async intoWorkspace(agent: string, folder: string, name: string, data: Uint8Array, contentType: string): Promise<string> {
-    const v2 = this.v2ByAgent.get(agent);
+  private async intoWorkspace(agent: string, folder: string, name: string, data: Uint8Array, contentType: string, destination?: BuilderV2 | null): Promise<string> {
+    const v2 = destination === undefined ? await this.v2ForAgent(agent) : destination;
     if (v2) return (await v2.upload(folder, name, data, contentType)).path;
     const mount = (await this.agents.runtime.mounts(agent)).find(entry => entry.path === WORKSPACE);
     if (!mount) throw new Error("No workspace to save into");
@@ -1807,10 +1902,19 @@ export class Builder {
     if (!file.data.byteLength) throw new ApiError(400, "invalid_request", "The file is empty");
     if (file.data.byteLength > PICTURE_LIMITS.fileBytes) throw new ApiError(413, "file_too_large", `A file is ${sizeText(PICTURE_LIMITS.fileBytes)} at most, as on Discord`);
     await assertAccountNotBanned(this.config.db, owner);
+    await this.waitForAdmission(owner);
     const agent = await this.ensureAgent(owner);
     const contentType = fileType(file.data, file.contentType);
     const name = file.name.replace(/[\\/\u0000-\u001f]+/g, "_").slice(0, 100) || "file";
-    const path = await this.intoWorkspace(agent, PICTURE_LIMITS.uploads, name, file.data, contentType);
+    const path = await this.forOwner(owner, async sql => {
+      const route = await this.ownerRoute(owner, sql);
+      if (!route) throw notFound();
+      const v2 = route.runtime === "v2" ? this.v2Config(owner, route) : undefined;
+      const publicAgent = v2?.legacyAgentId ?? v2?.agentId ?? route.agent;
+      if (publicAgent !== agent) throw new ApiError(409, "builder_moved", "Your builder moved. Attach the file again.");
+      const destination = v2 ? new BuilderV2(v2, this.config.camelRun.fetch ?? fetch) : null;
+      return this.intoWorkspace(agent, PICTURE_LIMITS.uploads, name, file.data, contentType, destination);
+    });
     return { path, name, contentType, size: file.data.byteLength };
   }
 
@@ -1894,8 +1998,8 @@ export class Builder {
    * opens its chat on the route directly, which mints its own tokens.)
    */
   async session(owner: string) {
-    const v2 = await this.activeV2(owner);
-    if (v2) return { agentId: v2.client.config.agentId, token: "", expiresAt: Date.now() + 900_000, endpoint: CHAT_PATH };
+    const v2 = await this.activeV2(owner, true);
+    if (v2) return { agentId: v2.client.publicAgentId, token: "", expiresAt: Date.now() + 900_000, endpoint: CHAT_PATH };
     const agentId = await this.ensureAgent(owner);
     const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"] });
     return { agentId, token, expiresAt, endpoint: CHAT_PATH };
@@ -2181,10 +2285,16 @@ export class Builder {
     const { rows: collaborators } = await this.config.db.query<{ person: string }>("select person from bot_collaborators where bot = $1", [bot]);
     // The bot is going, so close it for them even though their collaborator rows are still there.
     for (const { person } of collaborators) await this.leftBot(bot, person, "off").catch(error => failures.push(error));
-    const { rows: [found] } = await this.config.db.query("select b.owner, b.draft_volume, a.agent from app_bots b left join builder_agents a on a.owner = b.owner where b.bot = $1", [bot]);
-    if (found?.agent && found.draft_volume) {
+    const { rows: [found] } = await this.config.db.query("select owner, draft_volume from app_bots where bot = $1", [bot]);
+    if (found?.draft_volume) {
       await this.forOwner(found.owner, async sql => {
-        const mounted = await unmountDraft(this.lockedMounts, found.agent, found.draft_volume) ? null : await mountedDraft(this.lockedMounts, found.agent);
+        const route = await this.ownerRoute(found.owner, sql);
+        if (!route) return;
+        if (route.runtime === "v2") {
+          await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [found.owner, bot]);
+          return;
+        }
+        const mounted = await unmountDraft(this.lockedMounts, route.agent, found.draft_volume) ? null : await mountedDraft(this.lockedMounts, route.agent);
         await sql.query(`
           update builder_agents set open_bot = (select bot from app_bots where draft_volume = $2 and owner = $1 and bot <> $3), updated_at = now()
           where owner = $1`, [found.owner, mounted, bot]);
@@ -2202,13 +2312,13 @@ export class Builder {
    */
   private async remountOpen(person: string, bot: string, force?: "off") {
     await this.forOwner(person, async sql => {
-      const { rows: [row] } = await sql.query("select a.agent, b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and a.open_bot = $2", [person, bot]);
+      const { rows: [row] } = await sql.query("select a.agent, a.runtime, b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and a.open_bot = $2", [person, bot]);
       if (!row?.draft_volume) return;
       const access = force === "off" ? null : await botAccess(sql, person, bot);
       if (!access) {
-        await unmountDraft(this.lockedMounts, row.agent, row.draft_volume);
+        if (row.runtime !== "v2") await unmountDraft(this.lockedMounts, row.agent, row.draft_volume);
         await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [person, bot]);
-      } else await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: await this.draftMode(sql, person, bot, row.draft_volume) });
+      } else if (row.runtime !== "v2") await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: await this.draftMode(sql, person, bot, row.draft_volume) });
     });
   }
 
@@ -2303,19 +2413,17 @@ export class Builder {
     })().catch(error => { this.tools = undefined; throw error; });
   }
 
-  /** Only the configured v2 builders can list or invoke these tools. */
+  /** Only active Camel Bots v2 builders can list or invoke these tools. */
   toolServerV2(request: Request): Promise<Response> {
-    if (!this.v2ByAgent.size) return Promise.resolve(new Response(null, { status: 404 }));
+    if (!this.v2ByAgent.size && !this.config.v2Tenant) return Promise.resolve(new Response(null, { status: 404 }));
     this.v2Tools ??= serveTools(async identity => {
-      const canary = this.v2ByOwner.get(identity.subject)?.client.config;
-      if (!canary || !isBuilderV2Identity(canary, identity)) throw new ApiError(403, "forbidden", "Tool access is limited to the configured v2 builders");
-      if (await this.runtimeForOwner(canary.owner) !== "v2") throw new ApiError(403, "forbidden", "This builder is not active on v2");
-      await this.caller(identity);
+      await this.caller(identity, true);
       const { list_bots, open_bot, read_sdk_reference, read_guide, check, save, versions, read_version_file,
-        list_installs, list_channels, publish_bot, rollback_bot } = this.toolset();
+        list_installs, list_channels, publish_bot, rollback_bot, create_bot, update_bot, use_template } = this.toolset();
       return recordToolErrors({
         list_bots, open_bot, read_sdk_reference, read_guide, check, save, versions, read_version_file,
-        list_installs, list_channels, publish_bot, rollback_bot,
+        list_installs, list_channels, publish_bot, rollback_bot, create_bot, update_bot,
+        ...(use_template ? { use_template } : {}),
         read_draft_file: tool({
           description: "Read one source file from the open bot's live draft, with its edit version. Open the bot first. An absent file has content null and version zero.",
           input: schema.Object({ bot: schema.String(), path: schema.String() }),
@@ -2340,7 +2448,10 @@ export class Builder {
         }),
       }, this.config.db);
     }, {
-      runtime: BUILDER_V2_RUNTIME, tenant: Array.from(this.v2ByAgent.values(), client => client.config.tenantId),
+      runtime: BUILDER_V2_RUNTIME, tenant: [...new Set([
+        ...Array.from(this.v2ByAgent.values(), client => client.config.tenantId),
+        ...(this.config.v2Tenant ? [this.config.v2Tenant.tenantId] : []),
+      ])],
       audience: new URL(BUILDER_V2_TOOLS_PATH, this.config.publicUrl).toString(),
       metadata: false,
       ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
@@ -2353,14 +2464,21 @@ export class Builder {
    * recorded for its subject. Its user and agent. A banned account's (src/app/bans.ts) are answered no more: a turn
    * still running stops getting anything done.
    */
-  private async caller(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string }> {
+  private async caller(identity: RuntimeIdentity | undefined, requireV2 = false): Promise<Pick<Actor, "owner" | "agent" | "v2">> {
+    if (requireV2 && identity?.context?.builder !== "user") throw new ApiError(403, "forbidden", "This builder is not active on v2");
     if (identity?.context?.builder !== "user") throw new Error("This agent is not a camel-builder chat, so these tools don't answer it");
-    const { rows } = await this.config.db.query("select a.agent, u.banned_at from builder_agents a left join users u on u.id = a.owner where a.owner = $1", [identity.subject]);
-    if (!rows[0] || (rows[0].agent !== identity.agent && !isBuilderV2Identity(this.v2ByOwner.get(identity.subject)?.client.config, identity))) {
+    const owner = identity.subject;
+    const { rows: [row] } = await this.config.db.query<BuilderRoute & { banned_at: Date | null }>(
+      "select a.agent, a.runtime, a.v2_agent, u.banned_at from builder_agents a left join users u on u.id = a.owner where a.owner = $1", [owner],
+    );
+    const config = row?.runtime === "v2" ? this.v2Config(owner, row) : undefined;
+    const v2 = isBuilderV2Identity(config, identity);
+    if (requireV2 && !v2) throw new ApiError(403, "forbidden", "This builder is not active on v2");
+    if (!row || (!v2 && (row.runtime === "v2" || row.agent !== identity.agent))) {
       throw new Error("This agent is not its person's camel-builder, so these tools don't answer it");
     }
-    if (rows[0].banned_at) throw new Error(`${ACCOUNT_BANNED} Stop now: these tools answer it no more.`);
-    return { owner: identity.subject, agent: rows[0].agent };
+    if (row.banned_at) throw new Error(`${ACCOUNT_BANNED} Stop now: these tools answer it no more.`);
+    return { owner, agent: row.agent, ...(v2 && { v2: true }) };
   }
 
   /**
@@ -2476,10 +2594,16 @@ export class Builder {
   }
 
   /**
-   * Whose draft the agent has at /bot as camelRun has it now (not as builder_agents says): one of the bots the person
-   * may work on, or `none` (nothing mounted), or `other` (a volume that is no draft of theirs).
+   * The draft the builder works on. v1 uses the runtime's /bot mount. v2 uses the current app selection.
    */
-  private async mounted(owner: string, agent: string): Promise<{ id: string; name: string; volume: string } | "none" | "other"> {
+  private async mounted({ owner, agent, v2 }: Pick<Actor, "owner" | "agent" | "v2">): Promise<{ id: string; name: string; volume: string } | "none" | "other"> {
+    if (v2) {
+      const { rows: [open] } = await this.config.db.query<{ id: string; name: string; volume: string }>(`
+        select b.bot as id, d.name, b.draft_volume as volume from builder_agents a
+        join app_bots b on b.bot = a.open_bot join discord_bots d using (bot)
+        where a.owner = $1 and a.runtime = 'v2' and b.draft_volume is not null and ${workedBy("b", "$1")}`, [owner]);
+      return open ?? "none";
+    }
     const volume = await mountedDraft(this.agents.runtime, agent);
     if (!volume) return "none";
     const { rows } = await this.config.db.query(`select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.draft_volume = $1 and ${workedBy("b", "$2")}`, [volume, owner]);
@@ -2515,7 +2639,7 @@ export class Builder {
     if (actor.heal) return { owner, agent, bot: await this.actorBot(actor, ref), heal: actor.heal };
     const [named, open] = await Promise.all([
       this.actorBot(actor, ref).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))),
-      this.mounted(owner, agent),
+      this.mounted(actor),
     ]);
     // These tools work on the open bot only, so a name that is no bot of theirs ("camel-builder", "bot", a tool's name, a
     // misremembered id: ~160 failed calls 2026-10-24..28) means the bot at /bot. A name of another of their bots is
@@ -2536,7 +2660,7 @@ export class Builder {
    */
   private async openDraft(identity: RuntimeIdentity): Promise<DraftProject> {
     const actor = await this.actor(identity);
-    const open = await this.mounted(actor.owner, actor.agent);
+    const open = await this.mounted(actor);
     if (open === "none") throw new Error("No bot is open at /bot: open_bot first");
     if (open === "other" || (actor.bot !== undefined && open.id !== actor.bot)) throw new Error("/bot holds no draft of this person's bots: open_bot first");
     // Direct saves remain callable while background manager work continues.
@@ -2547,14 +2671,19 @@ export class Builder {
    * Open a bot: its draft (made now if it has none) mounted at /bot and recorded as the open bot, under the owner's
    * lock (forOwner) for just that. What the agent sees of it: its files, the start of its notes, its status and app.
    */
-  private async open(owner: string, agent: string, bot: { id: string; name: string }, signal?: AbortSignal) {
+  private async open({ owner, agent, v2 }: Pick<Actor, "owner" | "agent" | "v2">, bot: { id: string; name: string }, signal?: AbortSignal) {
     const volume = await this.drafts.volume(bot.id);
     const access = await this.accessTo(owner, bot);
     // Calls of one step run at once: the last mount must be the bot recorded. Background work keeps its mount too.
     await this.forOwner(owner, async sql => {
       // Its turn came after camelRun gave up on the call: nothing is changed for it.
       if (signal?.aborted) throw new Error("The call was cancelled before the bot was opened");
-      await mountDraft(this.lockedMounts, agent, volume, { mode: await this.draftMode(sql, owner, bot.id, volume.id) });
+      if (v2) {
+        if ((await this.ownerRoute(owner, sql))?.runtime !== "v2") throw new Error("Your builder moved. Open the bot again.");
+        await this.draftMode(sql, owner, bot.id, volume.id);
+      } else {
+        await mountDraft(this.lockedMounts, agent, volume, { mode: await this.draftMode(sql, owner, bot.id, volume.id) });
+      }
       await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
     });
     // A collaborator sees no secrets' names nor its inbound webhooks (their links let anyone post to it).
@@ -2775,7 +2904,7 @@ export class Builder {
     const caller = await this.caller(identity);
     const by = identity?.approval?.by;
     const from = by?.from;
-    const who = identity && isBuilderV2Identity(this.v2ByOwner.get(identity.subject)?.client.config, identity)
+    const who = caller.v2
       ? by?.id
       : typeof from === "string" ? from : from && typeof from === "object" && typeof (from as { id?: unknown }).id === "string" ? (from as { id: string }).id : typeof by?.actor === "string" ? by.actor : undefined;
     if (!identity?.approval || who !== caller.owner) throw new Error("This needs the person's own approval, which camelRun asks for in the chat");
@@ -3255,7 +3384,7 @@ export class Builder {
     const templates = this.config.templates !== false;
     const catalog = templates ? offeredCatalog() : [];
     const templateList = schema.Array(schema.String(), { description: `Template ids: ${catalog.map(entry => entry.id).join(", ")}` });
-    const useTemplate: Record<string, Tool> = templates ? {
+    const useTemplate: Partial<Record<"template_updates" | "update_templates" | "undo_template_update" | "use_template", Tool>> = templates ? {
       template_updates: tool({
         description: "Call this first when an owner asks to update the ready-made parts a template gave their bot (use_template's copies), or mentions a fix notice. Shows the bot's pending fixes and the changes to each file, including edits that need a manual merge, and whether its last update can be undone. `pages`: its modules' dashboard pages it never had (module ids), which the update adds with the two lines bot.ts needs, and why any isn't added (tell the owner). The owner may take the fixes without the pages: a page goes in only when update_templates names it. Tell the owner in plain words what would change; then update_templates applies it, and undo_template_update goes back. Reads only.",
         input: schema.Object({ bot }),
@@ -3356,8 +3485,9 @@ export class Builder {
         description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, its secrets' names (ctx.secrets), and whether it is the one open at /bot.${this.config.madeWithOff === true ? " Owned bots include madeWith (shown, why, until, price, plan); needsLook means give it a look with set_bot_profile before taking the line off." : ""} Then the bots deleted in the last 2 days (deleted): who deleted each and when`,
         input: schema.Object({}),
         execute: async (_args, context) => {
-          const { owner, agent } = await this.caller(context.identity);
-          const [listed, open, deleted] = await Promise.all([bots.list(owner, undefined, { ownServers: true }), this.mounted(owner, agent), this.deleted(owner)]);
+          const caller = await this.caller(context.identity);
+          const { owner } = caller;
+          const [listed, open, deleted] = await Promise.all([bots.list(owner, undefined, { ownServers: true }), this.mounted(caller), this.deleted(owner)]);
           // A collaborator sees neither secrets' names nor the owner's made-with prices (src/api/sharing.ts).
           const owned = listed.slice(0, MAX_BOTS).filter(entry => entry.sharing?.role !== "collaborator");
           const [secrets, madeWith, needsLook] = await Promise.all([
@@ -3389,10 +3519,10 @@ export class Builder {
         description: `Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files (the first ${OPEN_LIMITS.files}), the start of its NOTES.md, its status, its own Discord app and its secrets' names. testServer says which real server its test channel copies, or madeUp. check, save and preview work on the open bot only.`,
         input: schema.Object({ bot }),
         execute: async (args, context) => {
-          const { owner, agent } = await this.caller(context.identity);
-          const found = await this.botFor(owner, args.bot);
+          const caller = await this.caller(context.identity);
+          const found = await this.botFor(caller.owner, args.bot);
           // Direct editing stays available alongside background manager work.
-          return this.open(owner, agent, found, context.signal);
+          return this.open(caller, found, context.signal);
         },
       }),
       work_on_bot: tool({
@@ -3765,7 +3895,7 @@ export class Builder {
                 made = { template: { error: error instanceof DraftWriteError ? `The bot is made. ${message}` : `${message.replace(/\.$/, "")}. The bot is made, from the starter: call use_template once that is fixed` } };
               }
             }
-            try { return { created: true, ...kept, ...how, opened: true, ...await this.open(caller.owner, caller.agent, kept.bot, context.signal), ...made }; }
+            try { return { created: true, ...kept, ...how, opened: true, ...await this.open(caller, kept.bot, context.signal), ...made }; }
             catch (error) { return { created: true, ...kept, ...how, opened: false, openError: `${(error as Error).message}. It is made: open it with open_bot.`, ...made }; }
           });
         },

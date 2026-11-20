@@ -70,6 +70,13 @@ describe("a change in words", () => {
     expect(words("banned", { byTeam: true, reason: "spam" }, team)).not.toContain("spam");
     expect(changeWords(change("banned", { byTeam: true, reason: "spam" }, team)).note).toBeNull();
   });
+  it("says the camelBots team published a version to fix its database, naming nobody and never the reason", () => {
+    const team = { by: null, via: null };
+    expect(words("migrations_restored", { version: 7, byTeam: true }, team)).toBe("The camelBots team published version [7] to fix its database");
+    expect(words("migrations_restored", { byTeam: true }, team)).toBe("The camelBots team published version [?] to fix its database");
+    expect(words("migrations_restored", { version: 7, byTeam: true, reason: "dropped steps" }, team)).not.toContain("dropped steps");
+    expect(changeWords(change("migrations_restored", { version: 7, byTeam: true }, team)).note).toBeNull();
+  });
 });
 
 describe("rows and days", () => {

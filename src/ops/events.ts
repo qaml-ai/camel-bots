@@ -44,6 +44,8 @@ export type OpsEventKind =
   | "agent_definition_limit"
   // The definitions sweep deleted what nothing used (POST /ops/definitions): how many.
   | "definitions_swept"
+  // The team's repair of a bot's dropped database steps (POST /ops/repair/migrations, not a dry run): who, why, how it went.
+  | "migrations_restored"
   // The category graph's round (src/ops/prompt-categories.ts): prompts put in a node, and what that cost.
   | "prompt_categories_run"
   // camelRun refused a run for the tenant's busy agents at once (429 BUSY_AGENT_LIMIT): where (bot turn, preview, the

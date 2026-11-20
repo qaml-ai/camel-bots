@@ -32,7 +32,7 @@ test("S4: a busy topic check says to try again, an exhausted one says AI rounds 
     rig.decide = decideFailing(BUDGET).decide;
     assert.equal(reply(await rig.command("trivia play", { topic: "volcanoes" }, { user: bo })), "AI rounds are off for today. Pick a category instead, or try again tomorrow.");
     assert.equal(roundRow(rig), undefined, "no lobby on an unchecked topic");
-    assert.equal(rig.query("select 1 from trivia_usage").length, 0, "no AI round was used up");
+    assert.equal(rig.query<{ n: number }>("select coalesce(sum(ai_rounds), 0) as n from trivia_usage")[0]!.n, 0, "no AI round was used up");
     assert.equal(wrote, 0);
     // The check works again: the round starts.
     rig.decide = decideWith(0.97);
