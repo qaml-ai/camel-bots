@@ -887,7 +887,7 @@ export class Builder {
     }
   }
 
-  private async onSend({ auth, text, data, request }: SendEvent, runtime: "v1" | "v2") {
+  private async onSend({ auth, text, data }: SendEvent, runtime: "v1" | "v2") {
     const refuse = (status: number, code: string, message: string) => new Response(JSON.stringify({ error: { code, message } }), { status, headers: { "content-type": "application/json" } });
     if (await this.runtimeForOwner(auth.userId) !== runtime) {
       throw refuse(409, "builder_moved", "Your builder moved. Reload this conversation before sending.");
@@ -898,7 +898,7 @@ export class Builder {
       console.error(JSON.stringify({ type: "builder_token_refused", owner: auth.userId, via: "web" }));
       throw refuse(400, "token_in_message", TOKEN_IN_MESSAGE);
     }
-    const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId), "web", true, request.signal);
+    const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId), "web");
     // With paid credits on, free_ai_used tells the web chat to offer Buy credits without reading the words.
     if (refused) throw refuse(429, refused.credit && this.config.paidCredits ? "free_ai_used" : "builder_limit", refused.text);
     // Other keys pasted are hidden (the web app hides them before sending, and tells the person; this is for any other
@@ -1613,9 +1613,10 @@ export class Builder {
    * kept for the team's dashboard: the bucket's day, less what previews and drawings spent of it (their own row,
    * builder_preview_spend), as the builder's (builder_spend_daily; recordBuilderSpend, not waited for). A read that
    * fails lets the message through (camelRun still refuses it if it must). A banned account (src/app/bans.ts) is
-   * refused first, before anything is read or counted.
+   * refused first, before anything is read or counted. Tenant balances for our v2 builder connections are service
+   * accounting. A verified v2 route still checks the account ban and message rate above.
    */
-  async admit(owner: string, agent: string, source: BuilderSource | "heal", count = true, signal?: AbortSignal): Promise<Refusal | null> {
+  async admit(owner: string, agent: string, source: BuilderSource | "heal", count = true): Promise<Refusal | null> {
     const { db } = this.config;
     const { rows: [account] } = await db.query("select banned_at from users where id = $1", [owner]);
     if (account?.banned_at) return { text: ACCOUNT_BANNED, credit: false };
@@ -1627,10 +1628,7 @@ export class Builder {
       return { text: `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, credit: false };
     }
     const v2 = await this.v2ForAgent(agent);
-    if (v2?.config.owner === owner) {
-      if ((await v2.billing(signal)).balanceUsd <= 0) return { text: "Your builder v2 credit is used up.", credit: false };
-      return count ? this.counted(owner, source) : null;
-    }
+    if (v2?.config.owner === owner) return count ? this.counted(owner, source) : null;
     let user;
     try {
       user = await this.config.credits.today(owner, [BUILDER_BUCKET], AbortSignal.timeout(INPUTS_CALL_MS));

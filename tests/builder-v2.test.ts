@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, userAgentKey } from "../src/api/builder.ts";
 import { BuilderV2, builderV2FromEnv, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME } from "../src/app/builder-v2.ts";
+import { ACCOUNT_BANNED } from "../src/app/bans.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { nodeListener } from "../src/discord/http.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -28,6 +29,36 @@ test("the deployment secret accepts the original entry and rejects conflicting c
   assert.throws(() => builderV2FromEnv("invalid"), /Invalid BUILDER_V2_CANARY/);
   assert.deepEqual(builderV2TenantFromEnv(JSON.stringify(config)), { tenantId: config.tenantId, apiKey: config.apiKey });
   assert.throws(() => builderV2TenantFromEnv('{"tenantId":"test","apiKey":" "}'), /Invalid BUILDER_V2_TENANT/);
+});
+
+test("v2 builder admission is independent of the platform balance while account and rate limits still apply", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const owner = config.owner;
+  const alias = "client_" + "a".repeat(40);
+  const billed: string[] = [];
+  const transport: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    assert.equal(new URL(request.url).pathname, "/v2/billing");
+    billed.push(request.headers.get("authorization")!);
+    return Response.json({ balanceUsd: 0, usage: [] });
+  };
+  const builder = new Builder({ db, bots: {} as never, auth: {} as never, credits: {} as never, publicUrl,
+    camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: transport },
+    v2Tenant: config, v2Canary: [other], limits: { messages: 1 },
+  });
+  await db.query("insert into users (id, name) values ($1, 'Shared owner'), ($2, 'Isolated owner')", [owner, other.owner]);
+  await db.query(`insert into builder_agents (owner, agent, setup, runtime, v2_agent) values
+    ($1, $2, '', 'v2', $3), ($4, $5, '', 'v2', null)`, [owner, alias, config.agentId, other.owner, other.agentId]);
+  assert.equal(await builder.admit(owner, alias, "web", false), null);
+  assert.equal(await builder.admit(owner, alias, "mcp", false), null);
+  assert.equal(await builder.admit(owner, alias, "dm"), null);
+  assert.match((await builder.admit(owner, alias, "web"))?.text ?? "", /the most camel-builder takes/);
+  assert.equal(await builder.admit(other.owner, other.agentId, "web", false), null);
+  assert.equal(await builder.admit(other.owner, other.agentId, "mcp", false), null);
+  await db.query("update users set banned_at=now() where id=$1", [other.owner]);
+  assert.deepEqual(await builder.admit(other.owner, other.agentId, "dm"), { text: ACCOUNT_BANNED, credit: false });
+  assert.deepEqual(billed, []);
 });
 
 test("the app routes two isolated builders and verifies their signed tools", async () => {
