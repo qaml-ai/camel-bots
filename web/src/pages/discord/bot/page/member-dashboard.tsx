@@ -1,5 +1,6 @@
 import { useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
 import { Inbox } from "lucide-react";
+import { isPageNode } from "@shared/pages";
 import type { BotPageSummary, BotPageView, PageScope } from "@/api/pages";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -38,9 +39,10 @@ export interface MemberDashboardProps extends Pick<DashboardFrameProps, "bot" | 
   manages: string | null;
   /**
    * What a manager's Settings block draws in place of the server's settings form: the Activity's card that opens them
-   * on the web. Keep it the same function across draws.
+   * on the web. `alone`: the block is all there is on a page titled Settings (the one a bot is given), so the card
+   * leaves out its own title rather than say it twice. Keep it the same function across draws.
    */
-  settingsCard?: () => ReactNode;
+  settingsCard?: (alone: boolean) => ReactNode;
   /** The bot's own errors, in full: its owner's (the Activity, where its owner has no other view). */
   isOwner?: boolean;
   /** A live page fetches its data again while it is shown (the Activity, D11). */
@@ -63,6 +65,8 @@ export function MemberDashboard({ pagesId, scope, bot, pages, shown, onPage, ser
   const view = usePageView(pagesId, shown, scope, settled);
   const toPage = (page: string) => (page === shown ? onPage(page) : guard.leave(() => onPage(page)));
   const toServer = onServer ? (server: string) => (server === guild ? onServer(server) : guard.leave(() => onServer(server))) : undefined;
+  const open = pages.data?.find(page => page.id === shown);
+  const settingsTitle = !!open && (open.generated === true || [t("Settings"), "Settings"].some(words => words.toLowerCase() === open.title.trim().toLowerCase()));
 
   let body: ReactNode;
   if (pages.isError) body = <LoadError onRetry={() => void pages.refetch()} />;
@@ -75,7 +79,7 @@ export function MemberDashboard({ pagesId, scope, bot, pages, shown, onPage, ser
     </div></div>;
   } else if (view.isError) body = <LoadError onRetry={() => void view.refetch()} />;
   else if (!view.data) body = <PageLoading />;
-  else body = <Surface key={`${guild}:${shown}:${view.data.version}`} pagesId={pagesId} scope={scope} botName={bot.name} manages={manages} settingsCard={settingsCard} isOwner={isOwner} live={live} view={view.data} reload={() => void view.refetch()} />;
+  else body = <Surface key={`${guild}:${shown}:${view.data.version}`} pagesId={pagesId} scope={scope} botName={bot.name} manages={manages} settingsCard={settingsCard} settingsTitle={settingsTitle} isOwner={isOwner} live={live} view={view.data} reload={() => void view.refetch()} />;
 
   return <div className={cn("flex h-dvh flex-col bg-background", className)} style={style}><UnsavedGuarded guard={guard}>
     <div className="min-h-0 flex-1 overflow-auto">
@@ -98,15 +102,20 @@ export function MemberDashboard({ pagesId, scope, bot, pages, shown, onPage, ser
   </UnsavedGuarded></div>;
 }
 
-/** A loaded page, drawn for someone in its server: never with the owner's tools, and Settings only for the server's manager. */
-function Surface({ pagesId, scope, botName, manages, settingsCard, isOwner, live, view, reload }: { pagesId: string; scope: PageScope; botName: string; manages: string | null; settingsCard?: () => ReactNode; isOwner: boolean; live?: boolean; view: BotPageView; reload: () => void }) {
+/**
+ * A loaded page, drawn for someone in its server: never with the owner's tools, and Settings only for the server's
+ * manager. `settingsTitle`: the page is titled Settings, so a Settings block that is its only block is `alone`.
+ */
+function Surface({ pagesId, scope, botName, manages, settingsCard, settingsTitle, isOwner, live, view, reload }: { pagesId: string; scope: PageScope; botName: string; manages: string | null; settingsCard?: (alone: boolean) => ReactNode; settingsTitle: boolean; isOwner: boolean; live?: boolean; view: BotPageView; reload: () => void }) {
   const { guild, code, activity } = scope;
   // Kept by its parts, so a new scope object from the caller doesn't make a new host.
   const kept = useMemo<PageScope>(() => ({ guild, preview: false, ...(code ? { code } : {}), ...(activity ? { activity } : {}) }), [guild, code, activity]);
+  const blocks = view.tree.root.c ?? [];
+  const alone = settingsTitle && blocks.length === 1 && isPageNode(blocks[0]) && blocks[0].t === "Settings";
   const renderSettings = useCallback((fields?: readonly string[]) => {
     if (!manages || !guild) return null;
-    return settingsCard ? settingsCard() : <ServerSettingsForm guild={guild} bot={manages} fields={fields} onSaved={reload} />;
-  }, [guild, manages, settingsCard, reload]);
+    return settingsCard ? settingsCard(alone) : <ServerSettingsForm guild={guild} bot={manages} fields={fields} onSaved={reload} />;
+  }, [guild, manages, settingsCard, alone, reload]);
   const host = usePageSource(pagesId, view, kept, { isOwner, renderSettings, reload, botName, live });
   return <PageView host={host} />;
 }

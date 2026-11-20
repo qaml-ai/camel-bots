@@ -95,8 +95,11 @@ test("No bot yet: Pick a bot lists the server's bots by picture and name, and th
   await expect(page.getByText("Pebble", { exact: true }).first()).toBeVisible();
   await expect(pages(page).getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByText("Admin", { exact: true })).toBeVisible();
-  // The Settings page a bot is given: the same card.
-  await expect(page.getByRole("button", { name: "Open settings" })).toBeVisible();
+  // The Settings page a bot is given: the same card, without its own title, since the page's tab says Settings.
+  const settings = page.getByRole("region", { name: "Settings" });
+  await expect(settings.getByRole("button", { name: "Open settings" })).toBeVisible();
+  await expect(settings.getByText("Change this bot's settings on the web.")).toBeVisible();
+  await expect(settings.getByRole("heading")).toHaveCount(0);
 });
 
 test("Switch bot, where the server menu sits: the picker over the page, the bot on screen checked; another one opens", async ({ page }) => {

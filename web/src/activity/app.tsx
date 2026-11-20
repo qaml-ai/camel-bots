@@ -161,7 +161,7 @@ function BotScreen({ session, bot, user, guild, page }: { session: ActivitySessi
   const bots = useBots(session);
   const [picked, setPicked] = useState<string | null>(null);
   const guard = useUnsavedGuard();
-  const settingsCard = useCallback(() => <SettingsCard onOpen={() => session.openLink(settingsUrl(bot, guild))} />, [session, bot, guild]);
+  const settingsCard = useCallback((alone: boolean) => <SettingsCard untitled={alone} onOpen={() => session.openLink(settingsUrl(bot, guild))} />, [session, bot, guild]);
   return <MemberDashboard
     className="act-screen"
     pagesId={id}
@@ -182,13 +182,14 @@ function BotScreen({ session, bot, user, guild, page }: { session: ActivitySessi
 
 /**
  * A manager's `<Settings/>` (and the Settings page a bot is given): no settings in an Activity yet, so a card, in a
- * page's own card look, that opens them on the web through Discord's "leaving Discord" step.
+ * page's own card look, that opens them on the web through Discord's "leaving Discord" step. `untitled`: it is alone
+ * on a page titled Settings, whose tab already says so.
  */
-function SettingsCard({ onOpen }: { onOpen: () => void }) {
+function SettingsCard({ onOpen, untitled }: { onOpen: () => void; untitled: boolean }) {
   const { t } = useI18n();
   return <section className="dash-card" aria-label={t("Settings")}>
     <div className="dash-card-head"><div className="dash-card-words">
-      <h3 className="dash-card-title">{t("Settings")}</h3>
+      {untitled ? null : <h3 className="dash-card-title">{t("Settings")}</h3>}
       <p className="dash-card-note">{t("Change this bot's settings on the web.")}</p>
     </div></div>
     <div className="dash-card-body"><div className="dash-btns">
