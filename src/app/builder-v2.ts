@@ -82,6 +82,8 @@ interface V2Input {
 
 interface V2Run {
   id: string;
+  agentId?: string;
+  actor?: string;
   idempotencyKey: string | null;
   startedAt: number;
   status: "queued" | "running" | "input_required" | "completed" | "failed" | "cancelled";
@@ -313,12 +315,32 @@ export class BuilderV2 {
     ));
   }
 
+  /** The stored request key of the signed native run, for tool authorization. */
+  async toolRequestKey(id: string, signal: AbortSignal): Promise<string | null> {
+    const run = await this.call<V2Run>(this.agentPath + "/runs/" + encodeURIComponent(id), undefined, signal);
+    if (run?.id !== id || run.agentId !== this.config.agentId || (run.idempotencyKey !== null && typeof run.idempotencyKey !== "string")) {
+      throw new CamelRunError(502, "Could not verify the builder's current run");
+    }
+    return run.idempotencyKey;
+  }
+
   async send(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal) {
-    const run = await this.call<V2Run>(this.agentPath + "/runs", {
-      prompt: input.text, idempotencyKey: input.requestId, whileRunning: input.whileRunning,
-      files: input.files, spendLimitUsd: input.spendLimit?.usd, wait: false,
-    }, signal);
+    const run = await this.start(input, signal);
     return record(run, this.remember(run));
+  }
+
+  async sendManagerNotice(input: { text: string; requestId: string }, signal: AbortSignal) {
+    const run = await this.start({ ...input, whileRunning: "queue" }, signal, this.config.owner);
+    if (!run?.id || run.agentId !== this.config.agentId || run.idempotencyKey !== input.requestId || run.actor !== this.config.owner) {
+      throw new CamelRunError(502, "Could not verify delivery of the manager's answer");
+    }
+  }
+
+  private start(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal, actor?: string) {
+    return this.call<V2Run>(this.agentPath + "/runs", {
+      prompt: input.text, idempotencyKey: input.requestId, whileRunning: input.whileRunning,
+      files: input.files, spendLimitUsd: input.spendLimit?.usd, actor, wait: false,
+    }, signal);
   }
 
   async request(id: string, wait = 0, signal?: AbortSignal): Promise<RequestRecord> {

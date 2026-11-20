@@ -23,7 +23,7 @@ import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_TOOLS, workerAudience } from "./bot-workers.ts";
-import { BotManagers, managerAudience, personWords } from "./bot-managers.ts";
+import { BotManagers, managerAudience, personWords, type ManagerNotice } from "./bot-managers.ts";
 import { Sharing, botAccess, workedBy, type BotAccess } from "./sharing.ts";
 import { changesVia } from "./bot-changes.ts";
 import { failureGroups } from "../ops/heal.ts";
@@ -695,6 +695,7 @@ export class Builder {
     this.managers = new BotManagers({
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
       tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot), dayUsed: () => this.dayUsed(), workers: this.workers,
+      sendNotice: notice => this.sendManagerNotice(notice),
       ...(config.model ? { model: config.model } : {}), ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
@@ -834,6 +835,34 @@ export class Builder {
       "select owner, runtime, agent, v2_agent from builder_agents where agent = $1 and runtime = 'v2' and v2_agent is not null", [agent],
     );
     return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch) : undefined;
+  }
+
+  private async sendManagerNotice({ originalBuilder, owner, requestId, body }: ManagerNotice) {
+    await this.forOwner(owner, async sql => {
+      // The row lock also coordinates with a cutover that updates the route directly.
+      const { rows: [row] } = await sql.query<BuilderRoute>("select runtime, agent, v2_agent from builder_agents where owner = $1 for share", [owner]);
+      if (row?.runtime === "hold") throw builderMoving();
+      const id = encodeURIComponent(row?.agent ?? originalBuilder);
+      if (row?.runtime !== "v2") {
+        await this.operatorCall("POST", `/v1/agents/${id}/prompt`, { ...await body(sql), requestId }, LOCKED_CALL_MS, "give camel-builder the manager agent's answer");
+        return;
+      }
+      const destination = new BuilderV2(this.v2Config(owner, row), this.config.camelRun.fetch ?? fetch);
+      const signal = AbortSignal.timeout(LOCKED_CALL_MS);
+      if (row.agent !== destination.config.agentId) {
+        // A legacy prompt may have committed before the app recorded delivery and the builder moved.
+        const receipt = await this.operatorCall("GET", `/v1/agents/${id}/requests/${encodeURIComponent(requestId)}`, undefined,
+          LOCKED_CALL_MS, "check the manager answer's previous delivery", 1).catch((error: { status?: number; refusal?: string }) => {
+          if (error.status === 404 && error.refusal === "Unknown request") return undefined;
+          throw new ApiError(503, "builder_notice_receipt_unavailable", "Could not verify the manager answer's previous delivery");
+        }) as RequestRecord | undefined;
+        if (receipt?.id === requestId && receipt.method === "prompt") return;
+        if (receipt !== undefined) throw new ApiError(503, "builder_notice_receipt_unavailable", "Invalid manager answer delivery receipt");
+      }
+      const { text } = await body(sql);
+      signal.throwIfAborted();
+      await destination.sendManagerNotice({ text, requestId }, signal);
+    });
   }
 
   async assertCurrentRuntime(owner: string, agent: string, sql?: Sql): Promise<void> {
@@ -2590,17 +2619,27 @@ export class Builder {
    * (a `<bot-manager>` notice, src/api/bot-managers.ts, or the run resuming it): its words are the manager agent's, so
    * nothing there is the person asking. They ask in a message of their own, a run that isn't one.
    */
-  private async notFromManager(identity: RuntimeIdentity | undefined, what: string) {
+  private async notFromManager(identity: RuntimeIdentity | undefined, caller: Pick<Actor, "owner" | "v2">, what: string) {
     let request = identity?.requestId;
-    if (!request || !identity?.agent) return;
-    // A run resuming a turn once its cards were answered: the turn it resumed (camelRun's record says), a few deep.
-    for (let hops = 0; request.startsWith("resume_") && hops < 5; hops++) {
-      const record = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(identity.agent)}/requests/${encodeURIComponent(request)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run")
-        .catch(() => null) as RequestRecord | null;
-      if (!record?.suspension) break;
-      request = record.suspension;
+    if (caller.v2) {
+      const row = await this.ownerRoute(caller.owner);
+      const config = row?.runtime === "v2" ? this.v2Config(caller.owner, row) : undefined;
+      if (!config || !identity || !isBuilderV2Identity(config, identity) || !request) {
+        throw new ApiError(503, "builder_run_unavailable", "Could not verify the builder's current run");
+      }
+      const key = await new BuilderV2(config, this.config.camelRun.fetch ?? fetch).toolRequestKey(request, AbortSignal.timeout(LOCKED_CALL_MS));
+      // A resumed v2 turn retains its run and key. The compatibility Worker prefixes legacy request keys.
+      request = key?.replace(/^v1-compat:/, "");
+    } else {
+      if (!request || !identity?.agent) return;
+      for (let hops = 0; request.startsWith("resume_") && hops < 5; hops++) {
+        const record = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(identity.agent)}/requests/${encodeURIComponent(request)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run")
+          .catch(() => null) as RequestRecord | null;
+        if (!record?.suspension) break;
+        request = record.suspension;
+      }
     }
-    if ((await this.config.db.query("select 1 from manager_briefs where notice = $1", [request])).rowCount) {
+    if (request && (await this.config.db.query("select 1 from manager_briefs where notice = $1", [request])).rowCount) {
       throw new Error(`This turn answers a manager agent's answer, not the person, so you can't ${what} in it. Tell them what you'd do, and do it once they ask in their own message.`);
     }
   }
@@ -3370,7 +3409,7 @@ export class Builder {
         needsApproval: true,
         execute: async (args, context) => {
           const caller = await this.approvedCaller(context.identity);
-          await this.notFromManager(context.identity, "change its Made with camelAI line");
+          await this.notFromManager(context.identity, caller, "change its Made with camelAI line");
           return this.once(context, caller, "set_made_with", async () => {
             const found = await this.botById(caller.owner, args.bot);
             await this.ownerOnly(caller.owner, found, "change its Made with camelAI line, since taking it off uses the owner's credits");
@@ -3931,7 +3970,8 @@ export class Builder {
           voice: schema.Optional(schema.String({ description: `Its voice in voice calls (the person hears and picks them in its Settings → Voice): ${BOT_VOICES.map(voice => `${voice.id} (${voice.gender}, ${voice.description.toLowerCase()})`).join(", ")}. ctx.voice.join's voice wins over it. For an accent, say it in the persona or ctx.voice.join's style` })),
         }),
         execute: async (args, context) => {
-          const { owner } = await this.caller(context.identity);
+          const caller = await this.caller(context.identity);
+          const { owner } = caller;
           const found = await this.botFor(owner, args.bot);
           const app = (await db.query("select app from discord_bots where bot = $1", [found.id])).rows[0]?.app as string | null;
           // A new emoji is its picture (in place of an uploaded one) on its own colour: the colour picked for the old one
@@ -3950,7 +3990,7 @@ export class Builder {
           }
           if (app && args.name !== undefined) {
             await this.ownerOnly(owner, found, "rename its Discord app");
-            await this.notFromManager(context.identity, "rename its Discord app");
+            await this.notFromManager(context.identity, caller, "rename its Discord app");
             await bots.updateApp(owner, app, { name: args.name });
           }
           if (Object.values(patch).some(value => value !== undefined)) {
@@ -4194,8 +4234,9 @@ export class Builder {
         description: "Run a bot under one of the person's own Discord apps (`app`: its id; ready, and running no other bot), where it takes the app's name and its commands become the app's own (/roll), or back under the camel app (`app`: null), where it keeps its name. Its channels stay; needsAdding lists the servers its app still has to be added to, with a link for each to share (back on the camel app, the person adds it from the bot's page).",
         input: schema.Object({ bot, app: schema.Union([schema.String(), schema.Null()], { description: "An app's id (list_apps), or null for the camel app" }) }),
         execute: async (args, context) => {
-          const { owner } = await this.caller(context.identity);
-          await this.notFromManager(context.identity, "move it to another Discord app");
+          const caller = await this.caller(context.identity);
+          const { owner } = caller;
+          await this.notFromManager(context.identity, caller, "move it to another Discord app");
           const { appId } = parsed(S.SetBotApp, { appId: args.app });
           const found = await this.botFor(owner, args.bot);
           await this.ownerOnly(owner, found, "change its Discord app");
@@ -4239,8 +4280,9 @@ export class Builder {
         description: "Switch on the Message Content intent of a bot's own Discord app (or `app`'s), so it can read ordinary messages: needed when the bot has a message handler for more than mentions. Discord lets an app do it itself until it needs Discord's privileged-intent review; then the person applies in the Developer Portal. Bots on the camel app have it already.",
         input: schema.Object({ bot: schema.Optional(bot), app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })) }),
         execute: async (args, context) => {
-          const { owner } = await this.caller(context.identity);
-          await this.notFromManager(context.identity, "switch on Message Content");
+          const caller = await this.caller(context.identity);
+          const { owner } = caller;
+          await this.notFromManager(context.identity, caller, "switch on Message Content");
           const target = await this.appFor(owner, args, name => `${name} runs on Camel's app, which has Message Content already: nothing to switch on`);
           const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
           if (app.bot) await this.config.bots.changed(app.bot, owner, "app_settings", { app: app.applicationId, messageContent: "on" });
@@ -4275,8 +4317,9 @@ export class Builder {
           url: schema.Optional(schema.String({ description: "The stream's link, for a streaming activity; empty to clear" })),
         }),
         execute: async (args, context) => {
-          const { owner } = await this.caller(context.identity);
-          await this.notFromManager(context.identity, "change its Discord app's profile");
+          const caller = await this.caller(context.identity);
+          const { owner } = caller;
+          await this.notFromManager(context.identity, caller, "change its Discord app's profile");
           if ([args.description, args.activity, args.status, args.activityType, args.url].every(value => value === undefined)) throw new Error("Nothing to change: pass description, activity, status, activityType or url");
           const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on Camel's app: its name, picture, banner and About me in its servers are its look, set with set_bot_profile; its status and activity are camelBot's, shared by every Camel bot`);
           const app = await bots.updateApp(owner, target.app.applicationId, {

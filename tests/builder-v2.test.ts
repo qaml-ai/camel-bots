@@ -7,6 +7,7 @@ import { Builder, userAgentKey } from "../src/api/builder.ts";
 import { BuilderV2, builderV2FromEnv, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME } from "../src/app/builder-v2.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { nodeListener } from "../src/discord/http.ts";
+import { readManagerAnswer } from "../src/shared/manager-answer.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const config = {
@@ -17,6 +18,133 @@ const other = {
 };
 const publicUrl = "https://bots.example";
 const toolsUrl = publicUrl + "/builder/mcp/v2";
+
+test("a manager answer follows the builder's placement and its native run cannot authorize a Discord app rename", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
+  const bot = "0000000000000001";
+  const legacy = "client_" + "a".repeat(40);
+  const legacyPath = `/v1/agents/${legacy}`;
+  const nativePath = `/v2/agents/${config.agentId}/runs`;
+  const prior = "mb_old_answer";
+  const delivered = "mb_migrated_answer";
+  const legacyReceipts = new Set<string>();
+  const noticeStatuses = new Map<string, string>();
+  const nativeRuns = new Map<string, { id: string; idempotencyKey: string; agentId: string; actor: string; status: "queued" }>();
+  let loss = true, archiveAvailable = true, wrongTarget = false, wrongActor = false, revokeOnRead = false, renames = 0;
+  const paths: string[] = [];
+  const fetchRuntime: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/.well-known/jwks.json")) return runtime.fetch(input, init);
+    paths.push(`${init?.method} ${url.pathname}`);
+    const bearer = new Headers(init?.headers).get("authorization");
+    if (url.pathname === legacyPath + "/prompt") {
+      assert.equal(bearer, "Bearer v1-key");
+      const notice = JSON.parse(String(init?.body));
+      assert.equal(notice.requestId, prior);
+      assert.deepEqual(notice.from, { id: config.owner, name: "@mybot's manager" });
+      assert.deepEqual(notice.metadata, { brief: "mb_old" });
+      legacyReceipts.add(notice.requestId);
+      return Response.json({ id: notice.requestId, state: "running" });
+    }
+    if (url.pathname.startsWith(legacyPath + "/requests/")) {
+      assert.equal(bearer, "Bearer v1-key");
+      const id = url.pathname.split("/").at(-1)!;
+      if (!archiveAvailable) return Response.json({ error: "The archive is unavailable" }, { status: 503 });
+      if (legacyReceipts.has(id)) return Response.json({ id, method: "prompt", state: "completed" });
+      if (revokeOnRead) await db.query("update app_bots set owner = $1 where bot = $2", [other.owner, bot]);
+      return Response.json({ error: "Unknown request" }, { status: 404 });
+    }
+    assert.equal(bearer, "Bearer " + config.apiKey);
+    if (url.pathname === nativePath) {
+      const run = JSON.parse(String(init?.body));
+      assert.equal(run.actor, config.owner);
+      assert.equal(run.whileRunning, "queue");
+      const answer = readManagerAnswer(run.prompt);
+      assert.ok(answer);
+      assert.equal(answer.briefId + "_answer", run.idempotencyKey);
+      noticeStatuses.set(run.idempotencyKey, answer.status);
+      let record = nativeRuns.get(run.idempotencyKey);
+      if (!record) {
+        record = { id: `run_${nativeRuns.size}`, idempotencyKey: run.idempotencyKey, agentId: config.agentId, actor: run.actor, status: "queued" };
+        nativeRuns.set(run.idempotencyKey, record);
+        if (loss) { loss = false; throw new TypeError("response lost after admission"); }
+      }
+      return Response.json(wrongActor ? { ...record, actor: other.owner } : record);
+    }
+    assert.ok(url.pathname.startsWith(nativePath + "/"));
+    const id = url.pathname.split("/").at(-1)!;
+    const record = [...nativeRuns.values()].find(run => run.id === id);
+    return Response.json({ id, idempotencyKey: record?.idempotencyKey ?? "person-message", agentId: wrongTarget ? other.agentId : config.agentId });
+  };
+  const builder = new Builder({
+    db, bots: { updateApp: async () => { renames++; }, get: async () => ({ name: "renamed" }) } as never,
+    auth: {} as never, credits: {} as never, publicUrl,
+    camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchRuntime }, v2Tenant: config,
+  });
+  await db.query("insert into users (id, name) values ($1, 'Test owner'), ($2, 'New owner')", [config.owner, other.owner]);
+  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status)
+    values ('test-app', $1, 'test-app', 'mybot', 'test', 'test', 'ready')`, [config.owner]);
+  await db.query("insert into discord_bots (bot, name, app) values ($1, 'mybot', 'test-app')", [bot]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, config.owner]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'hold', $3)", [config.owner, legacy, config.agentId]);
+  const brief = async (id: string) => db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, output)
+    values ($1, $2, 'manager-test', $3, $4, $1, $1 || '_answer', 'task', 'prompt', 'ended', '{"status":"completed"}')`, [id, bot, config.owner, legacy]);
+  await brief("mb_old");
+  assert.equal(await builder.managers.step("mb_old"), false);
+  assert.deepEqual(paths, []);
+  await db.query("update builder_agents set runtime = 'v1'");
+  assert.equal(await builder.managers.step("mb_old"), true);
+  await db.query("update manager_briefs set state = 'ended' where id = 'mb_old'"); // app ack lost before the route switched
+  await db.query("update builder_agents set runtime = 'v2'");
+  assert.equal(await builder.managers.step("mb_old"), true);
+  assert.equal(nativeRuns.size, 0);
+
+  await brief("mb_migrated");
+  archiveAvailable = false;
+  assert.equal(await builder.managers.step("mb_migrated"), false);
+  assert.equal(nativeRuns.size, 0);
+  archiveAvailable = true;
+  assert.equal(await builder.managers.step("mb_migrated"), false); // native ack lost after acceptance
+  assert.equal(await builder.managers.step("mb_migrated"), true);
+  assert.deepEqual([...nativeRuns.keys()], [delivered]);
+  assert.equal(paths.filter(path => path === `POST ${nativePath}`).length, 2);
+  assert.equal(paths.filter(path => path === `POST ${legacyPath}/prompt`).length, 1);
+
+  // The signer supplies a native run ID. Only the bound native runtime's stored request key classifies its origin.
+  const call = async (id: string) => {
+    const token = await runtime.token({ agent: config.agentId, subject: config.owner, actor: config.owner,
+      tenant: config.tenantId, context: { builder: "user" } }, toolsUrl, { claims: { req: id } });
+    const response = await builder.toolServerV2(new Request(toolsUrl, { method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "update_bot", arguments: { bot, name: "renamed" } } }),
+    }));
+    return response.json();
+  };
+  assert.match(JSON.stringify(await call(nativeRuns.get(delivered)!.id)), /answers a manager agent's answer/);
+  wrongTarget = true;
+  assert.match(JSON.stringify(await call("run_person")), /Could not verify the builder's current run/);
+  assert.equal(renames, 0);
+  wrongTarget = false;
+  assert.match(JSON.stringify(await call("run_person")), /renamed/);
+  assert.equal(renames, 1);
+
+  await brief("mb_revoked");
+  revokeOnRead = true;
+  assert.equal(await builder.managers.step("mb_revoked"), true);
+  assert.equal(noticeStatuses.get("mb_revoked_answer"), "stopped");
+
+  // New-native IDs have no legacy receipt to check.
+  await db.query("update builder_agents set agent = v2_agent");
+  await brief("mb_native");
+  paths.length = 0;
+  wrongActor = true;
+  assert.equal(await builder.managers.step("mb_native"), false);
+  wrongActor = false;
+  assert.equal(await builder.managers.step("mb_native"), true);
+  assert.deepEqual(paths, [`POST ${nativePath}`, `POST ${nativePath}`]);
+});
 
 test("the deployment secret accepts the original entry and rejects conflicting cohort entries", () => {
   assert.deepEqual(builderV2FromEnv(JSON.stringify(config)), [config]);
