@@ -238,18 +238,18 @@ test("a bot never released is not_live; one with nothing longer is nothing; an u
   await assert.rejects(repair.repair("nobody", { dryRun: true, ...by }), { status: 404, code: "not_found" });
 });
 
-test("failures7d counts its failed events with a migration error in the last 7 days, and their servers", async () => {
+test("failures24h counts its failed events with a migration error in the last 24 hours, and their servers", async () => {
   const bot = await newBot(TRADE_CORE), other = await newBot(TRADE_CORE);
   await event(bot, false, REMOVED, 0, "g1");
-  await event(bot, false, `Error: ${REMOVED} (step 3)`, 2, "g2");
-  await event(bot, false, REMOVED, 6.5, "g1");
-  await event(bot, false, "Migration 3 changed after it was applied", 1, null);
-  await event(bot, false, REMOVED, 8, "g3"); // too old
+  await event(bot, false, `Error: ${REMOVED} (step 3)`, 0.5, "g2");
+  await event(bot, false, REMOVED, 0.9, "g1");
+  await event(bot, false, "Migration 3 changed after it was applied", 0.2, null);
+  await event(bot, false, REMOVED, 1.5, "g3"); // too old
   await event(bot, true, REMOVED, 0, "g4"); // not a failure
   await event(bot, false, "TypeError: x is undefined", 0, "g5"); // another error
   await event(other, false, REMOVED, 0, "g6"); // another bot's
   const view = await repairWith(passes).repair.repair(bot, { dryRun: true, ...by });
-  assert.equal(view.failures7d, 4);
+  assert.equal(view.failures24h, 4);
   assert.deepEqual([...view.failingServers!].sort(), ["g1", "g2"]);
 });
 
@@ -285,7 +285,7 @@ export default { message: bot.message };
   assert.equal((await repair.repair(bot, { dryRun: true, ...by })).status, "nothing");
 });
 
-test("scan lists the bots it would repair and those in conflict, and failing bots it can't fix as unfixed", async () => {
+test("scan takes the bots failing on their steps in the last day: those it would repair, those in conflict, and those it can't fix", async () => {
   const scanDb = (await testDatabase()).pool();
   await scanDb.query("insert into users (id, name) values ('owner', 'Owner')");
   const restorable = await newBot(TRADE_CORE, 7, scanDb);
@@ -293,11 +293,16 @@ test("scan lists the bots it would repair and those in conflict, and failing bot
   const stuck = await newBot([{ ...SERVER, migrations: ["a", "b"] }, { ...SERVER, migrations: ["a", "b"] }], 2, scanDb);
   const plain = await newBot([SERVER, SERVER], 2, scanDb);
   const fine = await newBot([{ ...SERVER, migrations: ["a"] }, { ...SERVER, migrations: ["a", "b"] }], 2, scanDb);
-  await newBot([{ ...SERVER, migrations: ["a", "b"] }, SERVER], null, scanDb); // never released: not scanned
+  const unreleased = await newBot([{ ...SERVER, migrations: ["a", "b"] }, SERVER], null, scanDb);
   // v2 has more steps but its publish failed (live is still v1): never a source.
   const unpublished = await newBot([SERVER, { ...SERVER, migrations: STEPS }], 1, scanDb);
+  // Steps to put back, but nothing failing today: not listed.
+  const quiet = await newBot(TRADE_CORE, 7, scanDb), earlier = await newBot(TRADE_CORE, 7, scanDb);
   for (let i = 0; i < 3; i++) await event(restorable, false, REMOVED, 0, `g${i}`, scanDb);
+  await event(conflict, false, REMOVED, 0, "g6", scanDb);
   await event(stuck, false, REMOVED, 0, "g9", scanDb);
+  await event(unreleased, false, REMOVED, 0, "g5", scanDb);
+  await event(earlier, false, REMOVED, 2, "g4", scanDb);
   await event(plain, false, "Migration 1 changed after it was applied", 0, null, scanDb);
   await event(fine, false, "TypeError: nope", 0, "g8", scanDb);
   await event(unpublished, false, REMOVED, 0, "g7", scanDb);
@@ -308,16 +313,18 @@ test("scan lists the bots it would repair and those in conflict, and failing bot
     sources: async () => { checked.push("sources"); return null; } });
   const scan = await repair.scan();
   assert.equal(scan.dryRun, true);
-  assert.equal(scan.scanned, 5, "the released bots with steps");
-  assert.deepEqual(scan.bots.map(view => [view.bot, view.status, view.failures7d]), [[restorable, "restorable", 3], [conflict, "conflict", 0]]);
+  assert.equal(scan.scanned, 6, "the bots failing on their steps in the last day");
+  assert.deepEqual(scan.bots.map(view => [view.bot, view.status, view.failures24h]), [[restorable, "restorable", 3], [conflict, "conflict", 1]]);
   assert.deepEqual(scan.bots[0]!.restores, [{ field: "migrations", live: 0, restored: 12, from: 5 }]);
   assert.deepEqual([...scan.bots[0]!.failingServers!].sort(), ["g0", "g1", "g2"]);
   assert.match(scan.bots[1]!.reason!, /^v2 and v1 have different migrations/);
-  assert.deepEqual(scan.unfixed.map(view => [view.bot, view.status, view.live, view.failures7d, view.reason]), [
+  assert.deepEqual(scan.unfixed.map(view => [view.bot, view.status, view.live, view.failures24h, view.reason]), [
     [stuck, "nothing", 2, 1, "No other version has more database steps that start with v2's."],
     [plain, "nothing", 2, 1, "None of its versions has database steps."],
+    [unreleased, "nothing", null, 1, "It has no live version."],
     [unpublished, "nothing", 1, 1, "No other version has more database steps that start with v1's."],
   ]);
+  assert.ok(![quiet, earlier].some(bot => [...scan.bots, ...scan.unfixed].some(view => view.bot === bot)));
   assert.deepEqual(checked, [], "no code is read or built");
-  assert.equal((await scanDb.query("select count(*)::int as n from bot_versions")).rows[0].n, 20);
+  assert.equal((await scanDb.query("select count(*)::int as n from bot_versions")).rows[0].n, 34);
 });

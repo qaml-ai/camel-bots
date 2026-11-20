@@ -16,12 +16,16 @@ import { restoreEdit, restorePlan, restoredManifest, stepsRow, type RestorePlan,
  * the live one with only the steps changed, or nothing is released. bot_changes records it as the team's
  * ("migrations_restored", with the reason, which its owner never sees).
  *
- * A dry run says what would change. For one bot it also runs the checks on the edited code; for every bot (no bot
- * named) it applies the rule alone, with each bot's recent migration failures.
+ * A dry run says what would change. For one bot it also runs the checks on the edited code; with no bot named it applies
+ * the rule alone to every bot failing on its steps in the last day (`scan`).
  */
 
-/** Errors a database gives when a version dropped or changed a step it ran (LocalDb.migrate). */
-const FAILED_SQL = `not ok and at > now() - interval '7 days'
+/**
+ * Errors a database gives when a version dropped or changed a step it ran (LocalDb.migrate), in the last day: a week of
+ * every bot's events takes longer than production's 30 s statement limit (60 s on 2026-11-20); a day takes under one.
+ * A bot with dropped steps fails every event in the servers that ran them, so a day finds the ones that matter.
+ */
+const FAILED_SQL = `not ok and at > now() - interval '24 hours'
   and (error like '%Migrations are append-only%' or error like '%changed after it was applied%')`;
 
 /**
@@ -63,8 +67,8 @@ export interface RepairView {
   reason?: string;
   /** Per list: how many steps the live version has, how many after the repair, and the version they come from. */
   restores?: Array<{ field: StepsField; live: number; restored: number; from: number }>;
-  /** Events that failed with a migration error in the last 7 days (as recorded), and the servers they were in. */
-  failures7d: number;
+  /** Events that failed with a migration error in the last 24 hours (as recorded), and the servers they were in. */
+  failures24h: number;
   failingServers?: string[];
   problems?: string[];
   /** The repaired version. */
@@ -114,7 +118,7 @@ export class MigrationRepair {
     const { rows: [failed] } = await db.query(`select count(*)::int as n, coalesce(array_agg(distinct guild) filter (where guild is not null), '{}') as guilds
       from bot_events where bot = $1 and ${FAILED_SQL}`, [bot]);
     const view: RepairView = { bot, name: about.name ?? null, owner: about.owner ?? null, live: about.live ?? null, status: "nothing",
-      failures7d: failed?.n ?? 0, failingServers: (failed?.guilds ?? []) as string[] };
+      failures24h: failed?.n ?? 0, failingServers: (failed?.guilds ?? []) as string[] };
     if (about.live === null || about.live === undefined) return { ...view, status: "not_live", reason: "The bot was never released." };
     const { rows } = await db.query(`select v.version, v.manifest->>'storage' as storage, v.manifest->'migrations' as migrations,
       v.manifest->'sharedMigrations' as shared from bot_versions v where v.bot = $1 and ${WAS_LIVE_SQL} order by v.version`, [bot]);
@@ -152,42 +156,42 @@ export class MigrationRepair {
   }
 
   /**
-   * Every bot with database steps, by the rule alone (no code is read or built): those it would put steps back on, those
-   * whose longer lists conflict, and those failing with migration errors it can't fix. Changes nothing.
+   * Every bot failing on its database steps in the last day, by the rule alone (no code is read or built): those it
+   * would put steps back on, those whose longer lists conflict, and those it can't fix. Changes nothing. Only those
+   * bots' versions are read: checking every version's manifest for steps takes longer than the 30 s statement limit
+   * (44 s for 50,835 versions on 2026-11-20). A bot whose dropped steps fail nothing today isn't listed.
    */
   async scan(): Promise<{ dryRun: true; scanned: number; bots: RepairView[]; unfixed: RepairView[] }> {
     const { db } = this.deps;
-    const { rows } = await db.query(`select v.bot, v.version, v.manifest->>'storage' as storage, v.manifest->'migrations' as migrations,
-        v.manifest->'sharedMigrations' as shared, r.version as live, d.name, b.owner
-      from bot_versions v join bot_releases r using (bot) join app_bots b using (bot) left join discord_bots d using (bot)
-      where v.bot in (select bot from bot_versions where manifest ? 'migrations' or manifest ? 'sharedMigrations') and ${WAS_LIVE_SQL}
-      order by v.bot, v.version`);
     const { rows: failedRows } = await db.query(`select bot, count(*)::int as n, coalesce(array_agg(distinct guild) filter (where guild is not null), '{}') as guilds
       from bot_events where ${FAILED_SQL} group by bot`);
     const failures = new Map(failedRows.map(row => [row.bot as string, { n: row.n as number, guilds: row.guilds as string[] }]));
+    const { rows } = await db.query(`select v.bot, v.version, v.manifest->>'storage' as storage, v.manifest->'migrations' as migrations,
+        v.manifest->'sharedMigrations' as shared, r.version as live, d.name, b.owner, ${WAS_LIVE_SQL} as was_live
+      from bot_versions v join bot_releases r using (bot) join app_bots b using (bot) left join discord_bots d using (bot)
+      where v.bot = any($1::text[])
+      order by v.bot, v.version`, [[...failures.keys()]]);
     const byBot = new Map<string, typeof rows>();
     for (const row of rows) byBot.set(row.bot, [...(byBot.get(row.bot) ?? []), row]);
     const bots: RepairView[] = [], unfixed: RepairView[] = [];
-    for (const [bot, versions] of byBot) {
-      const first = versions[0]!;
-      const live = versions.find(row => row.version === first.live);
-      if (!live) continue;
-      const plan = await this.planOf(bot, { version: live.version, manifest: steps(live) }, versions.map(row => ({ version: row.version as number, manifest: steps(row) })));
-      const failed = failures.get(bot);
-      const view: RepairView = { bot, name: first.name ?? null, owner: first.owner ?? null, live: live.version, status: "nothing",
-        failures7d: failed?.n ?? 0, ...(failed ? { failingServers: failed.guilds } : {}) };
+    for (const [bot, failed] of failures) {
+      const versions = byBot.get(bot) ?? [];
+      const live = versions.find(row => row.version === row.live);
+      let about = versions[0];
+      if (!about) ({ rows: [about] } = await db.query("select d.name, b.owner, r.version as live from app_bots b left join discord_bots d using (bot) left join bot_releases r using (bot) where b.bot = $1", [bot]));
+      const view: RepairView = { bot, name: about?.name ?? null, owner: about?.owner ?? null, live: about?.live ?? null, status: "nothing",
+        failures24h: failed.n, failingServers: failed.guilds };
+      if (!live || !versions.some(row => Array.isArray(row.migrations) || Array.isArray(row.shared))) {
+        unfixed.push({ ...view, reason: live ? "None of its versions has database steps." : "It has no live version." });
+        continue;
+      }
+      const wasLive = versions.filter(row => row.was_live).map(row => ({ version: row.version as number, manifest: steps(row) }));
+      const plan = await this.planOf(bot, { version: live.version, manifest: steps(live) }, wasLive);
       if (plan.status === "restore") bots.push({ ...view, status: "restorable", restores: summary(plan.restores) });
       else if (plan.status === "conflict") bots.push({ ...view, status: "conflict", reason: plan.reason });
-      else if (failed) unfixed.push({ ...view, reason: plan.reason });
+      else unfixed.push({ ...view, reason: plan.reason });
     }
-    // Failing bots whose versions never had steps aren't in the first query; they are what the repair can't fix either.
-    for (const [bot, failed] of failures) {
-      if (byBot.has(bot)) continue;
-      const { rows: [about] } = await db.query("select d.name, b.owner, r.version as live from app_bots b left join discord_bots d using (bot) left join bot_releases r using (bot) where b.bot = $1", [bot]);
-      unfixed.push({ bot, name: about?.name ?? null, owner: about?.owner ?? null, live: about?.live ?? null, status: "nothing",
-        reason: "None of its versions has database steps.", failures7d: failed.n, failingServers: failed.guilds });
-    }
-    const order = (a: RepairView, b: RepairView) => b.failures7d - a.failures7d || a.bot.localeCompare(b.bot);
-    return { dryRun: true, scanned: byBot.size, bots: bots.sort(order), unfixed: unfixed.sort(order) };
+    const order = (a: RepairView, b: RepairView) => b.failures24h - a.failures24h || a.bot.localeCompare(b.bot);
+    return { dryRun: true, scanned: failures.size, bots: bots.sort(order), unfixed: unfixed.sort(order) };
   }
 }

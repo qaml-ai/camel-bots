@@ -115,7 +115,7 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
   `creator reject-video <user> <videoId> [--reason not_about_camelbot|missing_basics|not_found|not_new|not_yours|other] [--note TEXT]` (creator decisions and limits), `public off <bot> [--remove] [reason...]` (turns off a public link and optionally removes and blocks its other servers), `public unblock <bot>` (lifts a team block; leaves the link off), `ban user <id> [reason...]` and `ban bot <id|name> [reason...]`
   (ban an account and its bots, or one bot: docs/operations/bans.md), `unban user <id> [reason...]` and `unban bot <id|name> [reason...]`
   (lift them; a bot stays paused), `repair migrations <bot> [--dry-run] [reason...]` (puts back database steps a live
-  version dropped, as a new version; `--dry-run` alone lists every bot it would fix), `dms pause <app> <reason...>` and `dms resume <app> [note...]`
+  version dropped, as a new version; `--dry-run` alone lists the bots failing on their steps in the last 24 hours), `dms pause <app> <reason...>` and `dms resume <app> [note...]`
   (pause or resume every DM from that app; `dms` reads the current stops), `picture remove <id> [reason...]` (deletes a page picture and records who removed it and why),
   and `definitions --apply` (deletes unused agent definitions). `pictures <bot|server|user>` only reads picture rows (no links or bytes). `bans` only reads (what is banned
   now, and the history). Run those only with the operator's own words, when they ask.

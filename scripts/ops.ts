@@ -47,7 +47,7 @@
 //   scripts/ops.ts repair migrations <bot> [reason...]  put back the database steps a bot's live version dropped, which its
 //                                              servers already ran, as a new version through the normal checks (a write)
 //   scripts/ops.ts repair migrations <bot> --dry-run    what it would put back, with the checks run on the edited code
-//   scripts/ops.ts repair migrations --dry-run          every bot it would fix, and those failing that it can't (reads only)
+//   scripts/ops.ts repair migrations --dry-run          bots failing on their steps in 24 hours: what it would fix, and can't (reads only)
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
@@ -520,7 +520,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     // `--dry` (heal's spelling) is a dry run too; any other flag left over is a typo, never a reason or a real repair.
     const dryRunAsked = dryRun || dry;
     if (what !== "migrations" || (!bot && !dryRunAsked) || [bot, ...words].some(word => word?.startsWith("--"))) {
-      die("usage: scripts/ops.ts repair migrations <bot> [--dry-run] [reason...], or repair migrations --dry-run (every bot)");
+      die("usage: scripts/ops.ts repair migrations <bot> [--dry-run] [reason...], or repair migrations --dry-run (every failing bot)");
     }
     const why = words.join(" ") || reason || "";
     const result = await get("repair/migrations", { method: "POST", body: { ...(bot ? { bot } : {}), dryRun: dryRunAsked, ...(why ? { reason: why } : {}) } }, 300_000);
@@ -530,16 +530,16 @@ const commands: Record<string, () => Promise<void> | void> = {
     const live = (row: any) => row.live === null ? "never" : `v${row.live}`;
     if (!bot) {
       const fixable = result.bots.filter((row: any) => row.status === "restorable"), conflicts = result.bots.filter((row: any) => row.status === "conflict");
-      console.log(`A dry run: nothing changed. ${result.scanned} bots have database steps: ${fixable.length} it would fix, ${conflicts.length} conflicts, ${result.unfixed.length} failing that it can't fix.`);
-      table("would fix (most failures first)", fixable.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), restores: restores(row), failures7d: row.failures7d, servers: servers(row) })), 80);
-      table("conflicts (a person decides)", conflicts.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures7d: row.failures7d, reason: row.reason })), 100);
-      table("failing with migration errors it can't fix", result.unfixed.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures7d: row.failures7d, servers: servers(row), reason: row.reason })), 80);
+      console.log(`A dry run: nothing changed. ${result.scanned} bots failed on their database steps in the last 24 hours: ${fixable.length} it would fix, ${conflicts.length} conflicts, ${result.unfixed.length} failing that it can't fix.`);
+      table("would fix (most failures first)", fixable.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), restores: restores(row), failures24h: row.failures24h, servers: servers(row) })), 80);
+      table("conflicts (a person decides)", conflicts.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures24h: row.failures24h, reason: row.reason })), 100);
+      table("failing with migration errors it can't fix", result.unfixed.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures24h: row.failures24h, servers: servers(row), reason: row.reason })), 80);
       return;
     }
     kv({
       bot: result.name ? `@${result.name} (${result.bot})` : result.bot, owner: result.owner, live: live(result),
       status: result.status === "restorable" ? "restorable (a dry run: nothing changed)" : result.status, restores: restores(result) || null,
-      "failures 7d": `${result.failures7d}${servers(result) ? ` in ${servers(result)}` : ""}`, reason: result.reason,
+      "failures 24h": `${result.failures24h}${servers(result) ? ` in ${servers(result)}` : ""}`, reason: result.reason,
       ...(result.version ? { "new version": `v${result.version}` } : {}), ...(result.publishWarning ? { warning: result.publishWarning } : {}),
     });
     if (result.problems?.length) table("problems", result.problems.map((problem: string) => ({ problem })), 120);
