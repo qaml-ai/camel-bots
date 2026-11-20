@@ -17,6 +17,7 @@ import { maskSecrets } from "../shared/secrets.ts";
 import { noServerHelp } from "../shared/no-server.ts";
 import type { TestServerCounter, TestServerKind } from "../app/test-server-counts.ts";
 import { CamelRun, type RequestRecord } from "../app/camelrun.ts";
+import { BuilderReadUnavailable, readBuilder } from "../app/builder-read.ts";
 import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, isBuilderV2Identity, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
@@ -716,7 +717,7 @@ export class Builder {
         await this.ensureAgent(auth.userId);
         return this.setup();
       },
-      onSend: event => this.onSend(event, "v1"),
+      onSend: event => this.beforeChatSend(event, "v1"),
       // children: the chat watches each worker's own stream with it (its line's steps, wherever the worker runs).
       browserToken: { ttlSeconds: 900, redact: ["usage.cost"], scopes: ["events", "state", "history", "inputs", "children"] },
       // Behind a proxy the request's own URL is not the app's: name the app's origin.
@@ -742,7 +743,7 @@ export class Builder {
         await assertAccountNotBanned(config.db, session.user.id);
         return { userId: session.user.id, name: session.user.name };
       },
-      onSend: event => this.onSend(event, "v2"),
+      onSend: event => this.beforeChatSend(event, "v2"),
       allowedOrigins: [new URL(config.publicUrl).origin],
     });
     return { client, chat };
@@ -873,7 +874,18 @@ export class Builder {
    * when it is theirs (the model never sees metadata). The text is the person's own, led by what they tried in their
    * bots' test channels since their last message (previewNews).
    */
-  private async onSend({ auth, text, data }: SendEvent, runtime: "v1" | "v2") {
+  private async beforeChatSend(event: SendEvent, runtime: "v1" | "v2") {
+    try { return await this.onSend(event, runtime); }
+    catch (error) {
+      // The SDK preserves a Response, while an unknown hook error becomes an untyped 500.
+      if (error instanceof BuilderReadUnavailable) throw new Response(JSON.stringify({ error: { code: error.code, message: error.message } }), {
+        status: error.status, headers: { "content-type": "application/json", "retry-after": "1" },
+      });
+      throw error;
+    }
+  }
+
+  private async onSend({ auth, text, data, request }: SendEvent, runtime: "v1" | "v2") {
     const refuse = (status: number, code: string, message: string) => new Response(JSON.stringify({ error: { code, message } }), { status, headers: { "content-type": "application/json" } });
     if (await this.runtimeForOwner(auth.userId) !== runtime) {
       throw refuse(409, "builder_moved", "Your builder moved. Reload this conversation before sending.");
@@ -884,7 +896,7 @@ export class Builder {
       console.error(JSON.stringify({ type: "builder_token_refused", owner: auth.userId, via: "web" }));
       throw refuse(400, "token_in_message", TOKEN_IN_MESSAGE);
     }
-    const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId), "web");
+    const refused = await this.admit(auth.userId, await this.ensureAgent(auth.userId), "web", true, request.signal);
     // With paid credits on, free_ai_used tells the web chat to offer Buy credits without reading the words.
     if (refused) throw refuse(429, refused.credit && this.config.paidCredits ? "free_ai_used" : "builder_limit", refused.text);
     // Other keys pasted are hidden (the web app hides them before sending, and tells the person; this is for any other
@@ -1601,7 +1613,7 @@ export class Builder {
    * fails lets the message through (camelRun still refuses it if it must). A banned account (src/app/bans.ts) is
    * refused first, before anything is read or counted.
    */
-  async admit(owner: string, agent: string, source: BuilderSource | "heal", count = true): Promise<Refusal | null> {
+  async admit(owner: string, agent: string, source: BuilderSource | "heal", count = true, signal?: AbortSignal): Promise<Refusal | null> {
     const { db } = this.config;
     const { rows: [account] } = await db.query("select banned_at from users where id = $1", [owner]);
     if (account?.banned_at) return { text: ACCOUNT_BANNED, credit: false };
@@ -1614,7 +1626,7 @@ export class Builder {
     }
     const v2 = await this.v2ForAgent(agent);
     if (v2?.config.owner === owner) {
-      if ((await v2.billing()).balanceUsd <= 0) return { text: "Your builder v2 credit is used up.", credit: false };
+      if ((await v2.billing(signal)).balanceUsd <= 0) return { text: "Your builder v2 credit is used up.", credit: false };
       return count ? this.counted(owner, source) : null;
     }
     let user;
@@ -1696,13 +1708,18 @@ export class Builder {
   async budget(owner: string, tell = false): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; freeLow?: string }> {
     const v2 = await this.activeV2(owner);
     if (v2 && v2.client.config.legacyAgentId === undefined) {
-      const { balanceUsd, usage } = await v2.client.billing();
+      const { balanceUsd, usage } = await v2.client.billing().catch(error => {
+        if (error instanceof BuilderReadUnavailable) throw new ApiError(error.status, error.code, error.message, undefined, 1);
+        throw error;
+      });
       const today = new Date().toISOString().slice(0, 10);
       const spentUsd = usage.filter(row => row.day === today).reduce((total, row) => total + row.costUsd, 0);
       return { dailyUsd: Math.max(0, balanceUsd) + spentUsd, spentUsd, previewsUsd: 0 };
     }
+    const deadline = AbortSignal.timeout(15_000);
     const [user, previews, drawings] = await Promise.all([
-      this.config.credits.today(owner, [BUILDER_BUCKET]).catch(error => {
+      readBuilder("credits", deadline, () => this.config.credits.today(owner, [BUILDER_BUCKET], deadline)).catch(error => {
+        if (error instanceof BuilderReadUnavailable) throw new ApiError(error.status, error.code, error.message, undefined, 1);
         const status = (error as { status?: number }).status;
         if (status === 503 || status === 429) throw new ApiError(503, "busy", "Couldn't read today's spend just now. Try again in a moment.");
         throw error;

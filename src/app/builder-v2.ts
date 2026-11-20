@@ -3,6 +3,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { AgentInput, Message } from "@camelai/run";
 import type { RuntimeIdentity } from "@camelai/run/server";
 import { AGENT_FILE_PATH, CamelRunError, type EventFrame, type RequestRecord } from "./camelrun.ts";
+import { BuilderReadUnavailable, readBuilder } from "./builder-read.ts";
 
 /** One isolated builder. Values come from the server's deployment secret. */
 export interface BuilderV2Tenant {
@@ -243,21 +244,28 @@ function projectMessage(row: V2Message, requestId?: string): Message {
 }
 
 async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetcher(BUILDER_V2_RUNTIME + path, {
-    method,
-    headers: {
-      authorization: "Bearer " + apiKey,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
-    redirect: "error",
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
-    throw new CamelRunError(response.status, payload?.error?.message ?? "Builder v2 returned HTTP " + response.status, payload?.error?.code);
-  }
-  return response.json() as Promise<T>;
+  const deadline = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
+  const request = async () => {
+    const response = await fetcher(BUILDER_V2_RUNTIME + path, {
+      method,
+      headers: {
+        authorization: "Bearer " + apiKey,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: deadline,
+      redirect: "error",
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
+      throw new CamelRunError(response.status, payload?.error?.message ?? "Builder v2 returned HTTP " + response.status, payload?.error?.code);
+    }
+    return response.json() as Promise<T>;
+  };
+  if (method !== "GET") return request();
+  const operation = path === "/billing" ? "billing" : path.includes("/history?") ? "history" : path.includes("/runs/") ? "request"
+    : path.endsWith("/inputs") ? "inputs" : path.includes("/repos/") ? "repo" : "state";
+  return readBuilder(operation, deadline, request);
 }
 
 /** The server-side client for the one builder. The v2 tenant key stays here. */
@@ -374,8 +382,8 @@ export class BuilderV2 {
     return this.call(this.agentPath + "/abort", {}, signal);
   }
 
-  billing() {
-    return this.call<{ balanceUsd: number; usage: Array<{ day: string; costUsd: number }> }>("/billing");
+  billing(signal?: AbortSignal) {
+    return this.call<{ balanceUsd: number; usage: Array<{ day: string; costUsd: number }> }>("/billing", undefined, signal);
   }
 
   async history(before: string, limit: number, signal?: AbortSignal) {
@@ -755,7 +763,7 @@ export class BuilderV2 {
       if (request.method === "POST" && url.pathname === path + "/abort") return Response.json(await this.abort(signal));
       throw new CamelRunError(404, "Unknown builder v2 chat operation");
     } catch (error) {
-      if (!(error instanceof CamelRunError)) throw error;
+      if (!(error instanceof CamelRunError) && !(error instanceof BuilderReadUnavailable)) throw error;
       return Response.json({ error: error.message, code: error.code }, { status: error.status });
     }
   };
