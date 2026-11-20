@@ -165,7 +165,7 @@ For the A/B, run the same tasks twice on one checkout, `BUILDER_TEMPLATES=on` an
 ### Activities
 
 Six tasks measure how camel-builder (and a shared bot's manager agent) learns about bot pages that open inside Discord
-as Activities (the guide variants are in the next section). Each is one line typed the way a vibe coder types, plus the
+as Activities (the guide variants it compared are under Variants). Each is one line typed the way a vibe coder types, plus the
 usual ask-nothing ending, and its bot is the newest the person has (`pick`), since none is named.
 
 | Task | Asks for | Checks (`pass`) | Reports (apart from `pass`) |
@@ -227,11 +227,12 @@ the same model, prompt (`full`), guides and tools, on v1's runtime. Say so when 
 | `TASKS` | comma-separated, repeatable (`dicey,dicey`) | which tasks, in order. Every template task: `tmod,tcommunity,tadd,tcustom,twelcome,tlogs,tvoice,tgiveaways,tleveling,tannounce,tevents,tgames,tcharacter,thelpdesk,tnovel,tlate` |
 | `TASK_TIMEOUT_MS` | default 20 minutes | past it the turn is aborted and the task fails |
 
-The Activity guide variants (2026-11-20) are three branches off this harness, one worktree and one port each, since a
-guide's text is read from the docs at load: `act-e1-var-a` (the SDK reference's doc comments only), `act-e1-var-b` (a
-pointer line at the end of the `pages` guide and its own `activity` topic) and `act-e1-var-c` (B plus one always-loaded
-line in docs/bot-authoring.md). Each stays inside the size tests: a guide under 4,000 characters, the index at most
-2,500 (130 a line), the full prompt at most 18,500 and the lean worker prompt at most 6,000.
+The Activity guide variants (2026-11-20) were three local branches off this harness, one worktree and one port each,
+since a guide's text is read from the docs at load: `act-e1-var-a` (the SDK reference's doc comments only), `act-e1-var-b`
+(a pointer line at the end of the `pages` guide and its own `activity` topic) and `act-e1-var-c` (B plus one
+always-loaded line in docs/bot-authoring.md). Each stayed inside the size tests: a guide under 4,000 characters, the
+index at most 2,500 (130 a line), the full prompt at most 18,500 and the lean worker prompt at most 6,000. What shipped
+is A: the doc comments in src/runtime/bot-sdk.d.ts, with no guide or prompt text.
 
 A variant that lives on a PR branch runs from a checkout of that branch, one worktree per variant. Branches made
 after this harness was merged have it. On an older one, copy `scripts/builder-eval.ts` in. It loads lean's and
