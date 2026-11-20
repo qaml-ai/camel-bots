@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, userAgentKey } from "../src/api/builder.ts";
-import { BuilderV2, builderV2FromEnv, builderV2TenantFromEnv, BUILDER_V2_RUNTIME } from "../src/app/builder-v2.ts";
+import { BuilderV2, builderV2FromEnv, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME } from "../src/app/builder-v2.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -334,4 +334,191 @@ test("the v2 browser bridge starts a streaming reply and signals a failed run", 
     "tool_execution_start", "snapshot", "tool_execution_end", "snapshot", "builder_run_failed", "response",
   ]);
   assert.deepEqual(events.at(-2)?.data.event, { type: "builder_run_failed", requestId });
+});
+
+
+const eventsUrl = BUILDER_V2_CHAT_ORIGIN + "/v1/agents/" + config.agentId + "/events";
+const streamEncoder = new TextEncoder();
+const nativeEvent = (seq: number, runId: string, type: string, data: Record<string, unknown> = {}) =>
+  ({ seq, runId, type, data, createdAt: 1000 + seq });
+const packet = (event: ReturnType<typeof nativeEvent>) =>
+  "id: " + event.seq + "\nevent: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n";
+
+function nativeStream(signal?: AbortSignal, genericAbort = false) {
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) { stream = controller; },
+    cancel() { cancelled = true; },
+  });
+  if (genericAbort) signal?.addEventListener("abort", () => stream.error(new Error("generic upstream abort")), { once: true });
+  return {
+    response: new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8" } }),
+    write(text: string) { stream.enqueue(streamEncoder.encode(text)); },
+    end() { stream.close(); },
+    cancelled: () => cancelled,
+  };
+}
+
+test("a replacement builder viewer resumes the native subscription without sending the original request again", async () => {
+  const runId = "run_native";
+  const requestId = "same-builder-request";
+  const running = { id: runId, idempotencyKey: requestId, status: "running", startedAt: 1000, usage: { costUsd: 0 } };
+  const streams: ReturnType<typeof nativeStream>[] = [];
+  const cursors: string[] = [];
+  let sends = 0;
+  let pageCalls = 0;
+  let stateCalls = 0;
+  const fetchV2: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin + "/v2", BUILDER_V2_RUNTIME);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer " + config.apiKey);
+    assert.equal(init?.redirect, "error");
+    if (url.pathname.endsWith("/runs") && init?.method === "POST") {
+      sends++;
+      assert.equal(JSON.parse(String(init.body)).idempotencyKey, requestId);
+      return Response.json(running);
+    }
+    if (url.pathname.endsWith("/runs/" + runId)) return Response.json(running);
+    if (url.pathname.endsWith("/" + config.agentId)) {
+      stateCalls++;
+      return Response.json({ activeRunId: runId, lastRun: running });
+    }
+    assert.ok(url.pathname.endsWith("/events"));
+    if (url.searchParams.get("follow") === "1") {
+      assert.equal(headers.get("accept"), "text/event-stream");
+      cursors.push(url.searchParams.get("after")!);
+      const stream = nativeStream();
+      streams.push(stream);
+      return stream.response;
+    }
+    pageCalls++;
+    assert.equal(url.searchParams.get("after"), "latest");
+    return Response.json({ nextAfter: 1, events: [] });
+  };
+  const original = new BuilderV2(config, fetchV2);
+  await original.send({ text: "original turn", requestId });
+  const first = await original.chatFetch(eventsUrl);
+  assert.match(first.headers.get("content-type")!, /text\/event-stream/);
+  const firstReader = first.body!.getReader();
+  const decoder = new TextDecoder();
+  const read = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+    const item = await reader.read();
+    assert.equal(item.done, false);
+    return decoder.decode(item.value);
+  };
+  assert.match(await read(firstReader), /event: ready[\s\S]*id: 1[\s\S]*"type":"snapshot"[\s\S]*same-builder-request/);
+  streams[0]!.write(": heartbeat\n\n");
+  assert.equal(await read(firstReader), ": heartbeat\n\n");
+  const started = packet(nativeEvent(2, runId, "run_started"));
+  streams[0]!.write(started.slice(0, 17));
+  streams[0]!.write(started.slice(17) + packet(nativeEvent(3, runId, "text_delta", { delta: "first" })));
+  let firstText = "";
+  while (!firstText.includes('"delta":"first"')) firstText += await read(firstReader);
+  assert.match(firstText, /id: 2[\s\S]*"message_start"[\s\S]*id: 3[\s\S]*"delta":"first"/);
+  const lastEventId = [...firstText.matchAll(/^id: (\d+)$/gm)].at(-1)?.[1];
+  assert.equal(lastEventId, "3");
+  await firstReader.cancel();
+  assert.equal(streams[0]!.cancelled(), true);
+
+  const replacement = new BuilderV2(config, fetchV2);
+  const second = await replacement.chatFetch(eventsUrl, { headers: { "last-event-id": lastEventId! } });
+  const secondReader = second.body!.getReader();
+  assert.equal(await read(secondReader), "event: ready\ndata: {}\n\n");
+  streams[1]!.write(
+    packet(nativeEvent(3, runId, "text_delta", { delta: "old replay" })) +
+    packet(nativeEvent(4, runId, "text_delta", { delta: "continued" })) +
+    packet(nativeEvent(5, runId, "run_completed")),
+  );
+  const continued = await read(secondReader);
+  assert.doesNotMatch(continued, /old replay/);
+  assert.match(continued, /"message_start"[\s\S]*id: 4[\s\S]*"requestId":"same-builder-request"[\s\S]*"delta":"continued"/);
+  assert.match(continued, /id: 5\ndata: {"type":"response","id":"same-builder-request"}/);
+  assert.equal((continued.match(/"type":"response"/g) ?? []).length, 1);
+  await secondReader.cancel();
+  assert.equal(streams[1]!.cancelled(), true);
+  assert.deepEqual(cursors, ["1", "3"]);
+  assert.equal(sends, 1);
+  assert.equal(pageCalls, 1);
+  assert.equal(stateCalls, 1);
+});
+
+test("an empty browser poll waits on one subscription and rereads the canonical page after activity", async () => {
+  const runId = "run_wake";
+  const requestId = "same-request-on-wake";
+  const source = nativeStream();
+  let opened!: () => void;
+  const subscribed = new Promise<void>(resolve => { opened = resolve; });
+  const calls: string[] = [];
+  const page = [
+    nativeEvent(10, runId, "tool_call_start", { name: "bot__list_bots", callId: "tool" }),
+    nativeEvent(11, runId, "tool_call_end", { name: "bot__list_bots", callId: "tool", ok: true }),
+    nativeEvent(12, runId, "text_delta", { delta: "two events arrived" }),
+  ];
+  const v2 = new BuilderV2(config, async (input, init) => {
+    const url = new URL(String(input));
+    calls.push(url.pathname.endsWith("/events") ? url.search : "run");
+    if (url.pathname.endsWith("/runs/" + runId)) return Response.json({ id: runId, idempotencyKey: requestId });
+    assert.equal(url.searchParams.get("after"), "9");
+    if (url.searchParams.has("follow")) {
+      assert.equal(new Headers(init?.headers).get("accept"), "text/event-stream");
+      opened();
+      return source.response;
+    }
+    return Response.json(calls.length === 1 ? { events: [], nextAfter: 9 } : { events: page, nextAfter: 12 });
+  });
+  const response = v2.chatFetch(eventsUrl + "?poll=1&wait=2", { headers: { "last-event-id": "9" } });
+  await subscribed;
+  source.write(": heartbeat\r\n\r\n");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ["?after=9", "?after=9&follow=1"]);
+  source.write(packet(page[0]!));
+  const result = await response.then(value => value.json());
+  assert.equal(result.cursor, "12");
+  assert.deepEqual(result.events.map(({ data }: { data: { type: string; event?: { type: string } } }) => data.event?.type ?? data.type),
+    ["tool_execution_start", "snapshot", "tool_execution_end", "message_update"]);
+  assert.deepEqual(calls, ["?after=9", "?after=9&follow=1", "?after=9", "run"]);
+  assert.equal(source.cancelled(), true);
+});
+
+test("a browser poll distinguishes disconnect, early EOF, failed open and its own idle deadline", async t => {
+  for (const mode of ["client-abort", "early-eof", "failed-open", "deadline"] as const) {
+    await t.test(mode, async () => {
+      const downstream = new AbortController();
+      let stream: ReturnType<typeof nativeStream> | undefined;
+      let opened!: () => void;
+      const subscribed = new Promise<void>(resolve => { opened = resolve; });
+      const calls: string[] = [];
+      const v2 = new BuilderV2(config, async (input, init) => {
+        const url = new URL(String(input));
+        calls.push(url.search);
+        if (!url.searchParams.has("follow")) return Response.json({ nextAfter: 0, events: [] });
+        opened();
+        if (mode === "failed-open") return Response.json({ error: "upstream conflict" }, { status: 503 });
+        stream = nativeStream(init?.signal ?? undefined, mode === "deadline");
+        return stream.response;
+      });
+      const response = v2.chatFetch(eventsUrl + "?poll=1&wait=" + (mode === "deadline" ? "0.03" : "2"), {
+        headers: { "last-event-id": "0" }, signal: downstream.signal,
+      });
+      await subscribed;
+      if (mode === "early-eof") stream?.end();
+      if (mode === "client-abort") {
+        await new Promise(resolve => setImmediate(resolve));
+        downstream.abort();
+        await assert.rejects(response, { name: "AbortError" });
+        assert.equal(stream?.cancelled(), true);
+      } else if (mode === "deadline") {
+        const result = await response;
+        assert.equal(result.status, 200);
+        assert.deepEqual(await result.json(), { cursor: "0", events: [] });
+      } else {
+        const result = await response;
+        assert.equal(result.status, 502);
+        assert.match((await result.json()).error, mode === "early-eof" ? /ended unexpectedly/ : /Could not open/);
+      }
+      assert.deepEqual(calls, ["?after=0", "?after=0&follow=1"]);
+    });
+  }
 });
