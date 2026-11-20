@@ -23,9 +23,11 @@ Roblox's sign-in.
   (dev, tests) it uses camelBot. It asks for `identify` only and comes back through main sign-in's redirect
   (`/auth/discord/callback`, which every app the website signs in with lists), so it needs no portal change; that
   route hands states of kind `rblx` to the link page before main sign-in looks at them. It makes no camel bots account
-  or session. Like main sign-in it uses PKCE and a start cookie (`__Host-camel_rblx_start_<nonce>`, 30 minutes): it
-  finishes only in the browser it started in, so a link to someone else's finished step can't make a browser "be" that
-  Discord account and link it to the victim's Roblox account. Anywhere else the page says "Start again here". People
+  or session. Like main sign-in it uses PKCE and a start cookie (`__Host-camel_rblx_start`, 30 minutes, one at a
+  time): it finishes only in the browser it started in, so a link to someone else's finished step can't make a browser
+  "be" that Discord account and link it to the victim's Roblox account. Anywhere else the page says "Start again here"
+  and spends the code unread, so a copied link to that page is worth nothing either. Roblox's step does the same with
+  a code that comes back to the wrong browser (spent, its grant revoked). People
   who approved camelBot but never the sign-in app see Discord's consent screen once. Discord's token isn't revoked:
   Discord's revoke ends every token of the person's authorization of that app, and their website sign-in shares it.
 - **Rank changes** (`ctx.roblox.setRank`): manifest opt-in `robloxRanks` (on the publish card), with the group owner's
@@ -77,9 +79,12 @@ links made stay.
 - Linking fails at Roblox's step: `roblox_link` `roblox_exchange_failed` with Roblox's status. A 400/401 is the client
   id or secret (rotated in Roblox's dashboard?) or the redirect URL not matching exactly.
 - `roblox_wrong_person`: a sign-in finished in another Discord account's browser; refused by design.
-- `discord_other_browser`: Discord's step came back to a browser it didn't start in; refused by design ("Start
-  again here"). A phone that opens Discord's app and returns in another browser does this once; starting again from
-  that browser works. Many of them at once could be someone sending people their finished step.
+- `discord_other_browser` (with `spent`, `device`, `inApp`): Discord's step came back to a browser it didn't start in;
+  refused by design ("Start again here"). A phone that opens Discord's app and returns in another browser does this
+  once (main sign-in sees about 1 in 300); starting again from that browser works. Many of them at once could be
+  someone sending people their finished step.
+- `discord_exchange_failed` with Discord's `error`: `invalid_grant` is a used, expired or mismatched code (PKCE, the
+  redirect); `invalid_client` is the app's secret.
 - `discord_expired` with `reason`: `expired` (over 30 minutes), `old_state` (started before 2026-11-20, through the
   install callback), `other_app` (started with another Discord app, as when the sign-in app changes), `other_callback`.
   The page says to start over.

@@ -1,6 +1,7 @@
 // The Roblox link page and the website share Discord's sign-in app and callback.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { sealWith } from "../src/api/auth.ts";
 import { createNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
@@ -63,20 +64,23 @@ test("the Roblox link page asks the website's sign-in app who the person is", as
   assert.equal(authorize.searchParams.get("redirect_uri"), `${publicUrl}/auth/discord/callback`);
   assert.equal(authorize.searchParams.get("scope"), "identify");
   assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
-  const cookie = response.headers.getSetCookie().find(line => line.startsWith("__Host-camel_rblx_start_"));
+  const cookie = response.headers.getSetCookie().find(line => line.startsWith("__Host-camel_rblx_start="));
   assert.ok(cookie);
-  assert.match(cookie, /^__Host-camel_rblx_start_[\w-]{16}=[\w-]+;/);
+  assert.match(cookie, /^__Host-camel_rblx_start=[\w-]{43};/);
   const attributes = cookie.split("; ");
   for (const flag of ["Path=/", "Secure", "HttpOnly", "SameSite=Lax"]) assert.ok(attributes.includes(flag), flag);
   assert.doesNotMatch(cookie, /;\s*Domain=/i);
 });
 
-test("the Roblox callback identifies the browser without making a website account or session", async () => {
+test("the Roblox callback identifies the browser without making a website account or session, and leaves sign-in alone", async () => {
   const start = await startSignIn(base, "/roblox/link");
+  // The same browser has a main sign-in under way too.
+  const signingIn = await startSignIn(base);
   const count = exchanges().length;
-  const back = await callback(base, start, `ana:${start.state}`);
+  const back = await callback(base, start, `ana:${start.state}`, { cookies: `${start.cookies}; ${signingIn.cookies}` });
   assert.equal(back.status, 302);
   assert.equal(back.headers.get("location"), "/roblox/link");
+  assert.ok(!back.headers.getSetCookie().some(line => line.startsWith("__Host-camel_signin_") || line.startsWith("__Host-camel_hold=")), "sign-in's cookies untouched");
   const jar = cookiesOf(back, cookiesOf(start.response));
   assert.ok(jar.get("__Host-camel_rblx"));
   assert.equal(sessionOf(back), undefined);
@@ -85,15 +89,19 @@ test("the Roblox callback identifies the browser without making a website accoun
   assert.equal(form.get("client_id"), signin.clientId);
   assert.equal(form.get("client_secret"), signin.clientSecret);
   assert.equal(form.get("redirect_uri"), `${publicUrl}/auth/discord/callback`);
-  assert.ok(form.get("code_verifier"));
+  assert.equal(createHash("sha256").update(form.get("code_verifier")!).digest("base64url"), start.authorize.searchParams.get("code_challenge"), "PKCE pairs");
   assert.equal((await db.query("select id from users where id = $1", [people.ana.id])).rowCount, 0);
   const home = await fetch(`${base}/roblox/link`, { redirect: "manual", headers: { cookie: cookieHeader(jar) } });
   assert.equal(home.status, 200);
   assert.match(await home.text(), /You&#39;re @ana on Discord/);
   assert.ok(!discord.requests.some(req => req.path === "/oauth2/token/revoke"));
+  // The sign-in under way in that browser still finishes there, as the browser it started in.
+  const signedIn = await callback(base, signingIn, `ben:${signingIn.state}`);
+  assert.equal(signedIn.status, 302);
+  assert.ok(sessionOf(signedIn));
 });
 
-test("the Roblox callback asks another browser to start again", async () => {
+test("the Roblox callback asks another browser to start again, and spends its code there", async () => {
   const start = await startSignIn(base, "/roblox/link");
   const count = exchanges().length;
   const back = await callback(base, start, `ana:${start.state}`, { cookies: "" });
@@ -101,7 +109,9 @@ test("the Roblox callback asks another browser to start again", async () => {
   assert.match(await back.text(), /Start again here/);
   assert.ok(!back.headers.getSetCookie().some(line => line.startsWith("__Host-camel_rblx=")));
   assert.equal(sessionOf(back), undefined);
-  assert.equal(exchanges().length, count);
+  // Exchanged (with the sign-in app and the step's verifier) and dropped: a copied link to this page is worth nothing.
+  assert.equal(exchanges().length, count + 1);
+  assert.equal(new URLSearchParams(exchanges()[count]!.body).get("client_id"), signin.clientId);
 });
 
 test("main sign-in still signs in the starting browser and holds another browser's callback", async () => {

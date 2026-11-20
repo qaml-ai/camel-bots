@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { HostError } from "../discord/index.ts";
 import { cookies } from "./http.ts";
+import { browserOf } from "../ops/browser.ts";
 import { PAGE_STYLE, escape } from "./install-page.ts";
 import type { Roblox } from "../app/roblox.ts";
 import type { RobloxLink, RobloxLinks } from "../app/roblox-links.ts";
@@ -12,13 +13,15 @@ import type { RobloxLink, RobloxLinks } from "../app/roblox-links.ts";
  * 1. **Discord** says who they are: its sign-in with `identify` only, on the website's sign-in app (so it works while
  *    camelBot can't be approved), through the web sign-in's redirect (/auth/discord/callback, state kind `rblx`: no new
  *    redirect in Discord's portal, and no camel bots account made). It finishes only in the browser it started in (a
- *    start cookie, as main sign-in's) and uses PKCE. The answer is a cookie (`__Host-camel_rblx`, sealed, 30 minutes)
+ *    start cookie, as main sign-in's) and uses PKCE; a code that comes back anywhere else is spent unread, so a copied
+ *    callback link is worth nothing. The answer is a cookie (`__Host-camel_rblx`, sealed, 30 minutes)
  *    naming their Discord account. Discord's token is dropped at once, unrevoked: revoking it would end every token of
  *    the person's authorization of that app, their camel bots website sign-in's too.
  * 2. **Roblox** says which account is theirs: its OAuth 2.0 sign-in (`openid profile`, with PKCE) when camel has a
  *    Roblox app (ROBLOX_CLIENT_ID and ROBLOX_CLIENT_SECRET; without them the page offers only the code), or a code of
  *    words they put in their Roblox profile's About, which the page reads back. The state carries the Discord account
- *    and must match the cookie's, so nobody can finish a link in someone else's browser. Roblox's token is revoked as
+ *    and must match the cookie's, so nobody can finish a link in someone else's browser (a code that comes back to the
+ *    wrong browser is spent and its grant revoked, so it can't be copied to the right one). Roblox's token is revoked as
  *    soon as it said who they are: nothing of Roblox's is kept.
  * 3. The link (roblox_links) replaces any they had. The page shows it, says who sees it, and unlinks it.
  *
@@ -33,6 +36,8 @@ const CODE_PATH = `${LINK_PATH}/code`;
 const CHECK_PATH = `${LINK_PATH}/check`;
 const UNLINK_PATH = `${LINK_PATH}/unlink`;
 const WHO_COOKIE = "__Host-camel_rblx";
+/** The browser Discord's step started in: one at a time (a new step replaces it), so they never pile up. */
+const START_COOKIE = "__Host-camel_rblx_start";
 const CODE_COOKIE = "__Host-camel_rblx_code";
 /** How long the page knows who they are, and how long a step's state (Discord's, Roblox's, a code) lasts. */
 export const LINK_MS = 30 * 60_000;
@@ -109,8 +114,8 @@ const redirect = (location: string, setCookies: string[] = []) => {
   for (const line of setCookies) response.headers.append("set-cookie", line);
   return response;
 };
-/** The cookie that marks the browser a Discord step started in, one per step (its state's nonce: 16 characters). */
-const startCookieName = (nonce: unknown) => typeof nonce === "string" && /^[A-Za-z0-9_-]{16}$/.test(nonce) ? `__Host-camel_rblx_start_${nonce}` : null;
+/** A state's nonce: 16 base64url characters. */
+const isNonce = (nonce: unknown): nonce is string => typeof nonce === "string" && /^[A-Za-z0-9_-]{16}$/.test(nonce);
 
 export interface RobloxLinkPages {
   /** /roblox/link and its steps; null for any other path. */
@@ -153,14 +158,14 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
   const startMark = (nonce: string) => createHash("sha256").update(config.seal(`rblx-start\0${nonce}`)).digest("base64url");
   /** Whether `request` carries the start cookie of Discord's step with `nonce`: the browser it started in. */
   const startedHere = (request: Request, nonce: string) => {
-    const name = startCookieName(nonce), mark = name ? cookies(request)[name] : undefined;
+    const mark = cookies(request)[START_COOKIE];
     if (mark === undefined) return false;
     const given = Buffer.from(mark), expected = Buffer.from(startMark(nonce));
     return given.length === expected.length && timingSafeEqual(given, expected);
   };
 
-  /** To Discord's sign-in, marking this browser as the one it started in. `clear`: more cookies to clear on the way. */
-  const toDiscord = (again = false, clear: string[] = []) => {
+  /** To Discord's sign-in, marking this browser as the one it started in (replacing any step it had under way). */
+  const toDiscord = (again = false) => {
     const claim: RobloxLinkClaim = { k: "rblx", e: Date.now() + LINK_MS, n: randomBytes(12).toString("base64url"), c: config.discord.clientId };
     const url = new URL(`${discordSite}/oauth2/authorize`);
     url.search = new URLSearchParams({
@@ -169,7 +174,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
       prompt: again ? "consent" : "none", state: sealJson(claim),
       code_challenge: createHash("sha256").update(discordVerifier(claim.n)).digest("base64url"), code_challenge_method: "S256",
     }).toString();
-    return redirect(url.toString(), [cookie(startCookieName(claim.n)!, startMark(claim.n), LINK_MS), ...(again ? [cookie(WHO_COOKIE, "", 0)] : []), ...clear]);
+    return redirect(url.toString(), [cookie(START_COOKIE, startMark(claim.n), LINK_MS), ...(again ? [cookie(WHO_COOKIE, "", 0)] : [])]);
   };
 
   /** The page saying to start over, with the cookies it sets (by default it forgets who the browser is). */
@@ -202,23 +207,43 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     links: [{ label: "Done: back to this page", href: LINK_PATH }], small: SEEN,
   }, 200, { "set-cookie": cookie(CODE_COOKIE, "", 0) });
 
+  /** Discord's code for the step with `nonce`, exchanged for its access token; null (logged) when Discord refused it. */
+  async function discordToken(code: string, nonce: string): Promise<string | null> {
+    try {
+      const answer = await fetch(`${discordApi}/oauth2/token`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
+        body: new URLSearchParams({ client_id: config.discord.clientId, client_secret: config.discord.clientSecret, grant_type: "authorization_code", code, redirect_uri: discordRedirect, code_verifier: discordVerifier(nonce) }),
+      });
+      const body = await answer.json().catch(() => null) as { access_token?: unknown; error?: unknown } | null;
+      if (answer.ok && typeof body?.access_token === "string") return body.access_token;
+      // Its OAuth error tells a used or mismatched code (invalid_grant) from a wrong secret (invalid_client).
+      log("discord_exchange_failed", { status: answer.status, error: typeof body?.error === "string" ? body.error.slice(0, 40) : null });
+    } catch (error) {
+      log("discord_exchange_failed", { error: (error as Error).message });
+    }
+    return null;
+  }
+
   async function discordBack(request: Request, url: URL, claim: RobloxLinkClaim): Promise<Response> {
     // Made before Discord's step was bound to its browser (it names no app): it came back through the install callback.
-    if (typeof claim.c !== "string" || !startCookieName(claim.n)) {
+    if (typeof claim.c !== "string" || !isNonce(claim.n)) {
       log("discord_expired", { reason: "old_state" });
       // Any browser can open a callback: this one's page stays as it was.
       return expired([]);
     }
     // Finished only in the browser it started in: a link to someone else's finished step never says who this one is.
     if (!startedHere(request, claim.n)) {
-      log("discord_other_browser");
+      // Its code is spent here, unread (the token is dropped): a copied link to this page can't finish it elsewhere.
+      const code = url.searchParams.get("code");
+      const spent = !!code && claim.c === config.discord.clientId && url.pathname === DISCORD_CALLBACK_PATH && await discordToken(code, claim.n) !== null;
+      log("discord_other_browser", { spent, ...browserOf(request.headers.get("user-agent")) });
       return page({
         title: "Start again here", detail: "This Discord sign-in was started in another browser or app, so it can't finish here. Start again in this one.",
         links: [{ label: "Start again", href: LINK_PATH }],
       }, 400);
     }
-    // Its start cookie is used once: every answer from here clears it.
-    const used = [cookie(startCookieName(claim.n)!, "", 0)];
+    // Its start cookie is used once: every answer from here clears it (or, asking again, replaces it).
+    const used = [cookie(START_COOKIE, "", 0)];
     // The app and redirect its authorize link used: its code is exchanged with them.
     if (typeof claim.e !== "number" || claim.e < Date.now() || claim.c !== config.discord.clientId || url.pathname !== DISCORD_CALLBACK_PATH) {
       log("discord_expired", { reason: claim.c !== config.discord.clientId ? "other_app" : url.pathname !== DISCORD_CALLBACK_PATH ? "other_callback" : "expired" });
@@ -227,27 +252,23 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     const code = url.searchParams.get("code");
     if (!code) {
       // prompt=none for someone who never allowed the app: ask once with its screen.
-      if (url.searchParams.get("error") === "consent_required" || url.searchParams.get("error") === "interaction_required") return toDiscord(true, used);
+      if (url.searchParams.get("error") === "consent_required" || url.searchParams.get("error") === "interaction_required") return toDiscord(true);
       log("discord_declined", { error: url.searchParams.get("error") });
       return page({ title: "Not linked", detail: "Discord didn't say who you are, so nothing changed.", links: [{ label: "Try again", href: LINK_PATH }] }, 400,
         used.map(line => ["set-cookie", line] as [string, string]));
     }
     type Me = { id?: string; username?: string; global_name?: string | null };
     let me: Me | null = null;
-    try {
-      const answer = await fetch(`${discordApi}/oauth2/token`, {
-        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
-        body: new URLSearchParams({ client_id: config.discord.clientId, client_secret: config.discord.clientSecret, grant_type: "authorization_code", code, redirect_uri: discordRedirect, code_verifier: discordVerifier(claim.n) }),
-      });
-      const token = answer.ok ? (await answer.json() as { access_token?: string }).access_token : undefined;
-      if (token) {
+    const token = await discordToken(code, claim.n);
+    if (token) {
+      try {
         const user = await fetch(`${discordApi}/users/@me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
         me = user.ok ? await user.json() as Me : null;
-        // The token is dropped here, never kept. It isn't revoked: Discord's revoke ends every token of the person's
-        // authorization of this app, which their camel bots website sign-in shares.
-      } else log("discord_exchange_failed", { status: answer.status });
-    } catch (error) {
-      log("discord_exchange_failed", { error: (error as Error).message });
+      } catch (error) {
+        log("discord_me_failed", { error: (error as Error).message });
+      }
+      // The token is dropped here, never kept. It isn't revoked: Discord's revoke ends every token of the person's
+      // authorization of this app, which their camel bots website sign-in shares.
     }
     if (!me?.id) return page({ title: "Not linked", detail: "Discord didn't say who you are. Try again in a moment.", links: [{ label: "Try again", href: LINK_PATH }] }, 502,
       used.map(line => ["set-cookie", line] as [string, string]));
@@ -256,46 +277,63 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     return redirect(LINK_PATH, [cookie(WHO_COOKIE, sealJson(person), LINK_MS), ...used]);
   }
 
+  type Account = { sub?: string; preferred_username?: string; nickname?: string };
+  /**
+   * Roblox's code for the sign-in with `nonce`, exchanged, its account read (`read`), and its grant revoked at once:
+   * nothing of Roblox's is kept. The account (`{}` when not `read`), or null (logged) when Roblox refused or didn't say.
+   */
+  async function robloxAccount(oauth: NonNullable<RobloxLinkConfig["oauth"]>, code: string, nonce: string, read: boolean, discordUser: string | null): Promise<Account | null> {
+    const credentials = { client_id: oauth.clientId, client_secret: oauth.clientSecret };
+    try {
+      const answer = await fetch(`${robloxOAuth}/v1/token`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
+        body: new URLSearchParams({ ...credentials, grant_type: "authorization_code", code, redirect_uri: robloxRedirect, code_verifier: verifier(nonce) }),
+      });
+      const tokens = answer.ok ? await answer.json() as { access_token?: string; refresh_token?: string } : null;
+      if (!tokens?.access_token) {
+        log("roblox_exchange_failed", { discordUser, status: answer.status });
+        return null;
+      }
+      let account: Account | null = null;
+      if (read) {
+        const info = await fetch(`${robloxOAuth}/v1/userinfo`, { headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(10_000) });
+        account = info.ok ? await info.json() as Account : null;
+      }
+      // Revoking the refresh token ends the whole grant.
+      void fetch(`${robloxOAuth}/v1/token/revoke`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
+        body: new URLSearchParams({ ...credentials, token: tokens.refresh_token ?? tokens.access_token }),
+      }).catch(() => {});
+      return account ?? (read ? null : {});
+    } catch (error) {
+      log("roblox_exchange_failed", { discordUser, error: (error as Error).message });
+      return null;
+    }
+  }
+
   /** Roblox's sign-in came back: who they are there, and the link. */
   async function robloxBack(request: Request, url: URL): Promise<Response> {
     const person = who(request);
     const state = unsealJson<{ k: string; d: string; e: number; n: string }>(url.searchParams.get("state") ?? "");
     if (!config.oauth) return page({ title: "Not linked", detail: "Linking with Roblox's sign-in isn't on here.", links: [{ label: "Back", href: LINK_PATH }] }, 404);
-    if (!state || state.k !== "rbxo" || state.e < Date.now() || !person) {
-      log("roblox_expired");
-      return expired();
-    }
-    // Finished in the browser it started in, by the Discord account it started for.
-    if (state.d !== person.d) {
-      log("roblox_wrong_person", { discordUser: person.d });
+    const live = !!state && state.k === "rbxo" && typeof state.e === "number" && state.e >= Date.now() && isNonce(state.n);
+    const code = url.searchParams.get("code");
+    // Finished only in the browser it started in, by the Discord account it started for. Anywhere else its code is
+    // spent (and its grant revoked) unread, so a copied link to this page can't finish it in the right browser.
+    if (!live || !person || state!.d !== person.d) {
+      const spent = live && !!code && await robloxAccount(config.oauth, code, state!.n, false, person?.d ?? null) !== null;
+      if (!live || !person) {
+        log("roblox_expired", { spent });
+        return expired();
+      }
+      log("roblox_wrong_person", { discordUser: person.d, spent });
       return page({ title: "Not linked", detail: "This sign-in was started for another Discord account. Start again here.", links: [{ label: "Start over", href: LINK_PATH }] }, 400);
     }
-    const code = url.searchParams.get("code");
     if (!code) {
       log("roblox_declined", { discordUser: person.d, error: url.searchParams.get("error") });
       return home(person, "Roblox didn't link your account (you may have cancelled). Nothing changed.", 400);
     }
-    const credentials = { client_id: config.oauth.clientId, client_secret: config.oauth.clientSecret };
-    type Account = { sub?: string; preferred_username?: string; nickname?: string };
-    let account: Account | null = null;
-    try {
-      const answer = await fetch(`${robloxOAuth}/v1/token`, {
-        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
-        body: new URLSearchParams({ ...credentials, grant_type: "authorization_code", code, redirect_uri: robloxRedirect, code_verifier: verifier(state.n) }),
-      });
-      const tokens = answer.ok ? await answer.json() as { access_token?: string; refresh_token?: string } : null;
-      if (tokens?.access_token) {
-        const info = await fetch(`${robloxOAuth}/v1/userinfo`, { headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(10_000) });
-        account = info.ok ? await info.json() as Account : null;
-        // Nothing of Roblox's is kept: revoking the refresh token ends the whole grant.
-        void fetch(`${robloxOAuth}/v1/token/revoke`, {
-          method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
-          body: new URLSearchParams({ ...credentials, token: tokens.refresh_token ?? tokens.access_token }),
-        }).catch(() => {});
-      } else log("roblox_exchange_failed", { discordUser: person.d, status: answer.status });
-    } catch (error) {
-      log("roblox_exchange_failed", { discordUser: person.d, error: (error as Error).message });
-    }
+    const account = await robloxAccount(config.oauth, code, state!.n, true, person.d);
     const id = Number(account?.sub);
     if (!account || !Number.isSafeInteger(id) || id <= 0) return home(person, "Roblox didn't say which account is yours. Try again in a moment.", 502);
     const name = account.preferred_username ?? "", displayName = account.nickname || name;
