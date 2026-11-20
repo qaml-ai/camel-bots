@@ -25,10 +25,12 @@ Roblox's sign-in.
   route hands states of kind `rblx` to the link page before main sign-in looks at them. It makes no camel bots account
   or session. Like main sign-in it uses PKCE and a start cookie (`__Host-camel_rblx_start`, one at a time):
   it finishes only in the browser it started in, so a link to someone else's finished step can't make a browser
-  "be" that Discord account and link it to the victim's Roblox account. Anywhere else the page says "Start again here".
+  "be" that Discord account and link it to the victim's Roblox account. Anywhere else the page says "Start again here"
+  (or, in a browser it already knows, goes back to that browser's own page).
   Both callbacks (Discord's and Roblox's) answer only with redirects, never a page at their own address: a code is
   bound to the PKCE challenge of the link it was opened with, not to its state, so a code left in the address bar
-  could be pasted back to whoever sent the link and used with their state. A code that comes back to the wrong
+  could be pasted back to whoever sent the link and used with their state. Their redirects end in "#", so a fragment
+  isn't carried on either. A code that comes back to the wrong
   browser is also spent when it can be (Roblox's grant revoked). People
   who approved camelBot but never the sign-in app see Discord's consent screen once. Discord's token isn't revoked:
   Discord's revoke ends every token of the person's authorization of that app, and their website sign-in shares it.

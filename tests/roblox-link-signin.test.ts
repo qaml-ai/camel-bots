@@ -83,7 +83,7 @@ test("the Roblox callback identifies the browser without making a website accoun
   const count = exchanges().length;
   const back = await callback(base, start, `ana:${start.state}`, { cookies: `${start.cookies}; ${signingIn.cookies}` });
   assert.equal(back.status, 302);
-  assert.equal(back.headers.get("location"), "/roblox/link");
+  assert.equal(back.headers.get("location"), "/roblox/link#");
   assert.ok(!back.headers.getSetCookie().some(line => line.startsWith("__Host-camel_signin_") || line.startsWith("__Host-camel_hold=")), "sign-in's cookies untouched");
   const jar = cookiesOf(back, cookiesOf(start.response));
   assert.ok(jar.get("__Host-camel_rblx"));
@@ -110,7 +110,7 @@ test("the Roblox callback asks another browser to start again, and spends its co
   const count = exchanges().length;
   const back = await callback(base, start, `ana:${start.state}`, { cookies: "" });
   assert.equal(back.status, 302);
-  assert.equal(back.headers.get("location"), "/roblox/link/notice?why=again");
+  assert.equal(back.headers.get("location"), "/roblox/link/notice?why=again#");
   assert.match(await (await fetch(`${base}/roblox/link/notice?why=again`)).text(), /Start again here/);
   assert.ok(!back.headers.getSetCookie().some(line => line.startsWith("__Host-camel_rblx=")));
   assert.equal(sessionOf(back), undefined);
@@ -142,7 +142,7 @@ test("an old Roblox state asks to start over at either callback, and never leave
   for (const path of ["/auth/install/callback", "/auth/discord/callback"]) {
     const back = await fetch(`${base}${path}?code=ana:x&state=${state}`, { redirect: "manual" });
     assert.equal(back.status, 302, path);
-    assert.equal(back.headers.get("location"), "/roblox/link/notice?why=expired");
+    assert.equal(back.headers.get("location"), "/roblox/link/notice?why=expired#");
     assert.equal(cookiesOf(back).has("__Host-camel_rblx"), false);
     assert.equal(sessionOf(back), undefined);
   }
@@ -238,12 +238,12 @@ test("a cookie that won't decode, which any site under the domain could set, doe
   const roblox = await startSignIn(base, "/roblox/link");
   const back = await callback(base, roblox, `ana:${roblox.state}`, { cookies: `${roblox.cookies}; ${bad}` });
   assert.equal(back.status, 302);
-  assert.equal(back.headers.get("location"), "/roblox/link");
+  assert.equal(back.headers.get("location"), "/roblox/link#");
   const stranger = await fetch(`${base}/auth/discord/callback?code=ana:x&state=${roblox.state}`, { redirect: "manual", headers: { cookie: bad } });
-  assert.equal(stranger.headers.get("location"), "/roblox/link/notice?why=again");
+  assert.equal(stranger.headers.get("location"), "/roblox/link/notice?why=again#");
   const robloxBack = await fetch(`${base}/roblox/link/callback?code=rcode&state=junk`, { redirect: "manual", headers: { cookie: bad } });
   assert.equal(robloxBack.status, 302);
-  assert.equal(robloxBack.headers.get("location"), "/roblox/link/notice?why=expired");
+  assert.equal(robloxBack.headers.get("location"), "/roblox/link/notice?why=expired#");
   const signingIn = await startSignIn(base);
   const signedIn = await callback(base, signingIn, `ben:${signingIn.state}`, { cookies: `${signingIn.cookies}; ${bad}` });
   assert.equal(signedIn.status, 302);

@@ -228,7 +228,7 @@ const START = "__Host-camel_rblx_start";
 const sealedJson = (value: object) => seal(Buffer.from(JSON.stringify(value)).toString("base64url"));
 const challengeOf = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 
-function linkSetup(withOAuth: boolean, description = "hello", clientId = "camel") {
+function linkSetup(withOAuth: boolean, description = "hello", clientId = "camel", userinfo: Reply = { body: { sub: "156", preferred_username: "builderman", nickname: "Builder" } }) {
   const links = new MemoryLinks();
   const roblox = fakeRoblox((_method, url) => url.pathname === "/users/v1/users/156" ? { body: { ...builderman, description } } : undefined);
   const challenges = new Map<string, string>();
@@ -253,7 +253,7 @@ function linkSetup(withOAuth: boolean, description = "hello", clientId = "camel"
       const code = new URLSearchParams(body).get("code");
       return once(code, !!code?.startsWith("rcode")) ? { body: { access_token: "rtoken", refresh_token: "rrefresh" } } : { status: 400, body: {} };
     }
-    if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/userinfo") return { body: { sub: "156", preferred_username: "builderman", nickname: "Builder" } };
+    if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/userinfo") return userinfo;
     if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/token/revoke") return { body: {} };
     return undefined;
   });
@@ -318,7 +318,7 @@ function assertCleared(response: Response, name: string) {
 async function noticeOf(response: Response, why: string) {
   assert.equal(response.status, 302);
   const location = response.headers.get("location")!;
-  assert.equal(location, `${LINK_PATH}/notice?why=${why}`);
+  assert.equal(location, `${LINK_PATH}/notice?why=${why}#`, "ends in #: no fragment carried on");
   assert.ok(!response.headers.getSetCookie().some(line => /^__Host-camel_rblx=[^;]/.test(line)), "no who cookie set");
   return (await linkSetup(false).pages.handle(new Request(SITE + location)))!.text();
 }
@@ -360,7 +360,7 @@ test("the link page: Discord says who, Roblox's sign-in says which account, and 
   assert.match(claim.n, /^[\w-]{16}$/);
   assert.ok(ana.jar.get(START));
   const identified = await ana.discordBack(toDiscord.href);
-  assert.equal(identified.headers.get("location"), LINK_PATH);
+  assert.equal(identified.headers.get("location"), `${LINK_PATH}#`);
   assertCleared(identified, START);
   assert.ok(!outside.requests.some(r => r.url.pathname === "/api/oauth2/token/revoke"));
   const home = await (await ana.get(LINK_PATH)).text();
@@ -382,7 +382,7 @@ test("the link page: Discord says who, Roblox's sign-in says which account, and 
   assert.equal(outside.requests.some(r => r.url.pathname === "/oauth/v1/userinfo"), false, "never read");
   // Its own browser, with the spent code: away from the code's address, to the page saying so.
   const failed = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`);
-  assert.equal(failed.headers.get("location"), `${LINK_PATH}?notice=roblox_failed`);
+  assert.equal(failed.headers.get("location"), `${LINK_PATH}?notice=roblox_failed#`);
   assert.match(await (await ana.get(failed.headers.get("location")!)).text(), /Roblox didn&#39;t say which account is yours/);
   // A state that isn't one of its own: nothing to spend it with, so only the redirect keeps the code from being copied.
   await assertExpired(await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode9&state=junk`));
@@ -391,7 +391,7 @@ test("the link page: Discord says who, Roblox's sign-in says which account, and 
   assert.equal(links.rows.size, 0);
   const again = new URL((await ana.post(`${LINK_PATH}/roblox`)).headers.get("location")!).searchParams.get("state")!;
   const back = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode3&state=${encodeURIComponent(again)}`);
-  assert.equal(back.headers.get("location"), `${LINK_PATH}?notice=linked`, "away from the callback's address");
+  assert.equal(back.headers.get("location"), `${LINK_PATH}?notice=linked#`, "away from the callback's address");
   assert.match(await (await ana.get(back.headers.get("location")!)).text(), /Linked to Builder/);
   assert.deepEqual({ ...links.rows.get(ANA), linkedAt: "" }, { id: 156, name: "builderman", displayName: "Builder", via: "oauth", linkedAt: "" });
   const exchange = outside.requests.find(r => r.url.pathname === "/oauth/v1/token")!;
@@ -430,7 +430,7 @@ test("Discord's step finishes only in the browser it started in; anywhere else i
   const benWho = sealedJson({ k: "rbxw", d: BEN, u: "Ben", e: Date.now() + 60_000 });
   ben.jar.set(WHO, benWho);
   const benBack = await ben.back(second.state, { code: second.code });
-  assert.equal(benBack.headers.get("location"), LINK_PATH);
+  assert.equal(benBack.headers.get("location"), `${LINK_PATH}#`);
   assert.ok(!benBack.headers.getSetCookie().some(line => line.startsWith(`${WHO}=`)));
   assert.equal(ben.jar.get(WHO), benWho);
   const third = await ana.start();
@@ -441,16 +441,16 @@ test("Discord's step finishes only in the browser it started in; anywhere else i
   const exchanged = setup.exchanges.length;
   const done = await ana.back(own.state, { code: own.code });
   assert.equal(done.status, 302);
-  assert.equal(done.headers.get("location"), LINK_PATH);
+  assert.equal(done.headers.get("location"), `${LINK_PATH}#`);
   assert.ok(ana.jar.get(WHO));
   assert.equal(ana.jar.has(START), false);
   assert.equal(setup.exchanges.length, exchanged + 1);
   // Opened again (a reload): back to its own page.
-  assert.equal((await ana.back(own.state, { code: own.code })).headers.get("location"), LINK_PATH);
+  assert.equal((await ana.back(own.state, { code: own.code })).headers.get("location"), `${LINK_PATH}#`);
   // Start again, in the other browser: its own step finishes there.
   const fresh = await other.start(restart);
   assert.notEqual(fresh.state, step.state);
-  assert.equal((await other.back(fresh.state, { code: fresh.code })).headers.get("location"), LINK_PATH);
+  assert.equal((await other.back(fresh.state, { code: fresh.code })).headers.get("location"), `${LINK_PATH}#`);
   assert.ok(other.jar.get(WHO));
 });
 
@@ -499,7 +499,7 @@ test("Discord asking for consent starts a fresh step in the same browser", async
     assert.equal(ana.jar.get(START), mark);
     assert.equal(setup.exchanges.length, before);
     const back = await ana.back(fresh.state, { code: fresh.code });
-    assert.equal(back.headers.get("location"), LINK_PATH);
+    assert.equal(back.headers.get("location"), `${LINK_PATH}#`);
     assert.ok(ana.jar.get(WHO));
   }
   const ana = browser(setup);
@@ -553,10 +553,24 @@ test("claimOf recognizes only a sealed Discord step for the Roblox link page", (
   assert.equal(pages.claimOf(null), null);
 });
 
+test("Roblox's grant is revoked even when its answer about the account isn't one", async () => {
+  const setup = linkSetup(true, "hello", "camel", { body: undefined });
+  const ana = browser(setup);
+  await ana.discordBack((await ana.get(LINK_PATH)).headers.get("location")!);
+  const state = new URL((await ana.post(`${LINK_PATH}/roblox`)).headers.get("location")!).searchParams.get("state")!;
+  const back = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`);
+  assert.equal(back.headers.get("location"), `${LINK_PATH}?notice=roblox_failed#`);
+  assert.equal(setup.links.rows.size, 0);
+  assert.equal(setup.outside.requests.filter(r => r.url.pathname === "/oauth/v1/token/revoke").length, 1);
+});
+
 test("cookies(): a value that won't decode is left out, and only spaces and tabs are trimmed", () => {
   // Any site under the same domain can set cookies: neither may fail a request or pass for a `__Host-` cookie.
   const header = "a=1; z=%; \u00a0__Host-camel_rblx=evil;b = 2 ;\tc=%20x\t; =nameless; d";
   assert.deepEqual(cookies(new Request(SITE, { headers: { cookie: header } })), { a: "1", "\u00a0__Host-camel_rblx": "evil", b: "2", c: " x" });
+  // A long run of spaces (anyone can send one, up to the 16 KB header limit) is read in one pass.
+  const spaces = " ".repeat(16_000);
+  assert.deepEqual(cookies(new Request(SITE, { headers: { cookie: `a=x${spaces}y${spaces}; b=1` } })), { a: `x${spaces}y`, b: "1" });
 });
 
 test("webSigninClient uses the website's sign-in app when set and camelBot otherwise", () => {
@@ -575,7 +589,7 @@ test("without camel's Roblox app the page links by a code in the profile's About
   assert.equal((await ana.post(`${LINK_PATH}/roblox`)).status, 404);
   // Its callback still answers only with a redirect.
   const off = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=x`);
-  assert.equal(off.headers.get("location"), `${LINK_PATH}?notice=roblox_off`);
+  assert.equal(off.headers.get("location"), `${LINK_PATH}?notice=roblox_off#`);
   assert.match(await (await ana.get(off.headers.get("location")!)).text(), /isn&#39;t on here: use a code/);
   assert.match(await (await ana.post(`${LINK_PATH}/code`, { username: "nobody_here" })).text(), /no Roblox account named/);
   const codePage = await (await ana.post(`${LINK_PATH}/code`, { username: "builderman" })).text();

@@ -53,8 +53,16 @@ export async function body<S extends z.ZodType>(request: Request, schema: S,
   return parsed.data;
 }
 
-/** Spaces and tabs around a cookie's name or value, as browsers send them: never other whitespace (below). */
-const ows = (text: string) => text.replace(/^[ \t]+|[ \t]+$/g, "");
+/**
+ * Spaces and tabs off the ends of a cookie's name or value, as browsers send them: never other whitespace (below).
+ * A loop, not a regex: `[ \t]+$` takes quadratic time on a long run of spaces, which anyone can send.
+ */
+function ows(text: string): string {
+  let start = 0, end = text.length;
+  while (start < end && (text[start] === " " || text[start] === "\t")) start++;
+  while (end > start && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
+  return text.slice(start, end);
+}
 
 /**
  * The request's cookies by name. Any site under the same domain can set cookies here, so: a value that isn't valid

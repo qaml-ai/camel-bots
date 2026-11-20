@@ -136,7 +136,12 @@ const HOME_NOTICES = new Map<string, string>([
   ["roblox_failed", "Roblox didn't say which account is yours. Try again in a moment."],
   ["roblox_off", "Linking with Roblox's sign-in isn't on here: use a code in your profile."],
 ]);
-const toNotice = (key: string, setCookies: string[] = []) => redirect(`${NOTICE_PATH}?why=${key}`, setCookies);
+/**
+ * A callback's redirect (to a page of this one): its address ends in "#", so a fragment the callback came with (a code
+ * or token some sign-ins can be asked to put there) isn't carried on to the page, where it could be copied.
+ */
+const fromCallback = (location: string, setCookies: string[] = []) => redirect(`${location}#`, setCookies);
+const toNotice = (key: string, setCookies: string[] = []) => fromCallback(`${NOTICE_PATH}?why=${key}`, setCookies);
 
 export interface RobloxLinkPages {
   /** /roblox/link and its steps; null for any other path. */
@@ -260,7 +265,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
       const spent = reason === null && !!code && await discordToken(code, claim.n) !== null;
       log("discord_other_browser", { spent, ...browserOf(request.headers.get("user-agent")) });
       // A browser the page knows already (a reload after it finished, say) goes back to its own page.
-      return who(request) ? redirect(LINK_PATH) : toNotice("again");
+      return who(request) ? fromCallback(LINK_PATH) : toNotice("again");
     }
     // Its start cookie is used once: every answer from here clears it (or, asking again, replaces it).
     const used = [cookie(START_COOKIE, "", 0)];
@@ -294,7 +299,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     if (!me?.id) return toNotice("failed", used);
     const person: Who = { k: "rbxw", d: me.id, u: me.global_name || me.username || me.id, e: Date.now() + LINK_MS };
     log("discord_ok", { discordUser: person.d });
-    return redirect(LINK_PATH, [cookie(WHO_COOKIE, sealJson(person), LINK_MS), ...used]);
+    return fromCallback(LINK_PATH, [cookie(WHO_COOKIE, sealJson(person), LINK_MS), ...used]);
   }
 
   type Account = { sub?: string; preferred_username?: string; nickname?: string };
@@ -314,18 +319,19 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
         log("roblox_exchange_failed", { discordUser, status: answer.status });
         return null;
       }
-      let account: Account | null = null;
-      if (read) {
+      try {
+        if (!read) return {};
         const info = await fetch(`${robloxOAuth}/v1/userinfo`, { headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(10_000) });
-        account = info.ok ? await info.json().catch(() => null) as Account | null : null;
-        if (!info.ok) log("roblox_userinfo_failed", { discordUser, status: info.status });
+        const account = info.ok ? await info.json().catch(() => null) as Account | null : null;
+        if (!account) log("roblox_userinfo_failed", { discordUser, status: info.status });
+        return account;
+      } finally {
+        // Revoking the refresh token ends the whole grant, whatever reading the account did.
+        void fetch(`${robloxOAuth}/v1/token/revoke`, {
+          method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
+          body: new URLSearchParams({ ...credentials, token: tokens.refresh_token ?? tokens.access_token }),
+        }).catch(() => {});
       }
-      // Revoking the refresh token ends the whole grant.
-      void fetch(`${robloxOAuth}/v1/token/revoke`, {
-        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
-        body: new URLSearchParams({ ...credentials, token: tokens.refresh_token ?? tokens.access_token }),
-      }).catch(() => {});
-      return account ?? (read ? null : {});
     } catch (error) {
       log("roblox_exchange_failed", { discordUser, error: (error as Error).message });
       return null;
@@ -336,7 +342,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
   async function robloxBack(request: Request, url: URL): Promise<Response> {
     const person = who(request);
     const state = unsealJson<{ k: string; d: string; e: number; n: string }>(url.searchParams.get("state") ?? "");
-    if (!config.oauth) return redirect(`${LINK_PATH}?notice=roblox_off`);
+    if (!config.oauth) return fromCallback(`${LINK_PATH}?notice=roblox_off`);
     const live = !!state && state.k === "rbxo" && typeof state.e === "number" && state.e >= Date.now() && isNonce(state.n);
     const code = url.searchParams.get("code");
     // Finished only in the browser it started in, by the Discord account it started for. Anywhere else its code is
@@ -352,7 +358,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     }
     if (!code) {
       log("roblox_declined", { discordUser: person.d, error: url.searchParams.get("error")?.slice(0, 40) ?? null });
-      return redirect(`${LINK_PATH}?notice=roblox_declined`);
+      return fromCallback(`${LINK_PATH}?notice=roblox_declined`);
     }
     const account = await robloxAccount(config.oauth, code, state!.n, true, person.d);
     const id = Number(account?.sub);
@@ -360,12 +366,12 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     // for them: away from this address too.
     if (!account || !Number.isSafeInteger(id) || id <= 0) {
       if (account) log("roblox_userinfo_failed", { discordUser: person.d, reason: "no_id" });
-      return redirect(`${LINK_PATH}?notice=roblox_failed`);
+      return fromCallback(`${LINK_PATH}?notice=roblox_failed`);
     }
     const name = account.preferred_username ?? "", displayName = account.nickname || name;
     await config.links.set(person.d, { id, name, displayName }, "oauth");
     log("linked", { discordUser: person.d, robloxUser: id, via: "oauth" });
-    return redirect(`${LINK_PATH}?notice=linked`);
+    return fromCallback(`${LINK_PATH}?notice=linked`);
   }
 
   async function handle(request: Request): Promise<Response | null> {

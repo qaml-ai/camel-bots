@@ -294,7 +294,7 @@ test("without a separate sign-in app the Roblox link page identifies the browser
   assert.equal(start.authorize.searchParams.get("redirect_uri"), `${publicUrl}/auth/discord/callback`);
   const back = await callback(base, start, `ana:${start.state}`);
   assert.equal(back.status, 302);
-  assert.equal(back.headers.get("location"), "/roblox/link");
+  assert.equal(back.headers.get("location"), "/roblox/link#");
   assert.ok(cookiesOf(back).get("__Host-camel_rblx"));
   assert.equal(sessionOf(back), undefined);
 });
