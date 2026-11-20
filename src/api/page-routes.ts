@@ -360,7 +360,9 @@ export class PageRoutes {
     return { ...answer, pictures: !!this.pictures, ...(this.pictures ? { pictureHost: this.pictures.host } : {}), tree: { ...shown, root, configKeys: Object.keys(answer.config) } };
   }
 
-  private async prepareTree(viewer: GuildViewer, bot: string, page: string, scope: Scope) {
+  private async prepareTree(source: Viewer, bot: string, page: string, scope: Scope) {
+    // A viewer already, unless a caller inside the class (or a test) passed a web session straight here.
+    const viewer = this.asViewer(source);
     const { pages, build, rights, user, guild, nameFields } = await this.load(viewer, bot, scope);
     const tree = pages.find(tree => tree.id === page);
     if (!tree) throw notFound("No such page");
@@ -403,8 +405,10 @@ export class PageRoutes {
   }
 
   /** Finish reading the trees before picker checks wait; both data and methods can have field checks. */
-  private async prepareInvocation(viewer: GuildViewer, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string,
+  private async prepareInvocation(source: Viewer, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string,
     request?: { load: () => Promise<Awaited<ReturnType<PageRoutes["load"]>>> }) {
+    // As prepareTree: the key and the Activity below are a viewer's.
+    const viewer = this.asViewer(source);
     if (Buffer.byteLength(JSON.stringify(args)) > PAGE_ARGS_BYTES) {
       limitHit("page_args_bytes", bot, viewer.user.id, PAGE_ARGS_BYTES);
       throw new ApiError(400, "field_invalid", "That's too much to save at once.");
