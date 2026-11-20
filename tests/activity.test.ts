@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { Activities, ACTIVITY_REFUSED_CODES_PER_MINUTE, sweepActivities } from "../src/api/activity.ts";
+import { Activities, ACTIVITY_REFUSED_CODES_PER_MINUTE, RefusedCodes, sweepActivities } from "../src/api/activity.ts";
 import { createApi } from "../src/api/api.ts";
 import { Auth } from "../src/api/auth.ts";
 import type { Bots } from "../src/api/bots.ts";
@@ -13,7 +13,7 @@ import { createActivityLaunch } from "../src/discord/activity-launch.ts";
 import { CommandType, InteractionType, type RawInteraction } from "../src/discord/api.ts";
 import { AppUnavailable, DiscordApps } from "../src/discord/apps.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
-import { takeDiscordResponses } from "../src/discord/invalid-requests.ts";
+import { DiscordHeldError, discordRoom, noteDiscordResponse, resetDiscordGuard, takeDiscordResponses } from "../src/discord/invalid-requests.ts";
 import { DiscordApiError, type DiscordRest } from "../src/discord/rest.ts";
 import { LocalTokenVault } from "../src/discord/vault.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
@@ -58,6 +58,26 @@ const badCode = (r: Answer) => fails(r, 401, "activity_code", "Couldn't sign you
 const wrongInstance = (r: Answer) => fails(r, 403, "activity_instance", "You're not in this Activity. Open it again.");
 const unauthenticated = (r: Answer) => fails(r, 401, "unauthenticated", "Open this again in Discord.");
 
+test("a full refusal map forgets the oldest address to admit the next one", () => {
+  const codes = new RefusedCodes(2);
+  for (let i = 0; i < 20; i++) {
+    assert.ok(codes.reserve("192.0.2.1", now));
+    assert.ok(codes.reserve("192.0.2.2", now));
+  }
+  assert.equal(codes.reserve("192.0.2.1", now), false);
+  assert.ok(codes.reserve("192.0.2.3", now));
+  assert.equal(codes.reserve("192.0.2.2", now), false);
+  assert.ok(codes.reserve("192.0.2.1", now));
+});
+
+test("a late refund leaves the new minute's reservations alone", () => {
+  const codes = new RefusedCodes(), ip = "192.0.2.1", next = now + 60_000;
+  assert.ok(codes.reserve(ip, now));
+  for (let i = 0; i < 20; i++) assert.ok(codes.reserve(ip, next));
+  codes.refund(ip, now);
+  assert.equal(codes.reserve(ip, next), false);
+});
+
 test("Discord Activity sessions, bot selection and page routes", async t => {
   const { pool } = await testDatabase({ now: new Date(now) }), db = pool();
   const vault = new LocalTokenVault(randomBytes(32));
@@ -93,6 +113,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     await db.query("truncate activity_launches, activity_sessions, activity_instances");
     await db.query("update discord_apps set status = 'ready', activity_seen_at = null, client_secret = case when application_id = $1 then $2 end", [OWN, ownSealed]);
   });
+  t.afterEach(() => { resetDiscordGuard(); takeDiscordResponses(); });
 
   function fixture(options: { pagesEnabled?: boolean; activity?: boolean; access?: boolean } = {}) {
     const people = [MEMBER, JOINER, OWNER].map(id => ({
@@ -112,7 +133,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     place(); place(OWN);
     const state = { now, exchanges: 0, instanceReads: 0, guildReads: 0, meReads: 0, cookies: 0, scope: "identify guilds", expires: 7200,
       guildFailure: null as ApiError | null, instanceFailure: null as Error | null, instanceWait: null as Promise<void> | null,
-      exchangeReply: null as (() => Response) | null,
+      exchangeReply: null as (() => Response | Promise<Response>) | null,
       beforeAuthorize: null as (() => Promise<unknown>) | null,
       builds: [] as Array<{ bot: string; guild: string | null; preview: boolean }>, runs: [] as PageEvent[], wait: 0 };
     let authorize!: Parameters<Bots["setPageAuthorizer"]>[0];
@@ -266,6 +287,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     fails(unavailable, 503, "discord_unavailable"); assert.equal(unavailable.retry, "5");
   });
   await t.test("a token endpoint 429 holds every app before decryption until Discord's wait ends", async t => {
+    t.mock.method(console, "log", () => {});
     const f = fixture();
     const secrets = t.mock.method(apps, "clientSecret");
     takeDiscordResponses();
@@ -281,6 +303,24 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const counts = takeDiscordResponses();
     assert.equal(counts.responses, 2); assert.equal(counts.limited, 1);
     assert.deepEqual(counts.routes, { "POST /oauth2/token": 1 });
+
+    // Only Discord's 429 spent a slot. The two local holds and the 2xx were refunded.
+    f.state.exchangeReply = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+    for (let i = 0; i < 19; i++) badCode(await f.start());
+    fails(await f.start(), 429, "activity_busy");
+  });
+  await t.test("a missing own secret is refunded, while outages and timeouts spend slots", async t => {
+    t.mock.method(console, "log", () => {});
+    t.mock.method(apps, "clientSecret", async () => null);
+    const f = fixture();
+    badCode(await f.start(OWN));
+    assert.equal(f.state.exchanges, 0);
+    f.state.exchangeReply = () => new Response(null, { status: 503 });
+    for (let i = 0; i < 19; i++) fails(await f.start(), 503, "discord_unavailable");
+    f.state.exchangeReply = () => { throw new DOMException("Timed out", "TimeoutError"); };
+    fails(await f.start(), 503, "discord_unavailable");
+    fails(await f.start(), 429, "activity_busy");
+    assert.equal(f.state.exchanges, 20);
   });
   await t.test("OAuth waits, bad JSON and outages give bounded retry answers", async () => {
     const g = fixture();
@@ -834,13 +874,13 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     assert.ok(logs.some(line => JSON.parse(line).limit === "activity_sessions_user"));
     assert.equal((await f.start(APP, "dm", JOINER)).status, 200);
   });
-  await t.test("only codes Discord refuses spend the address's refusal limit", async t => {
+  await t.test("accepted codes are refunded and the session route shares its 600 tries across a /64", async t => {
     t.mock.method(console, "log", () => {});
     const secrets = t.mock.method(apps, "clientSecret");
     const f = fixture(), spent = randomBytes(15).toString("hex");
     f.place(APP, "dm", null);
     const attempt = (ip: string, app = APP, code = spent) => f.request("/session", { app, code, instance: "dm" }, undefined, { "cf-connecting-ip": ip });
-    const ip = "192.0.2.1";
+    const ip = "2001:db8::1";
     for (const app of [APP, OWN, UNKNOWN]) for (const code of ["a".repeat(19), "a".repeat(65), "-".repeat(30)]) {
       fails(await attempt(ip, app, code), 400, "invalid_request");
     }
@@ -848,32 +888,65 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     assert.equal(f.state.exchanges, 0); assert.equal(secrets.mock.callCount(), 0);
     assert.equal(ACTIVITY_REFUSED_CODES_PER_MINUTE, 20);
     takeLimitHits();
+    for (let i = 0; i < 21; i++) assert.equal((await attempt(ip, APP, f.people[i % 3].code)).status, 200);
     for (let i = 0; i < 20; i++) badCode(await attempt(ip));
-    for (let i = 0; i < 25; i++) assert.equal((await attempt(ip, APP, f.people[i % 3].code)).status, 200);
-    badCode(await attempt(ip));
     const busy = (r: Answer) => {
       fails(r, 429, "activity_busy", "Lots of people are opening this right now. Try again shortly."); assert.equal(r.retry, "48");
     };
     busy(await attempt(ip, OWN));
-    assert.equal(f.state.exchanges, 46);
+    assert.equal(f.state.exchanges, 41);
     assert.deepEqual(takeLimitHits(), [{ limit: "activity_refused_codes", bot: null, owner: null, value: 20, n: 1 }]);
     assert.equal(secrets.mock.callCount(), 0);
-    for (let i = 47; i < 600; i++) busy(await attempt(ip));
-    const r = await attempt(ip);
+    for (let i = 42; i < 600; i++) busy(await attempt(ip));
+    const r = await attempt("2001:0db8:0:0::2");
     fails(r, 429, "activity_rate_limited", "Too many tries. Wait a minute, then open it again."); assert.equal(r.retry, "48");
     assert.ok(takeLimitHits().some(hit => hit.limit === "activity_sessions_address"));
-    assert.equal((await attempt("192.0.2.2", APP, f.people[0].code)).status, 200); assert.equal(f.state.exchanges, 47);
+    assert.equal((await attempt("2001:db8:0:1::1", APP, f.people[0].code)).status, 200); assert.equal(f.state.exchanges, 42);
     f.state.now += 48_000;
-    badCode(await attempt(ip)); assert.equal(f.state.exchanges, 48);
+    badCode(await attempt(ip)); assert.equal(f.state.exchanges, 43);
+  });
+  await t.test("30 simultaneous sign-ins from one address send at most 20 exchanges", async t => {
+    t.mock.method(console, "log", () => {});
+    const f = fixture();
+    f.state.exchangeReply = async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return Response.json({ error: "invalid_grant" }, { status: 400 });
+    };
+    const answers = await Promise.all(Array.from({ length: 30 }, () => f.start()));
+    assert.equal(f.state.exchanges, 20);
+    assert.equal(answers.filter(r => r.status === 401).length, 20);
+    for (const r of answers) {
+      if (r.status === 401) badCode(r);
+      else fails(r, 429, "activity_busy");
+    }
+  });
+  await t.test("the exchange guard holds sign-ins before fetch and refunds the reservation", async t => {
+    t.mock.method(console, "log", () => {});
+    const f = fixture(), route = "POST /oauth2/token";
+    for (let i = 0; i < 1000; i++) noteDiscordResponse(401, null, route, "activity-exchange");
+    const held = await f.start();
+    fails(held, 429, "activity_busy", "Too many people are opening this right now. Try again in a minute.");
+    assert.equal(held.retry, "60"); assert.equal(f.state.exchanges, 0);
+    assert.equal(takeDiscordResponses().botHeld, 1);
+    assert.doesNotThrow(() => discordRoom("GET /channels/1", "somebot", false));
+
+    resetDiscordGuard();
+    f.state.exchangeReply = () => new Response(null, { status: 401 });
+    for (let i = 0; i < 20; i++) badCode(await f.start());
+    fails(await f.start(), 429, "activity_busy");
+    assert.equal(f.state.exchanges, 20);
+    // Those 20 real answers count toward the exchange guard, too.
+    for (let i = 20; i < 1000; i++) noteDiscordResponse(401, null, route, "activity-exchange");
+    assert.throws(() => discordRoom(route, "activity-exchange", false), DiscordHeldError);
   });
   await t.test("IPv6 refusals share a /64 and include an own app's invalid client", async () => {
     const f = fixture(), spent = randomBytes(15).toString("hex");
     const attempt = (ip: string, app = APP, code = spent) => f.request("/session", { app, code, instance: "voice:1" }, undefined, { "cf-connecting-ip": ip });
-    for (let i = 0; i < 20; i++) badCode(await attempt("2001:db8::1"));
+    for (let i = 0; i < 19; i++) badCode(await attempt("2001:db8::1"));
     f.state.exchangeReply = () => Response.json({ error: "invalid_client" }, { status: 401 });
     badCode(await attempt("2001:0DB8:0:0:abcd::2", OWN, f.people[0].ownCode));
     fails(await attempt("2001:db8::3"), 429, "activity_busy");
-    assert.equal(f.state.exchanges, 21);
+    assert.equal(f.state.exchanges, 20);
     f.state.exchangeReply = null;
     assert.equal((await attempt("2001:db8:0:1::1", APP, f.people[0].code)).status, 200);
   });

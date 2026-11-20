@@ -1406,6 +1406,7 @@
   "camel bots isn't in that server yet. Install it there first.": "camel botsはまだそのサーバーにありません。先にインストールしてください。",
   "That Discord app needs a new bot token first.": "そのDiscordアプリには新しいボットトークンが必要です。",
   "The builder is taking a short break. Try again in a minute.": "ビルダーは少し休憩中です。1分後にもう一度お試しください。",
+  "Sign in with Discord again to see your servers.": "サーバーを表示するには、Discordでもう一度ログインしてください。",
   "Discord didn't answer. Try again in a moment.": "Discordから応答がありませんでした。少し待ってからもう一度お試しください。",
   "Discord asked us to slow down. Try again in {time}.": "Discordから処理を遅くするよう求められました。{time}後にもう一度お試しください。",
   "Something went wrong on our side. Try again.": "こちらで問題が発生しました。もう一度お試しください。",

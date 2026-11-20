@@ -573,13 +573,20 @@ either way. It does nothing without Discord's SDK handshake.
    `activity_seen_at` is set.
 6. Answer with ActivitySessionResponse (src/shared/activity.ts).
 
-Guards, each through `limitHit`, after the cheap checks: 600 starts a minute per address (Discord's proxy shares
-addresses), then at most `ACTIVITY_REFUSED_CODES_PER_MINUTE` (20) codes Discord refused a minute per address (an IPv6
-address counts by its /64). Only refusals count, so junk codes can't lock real people out. Then 10 starts a minute per
-Discord user after /users/@me. Any 429 from Discord's token endpoint holds every exchange on the node for its
-Retry-After, at most a minute: our exchanges share Discord's OAuth limits with web sign-in. Choosing a bot
-(POST /activity/api/bot) has its own 10 a minute per Discord user, checks the bot before the instance, and reuses an
-instance read up to 2 seconds old.
+Guards, each through `limitHit`, after the cheap checks, with an IPv6 address counted by its /64: 600 starts a minute
+per address (Discord's proxy shares addresses), then at most `ACTIVITY_REFUSED_CODES_PER_MINUTE` (20) codes Discord
+refused a minute per address. Each exchange reserves its place before it goes out, and gets it back when Discord
+accepts the code, so requests sent at once can't all pass; only refusals keep their place, so junk codes can't lock real
+people out. Then 10 starts a minute per Discord user after /users/@me. Any 429 from Discord's token endpoint holds every
+exchange on the node for its Retry-After, at most a minute: our exchanges share Discord's OAuth limits with web
+sign-in. Choosing a bot (POST /activity/api/bot) has its own 10 a minute per Discord user, checks the bot before the
+instance, and reuses an instance read up to 2 seconds old.
+
+Code exchanges and people's own Discord reads (the web's and the Activity's, through `Auth.askDiscord`) ask the
+invalid-request guard before they go out, each under a class of its own (`activity-exchange`, `user-tokens`), and
+report Discord's answer under it. A flood of refusals in one class is held at that class's own ceiling
+(src/discord/invalid-requests.ts, BOT_INVALID_MAX), below the node's, so bots' requests go on. While it's held, a
+sign-in answers 429 `activity_busy`, and a person's Discord read fails as Discord being unavailable does.
 
 A session in a DM or group DM is never stored: nothing is sealed, and its bearer names no one. It opens no page, and
 only POST /activity/api/app-error takes it (counted by address). The shell doesn't renew it.
@@ -668,6 +675,10 @@ time. A page with `refresh: "live"` (the default) refetches its data every 15 se
   its addresses with real people, so junk sent through it could still pause Activity sign-ins from those addresses for
   a minute. The follow-up: verify Discord's proxy signature headers in real Discord, then key the limits by the signed
   user.
+- **The per-address limits' client cap.** The session route's per-address limit is a `ClientLimit`, which keeps at
+  most 10,000 clients a minute and refuses new ones past that, as every ClientLimit in the API does. A flood from more
+  than 10,000 /64s in one minute could refuse others' sign-ins until the minute ends. (The refused-codes count evicts
+  its oldest addresses instead.)
 - **Shared-app bots show their emoji**, not their picture, in v1. Own-app bots show their app's Discord avatar.
 - **Kit 5 page pictures don't load** in the Activity in v1.
 

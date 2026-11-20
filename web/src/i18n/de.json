@@ -1406,6 +1406,7 @@
   "camel bots isn't in that server yet. Install it there first.": "camel bots ist noch nicht auf diesem Server. Installiere es zuerst.",
   "That Discord app needs a new bot token first.": "Diese Discord-App braucht zuerst ein neues Bot-Token.",
   "The builder is taking a short break. Try again in a minute.": "Der Builder macht eine kurze Pause. Versuch es in einer Minute erneut.",
+  "Sign in with Discord again to see your servers.": "Melde dich erneut mit Discord an, um deine Server zu sehen.",
   "Discord didn't answer. Try again in a moment.": "Discord hat nicht geantwortet. Versuch es gleich noch einmal.",
   "Discord asked us to slow down. Try again in {time}.": "Discord bittet uns, langsamer zu machen. Versuch es in {time} erneut.",
   "Something went wrong on our side. Try again.": "Auf unserer Seite ist ein Fehler aufgetreten. Versuch es erneut.",

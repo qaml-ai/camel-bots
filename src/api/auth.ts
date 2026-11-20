@@ -4,7 +4,8 @@ import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
 import type { CreatorStatus } from "../shared/creators.ts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
-import { noteDiscordResponse } from "../discord/invalid-requests.ts";
+import { isSnowflake } from "../discord/api.ts";
+import { DiscordHeldError, discordRoom, noteDiscordResponse } from "../discord/invalid-requests.ts";
 import type { BotJourney } from "../journey/journey.ts";
 import { emailOf, type MeEmail } from "./contact-email.ts";
 import { ApiError, cookies } from "./http.ts";
@@ -699,7 +700,11 @@ export class Auth {
   private async sessionAccessToken(session: Session): Promise<string> {
     const { rows } = await this.config.db.query("select discord_tokens from sessions where id = $1", [session.id]);
     if (!rows[0]) throw new ApiError(401, "unauthenticated", "Sign in again");
-    if (rows[0].discord_tokens === null) throw new ApiError(403, "discord_required", "This account signed in with a password: sign in with Discord to use your Discord servers");
+    if (rows[0].discord_tokens === null) {
+      // A Discord account can have an empty session after Discord refused its token.
+      throw new ApiError(403, "discord_required", isSnowflake(session.user.id) ? "Sign in with Discord again to see your servers."
+        : "This account signed in with a password: sign in with Discord to use your Discord servers");
+    }
     let sealed: string = rows[0].discord_tokens;
     let tokens = this.decrypt(sealed);
     if (tokens.expiresAt - Date.now() < 60_000) {
@@ -742,12 +747,15 @@ export class Auth {
         ...(answer?.retry_after !== undefined ? { retryAfter: Number(answer.retry_after) } : {}), ...(answer?.global === true ? { global: true } : {}), ...extra,
       }));
     let response: Response;
-    try { response = await fetch(`${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) }); }
-    catch (error) {
-      failed(null, null, { error: (error as Error).name });
+    try {
+      // Hold dead user tokens at 1,000 refusals in ten minutes, before the node's 1,500 would stop the bots.
+      discordRoom(`GET ${path}`, "user-tokens", false);
+      response = await fetch(`${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) });
+    } catch (error) {
+      failed(null, null, { error: (error as Error).name, ...(error instanceof DiscordHeldError ? { held: true } : {}) });
       throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again", undefined, DISCORD_RETRY_AFTER_S);
     }
-    noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), `GET ${path}`);
+    noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), `GET ${path}`, "user-tokens");
     if (response.ok) return await response.json() as T;
     // Discord's JSON error (code, message; a 429's retry_after and global), or null when it isn't JSON (a proxy's page).
     const answer = await response.json().catch(() => null) as { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null;

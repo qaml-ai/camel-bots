@@ -6,7 +6,7 @@ import { addressBytes } from "../app/outbound.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { avatarUrl, DEFAULT_API_BASE, SNOWFLAKE } from "../discord/api.ts";
 import { AppUnavailable, type DiscordApps } from "../discord/apps.ts";
-import { noteDiscordResponse } from "../discord/invalid-requests.ts";
+import { DiscordHeldError, discordRoom, noteDiscordResponse } from "../discord/invalid-requests.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { TokenVault } from "../discord/vault.ts";
 import { accountBanned, accountBannedError, assertAccountNotBanned } from "../app/bans.ts";
@@ -103,37 +103,56 @@ export function checkActivityGuild(guild: string, given: string | null | undefin
   if (given != null && given !== guild) throw badRequest("This Activity is for another server.");
 }
 
-/** Count only Discord's refusals per address so junk codes can't lock out real people across the node. */
+/**
+ * Code exchanges a minute per address (an IPv6 /64) that Discord didn't accept, or hasn't answered yet. Each reserves
+ * its place before it goes out, so requests sent at once can't all pass, and gets it back when Discord accepts the code
+ * (or when nothing was sent), so junk codes can't lock real people out.
+ */
 export const ACTIVITY_REFUSED_CODES_PER_MINUTE = 20;
 /** Bot choices a minute per Discord user: each checks the person's rights, and may read the instance from Discord. */
 export const ACTIVITY_CHOICES_PER_MINUTE = 10;
 const MAX_REFUSED_ADDRESSES = 10_000;
 
-class RefusedCodes {
+function addressNetwork(address: string) {
+  // IPv6 hosts can change their address within the same /64.
+  return isIPv6(address) ? Buffer.from(addressBytes(address)!).toString("hex", 0, 8) + "/64" : address;
+}
+
+export class RefusedCodes {
   private readonly key = randomBytes(32);
   private readonly counts = new Map<string, number>();
+  private readonly maxAddresses: number;
   private minute = -1;
 
-  private addressKey(address: string, now: number) {
+  constructor(maxAddresses = MAX_REFUSED_ADDRESSES) {
+    this.maxAddresses = maxAddresses;
+  }
+
+  private addressKey(network: string) {
+    return createHmac("sha256", this.key).update(network).digest("base64url");
+  }
+
+  reserve(network: string, now: number) {
     const minute = Math.floor(now / 60_000);
     if (minute !== this.minute) {
       this.minute = minute;
       this.counts.clear();
     }
-    // IPv6 hosts can change their address within the same /64.
-    const network = isIPv6(address) ? Buffer.from(addressBytes(address)!).toString("hex", 0, 8) + "/64" : address;
-    return createHmac("sha256", this.key).update(network).digest("base64url");
+    const key = this.addressKey(network), count = this.counts.get(key) ?? 0;
+    if (count >= ACTIVITY_REFUSED_CODES_PER_MINUTE) return false;
+    // One /48 can fill the map with different /64s. Leave room for the next address.
+    if (!count && this.counts.size >= this.maxAddresses) this.counts.delete(this.counts.keys().next().value!);
+    this.counts.set(key, count + 1);
+    return true;
   }
 
-  blocked(address: string, now: number) {
-    const count = this.counts.get(this.addressKey(address, now));
-    return count === undefined ? this.counts.size >= MAX_REFUSED_ADDRESSES : count > ACTIVITY_REFUSED_CODES_PER_MINUTE;
-  }
-
-  record(address: string, now: number) {
-    const key = this.addressKey(address, now), count = this.counts.get(key);
-    // Other exchanges may have filled the map while Discord was answering.
-    if (count !== undefined || this.counts.size < MAX_REFUSED_ADDRESSES) this.counts.set(key, (count ?? 0) + 1);
+  refund(network: string, reservedAt: number) {
+    // A late answer must leave the new minute's reservations alone.
+    if (Math.floor(reservedAt / 60_000) !== this.minute) return;
+    const key = this.addressKey(network), count = this.counts.get(key);
+    if (count === undefined) return;
+    if (count === 1) this.counts.delete(key);
+    else this.counts.set(key, count - 1);
   }
 }
 
@@ -167,26 +186,35 @@ export class Activities {
     if (wait > 0) throw tooMany("rate_limited", "Discord is busy. Try again shortly.", wait / 1000);
   }
 
-  private async exchange(app: string, code: string, address: string) {
+  private async exchange(app: string, code: string, network: string, reservedAt: number) {
     const { discord, apps, clock } = this.options;
-    this.checkExchangeHold();
-    let secret = discord.clientSecret;
-    if (app !== discord.clientId) {
-      const stored = await apps!.clientSecret(app);
-      if (!stored) throw badCode();
-      secret = stored;
-      this.checkExchangeHold(); // Another exchange may have got a 429 while the vault was opening.
-    }
-    const issued = clock();
-    let response: Response, answer: unknown;
+    let sent = false, response: Response | undefined, issued: number;
     try {
+      this.checkExchangeHold();
+      let secret = discord.clientSecret;
+      if (app !== discord.clientId) {
+        const stored = await apps!.clientSecret(app);
+        if (!stored) throw badCode();
+        secret = stored;
+        this.checkExchangeHold(); // Another exchange may have got a 429 while the vault was opening.
+      }
+      issued = clock();
+      // Hold refused sign-ins at 1,000 in ten minutes, before the node's 1,500 would stop the bots.
+      discordRoom("POST /oauth2/token", "activity-exchange", false);
+      sent = true;
       response = await (this.options.fetch ?? fetch)(`${discord.apiBase ?? DEFAULT_API_BASE}/oauth2/token`, {
         method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, redirect: "error", signal: AbortSignal.timeout(10_000),
         body: new URLSearchParams({ client_id: app, client_secret: secret, grant_type: "authorization_code", code }),
       });
-      noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), "POST /oauth2/token");
-      answer = await response.json().catch(() => null); // A 4xx can be empty. A 429's wait can come in the header.
-    } catch { throw discordUnavailable(); }
+    } catch (error) {
+      if (error instanceof DiscordHeldError) throw tooMany("activity_busy", "Too many people are opening this right now. Try again in a minute.", 60);
+      if (sent) throw discordUnavailable();
+      throw error;
+    } finally {
+      if (!sent || response?.ok) this.refusedCodes.refund(network, reservedAt);
+    }
+    noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), "POST /oauth2/token", "activity-exchange");
+    const answer: unknown = await response.json().catch(() => null); // A 4xx can be empty. A 429's wait can come in the header.
     if (response.status === 429) {
       const said = Number((answer as { retry_after?: unknown } | null)?.retry_after ?? response.headers.get("retry-after"));
       // At most a minute, so a wrong answer can't stop Activity sign-ins on this node for longer.
@@ -200,7 +228,6 @@ export class Activities {
         console.error(JSON.stringify({ type: "activity_client_rejected", app, status: response.status }));
         throw discordUnavailable();
       }
-      this.refusedCodes.record(address, clock());
       if (invalidClient) await apps!.dropClientSecret(app);
       throw badCode();
     }
@@ -411,14 +438,14 @@ export class Activities {
         if (!ready) throw badCode();
       }
       stage = "limit";
-      const address = clientIp(request);
-      if (!this.addresses.take(address)) this.limited(null);
-      if (this.refusedCodes.blocked(address, clock())) {
+      const network = addressNetwork(clientIp(request)), reservedAt = clock();
+      if (!this.addresses.take(network, reservedAt)) this.limited(null);
+      if (!this.refusedCodes.reserve(network, reservedAt)) {
         limitHit("activity_refused_codes", null, null, ACTIVITY_REFUSED_CODES_PER_MINUTE);
         throw tooMany("activity_busy", "Lots of people are opening this right now. Try again shortly.", ClientLimit.retryAfter(clock()));
       }
       stage = "exchange";
-      const token = await this.exchange(app, input.code, address);
+      const token = await this.exchange(app, input.code, network, reservedAt);
       stage = "user";
       const profile = discordUser.safeParse(await auth.discord(token.access_token, "/users/@me"));
       if (!profile.success) throw discordUnavailable();

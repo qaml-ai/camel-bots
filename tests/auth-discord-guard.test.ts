@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { Auth } from "../src/api/auth.ts";
 import type { Db } from "../src/db.ts";
-import { resetDiscordGuard, takeDiscordResponses } from "../src/discord/invalid-requests.ts";
+import { DiscordHeldError, discordRoom, resetDiscordGuard, takeDiscordResponses } from "../src/discord/invalid-requests.ts";
 
 test("Discord user reads report each answer to the invalid-request guard and keep their API errors", async t => {
   resetDiscordGuard(); takeDiscordResponses();
@@ -30,13 +30,33 @@ test("Discord user reads report each answer to the invalid-request guard and kee
     routes: { "GET /users/@me/guilds": 3 }, held: 0, botHeld: 0, repeated: 0 });
 });
 
+test("1,000 refused user reads hold user tokens and leave bots room", async t => {
+  resetDiscordGuard(); takeDiscordResponses();
+  t.after(() => { resetDiscordGuard(); takeDiscordResponses(); });
+  let lastLog = "";
+  t.mock.method(console, "error", (line: string) => { lastLog = line; });
+  const auth = new Auth({ db: {} as Db, publicUrl: "https://example.test", clientId: "test", clientSecret: "", sessionSecret: randomBytes(32).toString("hex") });
+  const path = "/users/@me/guilds", token = randomBytes(24).toString("hex");
+  const sent = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 401 }));
+  const read = () => auth.discord(token, path);
+  for (let i = 0; i < 1000; i++) await assert.rejects(read, { status: 401, code: "unauthenticated" });
+  await assert.rejects(read, { status: 503, code: "discord_unavailable", message: "Couldn't reach Discord; try again", retryAfter: 2 });
+  assert.equal(sent.mock.callCount(), 1000);
+  const { type, held, status } = JSON.parse(lastLog);
+  assert.deepEqual({ type, held, status }, { type: "discord_user_failed", held: true, status: null });
+  const counts = takeDiscordResponses();
+  assert.equal(counts.unauthorized, 1000); assert.equal(counts.botHeld, 1);
+  assert.throws(() => discordRoom(`GET ${path}`, "user-tokens", false), DiscordHeldError);
+  assert.doesNotThrow(() => discordRoom("GET /channels/1", "somebot", false));
+});
+
 test("a Discord 401 drops only the web session tokens that Discord refused", async t => {
   resetDiscordGuard(); takeDiscordResponses();
   t.after(() => { resetDiscordGuard(); takeDiscordResponses(); });
   t.mock.method(console, "error", () => {});
   const logs: string[] = [];
   t.mock.method(console, "log", (line: string) => logs.push(line));
-  const session = { id: "web-session", user: { id: "user", name: "User", avatarUrl: null } };
+  const session = { id: "web-session", user: { id: "300000000000000001", name: "User", avatarUrl: null } };
   let sealed: string | null;
   const updates: string[] = [];
   const db = { query: async (sql: string, [id, version]: string[]) => {
@@ -72,7 +92,9 @@ test("a Discord 401 drops only the web session tokens that Discord refused", asy
   await assert.rejects(read(refreshed), refused);
   assert.deepEqual(updates, [session.id, session.id]);
   assert.deepEqual(logs, [JSON.stringify({ type: "discord_tokens_dropped" })]);
-  await assert.rejects(auth.accessToken(session), { status: 403, code: "discord_required" });
+  await assert.rejects(auth.accessToken(session), { status: 403, code: "discord_required", message: "Sign in with Discord again to see your servers." });
+  const password = { id: "password-session", user: { ...session.user, id: "pw_user" } };
+  await assert.rejects(auth.accessToken(password), { status: 403, code: "discord_required", message: "This account signed in with a password: sign in with Discord to use your Discord servers" });
   await assert.rejects(read(refreshed), refused);
   assert.equal(updates.length, 2);
 });
