@@ -47,7 +47,10 @@
 //   scripts/ops.ts repair migrations <bot> [reason...]  put back the database steps a bot's live version dropped, which its
 //                                              servers already ran, as a new version through the normal checks (a write)
 //   scripts/ops.ts repair migrations <bot> --dry-run    what it would put back, with the checks run on the edited code
-//   scripts/ops.ts repair migrations --dry-run          every bot it would fix, and those failing that it can't (reads only)
+//   scripts/ops.ts repair migrations --dry-run          bots failing on their steps in 24 hours: what it would fix, and can't (reads only)
+//   scripts/ops.ts repair migrations <bot> --steps <file.json> [--dry-run] [reason...]   for a step a version edited after
+//                                              it ran: set the exact lists in the file ({"migrations": [...], "sharedMigrations":
+//                                              [...]}, either or both) in place of the live version's, the same way (a write)
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
@@ -117,6 +120,7 @@ const saved = flag("saved") !== undefined;
 const by = flag("by");
 const limit = flag("limit");
 const before = flag("before");
+const stepsFile = flag("steps");
 const removeAt = args.indexOf("--remove");
 const publicRemove = removeAt >= 0;
 if (publicRemove) args.splice(removeAt, 1);
@@ -519,27 +523,36 @@ const commands: Record<string, () => Promise<void> | void> = {
     const [what, bot, ...words] = rest;
     // `--dry` (heal's spelling) is a dry run too; any other flag left over is a typo, never a reason or a real repair.
     const dryRunAsked = dryRun || dry;
-    if (what !== "migrations" || (!bot && !dryRunAsked) || [bot, ...words].some(word => word?.startsWith("--"))) {
-      die("usage: scripts/ops.ts repair migrations <bot> [--dry-run] [reason...], or repair migrations --dry-run (every bot)");
+    if (what !== "migrations" || (!bot && !dryRunAsked) || (stepsFile !== undefined && (!stepsFile || !bot)) || [bot, ...words].some(word => word?.startsWith("--"))) {
+      die("usage: scripts/ops.ts repair migrations <bot> [--steps <file.json>] [--dry-run] [reason...], or repair migrations --dry-run (every failing bot)");
+    }
+    let steps: unknown;
+    if (stepsFile) {
+      try { steps = JSON.parse(readFileSync(stepsFile, "utf8")); }
+      catch (error) { die(`${stepsFile}: ${(error as Error).message}`); }
+      if (!steps || typeof steps !== "object" || Array.isArray(steps)) die(`${stepsFile}: a JSON object, {"migrations": [...], "sharedMigrations": [...]} (either or both)`);
     }
     const why = words.join(" ") || reason || "";
-    const result = await get("repair/migrations", { method: "POST", body: { ...(bot ? { bot } : {}), dryRun: dryRunAsked, ...(why ? { reason: why } : {}) } }, 300_000);
+    const result = await get("repair/migrations", { method: "POST", body: { ...(bot ? { bot } : {}), dryRun: dryRunAsked, ...(why ? { reason: why } : {}), ...(steps ? { steps } : {}) } }, 300_000);
     if (asJson) return void console.log(JSON.stringify(result, null, 2));
-    const restores = (row: any) => (row.restores ?? []).map((entry: any) => `${entry.field} ${entry.live} -> ${entry.restored} (from v${entry.from})`).join("; ");
+    const restores = (row: any) => [
+      ...(row.restores ?? []).map((entry: any) => `${entry.field} ${entry.live} -> ${entry.restored} (from v${entry.from})`),
+      ...(row.sets ?? []).map((entry: any) => `${entry.field} ${entry.live} -> ${entry.set} (given)`),
+    ].join("; ");
     const servers = (row: any) => (row.failingServers ?? []).join(", ");
     const live = (row: any) => row.live === null ? "never" : `v${row.live}`;
     if (!bot) {
       const fixable = result.bots.filter((row: any) => row.status === "restorable"), conflicts = result.bots.filter((row: any) => row.status === "conflict");
-      console.log(`A dry run: nothing changed. ${result.scanned} bots have database steps: ${fixable.length} it would fix, ${conflicts.length} conflicts, ${result.unfixed.length} failing that it can't fix.`);
-      table("would fix (most failures first)", fixable.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), restores: restores(row), failures7d: row.failures7d, servers: servers(row) })), 80);
-      table("conflicts (a person decides)", conflicts.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures7d: row.failures7d, reason: row.reason })), 100);
-      table("failing with migration errors it can't fix", result.unfixed.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures7d: row.failures7d, servers: servers(row), reason: row.reason })), 80);
+      console.log(`A dry run: nothing changed. ${result.scanned} bots failed on their database steps in the last 24 hours: ${fixable.length} it would fix, ${conflicts.length} conflicts, ${result.unfixed.length} failing that it can't fix.`);
+      table("would fix (most failures first)", fixable.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), restores: restores(row), failures24h: row.failures24h, servers: servers(row) })), 80);
+      table("conflicts (a person decides)", conflicts.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures24h: row.failures24h, reason: row.reason })), 100);
+      table("failing with migration errors it can't fix", result.unfixed.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures24h: row.failures24h, servers: servers(row), reason: row.reason })), 80);
       return;
     }
     kv({
       bot: result.name ? `@${result.name} (${result.bot})` : result.bot, owner: result.owner, live: live(result),
       status: result.status === "restorable" ? "restorable (a dry run: nothing changed)" : result.status, restores: restores(result) || null,
-      "failures 7d": `${result.failures7d}${servers(result) ? ` in ${servers(result)}` : ""}`, reason: result.reason,
+      "failures 24h": `${result.failures24h}${servers(result) ? ` in ${servers(result)}` : ""}`, reason: result.reason,
       ...(result.version ? { "new version": `v${result.version}` } : {}), ...(result.publishWarning ? { warning: result.publishWarning } : {}),
     });
     if (result.problems?.length) table("problems", result.problems.map((problem: string) => ({ problem })), 120);

@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795045338912,
+  "recordedAt": 1795118725832,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -104,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "de0a9a2428cf7a0a",
+    "sourceHash": "6799355f3b5d1119",
     "root": {
       "t": "Page",
       "p": {
@@ -523,6 +523,22 @@
                         }
                       },
                       {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
                         "t": "Text",
                         "p": {
                           "quote": {
@@ -568,6 +584,23 @@
                       {
                         "t": "Text",
                         "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
                           "size": {
                             "lit": "sm"
                           },
@@ -600,9 +633,9 @@
                           "tone": {
                             "lit": "muted"
                           },
-                          "when": {
+                          "unless": {
                             "row": [
-                              "where_line"
+                              "channel_id"
                             ]
                           }
                         },
@@ -645,6 +678,11 @@
                           },
                           "tone": {
                             "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "stands_line"
+                            ]
                           }
                         },
                         "c": [
@@ -652,6 +690,38 @@
                             "row": [
                               "stands_line"
                             ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "user"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Marked by "
+                          },
+                          {
+                            "row": [
+                              "checked_by"
+                            ]
+                          },
+                          {
+                            "lit": "."
                           }
                         ]
                       },
@@ -780,6 +850,23 @@
                             ]
                           },
                           {
+                            "t": "Text",
+                            "p": {
+                              "unless": {
+                                "row": [
+                                  "said"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "where_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
                             "t": "Person",
                             "p": {
                               "name": {
@@ -836,6 +923,35 @@
                                 "lit": "Everyone can get a note's answer, so leave out anything private."
                               }
                             }
+                          },
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "title"
+                              },
+                              "label": {
+                                "lit": "Note title"
+                              },
+                              "type": {
+                                "lit": "text"
+                              },
+                              "max": {
+                                "lit": 100
+                              },
+                              "showIf": {
+                                "lit": {
+                                  "key": "save",
+                                  "equals": true
+                                }
+                              },
+                              "required": {
+                                "lit": true
+                              },
+                              "hint": {
+                                "lit": "What the note answers, in a few words."
+                              }
+                            }
                           }
                         ]
                       },
@@ -863,6 +979,34 @@
                           "when": {
                             "row": [
                               "can_done"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "uncheck"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Clear the mark"
+                          },
+                          "when": {
+                            "row": [
+                              "can_uncheck"
                             ]
                           }
                         }
@@ -1031,6 +1175,23 @@
                       {
                         "t": "Text",
                         "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
                           "size": {
                             "lit": "sm"
                           },
@@ -1063,9 +1224,9 @@
                           "tone": {
                             "lit": "muted"
                           },
-                          "when": {
+                          "unless": {
                             "row": [
-                              "where_line"
+                              "channel_id"
                             ]
                           }
                         },
@@ -1199,6 +1360,23 @@
                           {
                             "t": "Text",
                             "p": {
+                              "unless": {
+                                "row": [
+                                  "said"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "where_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
                               "when": {
                                 "row": [
                                   "teach_line"
@@ -1290,16 +1468,14 @@
                               "max": {
                                 "lit": 100
                               },
-                              "default": {
-                                "row": [
-                                  "title_default"
-                                ]
-                              },
                               "showIf": {
                                 "lit": {
                                   "key": "save",
                                   "equals": true
                                 }
+                              },
+                              "required": {
+                                "lit": true
                               },
                               "hint": {
                                 "lit": "What the note answers, in a few words."
@@ -2143,6 +2319,27 @@
                             "row": [
                               "tone"
                             ]
+                          },
+                          "unless": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
                           }
                         }
                       },
@@ -2212,6 +2409,23 @@
                       {
                         "t": "Text",
                         "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
                           "size": {
                             "lit": "sm"
                           },
@@ -2244,9 +2458,9 @@
                           "tone": {
                             "lit": "muted"
                           },
-                          "when": {
+                          "unless": {
                             "row": [
-                              "where_line"
+                              "channel_id"
                             ]
                           }
                         },
@@ -2255,6 +2469,38 @@
                             "row": [
                               "where_line"
                             ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "user"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Marked by "
+                          },
+                          {
+                            "row": [
+                              "checked_by"
+                            ]
+                          },
+                          {
+                            "lit": "."
                           }
                         ]
                       }
@@ -2987,6 +3233,51 @@
                 }
               },
               {
+                "t": "Tag",
+                "p": {
+                  "text": {
+                    "lit": "Check on them"
+                  },
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "row": [
+                      "checked"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "checked"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Marked by "
+                  },
+                  {
+                    "row": [
+                      "checked_by"
+                    ]
+                  },
+                  {
+                    "lit": "."
+                  }
+                ]
+              },
+              {
                 "t": "Text",
                 "p": {
                   "quote": {
@@ -3030,10 +3321,32 @@
                 ]
               },
               {
+                "t": "Text",
+                "p": {
+                  "unless": {
+                    "row": [
+                      "said"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "where_line"
+                    ]
+                  }
+                ]
+              },
+              {
                 "t": "Section",
                 "p": {
                   "columns": {
                     "lit": 1
+                  },
+                  "when": {
+                    "row": [
+                      "said"
+                    ]
                   }
                 },
                 "c": [
@@ -3138,9 +3451,9 @@
                   "fact": {
                     "lit": true
                   },
-                  "when": {
+                  "unless": {
                     "row": [
-                      "where_line"
+                      "channel_id"
                     ]
                   }
                 },
@@ -3305,6 +3618,55 @@
                   "args": {
                     "args": {
                       "action": {
+                        "lit": "check"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Check on them"
+                  },
+                  "when": {
+                    "row": [
+                      "can_check"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "can_check"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Puts it in Waiting with a tag until someone on staff answers it. It pings nobody, so if it's urgent, reach out to them yourself."
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
                         "lit": "take"
                       },
                       "question": {
@@ -3421,6 +3783,23 @@
                     ]
                   },
                   {
+                    "t": "Text",
+                    "p": {
+                      "unless": {
+                        "row": [
+                          "said"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "where_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
                     "t": "Person",
                     "p": {
                       "name": {
@@ -3477,6 +3856,35 @@
                         "lit": "Everyone can get a note's answer, so leave out anything private."
                       }
                     }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "title"
+                      },
+                      "label": {
+                        "lit": "Note title"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "max": {
+                        "lit": 100
+                      },
+                      "showIf": {
+                        "lit": {
+                          "key": "save",
+                          "equals": true
+                        }
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "hint": {
+                        "lit": "What the note answers, in a few words."
+                      }
+                    }
                   }
                 ]
               },
@@ -3504,6 +3912,34 @@
                   "when": {
                     "row": [
                       "can_done"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "uncheck"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Clear the mark"
+                  },
+                  "when": {
+                    "row": [
+                      "can_uncheck"
                     ]
                   }
                 }
@@ -3607,6 +4043,23 @@
                   {
                     "t": "Text",
                     "p": {
+                      "unless": {
+                        "row": [
+                          "said"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "where_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
                       "when": {
                         "row": [
                           "teach_line"
@@ -3698,16 +4151,14 @@
                       "max": {
                         "lit": 100
                       },
-                      "default": {
-                        "row": [
-                          "title_default"
-                        ]
-                      },
                       "showIf": {
                         "lit": {
                           "key": "save",
                           "equals": true
                         }
+                      },
+                      "required": {
+                        "lit": true
                       },
                       "hint": {
                         "lit": "What the note answers, in a few words."
@@ -4122,6 +4573,23 @@
                         {
                           "t": "Text",
                           "p": {
+                            "unless": {
+                              "row": [
+                                "said"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "where_line"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
                             "size": {
                               "lit": "sm"
                             },
@@ -4154,9 +4622,9 @@
                             "tone": {
                               "lit": "muted"
                             },
-                            "when": {
+                            "unless": {
                               "row": [
-                                "where_line"
+                                "channel_id"
                               ]
                             }
                           },

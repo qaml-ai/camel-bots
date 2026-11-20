@@ -4,10 +4,10 @@ import type { Command, Modal } from "camel-bots";
 import { defineModule, idParts, pageOf, privately } from "../core/index.ts";
 import { ADDRESSED_ONLY, LIMITS, ROLE_PINGS } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
-import { MIGRATIONS, readState, setStaffDown, utcDay } from "./store.ts";
-import { askCommand, onMessage } from "./ask.ts";
+import { MIGRATIONS, questionBy, readState, setStaffDown, utcDay } from "./store.ts";
+import { askCommand, asked, onMessage } from "./ask.ts";
 import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts";
-import { answerClick, questionsDeleted, ticketOpened } from "./answers.ts";
+import { answerClick, eraseQuestion, questionsDeleted, ticketOpened } from "./answers.ts";
 import { cardClick, cardTimer, redrawTimer, settingsChanged, staffPress, weeklySummary, workQuestion } from "./staff.ts";
 import { noteFormSent, notesClick, notesCommand, saveTicked, tipFor } from "./notes.ts";
 import { exportCommand, importCommand, importTimer, syncDeleted, syncEdited } from "./importer.ts";
@@ -41,10 +41,11 @@ const FORMS: Record<string, Modal> = {
   "helpdesk-reply": { title: "Answer the question", fields: [
     { id: "answer", label: "Your answer", style: "paragraph", max: LIMITS.noteChars, required: true, description: "I'll post it in their channel and mention them." },
     { type: "checkbox", id: "save", label: "Save it as a note for everyone", default: false },
+    { id: "title", label: "Note title", style: "short", max: 100, required: false, description: "If you save a note, give it a title." },
   ] },
   "helpdesk-teach": { title: "Teach me the answer", fields: [
     { id: "answer", label: "The answer", style: "paragraph", max: LIMITS.noteChars, required: true },
-    { id: "title", label: "Note title", style: "short", max: 100, required: false, description: "Leave it empty to use their question." },
+    { id: "title", label: "Note title", style: "short", max: 100, required: true, description: "What the note answers, in a few words." },
     { type: "checkbox", id: "tell", label: "Tell the person who asked", default: true, description: "Only for questions from the last 7 days." },
   ] },
   // A question asked privately (`faq ask`): they can't be told where they asked, so the answer helps only as a note,
@@ -52,7 +53,7 @@ const FORMS: Record<string, Modal> = {
   "helpdesk-teach-private": { title: "Teach me the answer", fields: [
     { id: "answer", label: "The answer", style: "paragraph", max: LIMITS.noteChars, required: true },
     { type: "checkbox", id: "save", label: "Save it as a note for everyone", default: false, description: "Everyone can get a note's answer, so leave out anything private." },
-    { id: "title", label: "Note title", style: "short", max: 100, required: false, description: "They asked privately, so write your own. I won't use their words." },
+    { id: "title", label: "Note title", style: "short", max: 100, required: true, description: "They asked privately, so write your own. I won't use their words." },
   ] },
 };
 
@@ -124,11 +125,18 @@ export default defineModule({
   // A ticket opened from Ask the staff's button: the question it carries is with the staff now.
   on: { "tickets:opened": (data, ctx, core) => ticketOpened(data.guild, data.ticket.opener, ctx, core) },
 
-  messageEdited: (event, ctx, core) => syncEdited(event, ctx, core),
+  async messageEdited(event, ctx, core) {
+    if (!event.guild || !event.message?.id) return;
+    const { id, content } = event.message;
+    const row = await questionBy(ctx, event.guild, "message_id", id);
+    const question = row?.channel_id === event.channel;
+    if (row && question) await eraseQuestion(ctx, core, event.guild, row, !asked(content, true));
+    await syncEdited(event, ctx, core, question);
+  },
 
   async messageDeleted(event, ctx, core) {
     await syncDeleted(event, ctx, core);
-    await questionsDeleted(event, ctx);
+    await questionsDeleted(event, ctx, core);
   },
 
   settingsChanged,

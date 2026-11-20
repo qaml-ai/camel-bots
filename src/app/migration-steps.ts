@@ -114,16 +114,18 @@ export type RestorePlan =
  * The repair's rule (scripts/ops.ts repair migrations): per database, among the bot's other versions, the longest list
  * the live list starts. Those longer lists must agree with one another (each starts the longest): when two differ after
  * the live list, a person decides which one the databases ran. Lists the live one doesn't start are left out: they
- * conflict with what runs now, and no repair takes them.
+ * conflict with what runs now, and no repair takes them. `skip` leaves out one version's list for one database (steps
+ * that never ran there).
  */
-export function restorePlan(live: { version: number; manifest: Steps }, versions: ReadonlyArray<{ version: number; manifest: Steps }>): RestorePlan {
+export function restorePlan(live: { version: number; manifest: Steps }, versions: ReadonlyArray<{ version: number; manifest: Steps }>,
+  skip?: (version: number, role: StepsRole) => boolean): RestorePlan {
   const ran = stepsOf(live.manifest);
   const restores: StepsRestore[] = [];
   for (const role of ["server", "base"] as const) {
     const now = ran[role];
     if (now === null) continue;
     const longer = versions
-      .filter(entry => entry.version !== live.version)
+      .filter(entry => entry.version !== live.version && !skip?.(entry.version, role))
       .map(entry => ({ version: entry.version, steps: stepsOf(entry.manifest)[role] }))
       .filter((entry): entry is { version: number; steps: string[] } => !!entry.steps && entry.steps.length > now.length && startsWith(entry.steps, now))
       .sort((a, b) => b.steps.length - a.steps.length || b.version - a.version);
@@ -170,3 +172,62 @@ export function restoreEdit(source: string, restores: readonly StepsRestore[], d
   }
   return `${source.replace(/\s*$/, "\n")}${lines.join("\n")}\n`;
 }
+
+/** A list the team gives for one manifest field (MigrationRepair's `steps`): the whole list, in place of the live version's. */
+export interface StepsSet {
+  field: StepsField;
+  /** The live version's list, which it replaces. */
+  replaced: string[];
+  /** The whole list after the repair. */
+  steps: string[];
+}
+
+/**
+ * The repair's edit of bot.ts for lists the team gives: a block at its end that sets each list on the exported manifest,
+ * in place of the manifest's own. Steps the code's own manifest adds beyond the live version's list are kept after
+ * them, as restoreEdit keeps them, so a step added later in the manifest still runs. As with restoreEdit, bundling and
+ * the manifest check prove it worked, and the release check (migrationStepsProblem) still refuses a list that drops or
+ * changes a step a database ran.
+ */
+export function setEdit(source: string, sets: readonly StepsSet[], day: string): string {
+  const list = (steps: readonly string[]) => JSON.stringify(steps, null, 2).replace(/\n/g, "\n  ");
+  const lines = [
+    "",
+    `// The camelBots team, ${day}: the database steps this bot's databases run, set by the team in place of the manifest's`,
+    "// own. They stay first, the same text and order. Add new steps to the manifest as usual: they run after these.",
+  ];
+  for (const set of sets) {
+    lines.push("{",
+      `  const set: string[] = ${list(set.steps)};`,
+      `  const replaced: string[] = ${list(set.replaced)};`,
+      `  const own: readonly string[] = (manifest as unknown as { ${set.field}?: readonly string[] }).${set.field} ?? [];`,
+      `  Object.assign(manifest, { ${set.field}: [...set, ...own.filter(step => !set.includes(step) && !replaced.includes(step))] });`,
+      "}");
+  }
+  return `${source.replace(/\s*$/, "\n")}${lines.join("\n")}\n`;
+}
+
+/**
+ * `manifest`'s steps for one database alone, with its storage: its own list, or `steps` in its place. The other
+ * database's list is left out (none to check).
+ */
+export function stepsFor(manifest: Steps, role: StepsRole, steps?: string[]): Steps {
+  const only: Steps = manifest.storage ? { storage: manifest.storage } : {};
+  // One database: it is the bot-wide one, and no server database has steps.
+  if (role === "server" && manifest.storage !== "server") return only;
+  const field = stepsField(manifest, role), list = steps ?? manifest[field];
+  if (list) only[field] = list;
+  return only;
+}
+
+/**
+ * SQL over a bot_events row: whether it ran past one database's steps, being ok or failing on something else. Each
+ * event runs its server's database's steps first, failing "Database migration failed (<server>)", then the bot-wide
+ * one's, failing "(shared)", each committed on its own (src/app/event-stores.ts `prepare`); one without a server (a
+ * manifest schedule, a DM) runs only the bot-wide one's. With one database, every event runs its steps as the bot-wide
+ * one. The release check (Bots.stepsProblem) and the repair (MigrationRepair.planOf) both go by it.
+ */
+export const RAN_PAST: Record<StepsRole, string> = {
+  server: "guild is not null and (ok or coalesce(error, '') not like 'Database migration failed (%' or error like 'Database migration failed (shared)%')",
+  base: "ok or coalesce(error, '') not like 'Database migration failed (%'",
+};

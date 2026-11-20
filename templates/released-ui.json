@@ -7233,6 +7233,10 @@
                   "times": {
                     "type": "integer"
                   },
+                  "checked_by": {
+                    "type": "string",
+                    "maxLength": 21
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -7313,6 +7317,15 @@
                   },
                   "save_default": {
                     "type": "boolean"
+                  },
+                  "checked": {
+                    "type": "boolean"
+                  },
+                  "can_check": {
+                    "type": "boolean"
+                  },
+                  "can_uncheck": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -7328,7 +7341,11 @@
                   "can_done",
                   "can_teach",
                   "can_dismiss",
-                  "save_default"
+                  "save_default",
+                  "checked",
+                  "checked_by",
+                  "can_check",
+                  "can_uncheck"
                 ],
                 "additionalProperties": false
               },
@@ -7463,7 +7480,9 @@
                 "answer",
                 "teach",
                 "dismiss",
-                "ping"
+                "ping",
+                "check",
+                "uncheck"
               ]
             },
             "question": {

@@ -29,7 +29,7 @@ import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
 import type { Triage } from "./triage.ts";
 import type { Bans } from "../app/bans.ts";
-import type { MigrationRepair } from "../app/migration-repair.ts";
+import { givenSteps, type MigrationRepair } from "../app/migration-repair.ts";
 import { PICTURE_ID, type PagePictures } from "../api/page-pictures.ts";
 
 /**
@@ -47,7 +47,8 @@ import { PICTURE_ID, type PagePictures } from "../api/page-pictures.ts";
  * and `POST /ops/unban` ban and unban an account or a bot (src/app/bans.ts, docs/operations/bans.md), recorded in `bans`
  * as "operator" via "ops-api"; GET /ops/bans lists what is banned now and the latest bans and unbans.
  * `POST /ops/repair/migrations` puts back the database steps a bot's live version dropped, as a new version
- * (src/app/migration-repair.ts); with dryRun it changes nothing, and with no bot lists every bot it would fix.
+ * (src/app/migration-repair.ts), or with `steps` sets the exact lists an operator gives; with dryRun it changes nothing,
+ * and with no bot lists the bots failing on their database steps in the last 24 hours.
  * POST /ops/dms/pause and /ops/dms/resume change DM stops and record the operator in ops_events.
  * GET /ops/pictures reads rows only; POST /ops/picture/remove deletes the object and records its removal on the row.
  */
@@ -387,22 +388,27 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   }
 
   /**
-   * POST /ops/repair/migrations {bot?, reason?, dryRun?}: put back the database steps a bot's live version dropped, which
+   * POST /ops/repair/migrations {bot?, reason?, dryRun?, steps?}: put back the database steps a bot's live version dropped, which
    * its servers already ran, as a new version through the normal checks (src/app/migration-repair.ts). `bot` is its id or
-   * name; dryRun true changes nothing, and with no bot lists every bot it would fix. A repair that isn't a dry run is
-   * recorded (ops_events `migrations_restored`, whatever its status), and in bot_changes as the team's.
+   * name; dryRun true changes nothing, and with no bot lists the bots failing on their database steps in the last 24 hours.
+   * `steps` ({migrations?, sharedMigrations?}, one bot only) sets those exact lists in place of the live version's, for a
+   * step a version edited after it ran. A repair that isn't a dry run is recorded (ops_events `migrations_restored`,
+   * whatever its status), and in bot_changes as the team's.
    */
   async function repair(rest: string[], request: Request): Promise<Response> {
     if (rest.length !== 1 || rest[0] !== "migrations") return json({ error: "unknown repair: POST /ops/repair/migrations" }, 404);
     if (!config.migrationRepair) return json({ error: "the migration repair is off on this node" }, 503);
     if (request.method !== "POST") return json({ error: "POST /ops/repair/migrations" }, 405);
-    const body = await request.json().catch(() => null) as { bot?: unknown; reason?: unknown; dryRun?: unknown } | null;
+    const body = await request.json().catch(() => null) as { bot?: unknown; reason?: unknown; dryRun?: unknown; steps?: unknown } | null;
     if (!body || typeof body !== "object" || Array.isArray(body) || (body.bot !== undefined && (typeof body.bot !== "string" || !body.bot.trim()))
       || (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000)) || (body.dryRun !== undefined && typeof body.dryRun !== "boolean")) {
-      return json({ error: "a JSON body: {\"bot\": \"<id or name>\", \"reason\": \"<why, optional>\", \"dryRun\": true or false}" }, 400);
+      return json({ error: "a JSON body: {\"bot\": \"<id or name>\", \"reason\": \"<why, optional>\", \"dryRun\": true or false, \"steps\": {\"migrations\": [...], \"sharedMigrations\": [...]} (optional)}" }, 400);
     }
     const dryRun = body.dryRun === true;
-    if (body.bot === undefined && !dryRun) return json({ error: "which bot: only a dry run (dryRun: true) may leave it out, to list every bot it would fix" }, 400);
+    if (body.bot === undefined && !dryRun) return json({ error: "which bot: only a dry run (dryRun: true) may leave it out, to list the bots failing on their database steps" }, 400);
+    const steps = body.steps === undefined ? undefined : givenSteps(body.steps);
+    if (typeof steps === "string") return json({ error: steps }, 400);
+    if (steps && body.bot === undefined) return json({ error: "steps are one bot's: name it" }, 400);
     const reason = (body.reason as string | undefined)?.trim() || undefined;
     const by = { by: "operator", via: "ops-api", ...(reason ? { reason } : {}) };
     try {
@@ -412,8 +418,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       const recorded = (detail: Record<string, unknown>) => dryRun ? undefined
         : opsEvent(db, "migrations_restored", target.id, { by: by.by, via: by.via, reason: reason ? scrub(reason, 1000) : null, ...detail }, config.node ?? null);
       try {
-        const view = await config.migrationRepair.repair(target.id, { dryRun, ...by });
-        await recorded({ status: view.status, version: view.version ?? null, restores: view.restores ?? [] });
+        const view = await config.migrationRepair.repair(target.id, { dryRun, ...by, ...(steps ? { steps } : {}) });
+        await recorded({ status: view.status, version: view.version ?? null, restores: view.restores ?? [], ...(view.sets ? { sets: view.sets } : {}) });
         return json(view);
       } catch (error) {
         await recorded({ status: "error", code: error instanceof ApiError ? error.code : null, error: scrub(error, 200) });

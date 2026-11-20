@@ -1068,7 +1068,7 @@ test("another node takes a turn whose node died, finishes its stream, and the ha
     kind: "agent", bot: BOT, at: Date.now(), guild: GUILD, channel: CHANNEL, user: null, agent: { name: "support", key: CHANNEL }, turn: row.id,
     phase: "done", text: "x", messages: [], data: {}, delivery: row.id,
   } satisfies BotEvent);
-  assert.deepEqual(again, { ran: false, reason: "the event was delivered already" });
+  assert.deepEqual(again, { ran: false, reason: "the event was delivered already", skipped: true });
   assert.equal((await b.db.query("select count(*)::int as n from bot_events where bot = $1 and kind = 'agent'", [BOT])).rows[0].n, 1);
 });
 

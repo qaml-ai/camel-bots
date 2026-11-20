@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
 import type { Drafts } from "../src/api/drafts.ts";
 import type { Db } from "../src/db.ts";
-import { MigrationRepair, type MigrationRepairDeps } from "../src/app/migration-repair.ts";
+import { MigrationRepair, type GivenSteps, type MigrationRepairDeps } from "../src/app/migration-repair.ts";
+import { setEdit } from "../src/app/migration-steps.ts";
 import { Versions } from "../src/app/versions.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { builds } from "../src/runtime/build.ts";
@@ -11,7 +12,8 @@ import type { BotManifest } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 // The team's repair of a bot whose live version dropped database steps its databases ran (src/app/migration-repair.ts):
-// the rule's pick, a dry run, the release, its refusals, the failures it counts, and the scan of every bot.
+// the rule's pick, a dry run, the release, its refusals, the failures it counts, and the scan of every bot. Then the lists
+// an operator gives, for a step a version edited after it ran.
 const pool = new V8Exec({ prespawn: 0 });
 after(async () => { pool.close(); await builds.close(); });
 
@@ -141,8 +143,9 @@ test("a longer list whose version's events all failed on its steps never ran, an
   // v2 added a step SQLite refused; v3 dropped it (the check's waiver let it), and runs fine.
   const BAD = "create tabel if not exists tags (id integer primary key)";
   const bot = await newBot([{ ...SERVER, migrations: [STEPS[0]!] }, { ...SERVER, migrations: [STEPS[0]!, BAD] }, { ...SERVER, migrations: [STEPS[0]!] }]);
-  const failedOn = (version: number, ok: boolean, error: string | null) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node)
-    values ($1, $2, 'message', $3, $4, 5, 'node')`, [bot, version, ok, error]);
+  // Messages in server g1: each runs that server's database's steps.
+  const failedOn = (version: number, ok: boolean, error: string | null) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, guild)
+    values ($1, $2, 'message', $3, $4, 5, 'node', 'g1')`, [bot, version, ok, error]);
   await failedOn(2, false, 'Database migration failed (g1): Storage migration failed: SQLITE_ERROR: near "tabel": syntax error');
   await failedOn(3, true, null);
   const { repair } = repairWith(passes);
@@ -150,6 +153,25 @@ test("a longer list whose version's events all failed on its steps never ran, an
   // One event of v2 that got past its steps: they ran there, and v2 is a source again.
   await failedOn(2, false, "TypeError: x is undefined");
   assert.deepEqual((await repair.repair(bot, { dryRun: true, ...by })).restores, [{ field: "migrations", live: 1, restored: 2, from: 2 }]);
+});
+
+test("a version that failed only on the bot-wide database still ran its servers' steps, which run first", async () => {
+  // trade-core as it was: v5 added the 12 server steps and dropped the bot-wide one, so its every event failed on the
+  // bot-wide database after each server's steps had run; v6 and v7 put the bot-wide step back and dropped the 12.
+  const SHARED = { ...SERVER, sharedMigrations: ["create table if not exists notes (id integer primary key)"] };
+  const bot = await newBot([SHARED, SHARED, SHARED, SHARED, { ...SERVER, migrations: STEPS }, SHARED, SHARED]);
+  const failedOn = (on: string, version: number, error: string) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, guild)
+    values ($1, $2, 'message', false, $3, 5, 'node', 'g1')`, [on, version, error]);
+  await failedOn(bot, 5, `Database migration failed (shared): Storage migration failed: ${REMOVED}`);
+  await failedOn(bot, 7, `Database migration failed (g1): Storage migration failed: ${REMOVED}`);
+  const { repair } = repairWith(() => ({ ok: true, manifest: { ...SHARED, migrations: STEPS } as BotManifest, problems: [] }));
+  const view = await repair.repair(bot, { dryRun: true, ...by });
+  assert.deepEqual([view.status, view.restores], ["restorable", [{ field: "migrations", live: 0, restored: 12, from: 5 }]]);
+
+  // The other way round: a version whose bot-wide steps only ever failed never ran them.
+  const base = await newBot([SERVER, { ...SERVER, sharedMigrations: [STEPS[0]!] }, SERVER]);
+  await failedOn(base, 2, "Database migration failed (shared): Storage migration failed: SQLITE_ERROR: no such table: x");
+  assert.equal((await repair.repair(base, { dryRun: true, ...by })).status, "nothing");
 });
 
 test("applied, it releases the edited code as the team's, on the live version, with its manifest checked again", async () => {
@@ -219,18 +241,18 @@ test("a bot never released is not_live; one with nothing longer is nothing; an u
   await assert.rejects(repair.repair("nobody", { dryRun: true, ...by }), { status: 404, code: "not_found" });
 });
 
-test("failures7d counts its failed events with a migration error in the last 7 days, and their servers", async () => {
+test("failures24h counts its failed events with a migration error in the last 24 hours, and their servers", async () => {
   const bot = await newBot(TRADE_CORE), other = await newBot(TRADE_CORE);
   await event(bot, false, REMOVED, 0, "g1");
-  await event(bot, false, `Error: ${REMOVED} (step 3)`, 2, "g2");
-  await event(bot, false, REMOVED, 6.5, "g1");
-  await event(bot, false, "Migration 3 changed after it was applied", 1, null);
-  await event(bot, false, REMOVED, 8, "g3"); // too old
+  await event(bot, false, `Error: ${REMOVED} (step 3)`, 0.5, "g2");
+  await event(bot, false, REMOVED, 0.9, "g1");
+  await event(bot, false, "Migration 3 changed after it was applied", 0.2, null);
+  await event(bot, false, REMOVED, 1.5, "g3"); // too old
   await event(bot, true, REMOVED, 0, "g4"); // not a failure
   await event(bot, false, "TypeError: x is undefined", 0, "g5"); // another error
   await event(other, false, REMOVED, 0, "g6"); // another bot's
   const view = await repairWith(passes).repair.repair(bot, { dryRun: true, ...by });
-  assert.equal(view.failures7d, 4);
+  assert.equal(view.failures24h, 4);
   assert.deepEqual([...view.failingServers!].sort(), ["g1", "g2"]);
 });
 
@@ -266,7 +288,7 @@ export default { message: bot.message };
   assert.equal((await repair.repair(bot, { dryRun: true, ...by })).status, "nothing");
 });
 
-test("scan lists the bots it would repair and those in conflict, and failing bots it can't fix as unfixed", async () => {
+test("scan takes the bots failing on their steps in the last day: those it would repair, those in conflict, and those it can't fix", async () => {
   const scanDb = (await testDatabase()).pool();
   await scanDb.query("insert into users (id, name) values ('owner', 'Owner')");
   const restorable = await newBot(TRADE_CORE, 7, scanDb);
@@ -274,11 +296,16 @@ test("scan lists the bots it would repair and those in conflict, and failing bot
   const stuck = await newBot([{ ...SERVER, migrations: ["a", "b"] }, { ...SERVER, migrations: ["a", "b"] }], 2, scanDb);
   const plain = await newBot([SERVER, SERVER], 2, scanDb);
   const fine = await newBot([{ ...SERVER, migrations: ["a"] }, { ...SERVER, migrations: ["a", "b"] }], 2, scanDb);
-  await newBot([{ ...SERVER, migrations: ["a", "b"] }, SERVER], null, scanDb); // never released: not scanned
+  const unreleased = await newBot([{ ...SERVER, migrations: ["a", "b"] }, SERVER], null, scanDb);
   // v2 has more steps but its publish failed (live is still v1): never a source.
   const unpublished = await newBot([SERVER, { ...SERVER, migrations: STEPS }], 1, scanDb);
+  // Steps to put back, but nothing failing today: not listed.
+  const quiet = await newBot(TRADE_CORE, 7, scanDb), earlier = await newBot(TRADE_CORE, 7, scanDb);
   for (let i = 0; i < 3; i++) await event(restorable, false, REMOVED, 0, `g${i}`, scanDb);
+  await event(conflict, false, REMOVED, 0, "g6", scanDb);
   await event(stuck, false, REMOVED, 0, "g9", scanDb);
+  await event(unreleased, false, REMOVED, 0, "g5", scanDb);
+  await event(earlier, false, REMOVED, 2, "g4", scanDb);
   await event(plain, false, "Migration 1 changed after it was applied", 0, null, scanDb);
   await event(fine, false, "TypeError: nope", 0, "g8", scanDb);
   await event(unpublished, false, REMOVED, 0, "g7", scanDb);
@@ -289,16 +316,175 @@ test("scan lists the bots it would repair and those in conflict, and failing bot
     sources: async () => { checked.push("sources"); return null; } });
   const scan = await repair.scan();
   assert.equal(scan.dryRun, true);
-  assert.equal(scan.scanned, 5, "the released bots with steps");
-  assert.deepEqual(scan.bots.map(view => [view.bot, view.status, view.failures7d]), [[restorable, "restorable", 3], [conflict, "conflict", 0]]);
+  assert.equal(scan.scanned, 6, "the bots failing on their steps in the last day");
+  assert.deepEqual(scan.bots.map(view => [view.bot, view.status, view.failures24h]), [[restorable, "restorable", 3], [conflict, "conflict", 1]]);
   assert.deepEqual(scan.bots[0]!.restores, [{ field: "migrations", live: 0, restored: 12, from: 5 }]);
   assert.deepEqual([...scan.bots[0]!.failingServers!].sort(), ["g0", "g1", "g2"]);
   assert.match(scan.bots[1]!.reason!, /^v2 and v1 have different migrations/);
-  assert.deepEqual(scan.unfixed.map(view => [view.bot, view.status, view.live, view.failures7d, view.reason]), [
+  assert.deepEqual(scan.unfixed.map(view => [view.bot, view.status, view.live, view.failures24h, view.reason]), [
     [stuck, "nothing", 2, 1, "No other version has more database steps that start with v2's."],
     [plain, "nothing", 2, 1, "None of its versions has database steps."],
+    [unreleased, "nothing", null, 1, "It has no live version."],
     [unpublished, "nothing", 1, 1, "No other version has more database steps that start with v1's."],
   ]);
+  assert.ok(![quiet, earlier].some(bot => [...scan.bots, ...scan.unfixed].some(view => view.bot === bot)));
   assert.deepEqual(checked, [], "no code is read or built");
-  assert.equal((await scanDb.query("select count(*)::int as n from bot_versions")).rows[0].n, 20);
+  assert.equal((await scanDb.query("select count(*)::int as n from bot_versions")).rows[0].n, 34);
+});
+
+/** drdoombot's history: v2 added a column to step 1 after v1's events had run it, and two bot-wide steps. */
+const SETTINGS = "create table if not exists settings (guild text primary key, channel text)";
+const EDITED = "create table if not exists settings (guild text primary key, channel text, target TEXT)";
+const PROMOS = "create table if not exists promos (id integer primary key, code text)";
+const TARGET = "alter table settings add column target TEXT";
+const SHARED_STEPS = ["a", "b", "c", "d"].map(table => `create table if not exists ${table} (id integer primary key)`);
+const DRDOOM: Array<Partial<BotManifest>> = [
+  { ...SERVER, migrations: [SETTINGS, PROMOS], sharedMigrations: SHARED_STEPS.slice(0, 2) },
+  { ...SERVER, migrations: [EDITED, PROMOS], sharedMigrations: SHARED_STEPS },
+];
+const GIVEN: GivenSteps = { migrations: [SETTINGS, PROMOS, TARGET] };
+const SETS = [{ field: "migrations", live: 2, set: 3 }];
+const given = { ...DRDOOM[1], migrations: GIVEN.migrations } as BotManifest;
+
+test("given steps skip the rule: a dry run says each list's live and new counts, checks the edited code, and releases nothing", async () => {
+  const bot = await newBot(DRDOOM);
+  const { repair, checks, releases } = repairWith(() => ({ ok: true, manifest: given, problems: [] }));
+  // The rule can't fix it: no version has a longer list that starts with v2's.
+  assert.equal((await repair.repair(bot, { dryRun: true, ...by })).status, "nothing");
+  const before = await rows(bot);
+  const view = await repair.repair(bot, { dryRun: true, ...by, steps: GIVEN });
+  assert.deepEqual([view.status, view.live, view.sets, view.restores], ["restorable", 2, SETS, undefined]);
+  // The live version's code, with the block at the end of bot.ts: the given list, and the one it replaces.
+  assert.equal(checks.length, 1);
+  const edited = checks[0]!["bot.ts"]!;
+  assert.ok(edited.startsWith(`${SOURCE}\n// The camelBots team, 2026-11-18: the database steps this bot's databases run, set by the team`));
+  for (const step of [SETTINGS, PROMOS, TARGET, EDITED]) assert.ok(edited.includes(JSON.stringify(step)), step);
+  assert.ok(!edited.includes("sharedMigrations"), "a list not given is left as it is");
+  assert.equal(checks[0]!["notes.md"], "notes");
+  assert.deepEqual(releases, []);
+  assert.deepEqual(await rows(bot), before);
+});
+
+test("given steps, applied: released as the team's on the live version, recorded with set and each list's counts, its manifest checked again", async () => {
+  const bot = await newBot(DRDOOM);
+  const { repair, checks, releases } = repairWith(() => ({ ok: true, manifest: given, problems: [] }));
+  const view = await repair.repair(bot, { dryRun: false, ...by, steps: GIVEN });
+  assert.deepEqual({ status: view.status, version: view.version, sets: view.sets }, { status: "restored", version: 8, sets: SETS });
+  assert.equal(releases.length, 1);
+  const [{ files, options }] = releases;
+  assert.deepEqual(files, checks[0], "the checked files are the released ones");
+  assert.equal(options.expectedVersion, 2);
+  assert.deepEqual(options.change, { kind: "migrations_restored", detail: { byTeam: true, by: "operator", set: true, migrations: { from: 2, to: 3 }, reason: "every event fails" } });
+  // The release's own build must be the live manifest with only the given lists changed: the bot-wide one stays v2's.
+  options.checkManifest(given);
+  assert.throws(() => options.checkManifest({ ...given, sharedMigrations: SHARED_STEPS.slice(0, 2) }),
+    { status: 409, code: "manifest_unexpected", message: "The edited code's manifest is not v2's with the given steps (it differs in sharedMigrations). A person decides." });
+  assert.throws(() => options.checkManifest(DRDOOM[1] as BotManifest), { code: "manifest_unexpected", message: /differs in migrations/ });
+});
+
+test("given steps are refused when the built manifest differs in another field, are nothing when they're the live version's, and must be lists of steps", async () => {
+  const bot = await newBot(DRDOOM);
+  const other = repairWith(() => ({ ok: true, manifest: { ...given, listen: true }, problems: [] }));
+  for (const dryRun of [true, false]) {
+    const view = await other.repair.repair(bot, { dryRun, ...by, steps: GIVEN });
+    assert.deepEqual([view.status, view.reason, view.sets],
+      ["refused", "The edited code's manifest is not v2's with the given steps (it differs in listen). A person decides.", SETS], `dryRun ${dryRun}`);
+  }
+  assert.deepEqual(other.releases, []);
+  const failing = repairWith(() => ({ ok: false, problems: [{ message: "This version changes database steps your servers already ran (step 1 of 2 from v2).\n  more" }] }));
+  assert.deepEqual(await failing.repair.repair(bot, { dryRun: false, ...by, steps: GIVEN }).then(view => [view.status, view.problems]),
+    ["refused", ["This version changes database steps your servers already ran (step 1 of 2 from v2)."]]);
+  assert.deepEqual(failing.releases, []);
+
+  // The live version's lists: nothing to change, and nothing checked.
+  const same = repairWith(passes);
+  assert.deepEqual(await same.repair.repair(bot, { dryRun: false, ...by, steps: { migrations: [EDITED, PROMOS], sharedMigrations: SHARED_STEPS } }).then(view => [view.status, view.reason]),
+    ["nothing", "The given steps are v2's already."]);
+  // Not lists of steps, or a bot-wide list for a bot with one database: refused before anything is checked.
+  for (const steps of [[], {}, { other: ["x"] }, { migrations: "x" }, { migrations: [""] }, { migrations: [" \n "] }, { migrations: [5] }, { migrations: [SETTINGS], extra: [] }]) {
+    await assert.rejects(same.repair.repair(bot, { dryRun: true, ...by, steps: steps as GivenSteps }), { status: 400, code: "invalid_steps" }, JSON.stringify(steps));
+  }
+  const single = await newBot([{ migrations: [SETTINGS] }, { migrations: [EDITED] }]);
+  await assert.rejects(same.repair.repair(single, { dryRun: true, ...by, steps: { sharedMigrations: [SETTINGS] } }), { status: 400, code: "invalid_steps", message: /v2 has one database/ });
+  assert.deepEqual([same.checks, same.releases], [[], []]);
+  assert.deepEqual(await rows(bot), { versions: 2, changes: 0 });
+});
+
+test("the real check with given steps: refuses a list that edits a step its servers ran, and releases drdoombot's fix as the team's", { timeout: 120_000 }, async () => {
+  const versions = new Versions(db), released: number[] = [];
+  const bots = new Bots({ db, pool, versions,
+    drafts: { withReleaseSnapshot: async (...args: Parameters<Drafts["withReleaseSnapshot"]>) => args[3](async version => `pinned-${version}`) },
+    release: async (bot: string, version: number) => { released.push(version); await versions.release(bot, version); },
+  } as unknown as BotsDeps);
+  const code = (migrations: string[]) => ({ "bot.ts": `export const manifest = {
+  storage: "server" as const,
+  commands: [{ name: "promo", description: "Post a promo" }],
+  migrations: ${JSON.stringify(migrations)},
+  sharedMigrations: ${JSON.stringify(SHARED_STEPS)},
+};
+
+export default { async message() {} };
+` });
+  const ran = (bot: string, version: number, ok: boolean, error: string | null) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, guild)
+    values ($1, $2, 'message', $3, $4, 5, 'node', 'g1')`, [bot, version, ok, error]);
+
+  // A live v2 whose events run fine: its servers ran its step 1, so a list that edits it is refused, dry run or not.
+  const fine = code([SETTINGS, PROMOS]);
+  const fineLive = await bots.bundle("", fine);
+  assert.ok(fineLive.ok, JSON.stringify(fineLive));
+  const healthy = await newBot([{ ...fineLive.manifest, migrations: [SETTINGS] }, fineLive.manifest]);
+  await ran(healthy, 2, true, null);
+  const refusing = new MigrationRepair({ db, bots, sources: async () => fine, now: () => NOW });
+  for (const dryRun of [true, false]) {
+    const view = await refusing.repair(healthy, { dryRun, ...by, steps: { migrations: [EDITED, PROMOS, TARGET] } });
+    assert.equal(view.status, "refused", JSON.stringify(view));
+    assert.match(view.problems!.join("\n"), /changes database steps your servers already ran \(step 1 of 2 from v2\)/);
+  }
+  assert.deepEqual(released, []);
+  assert.deepEqual(await rows(healthy), { versions: 2, changes: 0 });
+
+  // drdoombot: v1's events ran its step 1 in g1, then v2 edited it, so v2's every event there fails.
+  const files = code([EDITED, PROMOS]);
+  const live = await bots.bundle("", files);
+  assert.ok(live.ok, JSON.stringify(live));
+  const bot = await newBot([{ ...live.manifest, migrations: [SETTINGS, PROMOS], sharedMigrations: SHARED_STEPS.slice(0, 2) }, live.manifest]);
+  await ran(bot, 1, true, null);
+  await ran(bot, 2, false, "Database migration failed (g1): Storage migration failed: Migration 1 changed after it was applied");
+  const repair = new MigrationRepair({ db, bots, sources: async () => files, now: () => NOW });
+  const dry = await repair.repair(bot, { dryRun: true, ...by, steps: GIVEN });
+  assert.deepEqual([dry.status, dry.sets], ["restorable", SETS], JSON.stringify(dry));
+  assert.deepEqual(released, []);
+  const view = await repair.repair(bot, { dryRun: false, ...by, steps: GIVEN });
+  assert.equal(view.status, "restored", JSON.stringify(view));
+  assert.equal(view.version, 3);
+  assert.deepEqual(released, [3]);
+  // Its server list is the given one; its bot-wide list stays v2's 4 steps.
+  assert.deepEqual((await versions.get(bot, 3))?.manifest, { ...live.manifest, migrations: GIVEN.migrations });
+  const { rows: changes } = await db.query("select person, kind, detail from bot_changes where bot = $1", [bot]);
+  assert.deepEqual(changes, [{ person: null, kind: "migrations_restored", detail: { version: 3, byTeam: true, by: "operator", set: true, migrations: { from: 2, to: 3 }, reason: "every event fails" } }]);
+  // Done: v3 has them.
+  assert.equal((await repair.repair(bot, { dryRun: true, ...by, steps: GIVEN })).status, "nothing");
+
+  // A step the code's own manifest adds later still runs, after the given list.
+  const LATER = "create table if not exists later (id integer primary key)";
+  const later = setEdit(code([EDITED, PROMOS, LATER])["bot.ts"], [{ field: "migrations", replaced: [EDITED, PROMOS], steps: GIVEN.migrations! }], "2026-11-18");
+  const bundled = await bots.bundle("", { "bot.ts": later });
+  assert.ok(bundled.ok, JSON.stringify(bundled));
+  assert.deepEqual(bundled.manifest.migrations, [...GIVEN.migrations!, LATER]);
+});
+
+test("a version whose ok events had no server, and whose server events all failed on its steps, is never a source for its server list", async () => {
+  // Events without a server ran only the bot-wide database's steps (src/app/event-stores.ts): no server ran v2's list.
+  const BAD = "create tabel if not exists tags (id integer primary key)";
+  const bot = await newBot([{ ...SERVER, migrations: [STEPS[0]!] }, { ...SERVER, migrations: [STEPS[0]!, BAD] }, { ...SERVER, migrations: [STEPS[0]!] }]);
+  const on = (version: number, ok: boolean, error: string | null, guild: string | null) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, guild)
+    values ($1, $2, 'schedule', $3, $4, 5, 'node', $5)`, [bot, version, ok, error, guild]);
+  await on(2, false, 'Database migration failed (g1): Storage migration failed: SQLITE_ERROR: near "tabel": syntax error', "g1");
+  await on(2, true, null, null);
+  await on(3, true, null, "g1");
+  const { repair } = repairWith(passes);
+  assert.equal((await repair.repair(bot, { dryRun: true, ...by })).status, "nothing");
+  // One of v2's server events that got past its steps: they ran there, and v2 is a source again.
+  await on(2, false, "TypeError: x is undefined", "g1");
+  assert.deepEqual((await repair.repair(bot, { dryRun: true, ...by })).restores, [{ field: "migrations", live: 1, restored: 2, from: 2 }]);
 });

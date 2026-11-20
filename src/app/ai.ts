@@ -8,6 +8,7 @@ import { opsEvent } from "../ops/events.ts";
 import { BUILDER_BUCKET, botCreditNow, decideBucket, creditRefused, creditStopped, noteCreditRefusal, type Credit } from "./credits.ts";
 import { DATA_POLICY } from "./camelrun.ts";
 import { limitHit } from "../ops/limit-hits.ts";
+import { BUILDER_V2_RUNTIME } from "./builder-v2.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type AiCallOptions = NonNullable<Parameters<BotHost["ai"]>[1]>;
@@ -147,6 +148,8 @@ export interface AiOptions {
   /** How long a run may take (within an event's wall time): camelRun ends it then. */
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
+  /** The shared v2 tenant. When enabled, eligible live Azure Sol text calls use it. */
+  nativeTextApiKey?: string;
   /** Counts ctx.ai's calls and failures for the watcher (ai_calls_failing). */
   stats?: AiCallStats;
 }
@@ -191,6 +194,14 @@ export class AiCallStats {
 
 /** JSON mode: any object. */
 const ANY_OBJECT = { type: "object", additionalProperties: true } as const;
+const NATIVE_TEXT_MODEL = "azure/gpt-6.2-sol";
+type NativeTextRun = {
+  text: string;
+  output?: unknown;
+  error: { code: string; message: string } | null;
+  usage: { costUsd: number };
+};
+type AiRun = Pick<Awaited<ReturnType<Agents["run"]>>, "text" | "output" | "usage" | "error"> | NativeTextRun;
 /** What a bot is told when camelRun's own spending limit (the tenant's monthly cap), not its daily budget, stops a run. */
 const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending limit has been reached";
 
@@ -546,6 +557,33 @@ export class CamelRunAi implements Ai {
     throw Object.assign(new AgentError(typeof value.error === "string" ? value.error : `HTTP ${response.status}`, response.status), fields);
   }
 
+  private async nativeTextRun(apiKey: string, input: string, instructions: string | undefined, json: boolean, timeoutMs: number): Promise<NativeTextRun> {
+    // The handoff transport never retries a Request with a body.
+    const request = new Request(BUILDER_V2_RUNTIME + "/runs/text", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        authorization: `Bearer ${apiKey}`, "content-type": "application/json", "idempotency-key": crypto.randomUUID(),
+      },
+      body: JSON.stringify({
+        input, timeoutMs,
+        ...(instructions ? { instructions } : {}),
+        ...(json ? { outputSchema: ANY_OBJECT } : {}),
+      }),
+    });
+    const response = await (this.options.fetch ?? fetch)(request);
+    if (response.status === 408) throw new DOMException("The model exceeded its deadline", "TimeoutError");
+    if (!response.ok) {
+      throw new AgentError(`The v2 AI request was refused (HTTP ${response.status})`, response.status);
+    }
+    const run = await response.json() as Partial<NativeTextRun> | null;
+    if (!run || typeof run.text !== "string" || !run.usage || !Number.isFinite(run.usage.costUsd) || run.usage.costUsd < 0 ||
+        (run.error !== null && (typeof run.error?.code !== "string" || typeof run.error.message !== "string")) ||
+        (json && run.error === null && (!run.output || typeof run.output !== "object" || Array.isArray(run.output)))) {
+      throw new AgentError("The v2 AI request returned an invalid result", 502);
+    }
+    return { text: run.text, output: run.output, error: run.error, usage: run.usage };
+  }
+
   /**
    * `ctx.ai`. Its images go along as files, which its model sees (as the run's input tokens, within its spend limit);
    * they need words with them (camelRun takes an input of files alone only for audio, its transcript then the text).
@@ -584,12 +622,18 @@ export class CamelRunAi implements Ai {
     const timeoutS = Math.max(1, Math.floor(Math.min(this.options.timeoutMs ?? 25_000, remaining()) / 1000));
     if (request.model) modelIgnored(bot, "ctx.ai");
     const { model, fallbackModel } = this.options;
+    // Keep previews, heals, attachments, audio, and other models on their existing paths.
+    const nativeTextApiKey = typeof payer === "string" && model === NATIVE_TEXT_MODEL && input.trim() &&
+      !files.length && !heard.length && timeoutS <= 60 ? this.options.nativeTextApiKey : undefined;
     let spent = 0;
     /** One run on `model`, its cost recorded; camelRun's refusal is returned, not thrown. */
-    const attempt = async (model: string | undefined): Promise<{ run: Awaited<ReturnType<Agents["run"]>> } | { refused: Error & { status?: number } }> => {
-      let run;
+    const attempt = async (model: string | undefined): Promise<{ run: AiRun } | { refused: Error & { status?: number } }> => {
+      let run: AiRun;
       try {
-        run = await this.agents.run({
+        run = nativeTextApiKey ? await this.nativeTextRun(
+          nativeTextApiKey, input, request.system, request.json === true,
+          Math.max(1, Math.floor(Math.min(timeoutS * 1000, remaining()))),
+        ) : await this.agents.run({
           input, ...(files.length ? { files } : {}), codeMode: false, runLimits: { maxSeconds: timeoutS },
           // Its answer is returned here and never read again: camelRun keeps the run (its input, messages and result)
           // the least it allows, a minute, not its default day (docs/operations/data-handling.md).
@@ -613,14 +657,14 @@ export class CamelRunAi implements Ai {
         console.error(JSON.stringify({ type: "ai_failed", bot, model: model ?? null, status: refused.status, error: refused.message }));
         return { refused };
       }
-      const cost = Number(run.usage?.costUsd ?? 0) + Number(run.usage?.subagentCostUsd ?? 0);
+      const cost = Number(run.usage?.costUsd ?? 0) + Number(run.usage && "subagentCostUsd" in run.usage ? run.usage.subagentCostUsd ?? 0 : 0);
       spent += cost;
       await wallet.record(cost);
       return { run };
     };
     let result = await attempt(model);
     // A JSON-mode answer the model wrote as text, not as its output: its JSON is the output still.
-    const recovered = (run: Awaited<ReturnType<Agents["run"]>>) => {
+    const recovered = (run: AiRun) => {
       const json = request.json && run.error?.code === "output_missing" ? jsonInText(run.text ?? "") : null;
       if (json) console.error(JSON.stringify({ type: "ai_output_from_text", bot }));
       return json;
@@ -634,7 +678,7 @@ export class CamelRunAi implements Ai {
     // Never for the end user's credit: another model spends the same credit.
     const retryable = "refused" in result ? retryableStatus(result.refused.status) && !creditRefused(result.refused)
       : (result.run.error?.code === "model_error" && RETRYABLE_RUN_ERROR.test(result.run.error.message)) || (request.json === true && result.run.error?.code === "output_missing");
-    if (fallbackModel && retryable && remaining() >= FALLBACK_MIN_MS) {
+    if (!nativeTextApiKey && fallbackModel && retryable && remaining() >= FALLBACK_MIN_MS) {
       const failure = "refused" in result ? { status: result.refused.status } : { code: result.run.error!.code, error: result.run.error!.message };
       console.error(JSON.stringify({ type: "ai_model_fallback", bot, ...failure, spent }));
       result = await attempt(fallbackModel);

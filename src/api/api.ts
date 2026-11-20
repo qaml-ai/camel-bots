@@ -94,8 +94,8 @@ export interface ApiConfig {
   authorizations?: { store: Pick<BotAuthorizations, "complete">; dispatch(event: AuthorizedEvent, key: string): Promise<unknown> };
   publicUrl: string;
   discord: { clientId: string; clientSecret: string; apiBase?: string };
-  /** camel's Roblox link page (src/api/roblox-link.ts): Discord's sign-in for it comes back to the install callback. */
-  robloxLink?: Pick<RobloxLinkPages, "discordBack">;
+  /** camel's Roblox link page (src/api/roblox-link.ts): its Discord step comes back to the sign-in callback. */
+  robloxLink?: Pick<RobloxLinkPages, "claimOf" | "discordBack">;
   /**
    * The MCP endpoint (/mcp, src/api/mcp.ts) and its OAuth server (src/api/oauth.ts), with camelRun's REST calls for
    * camel-builder's turns. Absent: neither is served.
@@ -505,7 +505,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // failing.
   route("GET", "/auth/discord/callback", async request => {
     let ref: string | null = null, to: SigninTo | null = null;
-    const url = new URL(request.url), cleared = auth.startCookieCleared(url, request);
+    const url = new URL(request.url);
+    // The Roblox link page's Discord step comes back here too (src/api/roblox-link.ts): its state is sealed and says so
+    // (`k: "rblx"`). A sign-in's state is 32 random characters, which never unseal, so no sign-in goes that way.
+    const roblox = config.robloxLink?.claimOf(url.searchParams.get("state"));
+    if (roblox) return config.robloxLink!.discordBack(request, url, roblox);
+    const cleared = auth.startCookieCleared(url, request);
     try {
       const finished = await auth.finish(url, request);
       if (finished.held) {
@@ -765,8 +770,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     // Someone authorizing a bot's own app (its authorize link), not an install: Discord's screen came back here, as
     // camel's one redirect an own app has.
     if (claim?.k === "authz") return authorized(url, claim as unknown as AuthorizeClaim);
-    // Someone on camel's Roblox link page, saying who they are on Discord (src/api/roblox-link.ts).
-    if (claim?.k === "rblx" && config.robloxLink) return config.robloxLink.discordBack(url, claim as unknown as RobloxLinkClaim);
+    // camel's Roblox link page's Discord step, from before it moved to the sign-in callback on 2026-11-20: refused as
+    // expired, saying to start over (src/api/roblox-link.ts).
+    if (claim?.k === "rblx" && config.robloxLink) return config.robloxLink.discordBack(request, url, claim as unknown as RobloxLinkClaim);
     if (claim?.k === "use") return publicInstalled(url, state, claim as unknown as UseClaim);
     // The channel picker's token is sealed too: never an install's state.
     if (claim?.k !== undefined) claim = null;

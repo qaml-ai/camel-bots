@@ -36,9 +36,17 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   Replace, Remove, their pages), checks the presser at each press (`staffPress`: a staff role, the server's owner, or
   Manage Server as the press carries it, and on those replies Manage Messages too, which the commands take; never timed
   out), before anything is read, shown or written; so does `faq note`'s own form. The cards' work, `faq unanswered`'s
-  Answer and Dismiss and the page's all go through `workQuestion`, which checks the question's state now: one already
-  answered, dismissed, done or taken is said so, never answered twice. A question the
-  lists hide (`SHOWN`) is gone to the cards too, and Dismiss and Teach close only the shown ones worded the same way. Ping me puts staff on the ping list; Ping a role (off until `ROLE_PINGS`) pings a role.
+  Answer and Dismiss and the page's all go through `workQuestion`, which checks the question again on each press.
+  Staff may follow up on a finished AI answer. When Answer reaches the person, or Teach tells them, the question
+  keeps a delivery receipt in `staff_answer`. If the bot added the answer to its own reply, the answer block is the
+  receipt. Marking that question again lets staff track a follow-up in Discord. The page refuses a second Answer
+  through the mark. If the member then asks for staff, the new help request has its own Answer.
+  Older rows can have a card line as their only record of a direct post. Delivery on those rows is unknown.
+  A question taught before this release has no stored fact that staff told the asker. For the rest of its 30 days,
+  staff can mark it and answer it again.
+  A Teach that saved a note and told nobody puts “Done by {staff}.” on the card. Staff can still follow up.
+  A question the lists hide (`SHOWN`) is gone to the cards too, and Dismiss and Teach close only the shown ones
+  worded the same way. Ping me puts staff on the ping list. Ping a role (off until `ROLE_PINGS`) pings a role.
 - **Notes.** `faq note` (a form), `faq notes` (see, Replace, Remove), `faq import-notes` (a channel, which then stays in
   sync, or a .txt/.md file), `faq export-notes`, and Teach me the answer on `faq unanswered`. Embeds are read as text.
   A file's note of the same title (any case) changes in place, so export, edit and import again never makes doubles;
@@ -85,14 +93,21 @@ requests channel's problems (what's broken, then each problem's fix by its kind,
 the setup steps not done yet (notes, help channels with `/camel add`, the help requests channel) as a numbered list.
 The page calls the answers the AI writes "AI answers", and a note sent as written "Note word for word". Five tabs:
 
-- **Waiting**: help requests in the help requests channel not done yet, oldest first (its line says so); I'll take
-  it, Answer (posted where they asked, with a mention; the window shows what they asked in quotation marks and who;
-  Save it as a note for everyone, off), Done; then Ping me. With tickets (`TICKETS_TYPE`) most requests are tickets, and a line says so.
+- **Waiting** includes open help requests and questions a manager marked **Check on them**. The tile and tab count
+  each question once. Oldest comes first, by hand-off time for requests or by question time otherwise.
+  A marked row shows who has taken it (or that nobody has), then who marked it. If the marker has left, the page shows their Discord ID.
+  Answer posts where the person asked and mentions them.
+  A staff member can answer a marked question after Teach's seven-day tell limit because it is their own follow-up.
+  I'll take it claims a marked question or an open request. A new request card shows the existing claim. Done finishes
+  an open request. A marked request stays in Waiting after Done and staff can still answer it there. With tickets
+  (`TICKETS_TYPE`) most requests are tickets.
 - **Couldn't answer**: one row per wording, newest first, 30 days, how many times it was asked in the row's small
   line; Teach me the answer (the question in quotation marks, whose it is and how often it was asked; Save it as a
   note for everyone, on; the note's title; Tell the person who asked, within 7 days, in their channel: only this
   row's asker, as a card's Teach tells only its own question's, and the switch's hint says so; with no switch, why
-  nobody can be told), Dismiss (every question worded the same).
+  nobody can be told), Dismiss (every question worded the same). Marking and clearing belong to individual
+  questions in the Questions and Waiting tabs. A marked question's Couldn't answer window shows the tag and who
+  marked it. The claim line stays hidden there.
 - **Notes**: Notes, Used this week (of the notes), Rated down; Add notes (up to 10 at once); From channels (Import a
   channel, each synced channel's Import again and Stop following, and a line naming `faq import-notes` and
   `faq export-notes` for files, which stay in Discord); every note (From, Show, Order filters; Most used puts the notes
@@ -105,7 +120,13 @@ The page calls the answers the AI writes "AI answers", and a note sent as writte
   every question, newest first, with What happened and Rating filters. A private question (`faq ask`) is listed only
   while it is unanswered or went to the staff; answered ones are counted, never listed. A mention in a question reads
   "someone", "a role" or "a channel", and a Discord time is written out in the server's time zone; the question
-  window shows it whole, as their message.
+  window shows it whole, as their message. The rows open the question window. A marked row shows Check on them in
+  the status slot, followed by its rating if any, and names the marker. Its window shows the mark.
+  Managers can mark shown, public questions from the last 30 days in their Questions or Waiting window, once the
+  AI has finished any queued or active turn. Managers can clear a mark there or on the Waiting row. Clearing it
+  also releases the claim if the question never became a help request. The mark stays on the manager page.
+  An answer delivered to the person clears it, including Teach with a successful tell. Dismiss, Done and saving a
+  note alone keep it.
 - **Settings**: Where I answer, How I answer, Help requests, Staff and time zone (the server's staff roles and time
   zone, shared by every part of the bot). The tone (`PERSONA`) stays in code.
 
@@ -115,13 +136,41 @@ owner, or Manage Server), never while Discord has them timed out (the cards refu
 never labels, counts or sorts a question as a crisis: such a message is a question like any other (see Safety).
 Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers go in the question's own channel.
 
-Privacy and safety on the page and the cards (security round 1):
+### Privacy on the page and cards
 
+- Answer and Teach's tell mention the asker in the original channel and post the staff's answer. The SDK's
+  `discord.send` has no reply reference, so both omit the question text. An edit or deletion erases the stored
+  words and the bot's stored answer. An edit leaves a finished public reply as posted, including when someone rates
+  it, asks for staff or thanks the bot. If a staff answer can't be posted, the page reports that it couldn't reach
+  the asker. For a queued or active question, an edit changes the placeholder to “You changed your message, so
+  ask again and I'll look.” A deletion removes the placeholder. Both discard the turn's result.
+  Erasure updates the question and its Discord reply without calling camelRun.
+  Each new question starts a fresh AI conversation keyed by its server and Discord message or interaction id.
+  A rolled-back send can leave a turn running. Its result is discarded and its own key is reset.
+  If a queued follow-up rolls back after the AI accepts its turn, the asker may see their own words posted back
+  to them in the channel where they asked.
+  Ratings, thanks, handoffs and staff replies act on the original question's row.
+  The page says “They edited their message.” and links to Discord. Each erased question stands on its own in
+  Couldn't answer. If the message also supplied a synced note, that note follows its source's edits as usual.
+- A deletion or an edit with no words removes the question and the bot's finished reply. If a mark or open request still
+  needs follow-up, staff keep the row, its claim and “They deleted their message.” An answer still mentions the
+  asker. The row goes once they are answered, or once both the mark and open request are cleared. A card already
+  in Discord can show the old words until it is drawn again.
+- Answer and Teach on the page start with an empty note title. Staff type a title when saving a note.
+  Both Discord Teach forms require a title. A help request card's Answer with Save ticked and
+  an empty title sends the answer and tells staff that the note was skipped.
 - A question asked privately (`faq ask`, by its mode or its shape: `askedPrivately` in `store.ts`) is never answered
   back, told, or put in a note in its own words. Teach for it has Save it as a note off to start, no title from their
   words, no "other ways people ask", and nobody told; with Save off, or no title of the staff's own, it is refused and
   says so. On a card it opens its own form, `helpdesk-teach-private` (Save unticked, a title of their own); a card
-  posted before that form opens the old one, whose empty title is refused the same way.
+  posted before that form opens the old one, whose empty title is refused the same way. Private asks have their
+  own conversation keys. For “Earlier, they asked”, the check and the answer read the member's stored wording
+  from the last 30 minutes in the same channel or thread. A public ask uses a public question and a private ask
+  uses a private one. An explicit reply selects the matching recent question first. A reply rating an older answer
+  still rates that answer. A queued turn rechecks its source before sending. The bot checks again at completion,
+  on timeout, on a delayed after-check and before delivering a delayed answer. If the source was erased, the
+  intact follow-up keeps its placeholder and gets one fresh turn with its own words. A turn from before source
+  tracking whose context cannot be checked also discards its draft.
 - Import a channel and Import again read the channel only for someone who may read it in Discord themselves: View
   Channel and Read Message History there, asked fresh (`memberPermissions` with the channel), since Manage Server
   doesn't show every channel. Otherwise refused in the page's words, before anything is read. A help channel saved
@@ -157,9 +206,11 @@ them as they will be, and Edit note or Remove note writes them first.
   all, also an exact user id), `what` (all, answered, quoted, unknown, handed, removed), `rating` (all, helped,
   unhelped, none), `note` (rated: the newest 3 questions rated down that the note answered, 30 days, none asked
   privately). `rows` and `total`. Each row: `id at name said tag tone tell_ok can_take can_answer can_done can_teach
-  can_dismiss`, and `text` or `spoiler_text`, `rating_tag rating_tone channel_id message_id where_line sources_line
-  stands_line staff_answer times times_line missing_line teach_line dismiss_line title_default tell_why` when they
-  apply. `said` and `staff_answer` are markdown; the rest are plain.
+  can_dismiss checked checked_by can_check can_uncheck` (`checked_by` is the marker's user id or an empty string), and
+  `text` or `spoiler_text`, `rating_tag rating_tone channel_id message_id where_line sources_line
+  stands_line staff_answer times times_line missing_line teach_line dismiss_line tell_why` when they
+  apply. For an erased message, `where_line` holds the notice and `said` is empty. The optional `title_default`
+  field stays in the schema for older pages. `said` and `staff_answer` hold markdown.
 - `helpdesk_notes`: `page`, `limit`, `q`, `source` (all, staff, import, file, setup, tickets), `show` (all, flagged,
   unused), `order` (used: rated down first, then by uses; newest; title). `rows` (`id title tag uses helpful unhelpful
   body also_list source_line uses_line remove_line`, and `flag flag_tone also_line source_channel source_message
@@ -167,10 +218,12 @@ them as they will be, and Edit note or Remove note writes them first.
 
 Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
 
-- `helpdesk_question`: `action` (take, done, answer, teach, dismiss, ping), `question`, `answer`, `save`, `title`,
+- `helpdesk_question`: `action` (take, done, answer, teach, dismiss, ping, check, uncheck), `question`, `answer`, `save`, `title`,
   `tell`, `on`. The card's I'll take it, Done, Answer, Teach me the answer, Dismiss and Ping me, through `workQuestion`
   and `setPing`. The question's state is read again first (taken, done, answered or dismissed since: refused). A page
   press edits the question's newest card in the help requests channel when it is the card the action belongs to.
+  Answering a marked question with an open “I couldn't answer” card closes that card and removes its buttons.
+  Check and uncheck require a shown question that wasn't asked privately. They send nothing to Discord.
   Teach with the note off answers without one and says so; with the note off and nobody to tell, it is refused. A
   question asked privately: see Privacy above.
 - `helpdesk_note`: `action` (edit, remove), `note`, `title`, `body`, `helpdesk_also`. `faq notes`' Replace and Remove;
@@ -211,10 +264,18 @@ dashboard).
 `helpdesk_notes`, `helpdesk_state` (note count and size, starter notes added, question numbers, the day the AI
 allowance ran out), `helpdesk_terms` (the word index), `helpdesk_questions` (30 days, swept daily; `handoff_at` is Ask the
 staff pressed with tickets, `handed_at` is it handed over), `helpdesk_pings`, `helpdesk_people` (a person's checks
-today, and when they were told they had asked too much; swept daily), `helpdesk_days` (180 days). Question numbers
-(`next_question`) are never used twice, so an old card can't act on a newer question. kv:
-`helpdesk:sync:<guild>:<channel>` only (who is trusted in a synced channel). Timers: `forget` (a conversation idle 30
-minutes), `late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
+today, and when they were told they had asked too much; swept daily), `helpdesk_days` (180 days). Deleting a
+committed question leaves its number retired. A rolled-back event also rolls back `next_question`. kv:
+`helpdesk:sync:<guild>:<channel>` (who is trusted in a synced channel) and `helpdesk:checks:<guild>` (question id to
+the user id of the manager who marked it, up to 200 per server). Each write counts only rows that still exist,
+are shown, were asked publicly and are within 30 days. A retained row for a deleted message can still hold a mark.
+The `forget` timer resets a question's camelRun conversation after 30 minutes idle, or as soon as it is answered,
+done, dismissed or erased. A quiet turn, a refusal, or a turn that produces no answer is due for reset immediately.
+At the key cap the bot quotes a strong note when it has one, or gives the busy reply. A refused send may have
+allocated a key and gets cleanup too. The timer retries a refused
+reset. Erased words may stay in camelRun until the reset. Older idle timers still clean up member conversations.
+Other timers include
+`late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
 answer's last edit or delete Discord was too busy for), `drain` (the waiting line), `card` (a help request or "couldn't
 answer" card Discord was too busy for: `<question>-<kind>`), `redraw` (a card whose edit Discord was too busy for after an
 answer or a tell was posted: `<question>-<message>`), `import` (a long import going on), `weekly` (Mondays 10:00

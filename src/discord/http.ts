@@ -29,13 +29,14 @@ export function nodeListener(handler: (request: Request) => Promise<Response>, {
       const method = req.method ?? "GET";
       // Aborted when the client goes away, so a stream (server-sent events) stops.
       const closed = new AbortController();
-      res.on("close", () => closed.abort());
       const request = new Request(`http://${req.headers.host ?? "localhost"}${req.url ?? "/"}`, {
         method,
         headers,
         body: method === "GET" || method === "HEAD" ? undefined : Buffer.concat(chunks),
         signal: closed.signal,
       });
+      // Node can disconnect a Request's inherited signal if the Request is collected while streaming.
+      res.once("close", () => { if (!request.signal.aborted) closed.abort(); });
       const response = await handler(request);
       // Each Set-Cookie on a line of its own (a sign-in's session and its start cookie): as one object's key, all but
       // the last would be lost.

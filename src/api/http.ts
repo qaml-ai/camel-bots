@@ -53,11 +53,29 @@ export async function body<S extends z.ZodType>(request: Request, schema: S,
   return parsed.data;
 }
 
+/**
+ * Spaces and tabs off the ends of a cookie's name or value, as browsers send them: never other whitespace (below).
+ * A loop, not a regex: `[ \t]+$` takes quadratic time on a long run of spaces, which anyone can send.
+ */
+function ows(text: string): string {
+  let start = 0, end = text.length;
+  while (start < end && (text[start] === " " || text[start] === "\t")) start++;
+  while (end > start && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
+  return text.slice(start, end);
+}
+
+/**
+ * The request's cookies by name. Any site under the same domain can set cookies here, so: a value that isn't valid
+ * percent-encoding is left out rather than failing the request (at a sign-in callback, an error page would keep the
+ * address's code there for someone to copy); and only spaces and tabs are trimmed, so a name such as
+ * "\u00a0__Host-camel_rblx", which a browser doesn't hold to the `__Host-` rules, is never read as that cookie.
+ */
 export function cookies(request: Request): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of (request.headers.get("cookie") ?? "").split(";")) {
-    const at = part.indexOf("=");
-    if (at > 0) out[part.slice(0, at).trim()] = decodeURIComponent(part.slice(at + 1).trim());
+    const at = part.indexOf("="), name = at < 0 ? "" : ows(part.slice(0, at));
+    if (!name) continue;
+    try { out[name] = decodeURIComponent(ows(part.slice(at + 1))); } catch { /* left out */ }
   }
   return out;
 }

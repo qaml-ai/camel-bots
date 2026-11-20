@@ -1137,7 +1137,7 @@ export class Dispatcher {
       if (seen) {
         database.abortEvent();
         await done();
-        return { ran: false, reason: "the event was delivered already" };
+        return { ran: false, reason: "the event was delivered already", skipped: true };
       }
     }
     // An interaction that waited for its turn past the inbox's deadline was given up on, its person told it failed
