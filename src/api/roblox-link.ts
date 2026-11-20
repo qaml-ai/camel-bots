@@ -321,9 +321,16 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
       }
       try {
         if (!read) return {};
-        const info = await fetch(`${robloxOAuth}/v1/userinfo`, { headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(10_000) });
-        const account = info.ok ? await info.json().catch(() => null) as Account | null : null;
-        if (!account) log("roblox_userinfo_failed", { discordUser, status: info.status });
+        let account: Account | null = null, status = 0;
+        try {
+          const info = await fetch(`${robloxOAuth}/v1/userinfo`, { headers: { authorization: `Bearer ${tokens.access_token}` }, signal: AbortSignal.timeout(10_000) });
+          status = info.status;
+          account = info.ok ? await info.json().catch(() => null) as Account | null : null;
+        } catch (error) {
+          log("roblox_userinfo_failed", { discordUser, error: (error as Error).message });
+          return null;
+        }
+        if (!account) log("roblox_userinfo_failed", { discordUser, status });
         return account;
       } finally {
         // Revoking the refresh token ends the whole grant, whatever reading the account did.

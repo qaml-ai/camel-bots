@@ -29,8 +29,8 @@ Roblox's sign-in.
   (or, in a browser it already knows, goes back to that browser's own page).
   Both callbacks (Discord's and Roblox's) answer only with redirects, never a page at their own address: a code is
   bound to the PKCE challenge of the link it was opened with, not to its state, so a code left in the address bar
-  could be pasted back to whoever sent the link and used with their state. Their redirects end in "#", so a fragment
-  isn't carried on either. A code that comes back to the wrong
+  could be pasted back to whoever sent the link and used with their state. Their redirects back to this site end in "#",
+  so a fragment isn't carried on either. A code that comes back to the wrong
   browser is also spent when it can be (Roblox's grant revoked). People
   who approved camelBot but never the sign-in app see Discord's consent screen once. Discord's token isn't revoked:
   Discord's revoke ends every token of the person's authorization of that app, and their website sign-in shares it.

@@ -228,7 +228,7 @@ const START = "__Host-camel_rblx_start";
 const sealedJson = (value: object) => seal(Buffer.from(JSON.stringify(value)).toString("base64url"));
 const challengeOf = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
 
-function linkSetup(withOAuth: boolean, description = "hello", clientId = "camel", userinfo: Reply = { body: { sub: "156", preferred_username: "builderman", nickname: "Builder" } }) {
+function linkSetup(withOAuth: boolean, description = "hello", clientId = "camel", userinfo: () => Reply = () => ({ body: { sub: "156", preferred_username: "builderman", nickname: "Builder" } })) {
   const links = new MemoryLinks();
   const roblox = fakeRoblox((_method, url) => url.pathname === "/users/v1/users/156" ? { body: { ...builderman, description } } : undefined);
   const challenges = new Map<string, string>();
@@ -253,7 +253,7 @@ function linkSetup(withOAuth: boolean, description = "hello", clientId = "camel"
       const code = new URLSearchParams(body).get("code");
       return once(code, !!code?.startsWith("rcode")) ? { body: { access_token: "rtoken", refresh_token: "rrefresh" } } : { status: 400, body: {} };
     }
-    if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/userinfo") return userinfo;
+    if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/userinfo") return userinfo();
     if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/token/revoke") return { body: {} };
     return undefined;
   });
@@ -553,22 +553,26 @@ test("claimOf recognizes only a sealed Discord step for the Roblox link page", (
   assert.equal(pages.claimOf(null), null);
 });
 
-test("Roblox's grant is revoked even when its answer about the account isn't one", async () => {
-  const setup = linkSetup(true, "hello", "camel", { body: undefined });
-  const ana = browser(setup);
-  await ana.discordBack((await ana.get(LINK_PATH)).headers.get("location")!);
-  const state = new URL((await ana.post(`${LINK_PATH}/roblox`)).headers.get("location")!).searchParams.get("state")!;
-  const back = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`);
-  assert.equal(back.headers.get("location"), `${LINK_PATH}?notice=roblox_failed#`);
-  assert.equal(setup.links.rows.size, 0);
-  assert.equal(setup.outside.requests.filter(r => r.url.pathname === "/oauth/v1/token/revoke").length, 1);
+test("Roblox's grant is revoked even when reading the account fails or isn't an answer", async t => {
+  const logs = linkLogs(t);
+  for (const userinfo of [() => ({ body: undefined }), () => { throw new Error("connection reset"); }]) {
+    const setup = linkSetup(true, "hello", "camel", userinfo);
+    const ana = browser(setup);
+    await ana.discordBack((await ana.get(LINK_PATH)).headers.get("location")!);
+    const state = new URL((await ana.post(`${LINK_PATH}/roblox`)).headers.get("location")!).searchParams.get("state")!;
+    const back = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`);
+    assert.equal(back.headers.get("location"), `${LINK_PATH}?notice=roblox_failed#`);
+    assert.equal(setup.links.rows.size, 0);
+    assert.equal(setup.outside.requests.filter(r => r.url.pathname === "/oauth/v1/token/revoke").length, 1);
+    assert.equal(logs.at(-1)?.outcome, "roblox_userinfo_failed");
+  }
 });
 
 test("cookies(): a value that won't decode is left out, and only spaces and tabs are trimmed", () => {
   // Any site under the same domain can set cookies: neither may fail a request or pass for a `__Host-` cookie.
   const header = "a=1; z=%; \u00a0__Host-camel_rblx=evil;b = 2 ;\tc=%20x\t; =nameless; d";
   assert.deepEqual(cookies(new Request(SITE, { headers: { cookie: header } })), { a: "1", "\u00a0__Host-camel_rblx": "evil", b: "2", c: " x" });
-  // A long run of spaces (anyone can send one, up to the 16 KB header limit) is read in one pass.
+  // Long runs of spaces, which anyone can send, are read in one pass.
   const spaces = " ".repeat(16_000);
   assert.deepEqual(cookies(new Request(SITE, { headers: { cookie: `a=x${spaces}y${spaces}; b=1` } })), { a: `x${spaces}y`, b: "1" });
 });
