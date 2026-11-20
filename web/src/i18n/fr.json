@@ -3711,5 +3711,19 @@
   "Change this bot's settings on the web.": "Modifiez les paramètres de ce bot sur le web.",
   "Open settings": "Ouvrir les paramètres",
   "This screen was updated": "Cet écran a été mis à jour",
-  "Close it and open it again to see the newest version.": "Fermez-le et rouvrez-le pour voir la dernière version."
+  "Close it and open it again to see the newest version.": "Fermez-le et rouvrez-le pour voir la dernière version.",
+  "Show it in Discord": "L'afficher dans Discord",
+  "People can open this bot's dashboard inside Discord, without a command. Your app needs three things first.": "Les gens peuvent ouvrir le tableau de bord de ce bot dans Discord, sans commande. Votre app a d'abord besoin de trois choses.",
+  "Turn on Activities": "Activer les Activités",
+  "In the Discord Developer Portal, open your app, then Activities → Settings, and turn on Enable Activities. Tick iOS and Android too.": "Dans le Discord Developer Portal, ouvrez votre app, puis Activities → Settings, et activez Enable Activities. Cochez aussi iOS et Android.",
+  "Point it at camelBots": "La pointer vers camelBots",
+  "In Activities → URL Mappings, set the root mapping (/) to bots.camelai.com/activity. In OAuth2 → Redirects, add https://127.0.0.1.": "Dans Activities → URL Mappings, réglez le mapping racine (/) sur bots.camelai.com/activity. Dans OAuth2 → Redirects, ajoutez https://127.0.0.1.",
+  "This ticks once someone opens it in Discord.": "Cette étape se coche dès que quelqu'un l'ouvre dans Discord.",
+  "Give camelBots your app's client secret": "Donner à camelBots le client secret de votre app",
+  "It lets people sign in to the screen.": "Il permet aux gens de se connecter à l'écran.",
+  "Until Discord verifies your app, only you, your app's team and up to 50 testers can open it, and only in servers under 25 members. To open it for everyone, verify the app in the portal's App Verification tab. Discord checks the app owner's ID.": "Tant que Discord n'a pas vérifié votre app, seuls vous, l'équipe de votre app et jusqu'à 50 testeurs peuvent l'ouvrir, et seulement dans des serveurs de moins de 25 membres. Pour l'ouvrir à tout le monde, vérifiez l'app dans l'onglet App Verification du portail. Discord vérifie la pièce d'identité du propriétaire de l'app.",
+  "Open your app in the Developer Portal": "Ouvrir votre app dans le Developer Portal",
+  "On in Discord": "Activé dans Discord",
+  "Show steps": "Afficher les étapes",
+  "Hide steps": "Masquer les étapes"
 }

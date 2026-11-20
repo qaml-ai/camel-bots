@@ -2778,6 +2778,15 @@ export interface components {
             commandsFixUrl?: string;
             /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
             entryPoint?: string;
+            /** @description The owner's checklist for showing the bot's dashboard inside Discord (the three steps in the Developer Portal) */
+            activity?: {
+                /** @description Activities is on in the Developer Portal: the app has an entry point command */
+                on: boolean;
+                /** @description Someone has opened its Activity in Discord, so its URL mapping and redirect work */
+                seen: boolean;
+                /** @description Its client secret is set, so people can sign in to the Activity */
+                clientSecret: boolean;
+            };
         };
         MadeWith: {
             /** @description Its About me ends with "Made with camelAI · bots.camelai.com" in Discord */

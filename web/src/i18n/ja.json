@@ -3711,5 +3711,19 @@
   "Change this bot's settings on the web.": "このボットの設定はWebで変更できます。",
   "Open settings": "設定を開く",
   "This screen was updated": "この画面は更新されました",
-  "Close it and open it again to see the newest version.": "閉じてからもう一度開くと、最新バージョンが表示されます。"
+  "Close it and open it again to see the newest version.": "閉じてからもう一度開くと、最新バージョンが表示されます。",
+  "Show it in Discord": "Discord で表示する",
+  "People can open this bot's dashboard inside Discord, without a command. Your app needs three things first.": "コマンドなしで、このボットのダッシュボードを Discord の中で開けるようになります。まず、アプリで次の3つの設定が必要です。",
+  "Turn on Activities": "Activities をオンにする",
+  "In the Discord Developer Portal, open your app, then Activities → Settings, and turn on Enable Activities. Tick iOS and Android too.": "Discord Developer Portal でアプリを開き、Activities → Settings に進んで Enable Activities をオンにします。iOS と Android にもチェックを入れてください。",
+  "Point it at camelBots": "camelBots に向ける",
+  "In Activities → URL Mappings, set the root mapping (/) to bots.camelai.com/activity. In OAuth2 → Redirects, add https://127.0.0.1.": "Activities → URL Mappings で、ルートのマッピング (/) を bots.camelai.com/activity に設定します。OAuth2 → Redirects に https://127.0.0.1 を追加します。",
+  "This ticks once someone opens it in Discord.": "誰かが Discord で開くと、チェックが付きます。",
+  "Give camelBots your app's client secret": "アプリのクライアントシークレットを camelBots に渡す",
+  "It lets people sign in to the screen.": "画面にサインインできるようになります。",
+  "Until Discord verifies your app, only you, your app's team and up to 50 testers can open it, and only in servers under 25 members. To open it for everyone, verify the app in the portal's App Verification tab. Discord checks the app owner's ID.": "Discord がアプリを認証するまでは、あなた、アプリのチーム、最大50人のテスターだけが、メンバー25人未満のサーバーでのみ開けます。全員に開放するには、ポータルの App Verification タブでアプリを認証してください。Discord はアプリ所有者の身分証明を確認します。",
+  "Open your app in the Developer Portal": "Developer Portal でアプリを開く",
+  "On in Discord": "Discord でオン",
+  "Show steps": "手順を表示",
+  "Hide steps": "手順を隠す"
 }

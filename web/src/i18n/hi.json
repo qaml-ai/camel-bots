@@ -3711,5 +3711,19 @@
   "Change this bot's settings on the web.": "इस बॉट की सेटिंग वेब पर बदलें।",
   "Open settings": "सेटिंग खोलें",
   "This screen was updated": "यह स्क्रीन अपडेट हो गई है",
-  "Close it and open it again to see the newest version.": "नया संस्करण देखने के लिए इसे बंद करके फिर से खोलें।"
+  "Close it and open it again to see the newest version.": "नया संस्करण देखने के लिए इसे बंद करके फिर से खोलें।",
+  "Show it in Discord": "इसे Discord में दिखाएँ",
+  "People can open this bot's dashboard inside Discord, without a command. Your app needs three things first.": "लोग इस बॉट का डैशबोर्ड बिना किसी कमांड के सीधे Discord के अंदर खोल सकते हैं। इसके लिए पहले आपके ऐप में तीन चीज़ें चाहिए।",
+  "Turn on Activities": "Activities चालू करें",
+  "In the Discord Developer Portal, open your app, then Activities → Settings, and turn on Enable Activities. Tick iOS and Android too.": "Discord Developer Portal में अपना ऐप खोलें, फिर Activities → Settings में जाकर Enable Activities चालू करें। iOS और Android पर भी टिक लगाएँ।",
+  "Point it at camelBots": "इसे camelBots की ओर करें",
+  "In Activities → URL Mappings, set the root mapping (/) to bots.camelai.com/activity. In OAuth2 → Redirects, add https://127.0.0.1.": "Activities → URL Mappings में रूट मैपिंग (/) को bots.camelai.com/activity पर सेट करें। OAuth2 → Redirects में https://127.0.0.1 जोड़ें।",
+  "This ticks once someone opens it in Discord.": "जब कोई इसे Discord में खोलेगा, तब यह टिक हो जाएगा।",
+  "Give camelBots your app's client secret": "camelBots को अपने ऐप का क्लाइंट सीक्रेट दें",
+  "It lets people sign in to the screen.": "इससे लोग इस स्क्रीन पर साइन इन कर पाते हैं।",
+  "Until Discord verifies your app, only you, your app's team and up to 50 testers can open it, and only in servers under 25 members. To open it for everyone, verify the app in the portal's App Verification tab. Discord checks the app owner's ID.": "जब तक Discord आपके ऐप को सत्यापित नहीं करता, इसे केवल आप, आपके ऐप की टीम और अधिकतम 50 टेस्टर खोल सकते हैं, और वह भी सिर्फ़ 25 से कम सदस्यों वाले सर्वरों में। इसे सबके लिए खोलने के लिए पोर्टल के App Verification टैब में ऐप सत्यापित करें। Discord ऐप के मालिक की ID जाँचता है।",
+  "Open your app in the Developer Portal": "Developer Portal में अपना ऐप खोलें",
+  "On in Discord": "Discord में चालू है",
+  "Show steps": "चरण दिखाएँ",
+  "Hide steps": "चरण छिपाएँ"
 }
