@@ -232,25 +232,25 @@ function linkSetup(withOAuth: boolean, description = "hello", clientId = "camel"
   const roblox = fakeRoblox((_method, url) => url.pathname === "/users/v1/users/156" ? { body: { ...builderman, description } } : undefined);
   const challenges = new Map<string, string>();
   const exchanges: URLSearchParams[] = [];
-  // A code works once, as Discord's and Roblox's do: any try uses it up.
+  // A code works once, as Discord's and Roblox's do. A failed try leaves it usable: nothing here counts on a provider
+  // spending a code it refused.
   const used = new Set<string>();
-  const once = (code: string | null) => !!code && !used.has(code) && !!used.add(code);
+  const once = (code: string | null, ok: boolean) => !!code && ok && !used.has(code) && !!used.add(code);
   const outside = fakeFetch((method, url, body) => {
     if (url.host === "discord.test" && url.pathname === "/api/oauth2/token" && method === "POST") {
       const form = new URLSearchParams(body);
       exchanges.push(form);
       const verifier = form.get("code_verifier"), challenge = challenges.get(form.get("code") ?? "");
-      if (!once(form.get("code")) || form.get("client_id") !== "camel" || form.get("client_secret") !== "dsecret" ||
-          form.get("redirect_uri") !== `${SITE}/auth/discord/callback` || !verifier || challengeOf(verifier) !== challenge) {
-        return { status: 400, body: { error: "invalid_grant" } };
-      }
+      const ok = form.get("client_id") === "camel" && form.get("client_secret") === "dsecret" &&
+        form.get("redirect_uri") === `${SITE}/auth/discord/callback` && !!verifier && challengeOf(verifier) === challenge;
+      if (!once(form.get("code"), ok)) return { status: 400, body: { error: "invalid_grant" } };
       return { body: { access_token: "dtoken" } };
     }
     if (url.host === "discord.test" && url.pathname === "/api/users/@me") return { body: { id: ANA, username: "ana", global_name: "Ana" } };
     if (url.host === "discord.test" && url.pathname === "/api/oauth2/token/revoke") return { body: {} };
     if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/token") {
       const code = new URLSearchParams(body).get("code");
-      return code?.startsWith("rcode") && once(code) ? { body: { access_token: "rtoken", refresh_token: "rrefresh" } } : { status: 400, body: {} };
+      return once(code, !!code?.startsWith("rcode")) ? { body: { access_token: "rtoken", refresh_token: "rrefresh" } } : { status: 400, body: {} };
     }
     if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/userinfo") return { body: { sub: "156", preferred_username: "builderman", nickname: "Builder" } };
     if (url.host === "roblox-oauth.test" && url.pathname === "/oauth/v1/token/revoke") return { body: {} };
@@ -310,11 +310,21 @@ function assertCleared(response: Response, name: string) {
   assert.match(line ?? "", /;\s*Max-Age=0\b/i);
 }
 
+/**
+ * A callback that didn't finish: a redirect to its notice page (`why`), so no code stays in the address bar, and no
+ * who cookie set. The notice page's HTML.
+ */
+async function noticeOf(response: Response, why: string) {
+  assert.equal(response.status, 302);
+  const location = response.headers.get("location")!;
+  assert.equal(location, `${LINK_PATH}/notice?why=${why}`);
+  assert.ok(!response.headers.getSetCookie().some(line => /^__Host-camel_rblx=[^;]/.test(line)), "no who cookie set");
+  return (await linkSetup(false).pages.handle(new Request(SITE + location)))!.text();
+}
+
 async function startAgain(response: Response) {
-  assert.equal(response.status, 400);
-  assert.equal(response.headers.get("location"), null);
-  assert.ok(!response.headers.getSetCookie().some(line => line.startsWith(`${WHO}=`)));
-  const html = await response.text();
+  assert.ok(!response.headers.getSetCookie().some(line => line.startsWith(`${WHO}=`)), "who cookie untouched");
+  const html = await noticeOf(response, "again");
   assert.match(html, /Start again here/);
   const link = /href="([^"]+)">Start again<\/a>/.exec(html);
   assert.ok(link);
@@ -323,11 +333,9 @@ async function startAgain(response: Response) {
 }
 
 async function assertExpired(response: Response) {
-  assert.equal(response.status, 400);
-  const html = await response.text();
+  const html = await noticeOf(response, "expired");
   assert.match(html, /This page expired/);
   assert.match(html, /href="\/roblox\/link">Start over<\/a>/);
-  assert.ok(!response.headers.getSetCookie().some(line => /^__Host-camel_rblx=[^;]/.test(line)));
 }
 
 function linkLogs(t: TestContext) {
@@ -366,12 +374,19 @@ test("the link page: Discord says who, Roblox's sign-in says which account, and 
   // Someone else's browser can't finish it, and spends its code (revoking the grant): a copied link is worth nothing.
   const ben = browser(setup), nobody = browser(setup);
   ben.jar.set(WHO, sealedJson({ k: "rbxw", d: BEN, u: "Ben", e: Date.now() + 60_000 }));
-  assert.match(await (await ben.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`)).text(), /started for another Discord account/);
-  assert.match(await (await nobody.get(`${ROBLOX_CALLBACK_PATH}?code=rcode2&state=${encodeURIComponent(state)}`)).text(), /This page expired/);
+  assert.match(await noticeOf(await ben.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`), "other_account"), /started for another Discord account/);
+  await assertExpired(await nobody.get(`${ROBLOX_CALLBACK_PATH}?code=rcode2&state=${encodeURIComponent(state)}`));
   assert.deepEqual(outside.requests.filter(r => r.url.pathname === "/oauth/v1/token").map(r => new URLSearchParams(r.body).get("code")), ["rcode", "rcode2"]);
   assert.equal(outside.requests.filter(r => r.url.pathname === "/oauth/v1/token/revoke").length, 2);
   assert.equal(outside.requests.some(r => r.url.pathname === "/oauth/v1/userinfo"), false, "never read");
-  assert.match(await (await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`)).text(), /Roblox didn&#39;t say which account is yours/);
+  // Its own browser, with the spent code: away from the code's address, to the page saying so.
+  const failed = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode&state=${encodeURIComponent(state)}`);
+  assert.equal(failed.headers.get("location"), `${LINK_PATH}?notice=roblox_failed`);
+  assert.match(await (await ana.get(failed.headers.get("location")!)).text(), /Roblox didn&#39;t say which account is yours/);
+  // A state that isn't one of its own: nothing to spend it with, so only the redirect keeps the code from being copied.
+  await assertExpired(await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode9&state=junk`));
+  const cancelled = await ana.get(`${ROBLOX_CALLBACK_PATH}?error=access_denied&state=${encodeURIComponent(state)}`);
+  assert.match(await (await ana.get(cancelled.headers.get("location")!)).text(), /you may have cancelled/);
   assert.equal(links.rows.size, 0);
   const again = new URL((await ana.post(`${LINK_PATH}/roblox`)).headers.get("location")!).searchParams.get("state")!;
   const back = await ana.get(`${ROBLOX_CALLBACK_PATH}?code=rcode3&state=${encodeURIComponent(again)}`);
@@ -405,7 +420,7 @@ test("Discord's step finishes only in the browser it started in; anywhere else i
   assert.ok(logs.some(log => log.type === "roblox_link" && log.outcome === "discord_other_browser" && (log as { spent?: boolean }).spent === true));
   // So the copied link is worth nothing in ana's browser either.
   const copied = await finish(ana);
-  assert.equal(copied.status, 502);
+  assert.match(await noticeOf(copied, "failed"), /Try again in a moment/);
   assert.equal(ana.jar.has(WHO), false);
   // A browser that is someone already keeps being them; a start cookie with a wrong value is refused too.
   const second = await ana.start();
@@ -444,8 +459,7 @@ test("Discord's code needs the PKCE verifier from the step that issued it; a new
   // The first step's code, tried first with the second's state: the verifier doesn't match its challenge.
   const mixed = await ana.back(second.state, { code: first.code });
   assert.equal(setup.exchanges.filter(form => form.get("code") === first.code).length, 1);
-  assert.equal(mixed.status, 502);
-  assert.match(await mixed.text(), /Not linked/);
+  assert.match(await noticeOf(mixed, "failed"), /Not linked/);
   assert.equal(ana.jar.has(WHO), false);
   assertCleared(mixed, START);
   const exchange = setup.exchanges.at(-1)!;
@@ -485,8 +499,7 @@ test("Discord asking for consent starts a fresh step in the same browser", async
   const ana = browser(setup);
   const step = await ana.start();
   const declined = await ana.back(step.state, { error: "access_denied" });
-  assert.equal(declined.status, 400);
-  assert.match(await declined.text(), /Not linked/);
+  assert.match(await noticeOf(declined, "declined"), /nothing changed/);
   assertCleared(declined, START);
 });
 

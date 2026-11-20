@@ -25,9 +25,11 @@ Roblox's sign-in.
   route hands states of kind `rblx` to the link page before main sign-in looks at them. It makes no camel bots account
   or session. Like main sign-in it uses PKCE and a start cookie (`__Host-camel_rblx_start`, 30 minutes, one at a
   time): it finishes only in the browser it started in, so a link to someone else's finished step can't make a browser
-  "be" that Discord account and link it to the victim's Roblox account. Anywhere else the page says "Start again here"
-  and spends the code unread, so a copied link to that page is worth nothing either. Roblox's step does the same with
-  a code that comes back to the wrong browser (spent, its grant revoked). People
+  "be" that Discord account and link it to the victim's Roblox account. Anywhere else the page says "Start again here".
+  Both callbacks (Discord's and Roblox's) answer only with redirects, never a page at their own address: a code is
+  bound to the PKCE challenge of the link it was opened with, not to its state, so a code left in the address bar
+  could be pasted back to whoever sent the link and used with their state. A code that comes back to the wrong
+  browser is also spent when it can be (Roblox's grant revoked). People
   who approved camelBot but never the sign-in app see Discord's consent screen once. Discord's token isn't revoked:
   Discord's revoke ends every token of the person's authorization of that app, and their website sign-in shares it.
 - **Rank changes** (`ctx.roblox.setRank`): manifest opt-in `robloxRanks` (on the publish card), with the group owner's
@@ -84,7 +86,8 @@ links made stay.
   once (main sign-in sees about 1 in 300); starting again from that browser works. Many of them at once could be
   someone sending people their finished step.
 - `discord_exchange_failed` with Discord's `error`: `invalid_grant` is a used, expired or mismatched code (PKCE, the
-  redirect); `invalid_client` is the app's secret.
+  redirect); `invalid_client` is the app's secret. A callback opened twice logs one too (its code was spent).
+  `discord_me_failed`: Discord took the code but didn't say who it was for.
 - `discord_expired` with `reason`: `expired` (over 30 minutes), `old_state` (started before 2026-11-20, through the
   install callback), `other_app` (started with another Discord app, as when the sign-in app changes), `other_callback`.
   The page says to start over.

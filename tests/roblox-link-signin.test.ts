@@ -105,8 +105,9 @@ test("the Roblox callback asks another browser to start again, and spends its co
   const start = await startSignIn(base, "/roblox/link");
   const count = exchanges().length;
   const back = await callback(base, start, `ana:${start.state}`, { cookies: "" });
-  assert.equal(back.status, 400);
-  assert.match(await back.text(), /Start again here/);
+  assert.equal(back.status, 302);
+  assert.equal(back.headers.get("location"), "/roblox/link/notice?why=again");
+  assert.match(await (await fetch(`${base}/roblox/link/notice?why=again`)).text(), /Start again here/);
   assert.ok(!back.headers.getSetCookie().some(line => line.startsWith("__Host-camel_rblx=")));
   assert.equal(sessionOf(back), undefined);
   // Exchanged (with the sign-in app and the step's verifier) and dropped: a copied link to this page is worth nothing.
@@ -128,13 +129,19 @@ test("main sign-in still signs in the starting browser and holds another browser
   assert.equal(sessionOf(held), undefined);
 });
 
-test("the install callback asks someone with an old Roblox state to start over", async () => {
+test("an old Roblox state asks to start over at either callback, and never leaves its code in the address", async () => {
+  // A state made before this change (no app named). At the sign-in callback it matters most: someone could send a
+  // person Discord's page for the sign-in app with their own sign-in's challenge and this state, then ask for the address.
   const claim = { k: "rblx", e: Date.now() + 60_000, n: "0123456789abcdef" };
   const state = sealWith(sessionSecret, Buffer.from(JSON.stringify(claim)).toString("base64url"));
   const count = exchanges().length;
-  const back = await fetch(`${base}/auth/install/callback?code=x&state=${state}`, { redirect: "manual" });
-  assert.equal(back.status, 400);
-  assert.match(await back.text(), /This page expired/);
-  assert.equal(cookiesOf(back).has("__Host-camel_rblx"), false);
+  for (const path of ["/auth/install/callback", "/auth/discord/callback"]) {
+    const back = await fetch(`${base}${path}?code=ana:x&state=${state}`, { redirect: "manual" });
+    assert.equal(back.status, 302, path);
+    assert.equal(back.headers.get("location"), "/roblox/link/notice?why=expired");
+    assert.equal(cookiesOf(back).has("__Host-camel_rblx"), false);
+    assert.equal(sessionOf(back), undefined);
+  }
   assert.equal(exchanges().length, count);
+  assert.match(await (await fetch(`${base}/roblox/link/notice?why=expired`)).text(), /This page expired/);
 });

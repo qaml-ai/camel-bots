@@ -13,17 +13,21 @@ import type { RobloxLink, RobloxLinks } from "../app/roblox-links.ts";
  * 1. **Discord** says who they are: its sign-in with `identify` only, on the website's sign-in app (so it works while
  *    camelBot can't be approved), through the web sign-in's redirect (/auth/discord/callback, state kind `rblx`: no new
  *    redirect in Discord's portal, and no camel bots account made). It finishes only in the browser it started in (a
- *    start cookie, as main sign-in's) and uses PKCE; a code that comes back anywhere else is spent unread, so a copied
- *    callback link is worth nothing. The answer is a cookie (`__Host-camel_rblx`, sealed, 30 minutes)
+ *    start cookie, as main sign-in's) and uses PKCE. The answer is a cookie (`__Host-camel_rblx`, sealed, 30 minutes)
  *    naming their Discord account. Discord's token is dropped at once, unrevoked: revoking it would end every token of
  *    the person's authorization of that app, their camel bots website sign-in's too.
  * 2. **Roblox** says which account is theirs: its OAuth 2.0 sign-in (`openid profile`, with PKCE) when camel has a
  *    Roblox app (ROBLOX_CLIENT_ID and ROBLOX_CLIENT_SECRET; without them the page offers only the code), or a code of
  *    words they put in their Roblox profile's About, which the page reads back. The state carries the Discord account
- *    and must match the cookie's, so nobody can finish a link in someone else's browser (a code that comes back to the
- *    wrong browser is spent and its grant revoked, so it can't be copied to the right one). Roblox's token is revoked as
+ *    and must match the cookie's, so nobody can finish a link in someone else's browser. Roblox's token is revoked as
  *    soon as it said who they are: nothing of Roblox's is kept.
  * 3. The link (roblox_links) replaces any they had. The page shows it, says who sees it, and unlinks it.
+ *
+ * Both callbacks answer only with redirects (or, once a code is used, the page saying so), never a page at their own
+ * address: a code is bound to the PKCE challenge of the link Discord or Roblox was opened with, not to its state, so
+ * someone could send a person a link with their own challenge and another state, and ask them to paste back the
+ * address they land on. A code that comes back to the wrong browser is also spent when it can be (its token dropped,
+ * Roblox's grant revoked).
  *
  * Every outcome is logged (`roblox_link`); codes, tokens and states never are.
  */
@@ -35,6 +39,8 @@ export const ROBLOX_CALLBACK_PATH = `${LINK_PATH}/callback`;
 const CODE_PATH = `${LINK_PATH}/code`;
 const CHECK_PATH = `${LINK_PATH}/check`;
 const UNLINK_PATH = `${LINK_PATH}/unlink`;
+/** Where a callback that didn't finish sends the browser: a page by its key (NOTICES), with no code in the address. */
+const NOTICE_PATH = `${LINK_PATH}/notice`;
 const WHO_COOKIE = "__Host-camel_rblx";
 /** The browser Discord's step started in: one at a time (a new step replaces it), so they never pile up. */
 const START_COOKIE = "__Host-camel_rblx_start";
@@ -117,6 +123,21 @@ const redirect = (location: string, setCookies: string[] = []) => {
 /** A state's nonce: 16 base64url characters. */
 const isNonce = (nonce: unknown): nonce is string => typeof nonce === "string" && /^[A-Za-z0-9_-]{16}$/.test(nonce);
 
+/** The pages a callback's refusal shows, by key. */
+const NOTICES = new Map<string, { content: Page; status: number }>([
+  ["again", { status: 400, content: { title: "Start again here", detail: "This Discord sign-in started in another browser or app, or a newer one replaced it, so it can't finish here. Start again in this one.", links: [{ label: "Start again", href: LINK_PATH }] } }],
+  ["expired", { status: 400, content: { title: "This page expired", detail: "Open the link again to start over.", links: [{ label: "Start over", href: LINK_PATH }] } }],
+  ["declined", { status: 400, content: { title: "Not linked", detail: "Discord didn't say who you are, so nothing changed.", links: [{ label: "Try again", href: LINK_PATH }] } }],
+  ["failed", { status: 502, content: { title: "Not linked", detail: "Discord didn't say who you are. Try again in a moment.", links: [{ label: "Try again", href: LINK_PATH }] } }],
+  ["other_account", { status: 400, content: { title: "Not linked", detail: "This sign-in was started for another Discord account. Start again here.", links: [{ label: "Start over", href: LINK_PATH }] } }],
+]);
+/** What the page for someone says after Roblox's sign-in came back without a link, by key (`?notice=`). */
+const HOME_NOTICES = new Map<string, string>([
+  ["roblox_declined", "Roblox didn't link your account (you may have cancelled). Nothing changed."],
+  ["roblox_failed", "Roblox didn't say which account is yours. Try again in a moment."],
+]);
+const toNotice = (key: string, setCookies: string[] = []) => redirect(`${NOTICE_PATH}?why=${key}`, setCookies);
+
 export interface RobloxLinkPages {
   /** /roblox/link and its steps; null for any other path. */
   handle(request: Request): Promise<Response | null>;
@@ -177,9 +198,8 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     return redirect(url.toString(), [cookie(START_COOKIE, startMark(claim.n), LINK_MS), ...(again ? [cookie(WHO_COOKIE, "", 0)] : [])]);
   };
 
-  /** The page saying to start over, with the cookies it sets (by default it forgets who the browser is). */
-  const expired = (setCookies = [cookie(WHO_COOKIE, "", 0)]) => page({ title: "This page expired", detail: "Open the link again to start over.", links: [{ label: "Start over", href: LINK_PATH }] }, 400,
-    setCookies.map(line => ["set-cookie", line] as [string, string]));
+  /** A form's answer when the page no longer knows who they are: start over (it forgets who the browser was). */
+  const expired = () => page(NOTICES.get("expired")!.content, 400, { "set-cookie": cookie(WHO_COOKIE, "", 0) });
 
   const linkedLine = (link: RobloxLink) => `${link.displayName} (@${link.name}, id ${link.id}), linked ${link.linkedAt.slice(0, 10)}${link.via === "profile" ? " with a profile code" : " with Roblox's sign-in"}.`;
   const SEEN = "camel bots bots in the Discord servers you're in can see the Roblox account you link (its name and id), to verify you and give you roles there. Unlink it here any time.";
@@ -225,37 +245,32 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
   }
 
   async function discordBack(request: Request, url: URL, claim: RobloxLinkClaim): Promise<Response> {
+    const code = url.searchParams.get("code");
     // Made before Discord's step was bound to its browser (it names no app): it came back through the install callback.
     if (typeof claim.c !== "string" || !isNonce(claim.n)) {
       log("discord_expired", { reason: "old_state" });
-      // Any browser can open a callback: this one's page stays as it was.
-      return expired([]);
+      return toNotice("expired");
     }
+    // The app, redirect and time its authorize link had: its code is exchanged with the first two.
+    const reason = typeof claim.e !== "number" || claim.e < Date.now() ? "expired" : claim.c !== config.discord.clientId ? "other_app" : url.pathname !== DISCORD_CALLBACK_PATH ? "other_callback" : null;
     // Finished only in the browser it started in: a link to someone else's finished step never says who this one is.
     if (!startedHere(request, claim.n)) {
-      // Its code is spent here, unread (the token is dropped): a copied link to this page can't finish it elsewhere.
-      const code = url.searchParams.get("code");
-      const spent = !!code && claim.c === config.discord.clientId && url.pathname === DISCORD_CALLBACK_PATH && await discordToken(code, claim.n) !== null;
+      // Its code is spent when it can be, unread (the token is dropped).
+      const spent = reason === null && !!code && await discordToken(code, claim.n) !== null;
       log("discord_other_browser", { spent, ...browserOf(request.headers.get("user-agent")) });
-      return page({
-        title: "Start again here", detail: "This Discord sign-in was started in another browser or app, so it can't finish here. Start again in this one.",
-        links: [{ label: "Start again", href: LINK_PATH }],
-      }, 400);
+      return toNotice("again");
     }
     // Its start cookie is used once: every answer from here clears it (or, asking again, replaces it).
     const used = [cookie(START_COOKIE, "", 0)];
-    // The app and redirect its authorize link used: its code is exchanged with them.
-    if (typeof claim.e !== "number" || claim.e < Date.now() || claim.c !== config.discord.clientId || url.pathname !== DISCORD_CALLBACK_PATH) {
-      log("discord_expired", { reason: claim.c !== config.discord.clientId ? "other_app" : url.pathname !== DISCORD_CALLBACK_PATH ? "other_callback" : "expired" });
-      return expired(used);
+    if (reason) {
+      log("discord_expired", { reason });
+      return toNotice("expired", used);
     }
-    const code = url.searchParams.get("code");
     if (!code) {
       // prompt=none for someone who never allowed the app: ask once with its screen.
       if (url.searchParams.get("error") === "consent_required" || url.searchParams.get("error") === "interaction_required") return toDiscord(true);
-      log("discord_declined", { error: url.searchParams.get("error") });
-      return page({ title: "Not linked", detail: "Discord didn't say who you are, so nothing changed.", links: [{ label: "Try again", href: LINK_PATH }] }, 400,
-        used.map(line => ["set-cookie", line] as [string, string]));
+      log("discord_declined", { error: url.searchParams.get("error")?.slice(0, 40) ?? null });
+      return toNotice("declined", used);
     }
     type Me = { id?: string; username?: string; global_name?: string | null };
     let me: Me | null = null;
@@ -263,15 +278,15 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     if (token) {
       try {
         const user = await fetch(`${discordApi}/users/@me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
-        me = user.ok ? await user.json() as Me : null;
+        if (user.ok) me = await user.json() as Me;
+        else log("discord_me_failed", { status: user.status });
       } catch (error) {
         log("discord_me_failed", { error: (error as Error).message });
       }
       // The token is dropped here, never kept. It isn't revoked: Discord's revoke ends every token of the person's
       // authorization of this app, which their camel bots website sign-in shares.
     }
-    if (!me?.id) return page({ title: "Not linked", detail: "Discord didn't say who you are. Try again in a moment.", links: [{ label: "Try again", href: LINK_PATH }] }, 502,
-      used.map(line => ["set-cookie", line] as [string, string]));
+    if (!me?.id) return toNotice("failed", used);
     const person: Who = { k: "rbxw", d: me.id, u: me.global_name || me.username || me.id, e: Date.now() + LINK_MS };
     log("discord_ok", { discordUser: person.d });
     return redirect(LINK_PATH, [cookie(WHO_COOKIE, sealJson(person), LINK_MS), ...used]);
@@ -319,23 +334,25 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     const live = !!state && state.k === "rbxo" && typeof state.e === "number" && state.e >= Date.now() && isNonce(state.n);
     const code = url.searchParams.get("code");
     // Finished only in the browser it started in, by the Discord account it started for. Anywhere else its code is
-    // spent (and its grant revoked) unread, so a copied link to this page can't finish it in the right browser.
+    // spent when it can be (its grant revoked), unread.
     if (!live || !person || state!.d !== person.d) {
       const spent = live && !!code && await robloxAccount(config.oauth, code, state!.n, false, person?.d ?? null) !== null;
       if (!live || !person) {
         log("roblox_expired", { spent });
-        return expired();
+        return toNotice("expired");
       }
       log("roblox_wrong_person", { discordUser: person.d, spent });
-      return page({ title: "Not linked", detail: "This sign-in was started for another Discord account. Start again here.", links: [{ label: "Start over", href: LINK_PATH }] }, 400);
+      return toNotice("other_account");
     }
     if (!code) {
-      log("roblox_declined", { discordUser: person.d, error: url.searchParams.get("error") });
-      return home(person, "Roblox didn't link your account (you may have cancelled). Nothing changed.", 400);
+      log("roblox_declined", { discordUser: person.d, error: url.searchParams.get("error")?.slice(0, 40) ?? null });
+      return redirect(`${LINK_PATH}?notice=roblox_declined`);
     }
     const account = await robloxAccount(config.oauth, code, state!.n, true, person.d);
     const id = Number(account?.sub);
-    if (!account || !Number.isSafeInteger(id) || id <= 0) return home(person, "Roblox didn't say which account is yours. Try again in a moment.", 502);
+    // Its code was tried with this step's own verifier, but if it came with someone else's challenge it may still work
+    // for them: away from this address too.
+    if (!account || !Number.isSafeInteger(id) || id <= 0) return redirect(`${LINK_PATH}?notice=roblox_failed`);
     const name = account.preferred_username ?? "", displayName = account.nickname || name;
     const link = await config.links.set(person.d, { id, name, displayName }, "oauth");
     log("linked", { discordUser: person.d, robloxUser: id, via: "oauth" });
@@ -349,9 +366,13 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     if (request.method === "GET" && path === LINK_PATH) {
       const person = who(request);
       if (url.searchParams.has("switch") || !person) return toDiscord(url.searchParams.has("switch"));
-      return home(person);
+      return home(person, HOME_NOTICES.get(url.searchParams.get("notice") ?? ""));
     }
     if (request.method === "GET" && path === ROBLOX_CALLBACK_PATH) return robloxBack(request, url);
+    if (request.method === "GET" && path === NOTICE_PATH) {
+      const notice = NOTICES.get(url.searchParams.get("why") ?? "") ?? NOTICES.get("expired")!;
+      return page(notice.content, notice.status);
+    }
     if (request.method !== "POST" || ![ROBLOX_PATH, CODE_PATH, CHECK_PATH, UNLINK_PATH].includes(path)) {
       return page({ title: "Not found", detail: "Open the link again.", links: [{ label: "Link Roblox", href: LINK_PATH }] }, 404);
     }
