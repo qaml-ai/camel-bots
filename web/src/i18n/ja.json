@@ -3699,5 +3699,17 @@
   "One Camel bot at a time can be in a server's voice calls.": "1つのサーバーで同時に通話に参加できるCamelボットは1つだけです。",
   "It has its own voice connection.": "ボット専用の音声接続を使います。",
   "Turn on its link in its Settings, then share it. It can't be listed in Discord's App Directory.": "ボットの設定でリンクを有効にして共有します。Discordのアプリディレクトリには掲載できません。",
-  "Share its link. You can also apply to list it in Discord's App Directory.": "リンクを共有します。Discordのアプリディレクトリへの掲載も申請できます。"
+  "Share its link. You can also apply to list it in Discord's App Directory.": "リンクを共有します。Discordのアプリディレクトリへの掲載も申請できます。",
+  "Couldn't open this": "開けませんでした",
+  "Something went wrong. Try again in a moment.": "問題が発生しました。少し待ってからもう一度お試しください。",
+  "Open this in a server": "サーバーで開いてください",
+  "Bots' screens open in servers, not in DMs.": "ボットの画面はDMではなく、サーバーで開きます。",
+  "Nothing to open here": "ここで開けるものはありません",
+  "No bot in this server has a screen you can open yet.": "このサーバーには、あなたが開ける画面を持つボットがまだありません。",
+  "Pick a bot": "ボットを選んでください",
+  "Switch bot": "ボットを切り替える",
+  "Change this bot's settings on the web.": "このボットの設定はWebで変更できます。",
+  "Open settings": "設定を開く",
+  "This screen was updated": "この画面は更新されました",
+  "Close it and open it again to see the newest version.": "閉じてからもう一度開くと、最新バージョンが表示されます。"
 }

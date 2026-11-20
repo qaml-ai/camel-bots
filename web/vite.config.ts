@@ -8,7 +8,7 @@ import { defineConfig } from "vitest/config";
 // (src/shared: files without imports, so they build here too; the Dockerfile copies the folder).
 const SHARED = path.resolve(import.meta.dirname, "../src/shared");
 
-// The node serves the build from dist/web at "/", with an SPA fallback to index.html.
+// The node serves the build from dist/web at "/", with an SPA fallback to index.html, and activity.html at /activity.
 export default defineConfig(({ command }) => {
   const api = process.env.VITE_API ?? (command === "build" ? "real" : "mock");
   return {
@@ -30,7 +30,16 @@ export default defineConfig(({ command }) => {
       },
     },
     define: { "import.meta.env.VITE_API": JSON.stringify(api) },
-    build: { outDir: path.resolve(import.meta.dirname, "../dist/web"), emptyOutDir: true },
+    build: {
+      outDir: path.resolve(import.meta.dirname, "../dist/web"),
+      emptyOutDir: true,
+      // Two pages: the app, and the Discord Activity's shell (src/activity), which the node serves at /activity and
+      // its files at /activity/assets/* as /assets/* (src/app/static.ts), so both find the same `/assets/...`. The
+      // app's entry keeps its name, `index` (/assets/index-*.js and index-*.css, which e2e/production looks for).
+      rolldownOptions: {
+        input: { index: path.resolve(import.meta.dirname, "index.html"), activity: path.resolve(import.meta.dirname, "activity.html") },
+      },
+    },
     server: {
       port: 5178,
       // The web app's own files, and those it shares with the server.

@@ -29,9 +29,16 @@ export interface PageScope {
    * with it is only the cache's name for the bot (`public:<code>`).
    */
   code?: string;
+  /**
+   * The Discord Activity (web/src/activity): the pages are its session's (`/activity/api/pages…`, src/shared/activity.ts),
+   * whose bot and server the server knows. Live only, as a code's. The bot id given with it is only the cache's name.
+   */
+  activity?: true;
 }
 /** The name a public bot's pages go by in the cache and the page hooks, for the bot id nobody there has. */
 export const publicPagesId = (code: string) => `public:${code}`;
+/** The name the Activity's bot's pages go by in the cache and the page hooks. */
+export const activityPagesId = (bot: string) => `activity:${bot}`;
 /** Who the owner looks at their preview as. "owner" is the same as leaving it out. */
 export type PageAs = "owner" | "admin" | "member";
 /** `as` the way it is sent and kept in the cache: left out for the owner's own view. The one place that says so. */
@@ -45,10 +52,11 @@ export const viewedAs = (as?: PageAs): Exclude<PageAs, "owner"> | undefined => (
  * The server always sends `access` and `sourceHash`. They are optional here because a node from before them answers
  * this page for the minutes of a deploy (types.ts, the ops rows): its list still reads. Without `access` a page gets
  * no audience mark, and without `sourceHash` nothing says it changed. Neither is made up for by reading every page.
+ * `activity`: the page the bot opens first in Discord (`<Page activity>`), at most one; optional for the same reason.
  */
 export const botPageSummarySchema = z.object({
   id: z.string(), title: z.string(), access: z.enum(["owner", "guildAdmin", "member"]).optional(), sourceHash: z.string().optional(),
-  generated: z.boolean().optional(),
+  generated: z.boolean().optional(), activity: z.literal(true).optional().catch(undefined),
 });
 export type BotPageSummary = z.infer<typeof botPageSummarySchema>;
 
