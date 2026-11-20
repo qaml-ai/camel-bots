@@ -32,7 +32,19 @@ const data = { version: 1, fetches: [{ name: "rows", args: {} }] };
 const call = { version: 1, id: "member-join-1", method: "join", args: {} };
 const appError = { stage: "render", reason: "error", page: "bot" };
 const pages: Array<[string, unknown?]> = [["/pages"], ["/pages/index"], ["/pages/data", data], ["/pages/call", call]];
-const routes: Array<[string, unknown?]> = [["/bots"], ["/bot", { bot: ALPHA }], ...pages];
+const pickerLists = {
+  channels: [{ id: CHANNEL, name: "general", kind: "text" as const, category: null }],
+  threads: [{ id: OTHER_CHANNEL, name: "Introductions", parent: CHANNEL }],
+  roles: [{ id: "400000000000000001", name: "Helper", color: 0x884422 }],
+  emojis: [{ id: "600000000000000001", name: "wave", animated: true }],
+  members: [{ id: JOINER, name: "Jo", username: "joiner", avatar: null }],
+};
+type PickerKind = keyof typeof pickerLists;
+const pickerKinds = Object.keys(pickerLists) as PickerKind[];
+const pickerPath = (kind: PickerKind, guild = G, bot = ALPHA, q = "Jo") =>
+  `/servers/${guild}/bots/${bot}/${kind}` + (kind === "members" ? `?q=${encodeURIComponent(q)}` : "");
+const pickerRoutes: Array<[string]> = pickerKinds.map(kind => [pickerPath(kind)]);
+const routes: Array<[string, unknown?]> = [["/bots"], ["/bot", { bot: ALPHA }], ...pages, ...pickerRoutes];
 const image = (key = "") => `/pages/img?u=https://other.example.test/p.png&k=${key}`;
 type Answer = { status: number; value: any; retry: string | null };
 function fails(answer: Answer, status: number, code: string, words?: string) {
@@ -116,6 +128,16 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
         return { ok: true, result: event.op === "method" ? "joined" : "rows" };
       },
     } as unknown as Bots;
+    const calls: Array<[kind: PickerKind, guild: string, bot: string, q?: string]> = [];
+    const targets = {
+      calls,
+      async configChannels(guild: string, bot: string) { calls.push(["channels", guild, bot]); return pickerLists.channels; },
+      async configThreads(guild: string, bot: string) { calls.push(["threads", guild, bot]); return pickerLists.threads; },
+      async configRoles(guild: string, bot: string) { calls.push(["roles", guild, bot]); return pickerLists.roles; },
+      async pickerEmojis(guild: string, bot: string) { calls.push(["emojis", guild, bot]); return pickerLists.emojis; },
+      async configMembers(guild: string, bot: string, q: string) { calls.push(["members", guild, bot, q]); return pickerLists.members; },
+      async checkLiveConfigTargets() {},
+    };
     const auth = Object.assign(new Auth({ db, publicUrl: origin, clientId: APP, clientSecret: secret, sessionSecret: secret, apiBase }), {
       session: async () => { state.cookies++; return { id: "web-session", user: { id: MEMBER, name: people[0].name, avatarUrl: null } }; },
       accessToken: async () => people[0].token,
@@ -132,7 +154,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
       },
     });
     const api = createApi({ publicUrl: origin, bots, auth, apps, publicLinks: { page: async () => ({ bot: ALPHA }) }, now: () => now, discord: { clientId: APP, clientSecret: secret, apiBase },
-      pagesEnabled: options.pagesEnabled, pageImageHost: "images.example.test", guildAccess: options.access === false ? undefined : new GuildAccess({ db, auth }),
+      pagesEnabled: options.pagesEnabled, pageImageHost: "images.example.test", guildAccess: options.access === false ? undefined : new GuildAccess({ db, auth, targets }),
       activity: options.activity === false ? undefined : { db, vault, secret,
         fetch: async (url: string, init: RequestInit) => {
           state.exchanges++;
@@ -182,13 +204,20 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
       assert.equal(result.status, 200, result.value.error?.code);
       return result.value;
     }
-    return { state, people, instances, place, start, open, request, authorize: (e: PageEvent, ms: number) => authorize(e, ms) };
+    return { state, people, targets, instances, place, start, open, request, authorize: (e: PageEvent, ms: number) => authorize(e, ms) };
   }
   const press = (bot: string, options: { channel?: string; user?: string; age?: number; guild?: string; app?: string } = {}) =>
     db.query(`insert into activity_launches (app, guild, channel, user_id, bot, page, at)
       values ($1,$2,$3,$4,$5,'img',now() - $6 * interval '1 minute')`, [options.app ?? APP, options.guild ?? G, options.channel ?? CHANNEL, options.user ?? MEMBER, bot, options.age ?? 0]);
   const joined = (bot: string, page: string | null) => db.query("insert into activity_instances (app, instance, bot, page, guild, channel, set_by) values ($1,'voice:1',$2,$3,$4,$5,$6)", [APP, bot, page, G, CHANNEL, JOINER]);
   const instances = async () => (await db.query("select app, bot, page, set_by from activity_instances order by app, instance")).rows;
+  async function openPickerAsManager(f: ReturnType<typeof fixture>) {
+    f.people.find(person => person.id === JOINER)!.guilds.find(guild => guild.id === G)!.permissions = "32";
+    await press(ALPHA, { user: JOINER });
+    const session = await f.open(APP, "voice:1", JOINER);
+    assert.equal(session.bot?.id, ALPHA);
+    return session.session;
+  }
 
   for (const kind of ["unknown", "not ready", "no secret"]) await t.test(`a wrong app (${kind}) is refused before exchange`, async () => {
     const f = fixture();
@@ -255,6 +284,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const r = await f.request("/session", { app: APP, instance: "dm", code: f.people[0].code, guild: G, channel: OTHER_CHANNEL, bot: ALPHA });
     assert.equal(r.status, 200); assert.equal(r.value.guild, null); assert.equal(r.value.bot, null); assert.equal(r.value.empty, "dm");
     for (const [path, input] of routes) fails(await f.request(path, input, r.value.session), 400, "activity_dm", "Bots' screens open in servers, not in DMs.");
+    assert.deepEqual(f.targets.calls, []);
     assert.equal(f.state.guildReads, 0); assert.deepEqual(await instances(), []);
   });
   await t.test("a press wins over an existing instance and never replaces the first choice", async () => {
@@ -333,7 +363,8 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const f = fixture(), r = await f.open(); assert.equal(r.bot, null); assert.equal(r.empty, null);
     const list = await f.request("/bots", undefined, r.session);
     assert.deepEqual(list.value.bots, [alphaBot, { id: ZEBRA, name: "Zebra", avatarUrl: null, avatarEmoji: "🤖", avatarColor: null, rights: "member" }]);
-    for (const [path, input] of pages) fails(await f.request(path, input, r.session), 409, "activity_no_bot", "Pick a bot first.");
+    for (const [path, input] of [...pages, ...pickerRoutes]) fails(await f.request(path, input, r.session), 409, "activity_no_bot", "Pick a bot first.");
+    assert.deepEqual(f.targets.calls, []);
     assert.deepEqual(await instances(), []);
   });
   await t.test("no released member page gives no_bots", async () => {
@@ -430,6 +461,64 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const f = fixture(); f.people[0].guilds[0].permissions = "32";
     const r = await f.open(OWN); assert.equal(r.bot?.id, OWN_BOT); assert.equal(r.bot?.rights, "manager");
   });
+  for (const kind of pickerKinds) await t.test(`a server manager can browse ${kind} for the Activity's bot`, async () => {
+    const f = fixture(), session = await openPickerAsManager(f);
+    const r = await f.request(pickerPath(kind), undefined, session);
+    assert.equal(r.status, 200); assert.deepEqual(r.value, { [kind]: pickerLists[kind] });
+    assert.deepEqual(f.targets.calls, [kind === "members" ? [kind, G, ALPHA, "Jo"] : [kind, G, ALPHA]]);
+    assert.equal(f.state.cookies, 0);
+  });
+  await t.test("the bot's owner can browse channels while in the Activity's server", async () => {
+    const f = fixture(); await press(ALPHA, { user: OWNER });
+    const { session } = await f.open(APP, "voice:1", OWNER);
+    const channels = () => f.request(pickerPath("channels"), undefined, session);
+    const r = await channels();
+    assert.equal(r.status, 200); assert.deepEqual(r.value, { channels: pickerLists.channels });
+    const owner = f.people.find(person => person.id === OWNER)!;
+    owner.guilds = owner.guilds.filter(guild => guild.id !== G);
+    fails(await channels(), 403, "not_in_server");
+    assert.deepEqual(f.targets.calls, [["channels", G, ALPHA]]);
+  });
+  await t.test("each picker refuses a different server or bot", async () => {
+    const f = fixture(), session = await openPickerAsManager(f);
+    for (const kind of pickerKinds) {
+      fails(await f.request(pickerPath(kind, SINGLE, ALPHA), undefined, session), 400, "invalid_request", "This Activity is for another server.");
+      fails(await f.request(pickerPath(kind, G, ZEBRA), undefined, session), 400, "invalid_request", "This Activity shows another bot.");
+    }
+    assert.deepEqual(f.targets.calls, []);
+  });
+  await t.test("a server member cannot browse any admin picker", async () => {
+    const f = fixture(); await press(ALPHA);
+    const { session } = await f.open();
+    for (const [path] of pickerRoutes) fails(await f.request(path, undefined, session), 403, "not_a_manager", "You can't open this in that server.");
+    assert.deepEqual(f.targets.calls, []);
+  });
+  await t.test("member searches take 1 to 100 characters", async () => {
+    const f = fixture(), session = await openPickerAsManager(f);
+    const search = (q: string) => f.request(pickerPath("members", G, ALPHA, q), undefined, session);
+    for (const q of ["", "x".repeat(101)]) fails(await search(q), 400, "invalid_request", "Type 1 to 100 characters to find someone.");
+    const queries = ["x", "x".repeat(100)];
+    for (const q of queries) assert.equal((await search(q)).status, 200);
+    assert.deepEqual(f.targets.calls, queries.map(q => ["members", G, ALPHA, q]));
+  });
+  await t.test("member searches and emojis share the viewer's page budget for the bot", async t => {
+    t.mock.method(Date, "now", () => now);
+    const f = fixture(), session = await openPickerAsManager(f);
+    const search = () => f.request(pickerPath("members"), undefined, session);
+    for (let i = 0; i < 60; i++) assert.equal((await search()).status, 200);
+    fails(await search(), 429, "page_rate_limited");
+    fails(await f.request(pickerPath("emojis"), undefined, session), 429, "page_rate_limited");
+    assert.equal(f.targets.calls.length, 60);
+  });
+  await t.test("web pickers return the same listings with the manager's cookie", async () => {
+    const f = fixture(); f.people[0].guilds[0].permissions = "32";
+    for (const kind of pickerKinds) {
+      const r = await f.request("/api" + pickerPath(kind));
+      assert.equal(r.status, 200); assert.deepEqual(r.value, { [kind]: pickerLists[kind] });
+    }
+    assert.deepEqual(f.targets.calls, pickerKinds.map(kind => kind === "members" ? [kind, G, ALPHA, "Jo"] : [kind, G, ALPHA]));
+    assert.equal(f.state.cookies, pickerKinds.length);
+  });
   await t.test("page reads and writes refuse a different server, preview and view-as", async () => {
     const f = fixture(); f.place(APP, "one", SINGLE); const { session } = await f.open(APP, "one");
     for (const [path, input] of pages) {
@@ -520,13 +609,14 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     for (const bad of [session, hash(other.session) + "." + mac, id + "." + changed, ""]) unauthenticated(await f.request(image(bad), undefined, session));
   });
   await t.test("expiry takes effect on every request including images", async () => {
-    const f = fixture(); f.place(APP, "one", SINGLE); const { session } = await f.open(APP, "one");
+    const f = fixture(); await press(ALPHA); const { session } = await f.open();
     const key = (await f.request("/pages/index", undefined, session)).value.imageKey;
     f.state.beforeAuthorize = () => db.query("update activity_sessions set expires_at = now() - interval '1 second'");
     unauthenticated(await f.request("/pages/call", call, session));
     assert.equal(f.state.runs.length, 1);
     for (const [path, input] of routes) unauthenticated(await f.request(path, input, session));
     unauthenticated(await f.request(image(key))); assert.equal(f.state.cookies, 0);
+    assert.deepEqual(f.targets.calls, []);
   });
   await t.test("missing, malformed and unknown bearers fail even with a signed-in web cookie", async () => {
     const f = fixture();
@@ -538,6 +628,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     unauthenticated(await f.request("/bots", undefined, undefined, { authorization: session }));
     assert.equal((await f.request("/bot", { bot: ALPHA }, session)).status, 200);
     assert.equal(f.state.cookies, 0, "Activity POSTs need no CSRF header and never resolve the cookie");
+    assert.deepEqual(f.targets.calls, []);
   });
   await t.test("Activity errors name the person only with a live bearer", async () => {
     const f = fixture(), live = await f.open(), expired = await f.open();
@@ -645,6 +736,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
       if (kind === "pages off") fails(r, 404, "pages_off"); else fails(r, 503, "activity_unavailable");
     }
     assert.equal(f.state.exchanges, 0); assert.equal(f.state.cookies, 0);
+    assert.deepEqual(f.targets.calls, []);
   });
   await t.test("a queued method resolves its Activity session hash for the same live user only", async () => {
     const f = fixture(); f.place(APP, "one", SINGLE); f.state.wait = 3_001;

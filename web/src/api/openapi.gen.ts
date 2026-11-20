@@ -1277,6 +1277,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/activity/api/servers/{guild}/bots/{bot}/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page picker's channels: GET /api/servers/{guildId}/bots/{botId}/channels for the session's viewer, with its rights and failures. Takes Authorization: Bearer <session>. Reads no cookie. 400 when the server or bot isn't the session's */
+        get: operations["getActivityApiServersBy_guildBotsBy_botChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/servers/{guild}/bots/{bot}/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page picker's active threads, as GET /api/servers/{guildId}/bots/{botId}/threads, for the session's viewer. Bearer and refusals as for channels */
+        get: operations["getActivityApiServersBy_guildBotsBy_botThreads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/servers/{guild}/bots/{bot}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page picker's roles, as GET /api/servers/{guildId}/bots/{botId}/roles, for the session's viewer. Bearer and refusals as for channels */
+        get: operations["getActivityApiServersBy_guildBotsBy_botRoles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/servers/{guild}/bots/{bot}/emojis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page picker's custom emojis, as GET /api/servers/{guildId}/bots/{botId}/emojis, for the session's viewer, on their page budget. Bearer and refusals as for channels */
+        get: operations["getActivityApiServersBy_guildBotsBy_botEmojis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/servers/{guild}/bots/{bot}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find people for a page picker, as GET /api/servers/{guildId}/bots/{botId}/members, for the session's viewer, on their page budget. Bearer and refusals as for channels */
+        get: operations["getActivityApiServersBy_guildBotsBy_botMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pages/img": {
         parameters: {
             query?: never;
@@ -8005,6 +8090,169 @@ export interface operations {
                 };
                 content: {
                     "image/*": string;
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiServersBy_guildBotsBy_botChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guild: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigChannels"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiServersBy_guildBotsBy_botThreads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guild: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigThreads"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiServersBy_guildBotsBy_botRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guild: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigRoles"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiServersBy_guildBotsBy_botEmojis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guild: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigEmojis"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiServersBy_guildBotsBy_botMembers: {
+        parameters: {
+            query?: {
+                /** @description Name to find, or a Discord id. 1 to 100 characters. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                guild: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigMembers"];
                 };
             };
             /** @description An error */

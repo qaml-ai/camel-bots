@@ -3722,6 +3722,245 @@
         }
       }
     },
+    "/activity/api/servers/{guild}/bots/{bot}/channels": {
+      "get": {
+        "summary": "A page picker's channels: GET /api/servers/{guildId}/bots/{botId}/channels for the session's viewer, with its rights and failures. Takes Authorization: Bearer <session>. Reads no cookie. 400 when the server or bot isn't the session's",
+        "operationId": "getActivityApiServersBy_guildBotsBy_botChannels",
+        "parameters": [
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigChannels"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/servers/{guild}/bots/{bot}/threads": {
+      "get": {
+        "summary": "A page picker's active threads, as GET /api/servers/{guildId}/bots/{botId}/threads, for the session's viewer. Bearer and refusals as for channels",
+        "operationId": "getActivityApiServersBy_guildBotsBy_botThreads",
+        "parameters": [
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigThreads"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/servers/{guild}/bots/{bot}/roles": {
+      "get": {
+        "summary": "A page picker's roles, as GET /api/servers/{guildId}/bots/{botId}/roles, for the session's viewer. Bearer and refusals as for channels",
+        "operationId": "getActivityApiServersBy_guildBotsBy_botRoles",
+        "parameters": [
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigRoles"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/servers/{guild}/bots/{bot}/emojis": {
+      "get": {
+        "summary": "A page picker's custom emojis, as GET /api/servers/{guildId}/bots/{botId}/emojis, for the session's viewer, on their page budget. Bearer and refusals as for channels",
+        "operationId": "getActivityApiServersBy_guildBotsBy_botEmojis",
+        "parameters": [
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigEmojis"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/servers/{guild}/bots/{bot}/members": {
+      "get": {
+        "summary": "Find people for a page picker, as GET /api/servers/{guildId}/bots/{botId}/members, for the session's viewer, on their page budget. Bearer and refusals as for channels",
+        "operationId": "getActivityApiServersBy_guildBotsBy_botMembers",
+        "parameters": [
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Name to find, or a Discord id. 1 to 100 characters."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigMembers"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pages/img": {
       "get": {
         "summary": "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials",

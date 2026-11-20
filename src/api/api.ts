@@ -1619,6 +1619,35 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       await activities.checkInstance(row);
       return json(await pages.call(viewer, bot, { ...input, guild, preview: false, as: undefined }));
     });
+    // A page's Form pickers (web/src/pages/discord/bot/page/use-page.ts): the web's /api/servers/:guild/bots/:bot/…
+    // answers, as the session's viewer, so the same rights (GuildAccess.pickerAccess: the bot's owner in that server, or
+    // its admins) and guards hold. The server and bot in the address must be the session's.
+    const pickerSession = async (request: Request, params: Params) => {
+      const row = await activities.session(request), guild = activityGuild(row), bot = activities.pageBot(row);
+      checkActivityGuild(guild, params.guild);
+      if (params.bot !== bot) throw badRequest("This Activity shows another bot.");
+      return { guild, bot, viewer: activities.viewer(row) };
+    };
+    route("GET", "/activity/api/servers/:guild/bots/:bot/channels", async (request, params) => {
+      const { guild, bot, viewer } = await pickerSession(request, params);
+      return ok(S.ConfigChannels, await guildAccess().channels(viewer, guild, bot));
+    });
+    route("GET", "/activity/api/servers/:guild/bots/:bot/threads", async (request, params) => {
+      const { guild, bot, viewer } = await pickerSession(request, params);
+      return ok(S.ConfigThreads, await guildAccess().threads(viewer, guild, bot));
+    });
+    route("GET", "/activity/api/servers/:guild/bots/:bot/roles", async (request, params) => {
+      const { guild, bot, viewer } = await pickerSession(request, params);
+      return ok(S.ConfigRoles, await guildAccess().roles(viewer, guild, bot));
+    });
+    route("GET", "/activity/api/servers/:guild/bots/:bot/emojis", async (request, params) => {
+      const { guild, bot, viewer } = await pickerSession(request, params);
+      return ok(ConfigEmojis, await pages.emojis(viewer, guild, bot));
+    });
+    route("GET", "/activity/api/servers/:guild/bots/:bot/members", async (request, params) => {
+      const { guild, bot, viewer } = await pickerSession(request, params);
+      return ok(S.ConfigMembers, await pages.members(viewer, guild, bot, new URL(request.url).searchParams.get("q") ?? ""));
+    });
   }
   route("GET", "/api/pages/img", async (request, _params, context) => {
     if (config.pagesEnabled === false) throw notFound("Pages are disabled");
@@ -2198,6 +2227,11 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/activity/api/pages/data", summary: "Read page data for this server. Takes Authorization: Bearer <session>. Reads no cookie.", body: ActivityPageDataInput, response: PageDataResult.array() },
   { method: "POST", path: "/activity/api/pages/call", summary: "Call a page method from this Activity. Takes Authorization: Bearer <session>. Reads no cookie.", body: ActivityPageCallInput, response: PageCallResult },
   { method: "GET", path: "/activity/api/pages/img", summary: "Read a page image. Takes the tree's image key in place of Authorization: Bearer <session>. Reads no cookie.", query: { u: "Allowed image URL", k: "This session's image key" }, produces: "image/*" },
+  { method: "GET", path: "/activity/api/servers/{guild}/bots/{bot}/channels", summary: "A page picker's channels: GET /api/servers/{guildId}/bots/{botId}/channels for the session's viewer, with its rights and failures. Takes Authorization: Bearer <session>. Reads no cookie. 400 when the server or bot isn't the session's", response: S.ConfigChannels },
+  { method: "GET", path: "/activity/api/servers/{guild}/bots/{bot}/threads", summary: "A page picker's active threads, as GET /api/servers/{guildId}/bots/{botId}/threads, for the session's viewer. Bearer and refusals as for channels", response: S.ConfigThreads },
+  { method: "GET", path: "/activity/api/servers/{guild}/bots/{bot}/roles", summary: "A page picker's roles, as GET /api/servers/{guildId}/bots/{botId}/roles, for the session's viewer. Bearer and refusals as for channels", response: S.ConfigRoles },
+  { method: "GET", path: "/activity/api/servers/{guild}/bots/{bot}/emojis", summary: "A page picker's custom emojis, as GET /api/servers/{guildId}/bots/{botId}/emojis, for the session's viewer, on their page budget. Bearer and refusals as for channels", response: ConfigEmojis },
+  { method: "GET", path: "/activity/api/servers/{guild}/bots/{bot}/members", summary: "Find people for a page picker, as GET /api/servers/{guildId}/bots/{botId}/members, for the session's viewer, on their page budget. Bearer and refusals as for channels", query: { q: "Name to find, or a Discord id. 1 to 100 characters." }, response: S.ConfigMembers },
   { method: "GET", path: "/api/pages/img", summary: "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials", query: { u: "Allowed image URL" }, produces: "image/*" },
   { method: "GET", path: "/api/bots/{id}/config", summary: "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases", response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels, roles, emojis and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only", response: PreviewConfigTargets },
