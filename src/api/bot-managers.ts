@@ -505,6 +505,14 @@ export class BotManagers {
     return row ? { id: row.id, person: row.person } : null;
   }
 
+  /** A failed brief whose notification has also been given up on. Its run may never have been admitted. */
+  async undeliveredFailure(person: string, builder: string, notice: string, agent: string, request: string): Promise<number | undefined> {
+    const { rows: [row] } = await this.config.db.query<{ ended_at: Date }>(`select ended_at from manager_briefs
+      where id = $1 and request = $1 and person = $2 and builder_agent = $3 and notice = $4 and agent = $5
+        and state = 'undelivered' and status = 'failed' and ended_at is not null`, [request, person, builder, notice, agent]);
+    return row?.ended_at.getTime();
+  }
+
   /** A preview run a manager agent made in a brief's run: kept with that brief. */
   async recordPreview(brief: string, run: number) {
     await this.config.db.query("update manager_briefs set preview_runs = array_append(coalesce(preview_runs, '{}'), $2::int) where id = $1", [brief, run]);

@@ -1768,15 +1768,22 @@ export class BuilderDm {
         else if (!await pause()) return false;
         continue;
       }
-      if (!record && !await pause()) return false;
-      if (!record) continue;
+      const failedAt = !record && worker.manager
+        ? await this.options.builder.managers.undeliveredFailure(turn.owner, turn.agent, turn.request, worker.agent, worker.request)
+        : undefined;
+      if (signal.aborted) return false;
+      if (!record && failedAt === undefined) {
+        if (!await pause()) return false;
+        continue;
+      }
       if (!worker.manager) await this.options.builder.workerEnded(worker.agent)
         .catch(error => console.error(JSON.stringify({ type: "manager_dispatch_failed", agent: worker.agent, error: (error as Error).message })));
-      worker.endedAt = Date.now();
+      worker.endedAt = failedAt ?? Date.now();
       // Only while this node holds the turn.
       await this.options.db.query("update builder_dm_turns set worker = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(worker), this.options.node]);
       if (worker.message) {
-        await this.options.rest.patch(`/channels/${turn.channel}/messages/${worker.message}`, { dm: true, dmSource: { kind: "camel-builder", person: turn.owner }, body: { content: BuilderDm.workerStatus(worker.bot, record, !!this.options.paidCredits), allowed_mentions: NONE } })
+        const settled = record ?? { id: worker.request, state: "completed", status: "failed" as const };
+        await this.options.rest.patch(`/channels/${turn.channel}/messages/${worker.message}`, { dm: true, dmSource: { kind: "camel-builder", person: turn.owner }, body: { content: BuilderDm.workerStatus(worker.bot, settled, !!this.options.paidCredits), allowed_mentions: NONE } })
           .catch(error => console.error(JSON.stringify({ type: "builder_dm_worker_line_failed", turn: turn.id, error: (error as Error).message })));
       }
     }

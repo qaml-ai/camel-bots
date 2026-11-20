@@ -1327,6 +1327,32 @@ test("a turn that sends a shared bot's manager agent a brief follows it on: a st
   assert.equal(posts("ed").filter(post => post.body.content.startsWith("🧑‍🔧 Sent to **@counter**")).length, 1);
 });
 
+test("a manager brief that failed before admission and notification ends its DM follower", async () => {
+  const bot = "b00000000000000b8";
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, USERS.ed.id]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'bell')", [bot]);
+  dm("ed", "update the bell");
+  const prompt = await prompted("ed", "update the bell");
+  const agent = agentOf("ed")!;
+  const manager = (await (await fetch(`${camelRun.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json", "idempotency-key": "bot-manager-bell" }, body: "{}" })).json()).id as string;
+  const request = "mb_dm_refused", notice = `${request}_answer`;
+  await db.query(`insert into manager_briefs
+    (id, bot, agent, person, builder_agent, builder_request, request, notice, task, prompt, state, status, ended_at)
+    values ($1, $2, $3, $4, $5, $6, $1, $7, 'Update bell', 'Update bell', 'undelivered', 'failed', now()-interval '11 minutes')`,
+    [request, bot, manager, USERS.ed.id, agent.id, prompt.requestId, notice]);
+  camelRun.tool(agent.id, prompt.requestId, "work_on_bot", { bot: "bell", task: "Update bell" });
+  await until(() => posts("ed").some(post => post.body.content === "🧑‍🔧 Sent to **@bell**'s manager…"), 8000);
+  const line = posts("ed").find(post => post.body.content === "🧑‍🔧 Sent to **@bell**'s manager…")!;
+  const { rows: [follow] } = await db.query("select id from builder_dm_turns where agent = $1 and request = $2", [agent.id, notice]);
+  camelRun.end(agent.id, prompt.requestId, { reply: "I sent the brief." });
+
+  await until(() => contentOf("ed", line).content === "❌ **@bell**: couldn't finish", 8000);
+  await eventually(async () => (await turnOf(follow.id))?.state === "ended", 8000);
+  assert.equal(camelRun.agent(manager)!.requests.has(request), false);
+  assert.equal(agent.requests.has(notice), false);
+  await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
+});
+
 test("a worker's status line says how it ended", () => {
   const ended = (result: Record<string, unknown>, extra: Record<string, unknown> = {}) => BuilderDm.workerStatus("dice", { id: "r", state: "completed", status: "completed", outcome: { result }, ...extra });
   assert.equal(ended({ output: { checks: "failed", saved: false } }), "⚠️ **@dice** updated · checks failed");
