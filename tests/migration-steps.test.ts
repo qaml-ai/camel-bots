@@ -207,4 +207,8 @@ test("stepsFor keeps one database's list, with the storage, and leaves out the o
   assert.deepEqual(stepsFor({ migrations: ["a"], sharedMigrations: ["ignored"] }, "base"), { migrations: ["a"] });
   assert.deepEqual(stepsFor({ storage: "bot", migrations: ["a"] }, "server"), { storage: "bot" });
   assert.deepEqual(stepsFor({ storage: "server" }, "server"), { storage: "server" });
+  // Another version's list in its place, with this one's storage.
+  assert.deepEqual(stepsFor(both, "server", ["b"]), { storage: "server", migrations: ["b"] });
+  assert.deepEqual(stepsFor(both, "base", []), { storage: "server", sharedMigrations: [] });
+  assert.deepEqual(stepsFor({ storage: "bot" }, "server", ["b"]), { storage: "bot" });
 });

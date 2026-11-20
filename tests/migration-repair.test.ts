@@ -143,8 +143,9 @@ test("a longer list whose version's events all failed on its steps never ran, an
   // v2 added a step SQLite refused; v3 dropped it (the check's waiver let it), and runs fine.
   const BAD = "create tabel if not exists tags (id integer primary key)";
   const bot = await newBot([{ ...SERVER, migrations: [STEPS[0]!] }, { ...SERVER, migrations: [STEPS[0]!, BAD] }, { ...SERVER, migrations: [STEPS[0]!] }]);
-  const failedOn = (version: number, ok: boolean, error: string | null) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node)
-    values ($1, $2, 'message', $3, $4, 5, 'node')`, [bot, version, ok, error]);
+  // Messages in server g1: each runs that server's database's steps.
+  const failedOn = (version: number, ok: boolean, error: string | null) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, guild)
+    values ($1, $2, 'message', $3, $4, 5, 'node', 'g1')`, [bot, version, ok, error]);
   await failedOn(2, false, 'Database migration failed (g1): Storage migration failed: SQLITE_ERROR: near "tabel": syntax error');
   await failedOn(3, true, null);
   const { repair } = repairWith(passes);
@@ -470,4 +471,20 @@ export default { async message() {} };
   const bundled = await bots.bundle("", { "bot.ts": later });
   assert.ok(bundled.ok, JSON.stringify(bundled));
   assert.deepEqual(bundled.manifest.migrations, [...GIVEN.migrations!, LATER]);
+});
+
+test("a version whose ok events had no server, and whose server events all failed on its steps, is never a source for its server list", async () => {
+  // Events without a server ran only the bot-wide database's steps (src/app/event-stores.ts): no server ran v2's list.
+  const BAD = "create tabel if not exists tags (id integer primary key)";
+  const bot = await newBot([{ ...SERVER, migrations: [STEPS[0]!] }, { ...SERVER, migrations: [STEPS[0]!, BAD] }, { ...SERVER, migrations: [STEPS[0]!] }]);
+  const on = (version: number, ok: boolean, error: string | null, guild: string | null) => db.query(`insert into bot_events (bot, version, kind, ok, error, wall_ms, node, guild)
+    values ($1, $2, 'schedule', $3, $4, 5, 'node', $5)`, [bot, version, ok, error, guild]);
+  await on(2, false, 'Database migration failed (g1): Storage migration failed: SQLITE_ERROR: near "tabel": syntax error', "g1");
+  await on(2, true, null, null);
+  await on(3, true, null, "g1");
+  const { repair } = repairWith(passes);
+  assert.equal((await repair.repair(bot, { dryRun: true, ...by })).status, "nothing");
+  // One of v2's server events that got past its steps: they ran there, and v2 is a source again.
+  await on(2, false, "TypeError: x is undefined", "g1");
+  assert.deepEqual((await repair.repair(bot, { dryRun: true, ...by })).restores, [{ field: "migrations", live: 1, restored: 2, from: 2 }]);
 });

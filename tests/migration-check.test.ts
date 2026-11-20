@@ -277,12 +277,19 @@ test("cake: a server step edited in place, its server events all failing, its bo
   await events(bot, 2, 100, true, null, null); // the manifest schedule, on the bot-wide database, whose list is empty
   assert.deepEqual(await problems(bot, { storage: "server", migrations: [BIRTHDAYS] }), []);
   assert.deepEqual(await problems(bot, { storage: "server", migrations: [BIRTHDAYS, MORE] }), []);
+  // Every server ran v1's step: v2's text, another one, or none would still fail there.
+  const changed = `This version changes database steps your servers already ran (step 1 of 1 from v1). ${KEEP} Version 1 has them.`;
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [BIRTHDAYS_V2] }), [changed]);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [MORE] }), [changed]);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [] }),
+    [`This version drops database steps your servers already ran (1 from v1). ${KEEP} Version 1 has them.`]);
+  await assert.rejects(bots.saveDraft(bot, source({ storage: "server", migrations: [BIRTHDAYS_V2] }), { id: "cake-v2", seq: 1 }), { status: 400 });
   assert.equal((await bots.saveDraft(bot, source({ storage: "server", migrations: [BIRTHDAYS] }), { id: "cake-fix", seq: 1 })).saved, true);
   assert.equal((await bots.rollback(bot, 1, "owner")).version, 3);
   assert.deepEqual(released(bot), [3]);
 });
 
-test("ok events without a server keep the bot-wide list and never the server list; steps both versions share stay", { timeout: 120_000 }, async () => {
+test("ok events without a server keep the bot-wide list and never the server list, which v1's servers ran", { timeout: 120_000 }, async () => {
   const bot = await newBot();
   await version(bot, { storage: "server", migrations: [NOTES, BIRTHDAYS], sharedMigrations: [NOTES] }, true);
   await events(bot, 1, 4, true);
@@ -294,9 +301,9 @@ test("ok events without a server keep the bot-wide list and never the server lis
   const dropsShared = `This version drops shared database steps your bot already ran (1 of 2 from v2). ${SHARED_KEEP} Version 2 has them.`;
   assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, BIRTHDAYS], sharedMigrations: [NOTES] }), [dropsShared]);
   assert.deepEqual(await problems(bot, { storage: "server", migrations: [MORE], sharedMigrations: [NOTES] }),
-    [`This version changes database steps your servers already ran (step 1 of 1 from v1). ${KEEP} Version 1 has them. ${dropsShared}`]);
+    [`This version changes database steps your servers already ran (step 1 of 2 from v1). ${KEEP} Version 1 has them. ${dropsShared}`]);
   assert.deepEqual(await problems(bot, { storage: "server", sharedMigrations: [NOTES, FIXED] }),
-    [`This version drops database steps your servers already ran (1 from v1). ${KEEP} Version 1 has them.`]);
+    [`This version drops database steps your servers already ran (2 from v1). ${KEEP} Version 1 has them.`]);
 
   // Failing on the bot-wide steps waives only that list. An event with a server ran its server's steps first, so the
   // server list stays; with no event with a server, nothing says the servers' steps failed, so it stays too.
@@ -355,6 +362,12 @@ test("drdoombot: only server events, all failing on an edited step: v1's steps p
   assert.deepEqual(await problems(bot, { ...DRDOOM_FIX, sharedMigrations: SHARED.slice(0, 2) }), []);
   assert.deepEqual(await problems(bot, { ...DRDOOM_FIX, sharedMigrations: SHARED.slice(0, 1) }),
     [`This version drops shared database steps your bot already ran (1 of 2 from v1). ${SHARED_KEEP} Version 1 has them.`]);
+  // Its server ran v1's step 1: keeping v2's edit, as v2 itself does, still fails there.
+  const changed = `This version changes database steps your servers already ran (step 1 of 2 from v1). ${KEEP} Version 1 has them.`;
+  assert.deepEqual(await problems(bot, { ...DRDOOM_FIX, migrations: [SETTINGS_V2, PROMOS, ALTER] }), [changed]);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [SETTINGS_V2, PROMOS], sharedMigrations: SHARED }), [changed]);
+  assert.deepEqual(await problems(bot, { ...DRDOOM_FIX, migrations: [SETTINGS, MORE] }),
+    [`This version changes database steps your servers already ran (step 2 of 2 from v1). ${KEEP} Version 1 has them.`]);
 });
 
 test("drdoombot: an ok event without a server keeps v2's shared steps, and its fix still passes", { timeout: 120_000 }, async () => {
@@ -365,4 +378,20 @@ test("drdoombot: an ok event without a server keeps v2's shared steps, and its f
     [`This version drops shared database steps your bot already ran (2 of 4 from v2). ${SHARED_KEEP} Version 2 has them.`]);
   assert.equal((await bots.saveDraft(bot, source(DRDOOM_FIX), { id: "drdoom-fix", seq: 1 })).saved, true);
   assert.deepEqual(released(bot), []);
+});
+
+test("a live version that dropped a step its databases ran, whose events all fail, must put it back", { timeout: 120_000 }, async () => {
+  const bot = await newBot();
+  await version(bot, { storage: "server", migrations: [NOTES, MORE] }, true);
+  await events(bot, 1, 3, true);
+  await version(bot, { storage: "server", migrations: [NOTES] }, true);
+  await events(bot, 2, 4, false, "Database migration failed (g1): Storage migration failed: Migrations are append-only: an applied migration was removed");
+  const drops = `This version drops database steps your servers already ran (1 of 2 from v1). ${KEEP} Version 1 has them.`;
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES] }), [drops]);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, FIXED] }),
+    [`This version changes database steps your servers already ran (step 2 of 2 from v1). ${KEEP} Version 1 has them.`]);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, MORE] }), []);
+  assert.deepEqual(await problems(bot, { storage: "server", migrations: [NOTES, MORE, FIXED] }), []);
+  assert.equal((await bots.rollback(bot, 1, "owner")).version, 3);
+  assert.deepEqual(released(bot), [3]);
 });

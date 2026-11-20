@@ -207,12 +207,27 @@ export function setEdit(source: string, sets: readonly StepsSet[], day: string):
   return `${source.replace(/\s*$/, "\n")}${lines.join("\n")}\n`;
 }
 
-/** `manifest`'s steps for one database alone, with its storage: the other database's list is left out (none to check). */
-export function stepsFor(manifest: Steps, role: StepsRole): Steps {
+/**
+ * `manifest`'s steps for one database alone, with its storage: its own list, or `steps` in its place. The other
+ * database's list is left out (none to check).
+ */
+export function stepsFor(manifest: Steps, role: StepsRole, steps?: string[]): Steps {
   const only: Steps = manifest.storage ? { storage: manifest.storage } : {};
   // One database: it is the bot-wide one, and no server database has steps.
   if (role === "server" && manifest.storage !== "server") return only;
-  const field = stepsField(manifest, role), steps = manifest[field];
-  if (steps) only[field] = steps;
+  const field = stepsField(manifest, role), list = steps ?? manifest[field];
+  if (list) only[field] = list;
   return only;
 }
+
+/**
+ * SQL over a bot_events row: whether it ran past one database's steps, being ok or failing on something else. Each
+ * event runs its server's database's steps first, failing "Database migration failed (<server>)", then the bot-wide
+ * one's, failing "(shared)", each committed on its own (src/app/event-stores.ts `prepare`); one without a server (a
+ * manifest schedule, a DM) runs only the bot-wide one's. With one database, every event runs its steps as the bot-wide
+ * one. The release check (Bots.stepsProblem) and the repair (MigrationRepair.planOf) both go by it.
+ */
+export const RAN_PAST: Record<StepsRole, string> = {
+  server: "guild is not null and (ok or coalesce(error, '') not like 'Database migration failed (%' or error like 'Database migration failed (shared)%')",
+  base: "ok or coalesce(error, '') not like 'Database migration failed (%'",
+};
