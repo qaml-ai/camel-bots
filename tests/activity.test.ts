@@ -9,8 +9,11 @@ import { GuildAccess } from "../src/api/guild-access.ts";
 import { ApiError } from "../src/api/http.ts";
 import { compilePages } from "../src/api/pages.ts";
 import { Bans } from "../src/app/bans.ts";
+import { createActivityLaunch } from "../src/discord/activity-launch.ts";
+import { CommandType, InteractionType, type RawInteraction } from "../src/discord/api.ts";
 import { AppUnavailable, DiscordApps } from "../src/discord/apps.ts";
-import { DiscordApiError } from "../src/discord/rest.ts";
+import { MemoryBotDirectory } from "../src/discord/directory.ts";
+import { DiscordApiError, type DiscordRest } from "../src/discord/rest.ts";
 import { LocalTokenVault } from "../src/discord/vault.ts";
 import type { ActivitySessionResponse } from "../src/shared/activity.ts";
 import type { BotManifest, PageEvent } from "../src/types.ts";
@@ -276,6 +279,41 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     await press(ALPHA, { user: JOINER });
     assert.equal((await f.open(APP, "voice:1", JOINER)).bot?.id, ALPHA);
     assert.deepEqual(await instances(), [{ app: APP, bot: ZEBRA, page: "img", set_by: MEMBER }]);
+  });
+  await t.test("a press the interactions endpoint answers records its app's real id, and the next session opens that bot and page", async t => {
+    t.mock.method(console, "log", () => {});
+    t.after(async () => { await db.query("update discord_apps set entry_point_command = null where application_id = $1", [OWN]); });
+    // src/discord/activity-launch.ts as node.ts makes it: the shared app is config.discord.applicationId, as the session's clientId.
+    const directory = new MemoryBotDirectory();
+    for (const [id, name] of [[ZEBRA, "zebra"], [ALPHA, "alpha"]] as const) {
+      await directory.createBot({ id, name });
+      await directory.bind(id, G, [CHANNEL]);
+    }
+    const rest = { get: async (path: string) => {
+      assert.equal(path, `/applications/${APP}/commands`);
+      return [{ type: CommandType.PRIMARY_ENTRY_POINT }];
+    } } as unknown as DiscordRest;
+    const launch = createActivityLaunch({ db, rest, directory, sharedApp: APP });
+    const pressed = (app: string, button: string): RawInteraction => ({
+      id: "600000000000000001", application_id: app, type: InteractionType.MESSAGE_COMPONENT, token: "t", guild_id: G, channel_id: CHANNEL,
+      member: { user: { id: MEMBER, username: "member" } }, data: { component_type: 2, custom_id: button },
+    });
+    const launched = async (response: Response | null) => assert.deepEqual(await response?.json(), { type: 12 });
+    const launches = async () => (await db.query("select app, bot, page from activity_launches order by app")).rows;
+
+    // Two bots in the server: without the press, this member gets the picker.
+    await launched(await launch.shared(pressed(APP, `act:${ALPHA}:img`)));
+    assert.deepEqual(await launches(), [{ app: APP, bot: ALPHA, page: "img" }]);
+    const f = fixture(), shared = await f.open();
+    assert.deepEqual(shared.bot, alphaBot); assert.equal(shared.page, "img");
+    assert.deepEqual(await instances(), [{ app: APP, bot: ALPHA, page: "img", set_by: MEMBER }]);
+
+    // An own app's press: its page, not the own app's default first page.
+    await db.query("update discord_apps set entry_point_command = 'Launch' where application_id = $1", [OWN]);
+    await launched(await launch.own(pressed(OWN, `act:${OWN_BOT}:index`), { id: OWN, bot: { id: OWN_BOT, name: "own-bot", app: OWN } }));
+    assert.deepEqual(await launches(), [{ app: APP, bot: ALPHA, page: "img" }, { app: OWN, bot: OWN_BOT, page: "index" }]);
+    const own = await f.open(OWN);
+    assert.equal(own.bot?.id, OWN_BOT); assert.equal(own.page, "index");
   });
   await t.test("an own app settles on its one bot and its Discord avatar", async () => {
     const f = fixture(), r = await f.open(OWN);

@@ -760,11 +760,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Its tips' emails' Stop these link for an owner, signed by the web API's sessions (src/api/first-users.ts).
   let stopTips: ((user: string) => string) | undefined;
   let asks: DmAsks | undefined;
-  const activity = createActivityLaunch({ db, rest, directory, sharedApp: config.discord.applicationId });
+  const activityLaunch = createActivityLaunch({ db, rest, directory, sharedApp: config.discord.applicationId });
   const interactions = createInteractionHandler({
     publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch: interactionInbox,
     camel: async interaction => {
-      const launched = await activity.shared(interaction);
+      const launched = await activityLaunch.shared(interaction);
       if (launched) return launched;
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(ASK_PREFIX)) {
         return asks ? asks.component(interaction) : json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL } });
@@ -781,7 +781,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
   const appInteractions = apps && createAppInteractionHandler({
     directory, rest, dispatch: interactionInbox,
-    activity: (interaction, app) => activity.own(interaction, app),
+    activity: (interaction, app) => activityLaunch.own(interaction, app),
     app: async id => {
       const app = await apps.find(id);
       return app && { publicKey: app.publicKey, ready: app.status === "ready", bot: await directory.appBot(id) };
@@ -1446,7 +1446,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // a timer; each email is claimed, so one node sends it.
   help?.start();
   if (config.triage?.spend !== false) triage?.start();
-  activity.start();
+  activityLaunch.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
@@ -1524,7 +1524,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     accepting = false;
     dispatcher.draining = true;
     clearInterval(prune);
-    activity.stop();
+    activityLaunch.stop();
     clearInterval(nodesTimer);
     clearTimeout(sharedTimer);
     clearInterval(previewAlarms);

@@ -320,9 +320,11 @@ export class Activities {
       stage = "app";
       const input = await body(request, ActivitySessionInput);
       app = input.app;
-      // An own app's owner sets its Activity's URL mapping, so their page can get this answer for someone who opens it.
-      // The session reaches only that app's bot (botRows), with the opener's rights in that server.
-      // The owner could exchange the code for the same Discord token with their own secret.
+      // Accepted (the founder, 2026-11-20): an own app's owner controls its Activity's URL mapping, so a page of theirs
+      // could receive a manager's OAuth code and turn it into a session here for that app's bot. Discord already gives
+      // an app's owner every user token their Activity is authorized for: they hold its client secret. The session
+      // reaches only that app's one bot (botRows, pageBot), whose code the owner writes and which already acts in that
+      // server with its own permissions. Its page calls stay in the session's server (activityGuild).
       let secret: string | null | undefined;
       if (app === discord.clientId) secret = discord.clientSecret;
       else if (apps && (await db.query("select 1 from discord_apps where application_id = $1 and status = 'ready'", [app])).rowCount) secret = await apps.clientSecret(app);
