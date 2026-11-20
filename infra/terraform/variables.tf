@@ -197,6 +197,12 @@ variable "builder_v2_new" {
   default     = false
 }
 
+variable "bot_ai_v2_text" {
+  description = "Send eligible live bot text AI calls to the shared native v2 tenant."
+  type        = bool
+  default     = false
+}
+
 variable "alb_idle_timeout" {
   type    = number
   default = 120

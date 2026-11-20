@@ -3,6 +3,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { AgentInput, Message } from "@camelai/run";
 import type { RuntimeIdentity } from "@camelai/run/server";
 import { AGENT_FILE_PATH, CamelRunError, type EventFrame, type RequestRecord } from "./camelrun.ts";
+import { BuilderReadUnavailable, readBuilder } from "./builder-read.ts";
 
 /** One isolated builder. Values come from the server's deployment secret. */
 export interface BuilderV2Tenant {
@@ -81,6 +82,8 @@ interface V2Input {
 
 interface V2Run {
   id: string;
+  agentId?: string;
+  actor?: string;
   idempotencyKey: string | null;
   startedAt: number;
   status: "queued" | "running" | "input_required" | "completed" | "failed" | "cancelled";
@@ -106,6 +109,54 @@ interface V2Event {
   type: string;
   data: Record<string, unknown>;
   createdAt: number;
+}
+
+type EventPage = { events: V2Event[]; nextAfter: number };
+type ChatEventPage = { events: EventFrame[]; cursor: string };
+type NativeEventBatch = { events: V2Event[]; comments: string[] };
+
+function eventStreamError(message: string) {
+  return new CamelRunError(502, message, "builder_v2_event_stream");
+}
+
+/** The native front Worker writes complete SSE events over its hibernatable Agent connection. */
+async function* readNativeEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal): AsyncGenerator<NativeEventBatch> {
+  const reader = body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", cancel, { once: true });
+  const decoder = new TextDecoder();
+  let pending = "";
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) throw eventStreamError("Builder v2 event stream ended unexpectedly");
+      pending += decoder.decode(value, { stream: true });
+      const events: V2Event[] = [], comments: string[] = [];
+      for (let end: RegExpExecArray | null; (end = /\r?\n\r?\n/.exec(pending));) {
+        const lines = pending.slice(0, end.index).split(/\r?\n/);
+        pending = pending.slice(end.index + end[0].length);
+        const json = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /, "")).join("\n");
+        if (!json) {
+          comments.push(...lines.filter(line => line.startsWith(":")));
+          continue;
+        }
+        let event: V2Event;
+        try { event = JSON.parse(json) as V2Event; }
+        catch { throw eventStreamError("Builder v2 returned an invalid event"); }
+        if (!event || !Number.isSafeInteger(event.seq) || event.seq < 1 || typeof event.type !== "string") {
+          throw eventStreamError("Builder v2 returned an invalid event");
+        }
+        events.push(event);
+      }
+      if (events.length || comments.length) yield { events, comments };
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
+  }
 }
 
 interface V2Message {
@@ -195,21 +246,28 @@ function projectMessage(row: V2Message, requestId?: string): Message {
 }
 
 async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetcher(BUILDER_V2_RUNTIME + path, {
-    method,
-    headers: {
-      authorization: "Bearer " + apiKey,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
-    redirect: "error",
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
-    throw new CamelRunError(response.status, payload?.error?.message ?? "Builder v2 returned HTTP " + response.status, payload?.error?.code);
-  }
-  return response.json() as Promise<T>;
+  const deadline = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
+  const request = async () => {
+    const response = await fetcher(BUILDER_V2_RUNTIME + path, {
+      method,
+      headers: {
+        authorization: "Bearer " + apiKey,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: deadline,
+      redirect: "error",
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
+      throw new CamelRunError(response.status, payload?.error?.message ?? "Builder v2 returned HTTP " + response.status, payload?.error?.code);
+    }
+    return response.json() as Promise<T>;
+  };
+  if (method !== "GET") return request();
+  const operation = path === "/billing" ? "billing" : path.includes("/history?") ? "history" : path.includes("/runs/") ? "request"
+    : path.endsWith("/inputs") ? "inputs" : path.includes("/repos/") ? "repo" : "state";
+  return readBuilder(operation, deadline, request);
 }
 
 /** The server-side client for the one builder. The v2 tenant key stays here. */
@@ -257,12 +315,32 @@ export class BuilderV2 {
     ));
   }
 
-  async send(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[] }, signal?: AbortSignal) {
-    const run = await this.call<V2Run>(this.agentPath + "/runs", {
-      prompt: input.text, idempotencyKey: input.requestId, whileRunning: input.whileRunning,
-      files: input.files, wait: false,
-    }, signal);
+  /** The stored request key of the signed native run, for tool authorization. */
+  async toolRequestKey(id: string, signal: AbortSignal): Promise<string | null> {
+    const run = await this.call<V2Run>(this.agentPath + "/runs/" + encodeURIComponent(id), undefined, signal);
+    if (run?.id !== id || run.agentId !== this.config.agentId || (run.idempotencyKey !== null && typeof run.idempotencyKey !== "string")) {
+      throw new CamelRunError(502, "Could not verify the builder's current run");
+    }
+    return run.idempotencyKey;
+  }
+
+  async send(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal) {
+    const run = await this.start(input, signal);
     return record(run, this.remember(run));
+  }
+
+  async sendManagerNotice(input: { text: string; requestId: string }, signal: AbortSignal) {
+    const run = await this.start({ ...input, whileRunning: "queue" }, signal, this.config.owner);
+    if (!run?.id || run.agentId !== this.config.agentId || run.idempotencyKey !== input.requestId || run.actor !== this.config.owner) {
+      throw new CamelRunError(502, "Could not verify delivery of the manager's answer");
+    }
+  }
+
+  private start(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal, actor?: string) {
+    return this.call<V2Run>(this.agentPath + "/runs", {
+      prompt: input.text, idempotencyKey: input.requestId, whileRunning: input.whileRunning,
+      files: input.files, spendLimitUsd: input.spendLimit?.usd, actor, wait: false,
+    }, signal);
   }
 
   async request(id: string, wait = 0, signal?: AbortSignal): Promise<RequestRecord> {
@@ -326,8 +404,8 @@ export class BuilderV2 {
     return this.call(this.agentPath + "/abort", {}, signal);
   }
 
-  billing() {
-    return this.call<{ balanceUsd: number; usage: Array<{ day: string; costUsd: number }> }>("/billing");
+  billing(signal?: AbortSignal) {
+    return this.call<{ balanceUsd: number; usage: Array<{ day: string; costUsd: number }> }>("/billing", undefined, signal);
   }
 
   async history(before: string, limit: number, signal?: AbortSignal) {
@@ -397,49 +475,121 @@ export class BuilderV2 {
     }
   }
 
-  async events(cursor: string | null, wait: number, signal?: AbortSignal): Promise<{ cursor: string; events: EventFrame[] }> {
-    const deadline = Date.now() + wait * 1000;
-    for (;;) {
-      const page = await this.call<{ events: V2Event[]; nextAfter: number }>(
-        this.agentPath + "/events?after=" + encodeURIComponent(cursor ?? "latest"), undefined, signal,
-      );
-      const next = String(page.nextAfter);
-      if (cursor === null) {
-        const state = await this.state(signal);
-        const active = await this.active(state, signal);
-        const last = state.lastRun;
-        const events: EventFrame[] = [{
-          id: next, data: {
-            type: "snapshot", requestId: active?.id,
-            ...(active ? { turn: streamingTurn(active.startedAt) } : {}),
-          },
-        }];
-        if (last && !active && last.status !== "queued") {
-          const result = record(last, this.remember(last));
-          if (last.status === "failed") events.push(failureFrame(result.id));
-          events.push({ id: next, data: { type: "response", id: result.id, outcome: result.outcome } });
+  private async eventPage(after: string, signal?: AbortSignal) {
+    const page = await this.call<EventPage>(
+      this.agentPath + "/events?after=" + encodeURIComponent(after), undefined, signal,
+    );
+    if (!Array.isArray(page.events) || !Number.isSafeInteger(page.nextAfter) || page.nextAfter < 0 ||
+        (after !== "latest" && page.nextAfter < Number(after))) throw eventStreamError("Builder v2 returned an invalid event cursor");
+    return page;
+  }
+
+  private async projectEvents(events: V2Event[], signal?: AbortSignal) {
+    const frames: EventFrame[] = [];
+    const refresh = events.findLast(event => event.type === "tool_call_start" || event.type === "tool_call_end");
+    for (const event of events) {
+      // The worker persists the call before execution and its result before reporting completion.
+      if (event === refresh) frames.push({ id: "", data: { type: "snapshot", turn: streamingTurn(event.createdAt) } });
+      frames.push(...await this.eventFrames(event, signal));
+    }
+    return frames;
+  }
+
+  private async firstEvents(signal?: AbortSignal): Promise<ChatEventPage> {
+    const cursor = String((await this.eventPage("latest", signal)).nextAfter);
+    const state = await this.state(signal);
+    const active = await this.active(state, signal);
+    const last = state.lastRun;
+    const events: EventFrame[] = [{
+      id: cursor, data: {
+        type: "snapshot", requestId: active?.id,
+        ...(active ? { turn: streamingTurn(active.startedAt) } : {}),
+      },
+    }];
+    if (last && !active && last.status !== "queued") {
+      const result = record(last, this.remember(last));
+      if (last.status === "failed") events.push(failureFrame(result.id));
+      events.push({ id: cursor, data: { type: "response", id: result.id, outcome: result.outcome } });
+    }
+    return { cursor, events };
+  }
+
+  private async followEvents(after: string, signal: AbortSignal) {
+    const handshake = new AbortController();
+    // The timeout covers opening the response. The body stays live until downstream cancels.
+    const opening = setTimeout(() => handshake.abort(), 30_000);
+    try {
+      const response = await this.fetcher(BUILDER_V2_RUNTIME + this.agentPath + "/events?after=" + encodeURIComponent(after) + "&follow=1", {
+        method: "GET", headers: { authorization: "Bearer " + this.config.apiKey, accept: "text/event-stream" },
+        signal: AbortSignal.any([signal, handshake.signal]), redirect: "error",
+      });
+      if (signal.aborted || handshake.signal.aborted || !response.ok || !response.body ||
+          response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "text/event-stream") {
+        void response.body?.cancel().catch(() => {});
+        signal.throwIfAborted();
+        if (!handshake.signal.aborted && (response.status === 401 || response.status === 403)) {
+          throw new CamelRunError(response.status, "Builder v2 denied access to the event stream", "builder_v2_event_stream");
         }
-        return { cursor: next, events };
+        throw eventStreamError("Could not open the builder v2 event stream");
       }
-      if (page.events.length) {
-        const events = [];
-        const refresh = page.events.findLast(event => event.type === "tool_call_start" || event.type === "tool_call_end");
-        for (const event of page.events) {
-          // The v2 worker persists the tool call before execution and the result before it ends.
-          // Refresh once per page so the chat has the actual tool blocks during the turn.
-          if (event === refresh) events.push({ id: "", data: { type: "snapshot", turn: streamingTurn(event.createdAt) } });
-          events.push(...await this.eventFrames(event, signal));
-        }
-        return { cursor: next, events };
-      }
-      if (Date.now() >= deadline) return { cursor: next, events: [] };
-      await pause(Math.min(deadline - Date.now(), 750), undefined, { signal });
+      return response.body;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof CamelRunError) throw error;
+      throw eventStreamError("Could not open the builder v2 event stream");
+    } finally {
+      clearTimeout(opening);
     }
   }
 
-  async prompt(input: { text: string; requestId: string; files?: PromptFile[] }, signal?: AbortSignal) {
+  async events(cursor: string | null, wait: number, signal?: AbortSignal): Promise<ChatEventPage> {
+    if (cursor === null) return this.firstEvents(signal);
+    if (wait <= 0) {
+      const page = await this.eventPage(cursor, signal);
+      return { cursor: String(page.nextAfter), events: await this.projectEvents(page.events, signal) };
+    }
+    const deadline = new AbortController();
+    const polling = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+    const timer = setTimeout(() => deadline.abort(), wait * 1000);
+    try {
+      const page = await this.eventPage(cursor, polling);
+      const next = String(page.nextAfter);
+      if (page.events.length) {
+        clearTimeout(timer);
+        return { cursor: next, events: await this.projectEvents(page.events, signal) };
+      }
+      const body = await this.followEvents(next, polling);
+      let woke = false;
+      try {
+        for await (const batch of readNativeEvents(body, polling)) {
+          if (!batch.events.some(event => event.seq > Number(next))) continue;
+          woke = true;
+          clearTimeout(timer);
+          break;
+        }
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (!deadline.signal.aborted) throw error;
+      }
+      signal?.throwIfAborted();
+      // A wake can precede other deltas on the same page. At idle expiry, also read once
+      // in case events were persisted before their socket notification arrived.
+      const final = await this.eventPage(next, signal);
+      if (woke && !final.events.length) throw eventStreamError("Builder v2 event could not be read after wakeup");
+      return { cursor: String(final.nextAfter), events: await this.projectEvents(final.events, signal) };
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error instanceof CamelRunError) throw error;
+      throw eventStreamError("Could not read builder v2 events");
+    } finally {
+      clearTimeout(timer);
+      deadline.abort();
+    }
+  }
+
+  async prompt(input: { text: string; requestId: string; files?: PromptFile[]; spendLimit?: { usd: number } }, signal?: AbortSignal) {
     const attachments = input.files ?? [];
-    if (!attachments.length) return this.send({ text: input.text, requestId: input.requestId }, signal);
+    if (!attachments.length) return this.send({ text: input.text, requestId: input.requestId, spendLimit: input.spendLimit }, signal);
     const folder = "uploads/" + input.requestId;
     if (!/^[a-zA-Z0-9_-]{8,80}$/.test(input.requestId)) throw new CamelRunError(400, "Invalid request ID");
     try { return await this.request(input.requestId, 0, signal); }
@@ -518,36 +668,64 @@ export class BuilderV2 {
     return { data, commit: result.commit };
   }
 
-  private chatEvents(cursor: string | null, signal: AbortSignal) {
-    const enc = new TextEncoder();
+  private async chatEvents(cursor: string | null, signal: AbortSignal) {
+    const encoder = new TextEncoder();
     const closed = new AbortController();
     const watching = AbortSignal.any([signal, closed.signal]);
+    const initial = cursor === null ? await this.firstEvents(watching) : { cursor, events: [] };
+    let after = Number(initial.cursor);
+    const body = await this.followEvents(initial.cursor, watching);
+    const follow = readNativeEvents(body, watching);
+    const stop = () => {
+      closed.abort();
+      if (!body.locked) void body.cancel().catch(() => {});
+      void follow.return(undefined).catch(() => {});
+    };
     let partial = false;
-    let ready = false;
+    const write = (frames: EventFrame[]): string => frames.map((frame, index) => {
+      if (frame.data.type === "snapshot") partial = false;
+      let start = "";
+      if (!partial && frame.data.event?.type === "message_update") {
+        partial = true;
+        start = "data: " + JSON.stringify({ type: "event", event: {
+          type: "message_start", message: { role: "assistant", content: [], timestamp: Date.now(), provider: "camelRun", model: "v2", stopReason: "stop" },
+        } }) + "\n\n";
+      }
+      // Advance only after all browser frames for the native event are delivered.
+      const id = frame.id && frames[index + 1]?.id !== frame.id ? "id: " + frame.id + "\n" : "";
+      return start + id + "data: " + JSON.stringify(frame.data) + "\n\n";
+    }).join("");
     const stream = new ReadableStream<Uint8Array>({
+      start: controller => controller.enqueue(encoder.encode("event: ready\ndata: {}\n\n" + write(initial.events))),
       pull: async controller => {
-        if (watching.aborted) return controller.close();
-        const batch = await this.events(cursor, 10, watching);
-        cursor = batch.cursor;
-        if (!ready) {
-          controller.enqueue(enc.encode("event: ready\ndata: {}\n\n"));
-          ready = true;
-        }
-        if (!batch.events.length) controller.enqueue(enc.encode(": keepalive\n\n"));
-        for (const frame of batch.events) {
-          if (frame.data.type === "snapshot") partial = false;
-          if (!partial && frame.data.event?.type === "message_update") {
-            partial = true;
-            controller.enqueue(enc.encode("data: " + JSON.stringify({ type: "event", event: {
-              type: "message_start", message: { role: "assistant", content: [], timestamp: Date.now(), provider: "camelRun", model: "v2", stopReason: "stop" },
-            } }) + "\n\n"));
+        try {
+          for (;;) {
+            watching.throwIfAborted();
+            const { done, value } = await follow.next();
+            if (done) throw eventStreamError("Builder v2 event stream ended unexpectedly");
+            const fresh = value.events.filter(event => {
+              if (event.seq <= after) return false;
+              after = event.seq;
+              return true;
+            });
+            const frames = await this.projectEvents(fresh, watching);
+            const comment = value.comments.map(line => line + "\n\n").join("");
+            if (!frames.length && !comment) continue;
+            controller.enqueue(encoder.encode(comment + write(frames)));
+            return;
           }
-          controller.enqueue(enc.encode((frame.id ? "id: " + frame.id + "\n" : "") + "data: " + JSON.stringify(frame.data) + "\n\n"));
+        } catch (error) {
+          if (closed.signal.aborted) return;
+          if (signal.aborted) controller.close();
+          else controller.error(error);
+          stop();
         }
       },
-      cancel: () => closed.abort(),
+      cancel: stop,
     });
-    return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    return new Response(stream, { headers: {
+      "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no",
+    } });
   }
 
   /** Supplies the small protocol used by the existing browser chat and keeps its credentials app-side. */
@@ -555,7 +733,8 @@ export class BuilderV2 {
     const request = new Request(input, init);
     const url = new URL(request.url);
     const path = "/v1/agents/" + encodeURIComponent(this.publicAgentId);
-    const signal = request.signal;
+    // Preserve the SDK proxy's incoming signal past the lifetime of this Request wrapper.
+    const signal = init?.signal ?? (input instanceof Request && init?.signal !== null ? input.signal : request.signal);
     const cursor = request.headers.get("last-event-id");
     try {
       if (url.origin !== BUILDER_V2_CHAT_ORIGIN) throw new CamelRunError(403, "Unexpected builder chat origin");
@@ -571,11 +750,15 @@ export class BuilderV2 {
       if (request.method === "GET" && url.pathname === path + "/state") return Response.json(await this.chatState(signal));
       if (request.method === "GET" && url.pathname === path + "/inputs") return Response.json(await this.pendingInputs(signal));
       if (request.method === "GET" && url.pathname === path + "/events") {
-        if (url.searchParams.has("poll")) {
-          const batch = await this.events(cursor, Math.min(25, Number(url.searchParams.get("wait") ?? 0)), signal);
-          return Response.json(batch);
+        if (cursor !== null && (!/^\d+$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))) {
+          throw new CamelRunError(400, "Invalid builder event cursor");
         }
-        return this.chatEvents(cursor, signal);
+        if (url.searchParams.has("poll")) {
+          const wait = Number(url.searchParams.get("wait") ?? 0);
+          if (!Number.isFinite(wait) || wait < 0) throw new CamelRunError(400, "Invalid builder event wait");
+          return Response.json(await this.events(cursor, Math.min(25, wait), signal));
+        }
+        return await this.chatEvents(cursor, signal);
       }
       const fileLink = "/clients/" + encodeURIComponent(this.publicAgentId) + "/links";
       if (request.method === "POST" && url.pathname === fileLink) {
@@ -602,7 +785,7 @@ export class BuilderV2 {
       if (request.method === "POST" && url.pathname === path + "/abort") return Response.json(await this.abort(signal));
       throw new CamelRunError(404, "Unknown builder v2 chat operation");
     } catch (error) {
-      if (!(error instanceof CamelRunError)) throw error;
+      if (!(error instanceof CamelRunError) && !(error instanceof BuilderReadUnavailable)) throw error;
       return Response.json({ error: error.message, code: error.code }, { status: error.status });
     }
   };

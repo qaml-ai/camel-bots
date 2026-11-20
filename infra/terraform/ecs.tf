@@ -50,6 +50,7 @@ locals {
     # Postgres through RDS Proxy (rds-proxy.tf): the host the node connects to instead of DATABASE_URL's.
     var.database_use_proxy ? { DATABASE_HOST = aws_db_proxy.main.endpoint } : {},
     var.builder_v2_new ? { BUILDER_V2_NEW = "on" } : {},
+    var.bot_ai_v2_text ? { BOT_AI_V2_TEXT = "on" } : {},
   )
 }
 
@@ -236,8 +237,8 @@ resource "aws_ecs_task_definition" "app" {
 
   lifecycle {
     precondition {
-      condition     = !var.builder_v2_new || var.builder_v2_tenant_secret_arn != ""
-      error_message = "New v2 builders require builder_v2_tenant_secret_arn."
+      condition     = !(var.builder_v2_new || var.bot_ai_v2_text) || var.builder_v2_tenant_secret_arn != ""
+      error_message = "New v2 builders and native bot text AI require builder_v2_tenant_secret_arn."
     }
   }
 }

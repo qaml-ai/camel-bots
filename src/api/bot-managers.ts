@@ -137,6 +137,13 @@ export function answerOf(record: RequestRecord): { status: Exclude<BriefStatus, 
 
 export interface Brief { id: string; bot: string; agent: string; person: string; builderAgent: string; request: string; notice: string; state: string; status: BriefStatus; createdAt: Date }
 
+export interface ManagerNotice {
+  originalBuilder: string;
+  owner: string;
+  requestId: string;
+  body: (sql: Sql) => Promise<{ text: string; from: { id: string; name: string }; metadata: { brief: string } }>;
+}
+
 export interface ManagersConfig {
   db: Db;
   agents: Agents;
@@ -144,6 +151,7 @@ export interface ManagersConfig {
   toolsUrl: string;
   tenantId: () => Promise<string>;
   call: OperatorCall;
+  sendNotice: (notice: ManagerNotice) => Promise<void>;
   model?: string;
   thinking?: NonNullable<DefinitionInput["thinkingLevel"]>;
   templates?: boolean;
@@ -447,20 +455,25 @@ export class BotManagers {
    */
   private async deliver(id: string): Promise<boolean> {
     const { db } = this.config;
-    const { rows: [row] } = await db.query(`select t.*, d.name, a.agent as current_agent, t.created_at < now() - interval '${DELIVER_FOR}' as stale
-      from manager_briefs t left join discord_bots d using (bot) left join builder_agents a on a.owner = t.person where t.id = $1`, [id]);
+    const { rows: [row] } = await db.query(`select t.*, d.name, t.created_at < now() - interval '${DELIVER_FOR}' as stale
+      from manager_briefs t left join discord_bots d using (bot) where t.id = $1`, [id]);
     if (!row || row.state !== "ended") return true;
-    const still = await botAccess(db, row.person, row.bot);
-    const answer = still ? row.output ?? { status: "failed", error: row.error ?? "it ended without an answer" }
-      : { status: "stopped", note: "They no longer work on this bot, so its manager's answer isn't shown." };
-    const builder = (row.current_agent as string | null) ?? row.builder_agent;
     try {
-      await this.config.call("POST", `/v1/agents/${encodeURIComponent(builder)}/prompt`, {
-        text: managerAnswerBlock(row.name ?? row.bot, row.agent, answer, row.id), requestId: row.notice,
-        from: { id: row.person, name: `@${row.name ?? row.bot}'s manager` }, metadata: { brief: id },
-      }, CALL_MS, "give camel-builder the manager agent's answer");
+      await this.config.sendNotice({
+        originalBuilder: row.builder_agent, owner: row.person, requestId: row.notice,
+        body: async sql => {
+          const still = await botAccess(sql, row.person, row.bot);
+          const answer = still ? row.output ?? { status: "failed", error: row.error ?? "it ended without an answer" }
+            : { status: "stopped", note: "They no longer work on this bot, so its manager's answer isn't shown." };
+          return {
+            text: managerAnswerBlock(row.name ?? row.bot, row.agent, answer, row.id),
+            from: { id: row.person, name: `@${row.name ?? row.bot}'s manager` }, metadata: { brief: id },
+          };
+        },
+      });
     } catch (error) {
-      const status = (error as { status?: number }).status;
+      const { status, code } = error as { status?: number; code?: string };
+      if (code === "builder_moving" && !row.stale) return false;
       console.error(JSON.stringify({ type: "manager_brief_delivery_failed", brief: id, status: status ?? null, error: (error as Error).message.slice(0, 300) }));
       if (row.stale || (status && status >= 400 && status < 500 && status !== 409 && status !== 429)) {
         await db.query("update manager_briefs set state = 'undelivered' where id = $1 and state = 'ended'", [id]);

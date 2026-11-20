@@ -74,6 +74,7 @@ the generated secrets have `prevent_destroy`. The ALB and the instance also have
 Set the shared v2 builder secret with `infra/apply.sh builder_v2_tenant_secret_arn="$arn"`. Once every task is on the
 version that can serve v2 builder routes and the new builder flow passes its smoke test, use
 `infra/apply.sh builder_v2_new=true` to create new builders on v2. Existing builders use their recorded runtime.
+After the native Sol text route passes its live smoke, set `bot_ai_v2_text=true` to keep eligible bot text calls on v2 across app and gateway deployments.
 
 ## Architecture
 
