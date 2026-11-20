@@ -292,6 +292,8 @@ const integerOf = (what: string, min: number, max: number): Check => value =>
 /** A page's place among the bot's pages: low first. Written as a number, so `order="10"` is refused. */
 const ORDER: Check = value =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 999 ? null : refusal("page_order", `order is a whole number from 0 to 999, written as order={10}, not ${show(value)}.`);
+const ACTIVITY: Check = value =>
+  value === true ? null : refusal("page_activity", `activity is written alone, <Page activity>, to open this page first in Discord. Take it out of the Page to leave it off, not ${show(value)}.`);
 
 const UNIT_WORDS = 'unit is fixed words, 1 to 16 characters. Write unit="coins".';
 const UNIT: Check = value => typeof value === "string" && value.trim().length > 0 && value.length <= 16
@@ -466,7 +468,10 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
   Page: {
     children: "content",
     // `order` alone is not kit 2: it only moves the page in the list, and an old tab shows the list in the order it gets.
-    props: { title: { form: "value", required: true }, access: ACCESS_RULE, refresh: REFRESH_RULE, order: { form: "literal", check: ORDER } },
+    props: {
+      title: { form: "value", required: true }, access: ACCESS_RULE, refresh: REFRESH_RULE,
+      order: { form: "literal", check: ORDER }, activity: { form: "literal", check: ACTIVITY },
+    },
   },
   Section: {
     children: "content",
@@ -996,11 +1001,12 @@ class Compiler {
     const access = this.literalProp(page, "access") ?? "owner";
     const refresh = this.literalProp(page, "refresh") ?? "live";
     const order = this.literalProp(page, "order");
+    const activity = this.literalProp(page, "activity");
     // `kit` and `order` are there only when the page uses them: a page that uses nothing new is the bytes it was.
     // `order` is not a part: a page that only gives its place has no `kit`, so a tab from before still draws it.
     const tree: PageTree = {
       v: PAGE_TREE_VERSION, ...(this.usesKit > 1 ? { kit: this.usesKit } : {}), id, title, ...(typeof order === "number" ? { order } : {}),
-      access: access as PageAccess, refresh: refresh as PageRefresh,
+      ...(activity === true ? { activity: true } : {}), access: access as PageAccess, refresh: refresh as PageRefresh,
       data: this.data, methods: this.methods, configKeys: this.configKeys, sourceHash: sourceHash(this.file.text), root: page,
     };
     pageNameFields(tree, (code, node) => this.attempt(() => this.fail(this.where.get(node) ?? 0, code, PAGE_NAME_LIMIT[code])));

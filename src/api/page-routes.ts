@@ -306,7 +306,7 @@ export class PageRoutes {
       const fetch = "data" in tree.title ? tree.data[tree.title.data] : undefined;
       return {
         // `sourceHash` is the tree's own, so a reader can tell which pages changed without opening each.
-        info: { id: tree.id, access: tree.access, sourceHash: tree.sourceHash, ...(isGeneratedPage(tree) ? { generated: true } : {}) },
+        info: { id: tree.id, access: tree.access, sourceHash: tree.sourceHash, ...(isGeneratedPage(tree) ? { generated: true } : {}), ...(tree.activity ? { activity: true as const } : {}) },
         title: "data" in tree.title ? tree.title : { lit: String(resolveValue(tree.title, { config: build.config }) ?? "—") },
         fetch: fetch ? { name: fetch.name,
           args: Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config })])) } : undefined,
@@ -811,6 +811,7 @@ export const PageSummary = z.object({
   access: z.enum(["owner", "guildAdmin", "member"]).describe("Who the page is for: the bot's owner, its servers' admins, or their members"),
   sourceHash: z.string().describe("The page's change id, the same as its tree's sourceHash: it is new whenever the page's file changes"),
   generated: z.boolean().optional().describe("true on the Settings page made from the bot's settings, when its code has no page of its own"),
+  activity: z.literal(true).optional().describe("true on the page that opens first when someone opens the bot inside Discord"),
 }).meta({ id: "PageSummary" });
 export const PageView = z.object({ tree: z.unknown(), version: z.number(), config: z.record(z.string(), z.unknown()), warnings: z.array(z.string()).optional(), imageHost: z.string().optional(), pictureHost: z.string().optional(), pictures: z.boolean() }).meta({ id: "PageView" });
 export const PageDataResult = z.union([
