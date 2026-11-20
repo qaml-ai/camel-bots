@@ -666,8 +666,13 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   /**
    * `modal`: one of the manifest's `modals` by name, which the click opens; its submit is an interaction with this customId.
    * `emoji`: "🎫" or `<:name:id>`; one Discord wouldn't take (":ticket:", a word) is left out, with a warning in the logs.
+   *
+   * `activity: true` opens this bot's screen inside Discord for whoever presses it in a server. Set `page` to the
+   * name of a page file ("bracket" for `ui/bracket.tsx`), or leave it out to open the bot's first page. The press
+   * doesn't reach your code. This button takes no customId, url, modal or dm. It works once Activities are on for
+   * the app. Anyone can press it. What they see depends on their rights.
    */
-  export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string; dm?: false }
+  export interface Button { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string; dm?: false; activity?: true; page?: string }
   /**
    * **Chat in DMs** (`dm: true`), for a bot that chats in DMs (the manifest's `dmChat`) on the camel app: a click in a
    * server opens the person's DM with the camel app talking to this bot ("You're talking to mochi now.") and tells them
@@ -2155,8 +2160,8 @@ declare module "@camel/ui" {
   export type ShowIf = { key: string; equals: string | number | boolean | Array<string | number | boolean> };
   /** A small icon beside a Stat's, Progress's or titled Section's words: one of these names, never a web address. */
   export type Icon = "users" | "user" | "user-plus" | "user-minus" | "user-check" | "message-square" | "messages-square" | "hash" | "at-sign" | "shield" | "shield-check" | "shield-alert" | "ban" | "gavel" | "ticket" | "coins" | "wallet" | "gem" | "gift" | "party-popper" | "trophy" | "medal" | "crown" | "star" | "heart" | "flame" | "zap" | "sparkles" | "target" | "clock" | "calendar" | "timer" | "hourglass" | "trending-up" | "trending-down" | "activity" | "server" | "gamepad-2" | "dice-5" | "swords" | "music" | "mic" | "bell" | "megaphone" | "mail" | "book-open" | "scroll-text" | "circle-help" | "info" | "circle-check" | "triangle-alert" | "lock" | "flag" | "settings" | "bot" | "globe";
-  /** `order={10}` sorts a bot's pages: low first, pages with no order after them. */
-  export interface PageProps { title: Value; access?: import("camel-bots").PageAccess; refresh?: "live" | "off"; order?: number; children?: Content }
+  /** `order={10}` sorts a bot's pages: low first, pages with no order after them. `activity` opens this page first when someone opens the bot inside Discord (one page per bot). */
+  export interface PageProps { title: Value; access?: import("camel-bots").PageAccess; refresh?: "live" | "off"; order?: number; activity?: true; children?: Content }
   /** `tone` makes a notice box for Text and Buttons. `fact` (with a `title`) is a small label over one Text, Tag, DiscordLink or Person. `fold` (with a `title`) is closed until clicked, and what it reads loads then: rules, FAQs, long logs. `icon` goes before the title. */
   export interface SectionProps extends Shown { title?: Value; description?: Value; columns?: 1 | 2 | 3 | 4; tone?: "danger" | "warning"; fact?: true; fold?: true; icon?: Icon; children?: Content }
   /** `quote` is for someone's words. `spoiler` hides the words until pressed. `title` is the title of a Window or of a Button's window, written first in it. In a Form, plain Text reads fixed words or config. `live` reads data with the Form values, sharing at most two fetches across its live parts. `showIf` only applies inside a Form. `zone` on date, datetime or relative reads an IANA name, timezone config, a Window row or a field of data this Text already reads. */

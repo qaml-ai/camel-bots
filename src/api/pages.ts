@@ -104,8 +104,12 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
   return { pages: sortPages(pages), problems, warnings };
 }
 
-/** What one page means to another: a field another page shows as a name, and a method's Fields and args on every page. */
+/** Check the Discord opening page, fields another page shows as names, and a method's Fields and args on every page. */
 function checkAcross(compiled: ReadonlyArray<{ path: string; result: Extract<PageCompileResult, { ok: true }> }>, refuse: (problem: PagesProblem) => void): void {
+  for (const { path } of compiled.filter(({ result }) => result.tree.activity).slice(1)) {
+    refuse({ file: path, line: 1, code: "page_activity_twice", part: "Page", prop: "activity",
+      message: `Only one page can open first in Discord. Remove \`activity\` from ${path}.` });
+  }
   // Each page's sends against every other page's shown fields at once: a place is refused once, naming the first
   // page (in path order) that shows what it sends.
   for (const sending of compiled) {

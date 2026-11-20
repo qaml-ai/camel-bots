@@ -599,7 +599,7 @@ export interface LayoutMessage {
 }
 
 /** `modal`: the name of one of the manifest's modals, which the click opens (its submit is the bot's event). */
-export type MessageButton = { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string; dm?: false };
+export type MessageButton = { type: "button"; customId?: string; url?: string; label: string; style?: "primary" | "secondary" | "success" | "danger" | "link"; emoji?: string; disabled?: boolean; modal?: string; dm?: false; activity?: true; page?: string };
 /**
  * Chat in DMs, on the shared app (src/discord/dm-chat.ts): the click opens the person's DM talking to the bot, then is
  * its event with `dmOpened`. Label "Chat in DMs" and customId "dm" when left out. On an own app, a plain button.

@@ -507,6 +507,8 @@ test("a page that uses nothing new compiles to the same bytes: no kit, no order"
     assert.equal(tree.v, 1);
     assert.equal("kit" in tree, false);
     assert.equal("order" in tree, false);
+    assert.equal("activity" in tree, false);
+    assert.equal("activity" in tree.root.p!, false);
     onlyKnownShapes(tree);
   }
 });
@@ -558,6 +560,21 @@ test("order: a Page's place among the bot's pages, a whole number from 0 to 999"
   assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order={1000}`)).message, "order is a whole number from 0 to 999, written as order={10}, not 1000.");
   for (const written of [`order={-1}`, `order`]) {
     assert.match(problem(page(`<Text>a</Text>`, `title="Test" ${written}`)).message, /order is a whole number from 0 to 999, written as order=\{10\}/, written);
+  }
+});
+
+test("activity marks the page that opens first in Discord and needs no kit", () => {
+  for (const written of ["activity", "activity={true}"]) {
+    const tree = compiled(page("<Text>a</Text>", `title="Test" ${written}`)).tree;
+    assert.equal(tree.activity, true);
+    assert.deepEqual(tree.root.p!.activity, { lit: true });
+    assert.equal("kit" in tree, false);
+    onlyKnownShapes(tree);
+  }
+  for (const [written, value] of [["activity={false}", "false"], ['activity="yes"', '"yes"'], ["activity={1}", "1"]] as const) {
+    const refused = problem(page("<Text>a</Text>", `title="Test" ${written}`));
+    assert.equal(refused.code, "page_activity");
+    assert.equal(refused.message, `activity is written alone, <Page activity>, to open this page first in Discord. Take it out of the Page to leave it off, not ${value}.`);
   }
 });
 
@@ -1625,7 +1642,7 @@ test("all kit 2, kit 3 and kit 4 fixtures keep their exact bytes and only known 
       onlyKnownShapes(result.tree);
       assert.equal(result.tree.v, 1);
       if (kit === 3) assert.equal(result.tree.kit, 3, file);
-      assert.deepEqual(Object.keys(result.tree).filter(key => !["v", "kit", "id", "title", "order", "access", "refresh", "data", "methods", "configKeys", "sourceHash", "root"].includes(key)), []);
+      assert.deepEqual(Object.keys(result.tree).filter(key => !["v", "kit", "id", "title", "order", "activity", "access", "refresh", "data", "methods", "configKeys", "sourceHash", "root"].includes(key)), []);
     }
   }
 });

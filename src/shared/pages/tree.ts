@@ -146,6 +146,8 @@ export interface PageTree {
   kit?: number;
   /** `<Page order={10}>`: where the page sits in the bot's list, low first. Left out when not written. */
   order?: number;
+  /** `<Page activity>`: this page opens first when someone opens the bot inside Discord. At most one page per bot. Left out when not written. */
+  activity?: true;
 }
 
 /** A component, as opposed to a value a Text renders. */

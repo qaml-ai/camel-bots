@@ -64,6 +64,23 @@ test("a bot with no pages still gets its generated Settings page, alone", () => 
   assert.deepEqual(ids({ "src/bot.ts": "export default {};" }), ["index"]);
 });
 
+test("one page can open first in Discord; each later activity in path order is refused", () => {
+  const marked = 'import { Page } from "@camel/ui"; export default <Page title="Bracket" access="member" activity />;';
+  const files = { "ui/stats.tsx": page("Stats"), "ui/index.tsx": page("Home"), "ui/bracket.tsx": marked };
+  const one = compilePages(files, {});
+  assert.deepEqual(one.problems, []);
+  assert.deepEqual(one.pages.map(tree => [tree.id, tree.activity]), [["index", undefined], ["bracket", true], ["stats", undefined]]);
+
+  const two = { ...files, "ui/index.tsx": marked };
+  const indexProblem = { file: "ui/index.tsx", line: 1, code: "page_activity_twice", part: "Page", prop: "activity",
+    message: "Only one page can open first in Discord. Remove `activity` from ui/index.tsx." };
+  assert.deepEqual(compilePages(two, {}).problems, [indexProblem]);
+  assert.deepEqual(compilePages({ ...two, "ui/stats.tsx": marked }, {}).problems, [indexProblem, {
+    file: "ui/stats.tsx", line: 1, code: "page_activity_twice", part: "Page", prop: "activity",
+    message: "Only one page can open first in Discord. Remove `activity` from ui/stats.tsx.",
+  }]);
+});
+
 const asks = (type: string, multiple = false, method = "save", container: "Form" | "Button" = "Form") =>
   `<${container} action={bot.method("${method}")}${container === "Button" ? ' label="Save" confirm="Save settings?"' : ""}><Field name="target" label="Target" type="${type}"${multiple ? " multiple" : ""} /></${container}>`;
 const askingPage = (body: string) => `import { Page, Section, List, Window, Text, Form, Button, Field, bot } from "@camel/ui"; export default <Page title="Settings">${body}</Page>;`;
