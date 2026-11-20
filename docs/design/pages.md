@@ -676,9 +676,10 @@ time. A page with `refresh: "live"` (the default) refetches its data every 15 se
   app's one bot. That is Discord's Activity model (the app's developers already receive their users' tokens); we accept
   it. An own app's owner and editors get owner rights in their sessions, which aren't confined to one server, so their
   sessions are only as safe as the app's URL mapping. The comment in `start` says so (src/api/activity.ts).
-- **Activity sign-ins can be slowed.** Someone holding many IPv6 /64s, or sending junk codes through Discord's proxy
-  (whose addresses real people share), can still slow Activity sign-ins on a node, a minute at a time. No data is
-  exposed and bots are unaffected. The follow-up: verify Discord's proxy signature headers in real Discord, then key the
+- **Activity sign-ins can be turned away.** Someone holding many IPv6 /64s (about 100 junk codes a second per node), or
+  sending junk codes through Discord's proxy (whose addresses real people share), can keep a node's 20 exchange slots
+  full. While the flood lasts, people starting the Activity on that node read "Try again in a minute". No data is
+  exposed, and bots and web sign-in are unaffected. The follow-up: verify Discord's proxy signature headers in real Discord, then key the
   limits by the signed user.
 - **Older sign-in paths don't ask the guard yet.** Outside this feature, Auth.token (web sign-in's code exchange),
   src/discord/install.ts, src/discord/authorizations.ts, src/discord/apps.ts's client-secret check and
