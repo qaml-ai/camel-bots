@@ -136,8 +136,13 @@ export class ActivitySession {
     const answer = await (await this.api()).session({ app: discord.clientId, code, instance: discord.instanceId, ...(ancestors.length ? { ancestors } : {}) });
     if (run !== this.run) throw new Error("A newer start");
     configureApi({ bearer: answer.session });
-    this.expiresAt = Date.parse(answer.expiresAt) || Date.now();
     clearTimeout(this.timer);
+    // The DM card has no pages to open and needs no renewal.
+    if (answer.empty === "dm") {
+      this.expiresAt = 0;
+      return answer;
+    }
+    this.expiresAt = Date.parse(answer.expiresAt) || Date.now();
     this.timer = setTimeout(() => void this.renew(), Math.max(0, this.expiresAt - RENEW_BEFORE_MS - Date.now()));
     return answer;
   }

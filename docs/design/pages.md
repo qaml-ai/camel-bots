@@ -574,14 +574,19 @@ either way. It does nothing without Discord's SDK handshake.
 6. Answer with ActivitySessionResponse (src/shared/activity.ts).
 
 Guards, each through `limitHit`, after the cheap checks: 600 starts a minute per address (Discord's proxy shares
-addresses), then at most `ACTIVITY_EXCHANGES_PER_MINUTE` (60) exchanges a minute per node across every app
-(src/api/activity.ts:108: they share Discord's OAuth limits with web sign-in), and 10 starts a minute per Discord user
-after /users/@me. Any 429 from Discord's token endpoint holds every exchange on the node for its Retry-After, at most
-a minute.
+addresses), then at most `ACTIVITY_REFUSED_CODES_PER_MINUTE` (20) codes Discord refused a minute per address (an IPv6
+address counts by its /64). Only refusals count, so junk codes can't lock real people out. Then 10 starts a minute per
+Discord user after /users/@me. Any 429 from Discord's token endpoint holds every exchange on the node for its
+Retry-After, at most a minute: our exchanges share Discord's OAuth limits with web sign-in. Choosing a bot
+(POST /activity/api/bot) has its own 10 a minute per Discord user, checks the bot before the instance, and reuses an
+instance read up to 2 seconds old.
+
+A session in a DM or group DM is never stored: nothing is sealed, and its bearer names no one. It opens no page, and
+only POST /activity/api/app-error takes it (counted by address). The shell doesn't renew it.
 
 A session ends early, so nothing asks Discord about it again:
 - when Discord answers 404 for its instance: every session of that instance goes, and the node remembers the instance
-  as ended for a day (an instance id is never reused);
+  as ended for a minute;
 - when an instance read no longer lists the person, or names another server or channel: that person's session goes;
 - at the first 401 from Discord on the session's own token (it can't be refreshed: src/api/activity.ts:254);
 - when the person is banned (src/app/bans.ts:207).
@@ -654,11 +659,15 @@ time. A page with `refresh: "live"` (the default) refetches its data every 15 se
 
 ### Accepted (founder, 2026-11-20)
 
-- **Own-app sessions.** A session reaches only its app's bot, and an own app's owner and editors get owner rights in
-  theirs, which aren't confined to one server. So a session is only as safe as the app's URL mapping. The residual
-  risk: someone who controls that mapping without being the camel owner or an editor (another member of the app's
-  Discord team, who already holds its bot token) could catch the owner's code and run owner-only page methods. This is
-  accepted. The comment in `start` says so (src/api/activity.ts:372).
+- **Own-app sessions.** Someone who controls the app's URL mapping can catch the code of anyone who opens the
+  Activity and, through our endpoint, get that person's identify+guilds token and a session with their rights on that
+  app's one bot. That is Discord's Activity model (the app's developers already receive their users' tokens); we accept
+  it. An own app's owner and editors get owner rights in their sessions, which aren't confined to one server, so their
+  sessions are only as safe as the app's URL mapping. The comment in `start` says so (src/api/activity.ts).
+- **Junk codes through Discord's proxy.** Codes Discord refuses are limited per address, but Discord's proxy shares
+  its addresses with real people, so junk sent through it could still pause Activity sign-ins from those addresses for
+  a minute. The follow-up: verify Discord's proxy signature headers in real Discord, then key the limits by the signed
+  user.
 - **Shared-app bots show their emoji**, not their picture, in v1. Own-app bots show their app's Discord avatar.
 - **Kit 5 page pictures don't load** in the Activity in v1.
 

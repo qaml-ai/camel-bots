@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { isIPv6 } from "node:net";
 import { z } from "zod";
 import { installedBots } from "../app/bot-config.ts";
+import { addressBytes } from "../app/outbound.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { avatarUrl, DEFAULT_API_BASE, SNOWFLAKE } from "../discord/api.ts";
 import { AppUnavailable, type DiscordApps } from "../discord/apps.ts";
@@ -101,21 +103,50 @@ export function checkActivityGuild(guild: string, given: string | null | undefin
   if (given != null && given !== guild) throw badRequest("This Activity is for another server.");
 }
 
-/**
- * The most code exchanges a node sends Discord a minute, across all apps. They share Discord's OAuth limits with web
- * sign-in, and Discord's proxy hides who is asking, so a per-person limit can't come first.
- */
-export const ACTIVITY_EXCHANGES_PER_MINUTE = 60;
+/** Count only Discord's refusals per address so junk codes can't lock out real people across the node. */
+export const ACTIVITY_REFUSED_CODES_PER_MINUTE = 20;
+/** Bot choices a minute per Discord user: each checks the person's rights, and may read the instance from Discord. */
+export const ACTIVITY_CHOICES_PER_MINUTE = 10;
+const MAX_REFUSED_ADDRESSES = 10_000;
+
+class RefusedCodes {
+  private readonly key = randomBytes(32);
+  private readonly counts = new Map<string, number>();
+  private minute = -1;
+
+  private addressKey(address: string, now: number) {
+    const minute = Math.floor(now / 60_000);
+    if (minute !== this.minute) {
+      this.minute = minute;
+      this.counts.clear();
+    }
+    // IPv6 hosts can change their address within the same /64.
+    const network = isIPv6(address) ? Buffer.from(addressBytes(address)!).toString("hex", 0, 8) + "/64" : address;
+    return createHmac("sha256", this.key).update(network).digest("base64url");
+  }
+
+  blocked(address: string, now: number) {
+    const count = this.counts.get(this.addressKey(address, now));
+    return count === undefined ? this.counts.size >= MAX_REFUSED_ADDRESSES : count > ACTIVITY_REFUSED_CODES_PER_MINUTE;
+  }
+
+  record(address: string, now: number) {
+    const key = this.addressKey(address, now), count = this.counts.get(key);
+    // Other exchanges may have filled the map while Discord was answering.
+    if (count !== undefined || this.counts.size < MAX_REFUSED_ADDRESSES) this.counts.set(key, (count ?? 0) + 1);
+  }
+}
 
 export class Activities {
   private readonly options: Options;
   private readonly addresses: ClientLimit;
-  private readonly exchanges: ClientLimit;
+  private readonly refusedCodes = new RefusedCodes();
+  private readonly choices: ClientLimit;
   private readonly users: ClientLimit;
   private readonly guard = new PageGuard();
   private readonly imageSecret: Buffer;
   private readonly instances = new Map<string, { at: number; value: Instance | null }>();
-  // An instance id is never reused. Keep a 404 for a day, up to 50,000 per node, oldest first.
+  // Keep a 404 for a minute so repeated opens don't keep asking Discord.
   private readonly ended = new Map<string, number>();
   private readonly pending = new Map<string, Promise<Instance | null>>();
   private sweptAt = 0;
@@ -126,7 +157,7 @@ export class Activities {
     this.options = options;
     // Discord's proxy shares one address across people. Only a flood should spend the web sign-in's OAuth budget.
     this.addresses = new ClientLimit(600, options.clock);
-    this.exchanges = new ClientLimit(ACTIVITY_EXCHANGES_PER_MINUTE, options.clock);
+    this.choices = new ClientLimit(ACTIVITY_CHOICES_PER_MINUTE, options.clock);
     this.users = new ClientLimit(10, options.clock);
     this.imageSecret = createHmac("sha256", options.secret).update("activity image key").digest();
   }
@@ -136,7 +167,7 @@ export class Activities {
     if (wait > 0) throw tooMany("rate_limited", "Discord is busy. Try again shortly.", wait / 1000);
   }
 
-  private async exchange(app: string, code: string) {
+  private async exchange(app: string, code: string, address: string) {
     const { discord, apps, clock } = this.options;
     this.checkExchangeHold();
     let secret = discord.clientSecret;
@@ -164,13 +195,13 @@ export class Activities {
       throw tooMany("rate_limited", "Discord is busy. Try again shortly.", wait);
     }
     if (response.status >= 400 && response.status < 500) {
-      if ((answer as { error?: unknown } | null)?.error === "invalid_client") {
-        if (app === discord.clientId) {
-          console.error(JSON.stringify({ type: "activity_client_rejected", app, status: response.status }));
-          throw discordUnavailable();
-        }
-        await apps!.dropClientSecret(app);
+      const invalidClient = (answer as { error?: unknown } | null)?.error === "invalid_client";
+      if (invalidClient && app === discord.clientId) {
+        console.error(JSON.stringify({ type: "activity_client_rejected", app, status: response.status }));
+        throw discordUnavailable();
       }
+      this.refusedCodes.record(address, clock());
+      if (invalidClient) await apps!.dropClientSecret(app);
       throw badCode();
     }
     const token = tokenAnswer.safeParse(answer);
@@ -197,8 +228,8 @@ export class Activities {
     return result.data.application_id === app && result.data.instance_id === instance ? result.data : null;
   }
 
-  /** Starts and bot choices ask Discord unless a read is in flight. Page calls can use the last answer. */
-  private instance(app: string, instance: string, user: string, fresh: boolean) {
+  /** Everyone shares a read in flight. A session start needs a new answer. */
+  private instance(app: string, instance: string, user: string, maxAge: number) {
     const key = JSON.stringify([app, instance]), now = Date.now();
     if (now - this.sweptAt >= 1000) {
       this.sweptAt = now;
@@ -213,12 +244,12 @@ export class Activities {
     if ((this.ended.get(key) ?? 0) > now) return Promise.resolve(null);
     this.ended.delete(key);
     const cached = this.instances.get(key);
-    if (!fresh && cached && now - cached.at < 15_000 && (cached.value?.users.includes(user) || now - cached.at <= 2000)) return Promise.resolve(cached.value);
+    if (maxAge > 0 && cached && now - cached.at < maxAge && (cached.value?.users.includes(user) || now - cached.at <= 2000)) return Promise.resolve(cached.value);
     this.instances.delete(key);
     const read = this.readInstance(app, instance).then(async value => {
       if (value === "ended") {
         if (this.ended.size >= 50_000) this.ended.delete(this.ended.keys().next().value!);
-        this.ended.set(key, Date.now() + 86_400_000);
+        this.ended.set(key, Date.now() + 60_000);
         await this.deleteEndedSessions(app, instance);
         return null;
       }
@@ -234,9 +265,9 @@ export class Activities {
     catch (error) { console.error(JSON.stringify({ type: "activity_instance_end_failed", error: (error as Error).message })); }
   }
 
-  async checkInstance(row: SessionRow, fresh = false) {
+  async checkInstance(row: SessionRow, maxAge = 15_000) {
     let current: Instance | null;
-    try { current = await this.instance(row.app, row.instance, row.user_id, fresh); }
+    try { current = await this.instance(row.app, row.instance, row.user_id, maxAge); }
     catch (error) {
       if (error instanceof ApiError && error.code === "activity_code") throw error;
       throw new ApiError(503, "page_unavailable", "Couldn't check this Activity. Try again shortly.", undefined, 5);
@@ -369,23 +400,25 @@ export class Activities {
     try {
       const input = await body(request, ActivitySessionInput);
       app = input.app;
-      // An own app's owner and editors get owner rights in their sessions, and those aren't confined to one server, so
-      // a session is only as safe as the app's URL mapping. What's left: someone who controls that mapping without being
-      // the camel owner or an editor (another member of the app's Discord team, who already holds its bot token) could
-      // catch the owner's code and run owner-only page methods. Accepted (the founder, 2026-11-20).
+      // Someone who controls an own app's URL mapping can catch the code of anyone who opens its Activity and, through
+      // this endpoint, get that person's identify+guilds token and a session with their rights on that app's one bot.
+      // That is Discord's Activity model (an app's developers already receive their users' tokens). An own app's owner
+      // and editors get owner rights in their sessions, which aren't confined to one server, so theirs are only as safe
+      // as the app's URL mapping. Accepted (the founder, 2026-11-20; docs/design/pages.md §5, Accepted).
       if (app !== discord.clientId) {
         // Refuse unknown apps like spent codes. Leave the secret sealed until both limits and the hold pass.
         const ready = apps && (await db.query("select 1 from discord_apps where application_id = $1 and status = 'ready' and client_secret is not null", [app])).rowCount;
         if (!ready) throw badCode();
       }
       stage = "limit";
-      if (!this.addresses.take(clientIp(request))) this.limited(null);
-      if (!this.exchanges.take("node")) {
-        limitHit("activity_exchanges", null, null, ACTIVITY_EXCHANGES_PER_MINUTE);
+      const address = clientIp(request);
+      if (!this.addresses.take(address)) this.limited(null);
+      if (this.refusedCodes.blocked(address, clock())) {
+        limitHit("activity_refused_codes", null, null, ACTIVITY_REFUSED_CODES_PER_MINUTE);
         throw tooMany("activity_busy", "Lots of people are opening this right now. Try again shortly.", ClientLimit.retryAfter(clock()));
       }
       stage = "exchange";
-      const token = await this.exchange(app, input.code);
+      const token = await this.exchange(app, input.code, address);
       stage = "user";
       const profile = discordUser.safeParse(await auth.discord(token.access_token, "/users/@me"));
       if (!profile.success) throw discordUnavailable();
@@ -395,7 +428,7 @@ export class Activities {
       stage = "limit";
       if (!this.users.take(me.id)) this.limited(me.id);
       stage = "instance";
-      const current = await this.instance(app, input.instance, me.id, true);
+      const current = await this.instance(app, input.instance, me.id, 0);
       if (!current?.users.includes(me.id)) throw outsideInstance();
       const place = { app, instance: input.instance, guild: current.location.guild_id ?? null, channel: current.location.channel_id };
       stage = "settle";
@@ -404,23 +437,29 @@ export class Activities {
       const viewer = this.makeViewer(place, id, user, () => auth.discord(token.access_token, "/users/@me/guilds"));
       const { bot, page, empty, via } = await this.settle(place, viewer);
       let guild: Contract.ActivitySessionResponse["guild"] = null;
+      let expiresAt: Date;
+      const markSeen = "update discord_apps set activity_seen_at = now() where application_id = $1";
       if (place.guild) {
         const entry: { id: string; name?: string; icon?: string | null } | undefined =
           (await pages.viewerGuilds(viewer).catch(() => [])).find(entry => entry.id === place.guild);
         guild = { id: place.guild, name: entry?.name || (await installedBots(db, place.guild))[0]?.guildName || place.guild,
           iconUrl: entry?.icon ? `https://cdn.discordapp.com/icons/${place.guild}/${entry.icon}.png?size=256` : null };
+        const sealed = await vault.seal(viewer.key, token.access_token);
+        expiresAt = await transaction(db, async sql => {
+          const remaining = token.expires_in * 1000 - Math.max(0, clock() - token.issued);
+          if (remaining < 1) throw badCode();
+          const { rows: [row] } = await sql.query<{ expires_at: Date }>(`insert into activity_sessions (id, app, instance, guild, channel, bot, page, user_id, user_name, discord_token, expires_at)
+            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now() + $11 * interval '1 millisecond') returning expires_at`,
+            [id, app, place.instance, place.guild, place.channel, bot?.id ?? null, page, me.id, user.name, sealed, Math.min(ACTIVITY_SESSION_MS, remaining)]);
+          if (bot && via !== "instance") await rememberInstance(sql, place, bot.id, page, me.id);
+          if (app !== discord.clientId) await sql.query(markSeen, [app]);
+          return row.expires_at;
+        });
+      } else {
+        // A DM Activity can't show pages, so there's nothing to keep a token for.
+        if (app !== discord.clientId) await db.query(markSeen, [app]);
+        expiresAt = new Date(clock() + ACTIVITY_SESSION_MS);
       }
-      const sealed = await vault.seal(viewer.key, token.access_token);
-      const expiresAt = await transaction(db, async sql => {
-        const remaining = token.expires_in * 1000 - Math.max(0, clock() - token.issued);
-        if (remaining < 1) throw badCode();
-        const { rows: [row] } = await sql.query<{ expires_at: Date }>(`insert into activity_sessions (id, app, instance, guild, channel, bot, page, user_id, user_name, discord_token, expires_at)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now() + $11 * interval '1 millisecond') returning expires_at`,
-          [id, app, place.instance, place.guild, place.channel, bot?.id ?? null, page, me.id, user.name, sealed, Math.min(ACTIVITY_SESSION_MS, remaining)]);
-        if (bot && via !== "instance") await rememberInstance(sql, place, bot.id, page, me.id);
-        if (app !== discord.clientId) await sql.query("update discord_apps set activity_seen_at = now() where application_id = $1", [app]);
-        return row.expires_at;
-      });
       // A concurrent instance read may have seen a 404 before our insert committed.
       if (this.ended.has(JSON.stringify([app, place.instance]))) {
         await this.deleteEndedSessions(app, place.instance);
@@ -442,11 +481,14 @@ export class Activities {
   }
   async choose(row: SessionRow, id: string): Promise<Contract.ActivityChooseResponse> {
     const guild = activityGuild(row);
-    this.guard.take("activity", row.user_id);
-    // Someone who left can't pick the bot that later joiners land on.
-    await this.checkInstance(row, true);
+    if (!this.choices.take(row.user_id)) {
+      limitHit("activity_choices", null, row.user_id, ACTIVITY_CHOICES_PER_MINUTE);
+      throw tooMany("activity_rate_limited", "Too many changes. Wait a minute, then try again.", ClientLimit.retryAfter(this.options.clock()));
+    }
     const bot = await this.mayOpen(this.viewer(row), guild, (await this.botRows(row.app, [id]))[0]);
     if (!bot) throw forbidden();
+    // Only ask about membership for a bot this person can open.
+    await this.checkInstance(row, 2000);
     await transaction(this.options.db, async sql => {
       const updated = await sql.query("update activity_sessions set bot = $2, page = null where id = $1 and expires_at > now()", [row.id, bot.id]);
       if (!updated.rowCount) throw unauthorized();

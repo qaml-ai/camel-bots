@@ -223,6 +223,10 @@ export function routeOf(method: string, path: string): { route: string; major: s
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!;
     const prev = segments[i - 1];
+    if (prev === "activity-instances") {
+      out.push(":instance");
+      continue;
+    }
     if (prev === "reactions") {
       out.push(":emoji");
       break;

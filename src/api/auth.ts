@@ -214,6 +214,8 @@ export class Auth {
   private readonly apiBase: string;
   /** One token read/refresh per session: rotating refresh tokens must not race. */
   private readonly refreshing = new Map<string, Promise<string>>();
+  /** Only tokens handed to web sessions can be dropped after a Discord 401. */
+  private readonly tokenSessions = new Map<string, { id: string; version: string }>();
   /** Discord calls under way, by token and path. */
   private readonly asking = new Map<string, Promise<unknown>>();
   /** New accounts' servers being read now (signupContext), by user, on this node: signupContextRead waits for one. */
@@ -698,14 +700,19 @@ export class Auth {
     const { rows } = await this.config.db.query("select discord_tokens from sessions where id = $1", [session.id]);
     if (!rows[0]) throw new ApiError(401, "unauthenticated", "Sign in again");
     if (rows[0].discord_tokens === null) throw new ApiError(403, "discord_required", "This account signed in with a password: sign in with Discord to use your Discord servers");
-    let tokens = this.decrypt(rows[0].discord_tokens);
+    let sealed: string = rows[0].discord_tokens;
+    let tokens = this.decrypt(sealed);
     if (tokens.expiresAt - Date.now() < 60_000) {
       if (!tokens.refresh) throw new ApiError(401, "unauthenticated", "Sign in again");
       const client = refreshClient(this.config, this.config.legacyClient, tokens.clientId);
       if (!client) throw new ApiError(401, "unauthenticated", "Sign in again");
       tokens = await this.token({ grant_type: "refresh_token", refresh_token: tokens.refresh }, client);
-      await this.config.db.query("update sessions set discord_tokens = $2 where id = $1", [session.id, this.encrypt(tokens)]);
+      sealed = this.encrypt(tokens);
+      await this.config.db.query("update sessions set discord_tokens = $2 where id = $1", [session.id, sealed]);
     }
+    const key = sha256(tokens.access);
+    this.tokenSessions.set(key, { id: session.id, version: sha256(sealed) });
+    if (this.tokenSessions.size > 10_000) this.tokenSessions.delete(this.tokenSessions.keys().next().value!);
     return tokens.access;
   }
 
@@ -746,7 +753,19 @@ export class Auth {
     const answer = await response.json().catch(() => null) as { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null;
     const scope = response.headers.get("x-ratelimit-scope");
     failed(response.status, answer, { ...(scope ? { scope } : {}), ...(answer === null ? { json: false } : {}) });
-    if (response.status === 401) throw new DiscordAnswerError(401, "unauthenticated", "Discord no longer accepts this sign-in: sign in again", { status: 401 });
+    if (response.status === 401) {
+      const key = sha256(accessToken), session = this.tokenSessions.get(key);
+      if (session) {
+        try {
+          // A late 401 for the old token must leave a concurrent refresh in place.
+          const dropped = await this.config.db.query(`update sessions set discord_tokens = null where id = $1
+            and encode(sha256(convert_to(discord_tokens, 'UTF8')), 'hex') = $2`, [session.id, session.version]);
+          if (this.tokenSessions.get(key) === session) this.tokenSessions.delete(key);
+          if (dropped.rowCount) console.log(JSON.stringify({ type: "discord_tokens_dropped" }));
+        } catch { console.error(JSON.stringify({ type: "discord_tokens_drop_failed" })); }
+      }
+      throw new DiscordAnswerError(401, "unauthenticated", "Discord no longer accepts this sign-in: sign in again", { status: 401 });
+    }
     if (response.status === 429) {
       const wait = Math.max(0, Number(answer?.retry_after ?? response.headers.get("retry-after") ?? 1) * 1000) || 1000;
       if (attempt === 1 && wait <= 3000) {

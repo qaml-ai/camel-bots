@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { Auth } from "../src/api/auth.ts";
 import type { Db } from "../src/db.ts";
@@ -28,4 +28,51 @@ test("Discord user reads report each answer to the invalid-request guard and kee
   assert.equal(sent.mock.callCount(), 5);
   assert.deepEqual(takeDiscordResponses(), { responses: 5, invalid: 3, unauthorized: 1, forbidden: 1, limited: 1, sharedLimited: 1,
     routes: { "GET /users/@me/guilds": 3 }, held: 0, botHeld: 0, repeated: 0 });
+});
+
+test("a Discord 401 drops only the web session tokens that Discord refused", async t => {
+  resetDiscordGuard(); takeDiscordResponses();
+  t.after(() => { resetDiscordGuard(); takeDiscordResponses(); });
+  t.mock.method(console, "error", () => {});
+  const logs: string[] = [];
+  t.mock.method(console, "log", (line: string) => logs.push(line));
+  const session = { id: "web-session", user: { id: "user", name: "User", avatarUrl: null } };
+  let sealed: string | null;
+  const updates: string[] = [];
+  const db = { query: async (sql: string, [id, version]: string[]) => {
+    if (sql === "select discord_tokens from sessions where id = $1") return { rows: [{ discord_tokens: sealed }] };
+    assert.equal(sql.replace(/\s+/g, " "), "update sessions set discord_tokens = null where id = $1 and encode(sha256(convert_to(discord_tokens, 'UTF8')), 'hex') = $2");
+    updates.push(id);
+    const matches = sealed !== null && createHash("sha256").update(sealed).digest("hex") === version;
+    if (matches) sealed = null;
+    return { rowCount: matches ? 1 : 0 };
+  } } as unknown as Db;
+  const auth = new Auth({ db, publicUrl: "https://example.test", clientId: "test", clientSecret: "", sessionSecret: randomBytes(32).toString("hex") });
+  const freshTokens = () => auth["encrypt"]({ access: randomBytes(24).toString("hex"), expiresAt: Date.now() + 3600_000 });
+  sealed = freshTokens();
+  const token = await auth.accessToken(session);
+  let status = 401;
+  t.mock.method(globalThis, "fetch", async () => Response.json(status === 429 ? { retry_after: 5 } : {}, { status }));
+  const read = (token: string) => auth.discord(token, "/users/@me/guilds");
+  const refused = { status: 401, code: "unauthenticated", message: "Discord no longer accepts this sign-in: sign in again" };
+  await assert.rejects(read(randomBytes(24).toString("hex")), refused);
+  for (const [answer, expected, code] of [[403, 502, "discord_error"], [429, 429, "rate_limited"], [502, 503, "discord_unavailable"]] as const) {
+    status = answer;
+    await assert.rejects(read(token), { status: expected, code });
+  }
+  assert.deepEqual(updates, []);
+
+  // Another request refreshed the session while the old token was in use.
+  sealed = freshTokens();
+  const refreshed = await auth.accessToken(session);
+  status = 401;
+  await assert.rejects(read(token), refused);
+  assert.ok(sealed !== null);
+  assert.deepEqual(logs, []);
+  await assert.rejects(read(refreshed), refused);
+  assert.deepEqual(updates, [session.id, session.id]);
+  assert.deepEqual(logs, [JSON.stringify({ type: "discord_tokens_dropped" })]);
+  await assert.rejects(auth.accessToken(session), { status: 403, code: "discord_required" });
+  await assert.rejects(read(refreshed), refused);
+  assert.equal(updates.length, 2);
 });
