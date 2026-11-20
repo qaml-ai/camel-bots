@@ -83,7 +83,7 @@ test("a handler that leaves its ctx.sql.transaction() unawaited: its delivery is
     const first = await dispatch(event);
     assert.ok(first.ran && first.outcome.ok, JSON.stringify(first));
     // Retried, as the inbox's sweep would after losing the answer: the handler does not run again.
-    assert.deepEqual(await dispatch(event), { ran: false, reason: "the event was delivered already" });
+    assert.deepEqual(await dispatch(event), { ran: false, reason: "the event was delivered already", skipped: true });
   }
   assert.equal(await ran(), 2);
   // The transaction that finished as the handler's calls settled is kept; the one left open is rolled back at the
@@ -103,7 +103,7 @@ test("a handler whose writes can't be saved: its delivery is recorded alone, a r
   assert.equal(first.outcome.reason, "code");
   assert.match(first.outcome.error!, /^The event's writes were not saved: The statement ran longer than 1000 ms/);
   assert.match(first.outcome.logs[0]!.message, /caught: The statement ran longer than 1000 ms/);
-  assert.deepEqual(await dispatch(slow), { ran: false, reason: "the event was delivered already" });
+  assert.deepEqual(await dispatch(slow), { ran: false, reason: "the event was delivered already", skipped: true });
 
   const next = message("after");
   const second = await dispatch(next);

@@ -82,7 +82,7 @@ test("a handler killed with SQL queued: its delivery is recorded alone, and what
   assert.equal(stopped.ran && stopped.outcome.reason, "cpu", JSON.stringify(stopped));
   // Its delivery was recorded (alone): sent again, it does not run again.
   const again = await node.dispatcher.dispatch(event);
-  assert.deepEqual(again, { ran: false, reason: "the event was delivered already" });
+  assert.deepEqual(again, { ran: false, reason: "the event was delivered already", skipped: true });
 
   const notes = await node.dispatcher.previewQuery({ store: BOT, sql: "select count(*) as n from notes" });
   assert.deepEqual(notes.rows, [[0]]);
