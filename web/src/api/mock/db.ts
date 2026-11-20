@@ -563,7 +563,7 @@ export function seedState(scenario: string | null): MockState {
     add(nimbus);
   }
   // `?mock=activity`: juniper, on its own app, with a page. `&mockActivity=todo|some|done` (load() below) says how far its
-  // owner got with "Show it in Discord" (nothing; Activities on and a secret, never opened; all three).
+  // owner got with "Show {bot}'s dashboard in Discord" (nothing; Activities on and a secret, never opened; all three).
   if (scenario === "activity") {
     add(seedOwnApp(
       now,
@@ -668,7 +668,7 @@ export function load(): MockState {
     state.creatorStatus = "offer"; delete state.creator;
     state.announcement = { id: CREATOR_ANNOUNCEMENT, actions: [] }; save(state);
   }
-  // `?mockActivity=todo|some|done`: juniper's "Show it in Discord" checklist (`?mock=activity`).
+  // `?mockActivity=todo|some|done`: juniper's "Show {bot}'s dashboard in Discord" checklist (`?mock=activity`).
   const progress = params.get("mockActivity");
   const juniper = progress ? state.bots.find((entry) => entry.bot.id === "bot_juniper") : undefined;
   if (juniper?.bot.app) {

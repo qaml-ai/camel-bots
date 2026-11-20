@@ -25,5 +25,9 @@ export function mockDiscord(): DiscordLink {
     openLink(url) {
       mockActivityCalls.links.push(url);
     },
+    // `?mockActivityLayout=pip`: Discord says it shows the Activity in picture-in-picture, whatever the frame's size.
+    onLayout(listener) {
+      if (new URLSearchParams(window.location.search).get("mockActivityLayout") === "pip") void wait().then(() => listener(true));
+    },
   };
 }

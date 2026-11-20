@@ -22,7 +22,7 @@ export interface MemberPages {
 }
 
 export interface MemberDashboardProps extends Pick<DashboardFrameProps, "bot" | "viewer" | "servers" | "serverSlot" | "tabsEnd"> {
-  /** The bot's name in the cache and the page hooks (`publicPagesId`, `activityPagesId`). */
+  /** The bot's name in the cache and the page hooks (`publicPagesId`, or the Activity's bot id). */
   pagesId: string;
   /** Live, in `guild`: a public bot's code, or the Activity's session. */
   scope: PageScope;

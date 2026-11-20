@@ -31,14 +31,13 @@ export interface PageScope {
   code?: string;
   /**
    * The Discord Activity (web/src/activity): the pages are its session's (`/activity/api/pages…`, src/shared/activity.ts),
-   * whose bot and server the server knows. Live only, as a code's. The bot id given with it is only the cache's name.
+   * whose bot and server the server knows. Live only, as a code's. The bot id given with it is the session's bot's
+   * own: the page routes ignore it, and the pickers' routes (/activity/api/servers/:guild/bots/:bot/...) take it.
    */
   activity?: true;
 }
 /** The name a public bot's pages go by in the cache and the page hooks, for the bot id nobody there has. */
 export const publicPagesId = (code: string) => `public:${code}`;
-/** The name the Activity's bot's pages go by in the cache and the page hooks. */
-export const activityPagesId = (bot: string) => `activity:${bot}`;
 /** Who the owner looks at their preview as. "owner" is the same as leaving it out. */
 export type PageAs = "owner" | "admin" | "member";
 /** `as` the way it is sent and kept in the cache: left out for the owner's own view. The one place that says so. */

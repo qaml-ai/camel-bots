@@ -4,7 +4,7 @@ import { ArrowLeftRight, Check, ChevronRight, CircleAlert, ExternalLink, Hash, I
 import { Dialog } from "radix-ui";
 import { toast } from "sonner";
 import type { ActivityBot, ActivitySessionResponse } from "@shared/activity";
-import { activityPagesId, type PageScope } from "@/api/pages";
+import type { PageScope } from "@/api/pages";
 import { errorText } from "@/api/queries";
 import { Dots } from "@/components/discord/dots";
 import { Button } from "@/components/ui/button";
@@ -35,7 +35,7 @@ export function ActivityApp({ session }: { session: ActivitySession }) {
 
   if (state.step === "loading" || (wanted && wanted !== locale)) return <Loading />;
   if (state.step === "error") return <Failed onRetry={() => void session.start()} />;
-  if (state.empty === "dm" || !state.guild) return <Notice icon={<Hash aria-hidden="true" />} title={t("Open this in a server")} note={t("Bots' screens open in servers, not in DMs.")} />;
+  if (state.empty === "dm" || !state.guild) return <Notice icon={<Hash aria-hidden="true" />} title={t("Open this in a server")} note={t("Bot screens only open in servers. Open it from a server channel.")} />;
   if (state.empty === "no_bots") return <NoBots />;
   if (!state.bot) return <Picker session={session} />;
   return <BotScreen key={state.bot.id} session={session} bot={state.bot} user={state.user} guild={state.guild.id} page={state.page} />;
@@ -68,7 +68,8 @@ function Notice({ icon, title, note, error, children }: { icon: ReactNode; title
 function Failed({ onRetry }: { onRetry: () => void }) {
   const { t } = useI18n();
   return <Notice error icon={<CircleAlert aria-hidden="true" />} title={t("Couldn't open this")} note={t("Something went wrong. Try again in a moment.")}>
-    <Button type="button" variant="grey" className={cn(BTN, GREY)} onClick={onRetry}>{t("Try again")}</Button>
+    {/* The one thing to do here, so the primary button. */}
+    <Button type="button" variant="blurple" className={BTN} onClick={onRetry}>{t("Try again")}</Button>
   </Notice>;
 }
 
@@ -155,7 +156,8 @@ function BotPicture({ bot }: { bot: ActivityBot }) {
  */
 function BotScreen({ session, bot, user, guild, page }: { session: ActivitySession; bot: ActivityBot; user: ActivitySessionResponse["user"]; guild: string; page: string | null }) {
   const { t } = useI18n();
-  const id = activityPagesId(bot.id);
+  // The bot's own id names its pages: the server's picker routes take it (/activity/api/servers/:guild/bots/:bot/...).
+  const id = bot.id;
   const scope = useMemo<PageScope>(() => ({ guild, preview: false, activity: true }), [guild]);
   const pages = useQuery({ queryKey: activityPagesKey(bot.id, guild), queryFn: () => session.pages(guild, bot.id), retry: false, refetchOnWindowFocus: false });
   const bots = useBots(session);
@@ -198,14 +200,31 @@ function SettingsCard({ onOpen, untitled }: { onOpen: () => void; untitled: bool
   </section>;
 }
 
+/** A phone, as the page's windows count one (window.tsx, PHONE): Switch bot is a sheet from the bottom there. */
+const PHONE = "(max-width: 559.98px)";
+
+function usePhone() {
+  const [phone, setPhone] = useState(() => window.matchMedia(PHONE).matches);
+  useEffect(() => {
+    const query = window.matchMedia(PHONE);
+    const change = () => setPhone(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+  return phone;
+}
+
 /**
- * Where the server menu sits, in its look: Switch bot, which opens the picker over the page. Picking another bot
- * makes it this session's (POST /api/bot) and draws its pages; picking the one on screen only closes it.
+ * Where the server menu sits, in its look: Switch bot, which opens the picker: a card over the page on a computer, the
+ * frame's own sheet from the bottom on a phone (the viewer's, frame.tsx). Picking another bot makes it this session's
+ * (POST /api/bot) and draws its pages; picking the one on screen only closes it.
  */
 function SwitchBot({ session, bots, current }: { session: ActivitySession; bots: readonly ActivityBot[]; current: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const { busy, pick } = usePick(session);
+  const phone = usePhone();
+  const onPick = (bot: string) => (bot === current ? setOpen(false) : pick(bot));
   return <div className="dash-server act-switch">
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger className="dash-server-pick dash-focus-in">
@@ -213,19 +232,34 @@ function SwitchBot({ session, bots, current }: { session: ActivitySession; bots:
         <span className="dash-server-name">{t("Switch bot")}</span>
       </Dialog.Trigger>
       <Dialog.Portal>
-        {/* The dim is the box that scrolls, so a short frame (picture-in-picture) reaches every row; a press on it closes. */}
-        <Dialog.Overlay className="act-dim">
-          <Dialog.Content className="dash-page act-card act-dialog" aria-describedby={undefined}>
-            <BotList
-              bots={bots}
-              current={current}
-              busy={busy}
-              onPick={bot => (bot === current ? setOpen(false) : pick(bot))}
-              title={<Dialog.Title className="dash-card-title">{t("Pick a bot")}</Dialog.Title>}
-              close={<Dialog.Close className="act-close dash-focus" aria-label={t("Close")}><X aria-hidden="true" /></Dialog.Close>}
-            />
+        {phone ? <>
+          <Dialog.Overlay className="dash-sheet-dim act-sheet-dim" />
+          <Dialog.Content className="dash-sheet act-sheet" aria-describedby={undefined} aria-busy={busy ? true : undefined}>
+            <div className="dash-sheet-grab" aria-hidden="true" />
+            <div className="dash-sheet-head"><Dialog.Title className="dash-sheet-name">{t("Pick a bot")}</Dialog.Title></div>
+            <div className="dash-sheet-list">
+              {bots.map(bot => <button key={bot.id} type="button" className="dash-sheet-row dash-focus-in" disabled={busy !== null} aria-current={bot.id === current ? "true" : undefined} onClick={() => onPick(bot.id)}>
+                <BotPicture bot={bot} />
+                <span className="min-w-0 truncate">{bot.name}</span>
+                <span className="act-sheet-end" aria-hidden="true">{busy === bot.id ? <Dots /> : bot.id === current ? <Check /> : null}</span>
+              </button>)}
+            </div>
           </Dialog.Content>
-        </Dialog.Overlay>
+        </> : (
+          // The dim is the box that scrolls, so a short frame reaches every row; a press on it closes.
+          <Dialog.Overlay className="act-dim">
+            <Dialog.Content className="dash-page act-card act-dialog" aria-describedby={undefined}>
+              <BotList
+                bots={bots}
+                current={current}
+                busy={busy}
+                onPick={onPick}
+                title={<Dialog.Title className="dash-card-title">{t("Pick a bot")}</Dialog.Title>}
+                close={<Dialog.Close className="act-close dash-focus" aria-label={t("Close")}><X aria-hidden="true" /></Dialog.Close>}
+              />
+            </Dialog.Content>
+          </Dialog.Overlay>
+        )}
       </Dialog.Portal>
     </Dialog.Root>
   </div>;

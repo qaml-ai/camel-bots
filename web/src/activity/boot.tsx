@@ -9,6 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/i18n";
 import { setTabReload } from "@/lib/reload-tab";
 import { ActivityApp } from "./app";
+import { setPip, watchCompact } from "./layout";
 import { activityPagesKey } from "./pages";
 import { sendLinksThroughDiscord } from "./links";
 import { ActivitySession } from "./session";
@@ -42,7 +43,10 @@ const session = new ActivitySession({
     void client.invalidateQueries({ predicate: query => query.state.status === "error" });
     void client.invalidateQueries({ queryKey: activityPagesKey() });
   },
+  // Picture-in-picture, as Discord says (layout.ts; a short frame counts too).
+  onLayout: setPip,
 });
+watchCompact();
 configureApi({ base: activityBase(window.location.hostname), onUnauthorized: session.lost });
 // The frame is Discord's to load: a page that needs a newer build asks them to close it and open it again.
 setTabReload(null);

@@ -7,7 +7,7 @@ const QUIZZY: ActivityBot = { id: "bot_quizzy", name: "quizzy", avatarUrl: null,
 const HOUR = 60 * 60_000;
 
 /** Discord's SDK and the Activity's routes, answering as the test says. */
-const discord = { authorize: vi.fn(async () => "code"), authenticate: vi.fn(async () => {}), openLink: vi.fn() };
+const discord = { authorize: vi.fn(async () => "code"), authenticate: vi.fn(async () => {}), openLink: vi.fn(), onLayout: vi.fn((listener: (pip: boolean) => void) => listener(true)) };
 const routes = { session: vi.fn<() => Promise<ActivitySessionResponse>>(), bots: vi.fn(), choose: vi.fn(async (bot: string) => ({ bot: bot === MOCHI.id ? MOCHI : QUIZZY, page: null })), pages: vi.fn() };
 vi.mock("./discord", () => ({ connectDiscord: async () => ({ clientId: "1300000000000000001", instanceId: "i-1", ...discord }) }));
 vi.mock("./api", () => ({ activityApi: async () => routes }));
@@ -20,7 +20,7 @@ const answer = (bot: ActivityBot | null = MOCHI, lasts = HOUR): ActivitySessionR
   user: { id: "1", name: "Rowan", avatarUrl: null, locale: "en-US" }, guild: { id: "900000000000000002", name: "Dice Goblins", iconUrl: null },
   bot, page: null, empty: null,
 });
-const hooks = { onReset: vi.fn(), onRenewed: vi.fn() };
+const hooks = { onReset: vi.fn(), onRenewed: vi.fn(), onLayout: vi.fn() };
 const bearer = () => apiAuth().headers.Authorization ?? null;
 
 beforeEach(() => {
@@ -43,6 +43,8 @@ it("starts with Discord's sign-in: a code, a session with it, then authenticate;
   expect(session.snapshot()).toMatchObject({ step: "ready", bot: MOCHI, guild: { id: "900000000000000002" } });
   expect(bearer()).toBe("Bearer bearer-1");
   expect(hooks.onReset).toHaveBeenCalledOnce();
+  // Discord's layout mode reaches the shell (picture-in-picture, layout.ts).
+  expect(hooks.onLayout).toHaveBeenCalledWith(true);
 });
 
 it("renews 5 minutes before the session ends, keeping the bot on screen when the new session settles on another", async () => {

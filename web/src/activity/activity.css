@@ -20,14 +20,22 @@
    `margin: auto` centres it and never pushes it above the top. */
 .act-center { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 24px 16px; overflow-y: auto; }
 .act-card { width: 100%; max-width: 440px; margin: auto; }
-@media (max-height: 320px) {
-  /* "This screen was updated" over a page (render.tsx): its words whole in picture-in-picture, without the icon. */
-  .dash-updated .dash-empty { padding: 12px 16px 14px; }
-  .dash-updated .dash-empty-icon { display: none; }
-  .act-center { padding: 8px; }
-  .act-center .dash-empty { padding: 16px 16px 18px; }
-  .act-center .dash-empty-icon { margin-bottom: 8px; }
-}
+
+/* The narrow bar's picture of the person does nothing here (no sheet to open: no Sign out, no Edit). The wide side
+   list keeps their name and role at its foot. */
+.act-screen .dash-viewer-pic { display: none; }
+
+/* Picture-in-picture (layout.ts sets `data-compact`): the page alone from its first card, 8px from the edges. No top
+   bar, no tabs, no page title, no Switch bot, and no side list however wide the frame. */
+html[data-compact] .act-screen .dash-app { display: block; }
+html[data-compact] .act-screen .dash-app::before,
+html[data-compact] .act-screen :is(.dash-top, .dash-pages, .dash-viewer, .dash-made-side),
+html[data-compact] .act-screen .dash-body .dash-page > .dash-head { display: none; }
+html[data-compact] .act-screen .dash-main-box { height: 100%; }
+html[data-compact] .act-screen .dash-body { --dash-side: 8px; padding: 8px; }
+html[data-compact] .act-center { padding: 8px; }
+html[data-compact] .act-center .dash-empty { padding: 16px 16px 18px; }
+html[data-compact] .act-center .dash-empty-icon { margin-bottom: 8px; }
 
 /* Switch bot, where the server menu sits and in its look. Its words stay whole in the top bar: the bot's name is cut
    first. The icon takes the server picture's place. */
@@ -35,7 +43,7 @@
 .act-switch-icon { flex: none; width: 18px; height: 18px; color: var(--muted-foreground); }
 .act-switch .dash-server-name { flex: none; }
 
-/* Switch bot's picker, over the page: the dim scrolls, and the card sits in its middle or at its top. */
+/* Switch bot's picker on a computer, over the page: the dim scrolls, and the card sits in its middle or at its top. */
 .act-dim {
   position: fixed;
   inset: 0;
@@ -50,9 +58,15 @@
 .act-close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin: -6px -8px -6px 0; border-radius: 4px; color: var(--dc-subtle); cursor: pointer; }
 .act-close:hover { background: var(--dc-tile); color: var(--dc-strong); }
 .act-close svg { width: 20px; height: 20px; }
-@media (max-height: 320px) {
-  .act-dim { padding: 8px; }
-}
+
+/* On a phone, the frame's own sheet from the bottom (the viewer's, frame.tsx), over the whole screen, clear of
+   Discord's home bar. Its rows: the bot's picture, its name, and a check on the one on screen. */
+.act-sheet-dim { position: fixed; }
+.act-sheet { position: fixed; padding-bottom: calc(32px + var(--discord-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))); }
+.act-sheet .dash-sheet-row .dash-pic { --size: 32px; }
+.act-sheet .dash-sheet-row:disabled { cursor: default; }
+.act-sheet .act-sheet-end { display: flex; flex: none; margin-left: auto; color: var(--dc-strong); }
+.act-sheet .act-sheet-end svg { color: inherit; }
 
 /* The picker's rows: the bot's picture and name, the whole row its button. */
 .act-picks .dash-pic { --size: 32px; }

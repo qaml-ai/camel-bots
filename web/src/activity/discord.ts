@@ -13,7 +13,12 @@ export interface DiscordLink {
   authenticate(accessToken: string): Promise<void>;
   /** Discord's own "leaving Discord" step; a frame can't open a tab itself. */
   openLink(url: string): void;
+  /** Hears whether Discord shows the Activity in picture-in-picture (its layout mode), when the client says. */
+  onLayout(listener: (pip: boolean) => void): void;
 }
+
+/** Discord's layout mode for picture-in-picture (the SDK's LayoutModeTypeObject.PIP). */
+const PIP = 1;
 
 /** How long the Discord client has to answer the handshake: a frame opened anywhere else waits for nothing. */
 const READY_MS = 15_000;
@@ -34,7 +39,7 @@ export async function connectDiscord(): Promise<DiscordLink> {
   if (import.meta.env.VITE_API === "mock") return (await import("./mock-discord")).mockDiscord();
   const clientId = clientIdOf(window.location);
   if (!clientId) throw new Error("No Discord app id");
-  const { DiscordSDK } = await import("@discord/embedded-app-sdk");
+  const { DiscordSDK, Events } = await import("@discord/embedded-app-sdk");
   // It throws when the frame wasn't started by Discord (no frame_id or instance_id in the address).
   const sdk = new DiscordSDK(clientId);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -46,5 +51,7 @@ export async function connectDiscord(): Promise<DiscordLink> {
     authorize: async () => (await sdk.commands.authorize({ client_id: clientId, response_type: "code", state: "", prompt: "none", scope: [...ACTIVITY_SCOPES] })).code,
     authenticate: async (accessToken) => { await sdk.commands.authenticate({ access_token: accessToken }); },
     openLink: (url) => void sdk.commands.openExternalLink({ url }).catch(() => {}),
+    // A client that doesn't send it leaves the shell to its height alone (layout.ts).
+    onLayout: (listener) => void sdk.subscribe(Events.ACTIVITY_LAYOUT_MODE_UPDATE, ({ layout_mode }) => listener(layout_mode === PIP)).catch(() => {}),
   };
 }

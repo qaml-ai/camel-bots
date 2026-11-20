@@ -135,19 +135,96 @@ test("With only one bot for them in this server there is no Switch bot", async (
   await expect(page.getByRole("button", { name: "Switch bot" })).toHaveCount(0);
 });
 
-test("A page that needs a newer build asks them to close it and open it again, with no Reload that can't help", async ({ page }) => {
+test("A page that needs a newer build says so in one line, the web's reload line with no button and no icon", async ({ page }) => {
   await open(page, "mockActivityStale");
-  await expect(page.getByText("This screen was updated", { exact: true })).toBeVisible();
-  await expect(page.getByText("Close it and open it again to see the newest version.")).toBeVisible();
+  const line = page.getByRole("status").filter({ hasText: "This screen was updated." });
+  await expect(line).toHaveText("This screen was updated. Close it and open it again to see the newest version.");
+  await expect(line).toHaveClass(/dash-reload/);
+  await expect(line.locator("svg, button")).toHaveCount(0);
+  const box = (await line.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(40);
+  expect(box.height).toBeLessThanOrEqual(46);
   await expect(page.getByRole("button", { name: "Reload" })).toHaveCount(0);
   // The page is still drawn under it.
   await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
 });
 
+test("Picture-in-picture shows the page alone: no top bar, tabs, page title or Switch bot, from the first card 8px in", async ({ page }) => {
+  // A frame this short counts as picture-in-picture.
+  await page.setViewportSize({ width: 400, height: 225 });
+  await open(page);
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeAttached();
+  await expect(page.locator("html")).toHaveAttribute("data-compact", "");
+  await expect(page.getByRole("navigation", { name: "Pages" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Switch bot" })).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Leaderboard", level: 2 })).toBeHidden();
+  await expect(page.getByText("mochi", { exact: true })).toBeHidden();
+  const first = (await page.locator(".dash-body .dash-page > *:visible").first().boundingBox())!;
+  expect(first.x).toBe(8);
+  expect(first.y).toBe(8);
+  // Taller again (Discord's focused view): the frame comes back.
+  await page.setViewportSize({ width: 400, height: 700 });
+  await expect(page.locator("html")).not.toHaveAttribute("data-compact");
+  await expect(page.getByRole("navigation", { name: "Pages" })).toBeVisible();
+
+  // Discord's own layout mode says picture-in-picture: the same, whatever the frame's size.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, "mockActivityLayout=pip");
+  await expect(page.locator("html")).toHaveAttribute("data-compact", "");
+  await expect(page.getByRole("navigation", { name: "Pages" })).toBeHidden();
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+});
+
+test("The person's picture does nothing in the narrow bar, so it isn't there; the side list keeps their name and role", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await expect(page.locator(".dash-viewer-pic")).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page.locator(".dash-viewer").getByText("Rowan", { exact: true })).toBeVisible();
+  await expect(page.locator(".dash-viewer").getByText("Member", { exact: true })).toBeVisible();
+});
+
+test("Switch bot on a phone: the frame's sheet from the bottom, the bot on screen checked; another one opens", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await page.getByRole("button", { name: "Switch bot" }).click();
+  const sheet = page.getByRole("dialog", { name: "Pick a bot" });
+  await expect(sheet).toHaveClass(/dash-sheet/);
+  // At the bottom of the screen, its full width.
+  const box = (await sheet.boundingBox())!;
+  expect(Math.round(box.y + box.height)).toBe(844);
+  expect(box.width).toBe(390);
+  // Each row: the bot's picture (not read out) and its name.
+  await expect(sheet.getByRole("button")).toHaveCount(3);
+  for (const name of ["mochi", "quizzy", "Pebble"]) await expect(sheet.getByRole("button", { name, exact: true })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "mochi" })).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await page.getByRole("button", { name: "Switch bot" }).click();
+  await sheet.getByRole("button", { name: "quizzy" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByText("quizzy", { exact: true }).first()).toBeVisible();
+});
+
+test("Pickers list the server's channels and roles through the Activity's own routes", async ({ page }) => {
+  await open(page, "mockActivity=manager&mockPages=kit3&mockActivityPage=giveaways");
+  await page.getByRole("button", { name: "Start a giveaway" }).first().click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("combobox", { name: "Post it in" }).click();
+  // The list, not the box for a pasted id that a page with no list routes gets.
+  await expect(page.getByRole("option", { name: /giveaways/ })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Channel ID" })).toHaveCount(0);
+  await page.getByRole("option", { name: /giveaways/ }).click();
+  await dialog.getByRole("combobox", { name: "Who can enter" }).click();
+  await expect(page.getByRole("option", { name: /Server Booster/ })).toBeVisible();
+});
+
 test("A DM, no bots here, and a session that can't be had each say so in a card of their own", async ({ page }) => {
   await open(page, "mockActivity=dm");
   await expect(page.getByRole("heading", { name: "Open this in a server" })).toBeVisible();
-  await expect(page.getByText("Bots' screens open in servers, not in DMs.")).toBeVisible();
+  await expect(page.getByText("Bot screens only open in servers. Open it from a server channel.")).toBeVisible();
   await expect(page.getByRole("button")).toHaveCount(0);
 
   await open(page, "mockActivity=none");
@@ -160,7 +237,8 @@ test("A DM, no bots here, and a session that can't be had each say so in a card 
   await expect(alert.getByRole("heading", { name: "Couldn't open this" })).toBeVisible();
   await expect(alert.getByText("Something went wrong. Try again in a moment.")).toBeVisible();
   await expect.poll(async () => (await calls(page)).sessions).toBe(1);
-  // Try again starts from the sign-in.
+  // Try again, the one thing to do, is the primary button, and starts from the sign-in.
+  await expect(alert.getByRole("button", { name: "Try again" })).toHaveClass(/bg-brand/);
   await alert.getByRole("button", { name: "Try again" }).click();
   await expect.poll(async () => (await calls(page)).sessions).toBe(2);
   await expect(page.getByRole("heading", { name: "Couldn't open this" })).toBeVisible();

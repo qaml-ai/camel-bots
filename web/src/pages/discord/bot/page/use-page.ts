@@ -72,10 +72,12 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const { tree, version, config } = view;
-  // `code`: a public bot's pages, asked for by its code (`botId` is then only its name in the cache). `activity`: the
-  // Activity's, by its session. Neither has the server's lists, nor picture uploads.
+  // `code`: a public bot's pages, asked for by its code (`botId` is then only its name in the cache): no server lists
+  // and no picture uploads. `activity`: the Activity's, by its session, whose server lists are its own routes (the
+  // web's, under /activity: runtime.ts) and which has no picture uploads (v1).
   const { guild, preview, code, activity } = scope;
-  const restricted = Boolean(code || activity);
+  const listless = Boolean(code);
+  const uploadless = Boolean(code || activity);
   // "live" is a page's default, so only "off" keeps it still.
   const refetchInterval = extra.live && tree.refresh !== "off" ? LIVE_REFRESH_MS : false;
   // The owner looking at their preview as its admin or member: sent with every request, and kept apart in the cache.
@@ -153,20 +155,20 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   // Who the page's member pickers have chosen, named through one queue for the whole page load.
   const naming = useMemo(() => new MemberNaming(), []);
   const pickSource = useCallback((kind: PickKind, q: string, ids: readonly string[] = [], threads = false) => usePickSource(botId, guild, preview, kind, q, ids, naming, threads), [botId, guild, preview, naming]);
-  // A public dashboard knows the bot only by its code (`botId` is "public:<code>"), and the Activity by its session:
-  // no list route takes either, so their pickers take a pasted id or mention and ask for nothing (docs/design/pages.md,
-  // Pickers).
-  const usePickList = restricted ? undefined : pickSource;
-  // Kit 4: a server's own emojis for an emoji field, the same rule (none on a public dashboard or in the Activity).
+  // A public dashboard knows the bot only by its code (`botId` is "public:<code>"): no list route takes that, so its
+  // pickers take a pasted id or mention and ask for nothing (docs/design/pages.md, Pickers). The Activity has the bot's
+  // id and its own list routes.
+  const usePickList = listless ? undefined : pickSource;
+  // Kit 4: a server's own emojis for an emoji field, the same rule (none on a public dashboard).
   const emojiSource = useCallback((wanted: boolean) => useEmojiSource(botId, guild, preview, wanted), [botId, guild, preview]);
-  const useServerEmojis = restricted ? undefined : emojiSource;
+  const useServerEmojis = listless ? undefined : emojiSource;
 
   // Kit 5: a picture field's uploads and the server's list (spec-pictures.md). Off when the server or the tree says
   // so; none on a public dashboard, whose people aren't the server's managers, nor in the Activity (v1).
   const picturesOn = view.pictures !== false && (tree as { pictures?: unknown }).pictures !== false;
   const treeHost = (tree as { pictureHost?: unknown }).pictureHost;
   const pictureHost = view.pictureHost ?? (typeof treeHost === "string" && treeHost ? treeHost : undefined);
-  const pictures = useMemo<PictureSource | undefined>(() => (restricted ? undefined : {
+  const pictures = useMemo<PictureSource | undefined>(() => (uploadless ? undefined : {
     on: picturesOn,
     useList: wanted => usePictureList(botId, guild, preview, wanted),
     upload: async (picture, onProgress) => {
@@ -180,7 +182,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
       await api.removeServerBotPicture(where, botId, id, preview);
       await client.invalidateQueries({ queryKey: keys.pagePictures(botId, where, preview) });
     },
-  }), [restricted, picturesOn, botId, guild, preview, client]);
+  }), [uploadless, picturesOn, botId, guild, preview, client]);
 
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;

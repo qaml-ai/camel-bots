@@ -41,7 +41,7 @@ export class ActivitySession {
   /** Each start's number: what an older start finds out later is dropped. */
   private run = 0;
 
-  constructor(private readonly hooks: { onReset: () => void; onRenewed: () => void }) {
+  constructor(private readonly hooks: { onReset: () => void; onRenewed: () => void; onLayout?: (pip: boolean) => void }) {
     if (typeof document !== "undefined") {
       // A timer doesn't run while the computer sleeps: on coming back, a session that is ending is renewed at once.
       document.addEventListener("visibilitychange", () => {
@@ -152,7 +152,10 @@ export class ActivitySession {
 
   /** Discord's SDK, made once; one that failed (no answer, say) is made again by the next start. */
   private link(): Promise<DiscordLink> {
-    this.discord ??= connectDiscord().catch((error: unknown) => {
+    this.discord ??= connectDiscord().then((discord) => {
+      discord.onLayout(pip => this.hooks.onLayout?.(pip));
+      return discord;
+    }, (error: unknown) => {
       this.discord = null;
       throw error;
     });

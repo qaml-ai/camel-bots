@@ -153,8 +153,10 @@ export function Disclosure({ label, children, className }: { label: string; chil
  * goes under the field, full width, as TokenField's does. `follow`: the link opens (in a new tab) rather than being a
  * read-only box to select.
  */
-export function LinkField({ url, label, copyText, copyLabel, follow = false, icon, autoFocusCopy = false, onOpen, onCopied }: {
+export function LinkField({ url, label, copyText, copyLabel, follow = false, keepScheme = false, icon, autoFocusCopy = false, onOpen, onCopied }: {
   url: string;
+  /** Shows the address whole, https:// and all: a value to paste somewhere that wants it as it is (a redirect). */
+  keepScheme?: boolean;
   /** What the link is, for screen readers. */
   label: string;
   copyText: string;
@@ -172,6 +174,7 @@ export function LinkField({ url, label, copyText, copyLabel, follow = false, ico
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  const shown = keepScheme ? url : url.replace(/^https:\/\//, "");
   const copy = () =>
     void navigator.clipboard.writeText(url).then(
       () => {
@@ -193,13 +196,13 @@ export function LinkField({ url, label, copyText, copyLabel, follow = false, ico
             {follow ? (
               <a href={url} target="_blank" rel="noreferrer" onClick={onOpen} title={url} aria-label={label} className="min-w-0 flex-1 truncate rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                 {/* Shown without its https://, as Discord shows invite links: more of what tells it apart fits. */}
-                {url.replace(/^https:\/\//, "")}
+                {shown}
               </a>
             ) : (
               // Shown without its https:// too. A copy by hand still takes the whole link, so Discord makes it a link.
               <input
                 readOnly
-                value={url.replace(/^https:\/\//, "")}
+                value={shown}
                 aria-label={label}
                 onFocus={(event) => event.target.select()}
                 onCopy={(event) => {

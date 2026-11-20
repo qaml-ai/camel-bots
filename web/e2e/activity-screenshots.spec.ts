@@ -47,15 +47,27 @@ for (const size of SIZES) {
     await expect(page.getByRole("button", { name: "Open settings" })).toBeVisible();
     await shot("07-settings-card");
 
-    await open(page, "mockActivity=member");
-    await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
-    await page.getByRole("button", { name: "Switch bot" }).click();
-    await expect(page.getByRole("dialog", { name: "Pick a bot" })).toBeVisible();
-    await shot("08-switch-bot");
+    // Switch bot: a card over the page on a computer, the frame's sheet on a phone; none in picture-in-picture.
+    if (size.name !== "pip") {
+      await open(page, "mockActivity=member");
+      await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+      await page.getByRole("button", { name: "Switch bot" }).click();
+      await expect(page.getByRole("dialog", { name: "Pick a bot" })).toBeVisible();
+      await page.waitForTimeout(250);
+      await shot("08-switch-bot");
+    }
 
     await open(page, "mockActivityStale");
-    await expect(page.getByText("This screen was updated", { exact: true })).toBeVisible();
+    await expect(page.getByText("This screen was updated. Close it and open it again to see the newest version.")).toBeVisible();
     await shot("09-updated");
+
+    // A page's channel picker, its list through the Activity's own routes.
+    await open(page, "mockActivity=manager&mockPages=kit3&mockActivityPage=giveaways");
+    await page.getByRole("button", { name: "Start a giveaway" }).first().click();
+    await page.getByRole("alertdialog").getByRole("combobox", { name: "Post it in" }).click();
+    await expect(page.getByRole("option", { name: /giveaways/ })).toBeVisible();
+    await page.waitForTimeout(250);
+    await shot("10-picker");
 
     await open(page, "mockActivity=picker");
     await expect(page.getByRole("heading", { name: "Pick a bot" })).toBeVisible();
