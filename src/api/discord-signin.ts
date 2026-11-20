@@ -9,6 +9,11 @@ export function signinClientFromEnv(env: Record<string, string | undefined>): Di
   return { clientId, clientSecret };
 }
 
+/** The app the website signs people in with: its own sign-in app when there is one, else the shared bot's (camelBot). */
+export function webSigninClient(web: { signin?: DiscordSigninClient; clientSecret: string }, applicationId: string): DiscordSigninClient {
+  return web.signin ? { clientId: web.signin.clientId, clientSecret: web.signin.clientSecret } : { clientId: applicationId, clientSecret: web.clientSecret };
+}
+
 /** Untagged tokens were issued before the sign-in app was separated. Never refresh with the wrong app. */
 export function refreshClient(current: DiscordSigninClient, legacy: DiscordSigninClient | undefined, issuedBy?: string): DiscordSigninClient | null {
   if (!issuedBy) return legacy ?? current;
