@@ -433,7 +433,7 @@ export class Drafts {
     if (this.v2 && !row?.draft_volume && !row?.saved_snapshot) {
       return { files: { [ENTRY]: TEMPLATE }, snapshot: null, commit: null };
     }
-    if (!row?.saved_snapshot || !row.draft_volume) return { files: { [ENTRY]: TEMPLATE }, snapshot: null, commit: null };
+    if (!row?.saved_snapshot || !row.draft_volume) return { files: { [ENTRY]: TEMPLATE }, snapshot: null };
     return { files: await this.snapshotFiles(row.draft_volume, row.saved_snapshot), snapshot: row.saved_snapshot };
   }
 
