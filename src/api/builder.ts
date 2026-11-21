@@ -18,7 +18,7 @@ import { noServerHelp } from "../shared/no-server.ts";
 import type { TestServerCounter, TestServerKind } from "../app/test-server-counts.ts";
 import { CamelRun, type RequestRecord } from "../app/camelrun.ts";
 import { BuilderReadUnavailable, readBuilder } from "../app/builder-read.ts";
-import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, isBuilderV2Identity, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
+import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, isBuilderV2Identity, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
@@ -37,7 +37,7 @@ import { recordCopies } from "../templates/record.ts";
 import type { PagePlan, TemplateUpdates, UpdateFile } from "../templates/update.ts";
 import { DASHBOARD_NEXT, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
 import { liveForms } from "../templates/fit.ts";
-import { DraftProject, DraftWriteError, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
+import { DraftProject, DraftWriteError, Drafts, draftOf, draftOfRepo, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { ACCOUNT_BANNED, accountBanned, assertAccountNotBanned } from "../app/bans.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
@@ -628,7 +628,7 @@ const BUILDER_ADMISSION_WAIT_MS = 15_000;
 
 const builderMoving = () => new ApiError(503, "builder_moving", "Your builder is moving. Try again shortly.", undefined, 2);
 
-type BuilderRoute = { runtime: "v1" | "hold" | "v2"; agent: string; v2_agent: string | null };
+type BuilderRoute = { runtime: "v1" | "hold" | "v2"; agent: string; v2_agent: string | null; setup?: string | null };
 type BuilderV2Entry = { client: BuilderV2; chat: AgentHandler };
 
 /**
@@ -663,6 +663,8 @@ export class Builder {
   }
   private tools?: Promise<(request: Request) => Promise<Response>>;
   private v2Tools?: (request: Request) => Promise<Response>;
+  private v2ManagerTools?: (request: Request) => Promise<Response>;
+  private v2Definition?: Promise<{ slug: string; setup: string }>;
   /** When builder_calls was last pruned by this process (pruneCalls). */
   private prunedAt = 0;
   /** Each owner's turn at their lock in this process, by owner (forOwner): the last turn's end. */
@@ -691,17 +693,35 @@ export class Builder {
       bot => draftKey(config.publicUrl, bot),
       config.v2Tenant ? { apiKey: config.v2Tenant.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) } : undefined,
     );
+    const v2Url = config.v2Tenant ? BUILDER_V2_RUNTIME : `${config.camelRun.url.replace(/\/+$/, "")}/v2`;
+    const v2ApiKey = config.v2Tenant?.apiKey ?? config.camelRun.apiKey;
+    const managerToolsUrl = new URL(BUILDER_V2_MANAGER_TOOLS_PATH, config.publicUrl).toString();
     this.workers = new BotWorkers({
-      db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
-      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), ...(config.model ? { model: config.model } : {}),
-      ...(config.thinking ? { thinking: config.thinking } : {}), ...(config.prompt ? { prompt: config.prompt } : {}),
+      db: config.db,
+      agents: this.agents,
+      publicUrl: config.publicUrl,
+      toolsUrl: managerToolsUrl,
+      ...(config.v2Tenant ? { v2Tenant: config.v2Tenant } : { v2Url, v2ApiKey }),
+      ...(config.camelRun.fetch ? { v2Fetch: config.camelRun.fetch } : {}),
+      tenantId: () => this.tenantId(),
+      call: (...args) => this.operatorCall(...args),
+      ...(config.v2Model ?? config.model ? { model: config.v2Model ?? config.model } : {}),
+      ...(config.thinking ? { thinking: config.thinking } : {}),
+      ...(config.prompt ? { prompt: config.prompt } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
     this.managers = new BotManagers({
-      db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
-      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot), dayUsed: () => this.dayUsed(), workers: this.workers,
-      sendNotice: notice => this.sendManagerNotice(notice), credits: config.credits,
-      ...(config.model ? { model: config.model } : {}), ...(config.thinking ? { thinking: config.thinking } : {}),
+      db: config.db,
+      publicUrl: config.publicUrl,
+      ...(config.v2Tenant ? { v2Tenant: config.v2Tenant } : { v2Url, v2ApiKey }),
+      ...(config.camelRun.fetch ? { v2Fetch: config.camelRun.fetch } : {}),
+      managerToolsUrl,
+      ensureRepo: bot => this.drafts.hasV2 ? this.drafts.ensureRepo(bot) : this.drafts.volume(bot).then(v => v.id),
+      dayUsed: () => this.dayUsed(),
+      workers: this.workers,
+      sendNotice: notice => this.sendManagerNotice(notice),
+      credits: config.credits,
+      ...(config.v2Model ?? config.model ? { model: config.v2Model ?? config.model } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
     this.sharing = new Sharing({
@@ -756,7 +776,7 @@ export class Builder {
   }
 
   private async readOwnerRoute(owner: string, sql: Sql | Db = this.config.db) {
-    const { rows: [row] } = await sql.query<BuilderRoute>("select runtime, agent, v2_agent from builder_agents where owner = $1", [owner]);
+    const { rows: [row] } = await sql.query<BuilderRoute>("select runtime, agent, v2_agent, setup from builder_agents where owner = $1", [owner]);
     return row;
   }
 
@@ -792,35 +812,89 @@ export class Builder {
     return (await this.ownerRoute(owner, sql))?.runtime === "v2" ? "v2" : "v1";
   }
 
+  private v2BuilderDefinitionSpec() {
+    const { config } = this;
+    const web = config.web !== false;
+    const templates = config.templates !== false;
+    const model = config.v2Model ?? config.model;
+    const toolsUrl = new URL(BUILDER_V2_TOOLS_PATH, config.publicUrl).toString();
+    const baseGuide = withMadeWithSwitch(
+      config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, config.twitch === true, templates),
+      config.madeWithOff === true,
+      "builder",
+    );
+    const creditsSection = config.paidCredits
+      ? `\n${creditsNote(config.paidCredits.applicationId, this.freeAmounts(), config.referrals === true, config.creators === true)}\n`
+      : "";
+    const instructions = [
+      "Delegate ALL bot code authoring, editing, template edits, and code debugging asynchronously to the bot's persistent v2 manager agent via `work_on_bot` with a complete brief. `work_on_bot` returns immediately: acknowledge briefly and end your turn; a `<bot-manager>` message arrives when the manager finishes. The workspace file tools (`read_file`, `edit_file`, `write_file`) are ONLY for `/workspace` (user attachments, drawings, and scratch files), never for bot source code — each bot's code lives in its own CamelFS repository managed by its manager agent. You handle orchestration (`list_bots`, `open_bot`, `create_bot`, `update_bot`, `check`, `preview`, `preview_ui`, `preview_data`, `preview_transcript`, `read_test_server`, `logs`, `failures`, `versions`, `read_version_file`), Discord apps, installs, profiles, secrets, and user-approved actions (`publish_bot`, `rollback_bot`, `delete_bot`, etc.).",
+      `${baseGuide}${creditsSection}`,
+    ].join("\n\n");
+    const slug = definitionKey(config.publicUrl);
+    const body = {
+      instructions,
+      // MONEY: v2 builders have no agent cap; LocalEndUserCredits enforces per-run spendLimitUsd.
+      spendLimitUsd: 0,
+      ...(model ? { model } : {}),
+      builtins: web ? ["files", "human", "web_search", "web_fetch"] : ["files", "human"],
+      mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" as const }, audience: toolsUrl }],
+    };
+    const setup = `v2:${createHash("sha256").update(JSON.stringify({ slug, ...body })).digest("hex").slice(0, 24)}`;
+    return { slug, body, setup };
+  }
+
+  private ensureV2Definition(tenant: BuilderV2Tenant): Promise<{ slug: string; setup: string }> {
+    return this.v2Definition ??= (async () => {
+      const { slug, body, setup } = this.v2BuilderDefinitionSpec();
+      await BuilderV2.upsertDefinition(tenant, slug, body, this.config.camelRun.fetch);
+      return { slug, setup };
+    })().catch(error => {
+      this.v2Definition = undefined;
+      throw error;
+    });
+  }
+
   private async activeV2(owner: string, create = false): Promise<BuilderV2Entry | undefined> {
     let row = await this.ownerRoute(owner);
     if (create && this.config.v2New && this.config.v2Tenant && !this.v2ByOwner.has(owner)) {
       if (!row || row.runtime === "v1") {
         row = await this.prepareNewV2(owner, this.config.v2Tenant);
+      } else if (row.runtime === "v2" && row.v2_agent) {
+        const expectedSetup = this.v2BuilderDefinitionSpec().setup;
+        if (row.setup && row.setup.startsWith("v2:") && row.setup !== expectedSetup) {
+          row = await this.syncV2AgentDefinition(owner, this.config.v2Tenant, row);
+        }
       }
     }
     if (row?.runtime !== "v2") return undefined;
     return (!row.v2_agent && this.v2ByOwner.get(owner)) || this.v2Entry(this.v2Config(owner, row));
   }
 
+  private async syncV2AgentDefinition(owner: string, tenant: BuilderV2Tenant, row: BuilderRoute): Promise<BuilderRoute> {
+    try {
+      const { slug, setup } = await this.ensureV2Definition(tenant);
+      const { body } = this.v2BuilderDefinitionSpec();
+      await BuilderV2.upsertAgent(tenant, userAgentKey(this.config.publicUrl, owner), {
+        definition: slug,
+        ...body,
+        toolIdentity: { subject: owner, context: { builder: "user" } },
+      }, this.config.camelRun.fetch);
+      await this.config.db.query("update builder_agents set setup = $2, updated_at = now() where owner = $1 and runtime = 'v2'", [owner, setup]);
+      return { ...row, setup };
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_v2_definition_sync_failed", owner, error: (error as Error).message }));
+      return row;
+    }
+  }
+
   private async prepareNewV2(owner: string, tenant: BuilderV2Tenant): Promise<BuilderRoute> {
     await assertAccountNotBanned(this.config.db, owner);
     const { config } = this;
-    const web = config.web !== false;
-    const templates = config.templates !== false;
-    const model = config.v2Model ?? config.model;
-    const toolsUrl = new URL(BUILDER_V2_TOOLS_PATH, config.publicUrl).toString();
-    const instructions = [
-      "Use open_bot to select the bot's draft. Where the guide refers to files in /bot, use read_draft_file, edit_draft_file, write_draft_file, delete_draft_file, and grep_draft_files with their relative paths. Prefer edit_draft_file for targeted changes to existing files, passing the version from read_draft_file. The workspace file tools (read_file, edit_file, write_file) are ONLY for /workspace, never for bot draft files. For features with no callable tool, direct the person to their bot's page in Camel Bots.",
-      withMadeWithSwitch(config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, config.twitch === true, templates), config.madeWithOff === true, "builder"),
-    ].join("\n\n");
+    const { slug, body, setup } = this.v2BuilderDefinitionSpec();
+    await this.ensureV2Definition(tenant);
     const agent = await BuilderV2.provision(tenant, userAgentKey(config.publicUrl, owner), {
-      instructions,
-      // MONEY: v1 builders have no agent cap; credits and explicit per-run limits still apply.
-      spendLimitUsd: 0,
-      ...(model ? { model } : {}),
-      builtins: web ? ["files", "human", "web_search", "web_fetch"] : ["files", "human"],
-      mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, audience: toolsUrl }],
+      definition: slug,
+      ...body,
       toolIdentity: { subject: owner, context: { builder: "user" } },
     }, config.camelRun.fetch);
     // Upserting the same key and ensuring the repo are idempotent. Publish only the ready destination, under the same
@@ -830,14 +904,14 @@ export class Builder {
       if (existing && existing.runtime !== "v1") return existing;
       if (existing?.runtime === "v1") {
         const { rows: [upgraded] } = await sql.query<BuilderRoute>(`
-          update builder_agents set runtime = 'v2', v2_agent = coalesce(v2_agent, $2), updated_at = now()
+          update builder_agents set runtime = 'v2', v2_agent = coalesce(v2_agent, $2), setup = $3, updated_at = now()
           where owner = $1 and runtime = 'v1'
-          returning runtime, agent, v2_agent`, [owner, agent]);
+          returning runtime, agent, v2_agent, setup`, [owner, agent, setup]);
         return upgraded!;
       }
       const { rows: [created] } = await sql.query<BuilderRoute>(`
-        insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v2', $2)
-        returning runtime, agent, v2_agent`, [owner, agent]);
+        insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, $3, 'v2', $2)
+        returning runtime, agent, v2_agent, setup`, [owner, agent, setup]);
       return created!;
     });
   }
@@ -1159,6 +1233,10 @@ export class Builder {
    * stay on the revision they were made from.
    */
   definitionId(): Promise<string> {
+    if (this.config.v2Tenant) {
+      void this.managers.definitionId().catch(error => console.error(JSON.stringify({ type: "manager_v2_definition_failed", error: (error as Error).message })));
+      return this.ensureV2Definition(this.config.v2Tenant).then(def => def.slug);
+    }
     return this.defined().then(definition => definition.id);
   }
 
@@ -1409,25 +1487,54 @@ export class Builder {
    */
   private async agentFile(agent: string, path: string, maxBytes: number): Promise<{ data: Uint8Array; contentType: string }> {
     if (!agentFilePath(path)) throw new Error(`${path}: attach a file under /workspace or /bot`);
-    // The volume mounted there, as camelRun has the agent's mounts now: an agent's own files route is for its token only.
+    const tooLarge = () => Object.assign(new Error(`${path} is over ${sizeText(maxBytes)}, the most a file can be`), { tooLarge: true });
+    const v2 = await this.v2ForAgent(agent);
+    if (v2 && path.startsWith(`${WORKSPACE}/`)) {
+      try {
+        const { data } = await v2.read(path, maxBytes);
+        return { data, contentType: fileType(data) };
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        if (status === 413) throw tooLarge();
+        if (status === 404) throw new Error(`${path}: no such file`);
+        throw new Error(`camelRun refused to read ${path} (${status ?? (error as Error).message})`);
+      }
+    }
+    if (this.drafts.hasV2 && this.drafts.repoClient && path.startsWith("/bot/")) {
+      const { rows: [open] } = await this.config.db.query<{ repo_id: string | null }>(`
+        select b.repo_id from builder_agents a join app_bots b on b.bot = a.open_bot
+        where (a.agent = $1 or a.v2_agent = $1) and b.repo_id is not null
+        union all
+        select b.repo_id from bot_managers m join app_bots b on b.bot = m.bot
+        where (m.agent = $1 or m.v2_agent = $1) and b.repo_id is not null
+        limit 1`, [agent]);
+      if (open?.repo_id) {
+        try {
+          const read = await this.drafts.repoClient.readFile(open.repo_id, path.slice("/bot/".length), { limit: maxBytes + 1 });
+          if (read.size > maxBytes) throw tooLarge();
+          const data = read.base64 !== null ? new Uint8Array(Buffer.from(read.base64, "base64")) : new Uint8Array(Buffer.from(read.content ?? "", "utf8"));
+          if (data.byteLength > maxBytes) throw tooLarge();
+          return { data, contentType: fileType(data) };
+        } catch (error) {
+          if ((error as { tooLarge?: boolean }).tooLarge) throw error;
+          if ((error as { status?: number }).status === 404) throw new Error(`${path}: no such file`);
+          throw error;
+        }
+      }
+    }
     const mounts = await this.agents.runtime.mounts(agent);
     const mount = mounts.filter(entry => path.startsWith(`${entry.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
     if (!mount) throw new Error(`${path}: no such file`);
     const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), path.slice(mount.path.length + 1)].filter(Boolean).join("/");
-    const response = await (this.config.camelRun.fetch ?? fetch)(new URL(`/v1/volumes/${encodeURIComponent(mount.volumeId)}/files/${inVolume.split("/").map(encodeURIComponent).join("/")}`, this.config.camelRun.url), {
-      headers: { authorization: `Bearer ${this.config.camelRun.apiKey}` }, redirect: "manual", signal: AbortSignal.timeout(30_000),
-    }).catch(error => { throw new Error(`camelRun didn't answer for ${path} (${(error as Error).message}); try again`); });
-    if (response.status === 404) throw new Error(`${path}: no such file`);
-    if (!response.ok) throw new Error(`camelRun refused to read ${path} (${response.status})`);
-    // Too large: refused as soon as its length says so, before its bytes are read.
-    const tooLarge = () => Object.assign(new Error(`${path} is over ${sizeText(maxBytes)}, the most a file can be`), { tooLarge: true });
-    if (Number(response.headers.get("content-length") ?? 0) > maxBytes) {
-      await response.body?.cancel().catch(() => {});
-      throw tooLarge();
+    try {
+      const file = await this.agents.runtime.volume(mount.volumeId).read(inVolume);
+      if (file.data.byteLength > maxBytes) throw tooLarge();
+      return { data: file.data, contentType: file.contentType || fileType(file.data) };
+    } catch (error) {
+      if ((error as { tooLarge?: boolean }).tooLarge) throw error;
+      if ((error as { status?: number }).status === 404) throw new Error(`${path}: no such file`);
+      throw new Error(`camelRun refused to read ${path} (${(error as { status?: number }).status ?? (error as Error).message})`);
     }
-    const data = new Uint8Array(await response.arrayBuffer());
-    if (data.byteLength > maxBytes) throw tooLarge();
-    return { data, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
   }
 
   /**
@@ -1550,13 +1657,37 @@ export class Builder {
         throw new Error(`${this.dayUsed()} No more pictures until then.`);
       }
     }
-    let made;
+    let made: { images: Array<{ data?: string; contentType?: string }>; costUsd?: number };
+    let drawnBytes: Uint8Array | null = null;
+    let drawnContentType = "image/jpeg";
     try {
-      made = await this.agents.images.generate(args.prompt, {
-        format: DRAW_LIMITS.format, quality: args.quality, size: DRAW_SIZES[args.kind],
-        subject: caller.owner, context: { builder: "user", agent: caller.agent }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
-        bucket: BUILDER_BUCKET,
-      });
+      if (this.config.v2Tenant) {
+        const doFetch = this.config.camelRun.fetch ?? fetch;
+        const genRes = await doFetch(`${BUILDER_V2_RUNTIME}/images`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${this.config.v2Tenant.apiKey}`, "content-type": "application/json" },
+          body: JSON.stringify({ prompt: args.prompt, size: DRAW_SIZES[args.kind] }),
+          signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
+        });
+        const genJson = await genRes.json().catch(() => null) as { id?: string; url?: string; contentType?: string; costUsd?: number; error?: { code?: string; message?: string } } | null;
+        if (!genRes.ok || !genJson?.id) {
+          throw Object.assign(new Error(genJson?.error?.message ?? `CamelRun v2 answered ${genRes.status}`), { status: genRes.status, code: genJson?.error?.code });
+        }
+        const imgRes = await doFetch(`${BUILDER_V2_RUNTIME}/images/${encodeURIComponent(genJson.id)}`, {
+          headers: { authorization: `Bearer ${this.config.v2Tenant.apiKey}` },
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!imgRes.ok) throw Object.assign(new Error(`CamelRun v2 image fetch answered ${imgRes.status}`), { status: imgRes.status });
+        drawnBytes = new Uint8Array(await imgRes.arrayBuffer());
+        drawnContentType = imgRes.headers.get("content-type") || genJson.contentType || "image/png";
+        made = { images: [{ data: Buffer.from(drawnBytes).toString("base64"), contentType: drawnContentType }], costUsd: genJson.costUsd };
+      } else {
+        made = await this.agents.images.generate(args.prompt, {
+          format: DRAW_LIMITS.format, quality: args.quality, size: DRAW_SIZES[args.kind],
+          subject: caller.owner, context: { builder: "user", agent: caller.agent }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
+          bucket: BUILDER_BUCKET,
+        });
+      }
     } catch (error) {
       // Not billed: its slot back.
       await db.query("delete from builder_calls where key = $1 and claim = $2 and result is null", [key, claim]).catch(() => {});
@@ -1604,17 +1735,15 @@ export class Builder {
     }
     try {
       const image = made.images[0];
-      if (typeof image?.data !== "string") throw new Error("camelRun answered with no picture");
-      const data = Buffer.from(image.data, "base64");
-      // Into its own workspace, where it presents it and the look tools read it.
-      const mount = (await this.agents.runtime.mounts(caller.agent)).find(entry => entry.path === WORKSPACE);
-      if (!mount) throw new Error("No workspace to draw into");
-      const name = `${createHash("sha256").update(key).digest("hex").slice(0, 12)}-${args.kind}.jpg`;
-      const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), DRAW_LIMITS.folder, name].join("/");
-      await this.agents.runtime.volume(mount.volumeId).write(inVolume, data, { contentType: image.contentType || "image/jpeg" });
+      if (!drawnBytes && typeof image?.data !== "string") throw new Error("camelRun answered with no picture");
+      const data = drawnBytes ?? new Uint8Array(Buffer.from(image!.data!, "base64"));
+      const contentType = image?.contentType || drawnContentType || "image/jpeg";
+      const ext = contentType.includes("png") ? "png" : "jpg";
+      const name = `${createHash("sha256").update(key).digest("hex").slice(0, 12)}-${args.kind}.${ext}`;
+      const savedPath = await this.intoWorkspace(caller.agent, DRAW_LIMITS.folder, name, data, contentType);
       const fits = data.byteLength <= PROFILE_LIMITS.imageBytes;
       const result = {
-        path: `${WORKSPACE}/${DRAW_LIMITS.folder}/${name}`, kind: args.kind, size: DRAW_SIZES[args.kind], quality: args.quality, kb: Math.ceil(data.byteLength / 1024),
+        path: savedPath, kind: args.kind, size: DRAW_SIZES[args.kind], quality: args.quality, kb: Math.ceil(data.byteLength / 1024),
         costUsd, day: new Date().toISOString().slice(0, 10), drawnThisTurn: drawing, perTurn: DRAW_LIMITS.perTurn,
         ...(fits ? {} : { tooLarge: `Over the ${PROFILE_LIMITS.imageBytes / 1024} KB a look takes: ${args.quality === "low" ? "draw a simpler one (fewer details come out smaller)" : "draw it again with quality \"low\", which comes out smaller"}` }),
       };
@@ -1884,10 +2013,10 @@ export class Builder {
    */
   seesImages(): Promise<boolean> {
     return this.vision ??= (async () => {
-      const model = this.config.model;
+      const model = this.config.v2Model ?? this.config.model;
       if (!model) return true;
       try {
-        const models = await this.operatorCall("GET", `/v1/models?provider=${encodeURIComponent(model.split("/")[0]!)}`, undefined, INPUTS_CALL_MS, "list the models") as Array<{ id?: string; input?: string[] }>;
+        const models = await this.v2CatalogCall<Array<{ id?: string; input?: string[] }>>(`/models?provider=${encodeURIComponent(model.split("/")[0]!)}`);
         const found = Array.isArray(models) ? models.find(entry => entry.id === model) : undefined;
         return found?.input ? found.input.includes("image") : true;
       } catch (error) {
@@ -1907,7 +2036,7 @@ export class Builder {
     return this.looker ??= (async () => {
       if (this.config.visionModel) return this.config.visionModel;
       try {
-        const models = await this.operatorCall("GET", "/v1/models?available=true", undefined, INPUTS_CALL_MS, "list the models") as Array<{ id?: string; input?: string[]; cost?: { input?: number; output?: number } }>;
+        const models = await this.v2CatalogCall<Array<{ id?: string; input?: string[]; cost?: { input?: number; output?: number } }>>("/models?available=true");
         const price = (model: { cost?: { input?: number; output?: number } }) => (model.cost?.input ?? Infinity) + (model.cost?.output ?? 0);
         const seeing = (Array.isArray(models) ? models : []).filter(model => typeof model.id === "string" && model.input?.includes("image")).sort((a, b) => price(a) - price(b));
         return seeing[0]?.id ?? null;
@@ -1917,6 +2046,19 @@ export class Builder {
         return null;
       }
     })();
+  }
+
+  private async v2CatalogCall<T>(path: string): Promise<T> {
+    const base = this.config.v2Tenant ? BUILDER_V2_RUNTIME : `${this.config.camelRun.url.replace(/\/+$/, "")}/v2`;
+    const apiKey = this.config.v2Tenant?.apiKey ?? this.config.camelRun.apiKey;
+    const response = await (this.config.camelRun.fetch ?? fetch)(`${base}${path}`, {
+      method: "GET",
+      headers: { authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(INPUTS_CALL_MS),
+      redirect: "manual",
+    });
+    if (!response.ok) throw new Error(`camelRun v2 answered ${response.status} to GET ${path}`);
+    return response.json() as Promise<T>;
   }
 
   /**
@@ -2127,17 +2269,16 @@ export class Builder {
     };
     let input: AgentInput | undefined, found: AppInspection, record: AppRecord;
     try {
-      let pending: unknown;
-      try { pending = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(row.agent)}/inputs?state=pending`, undefined, INPUTS_CALL_MS, "list the agent's questions"); }
+      let pending: AgentInput[] = [];
+      try { pending = await this.pendingInputs(row.agent); }
       catch (error) {
-        // An agent camelRun no longer has (made again since) waits on nothing.
         if ((error as { status?: number }).status !== 404) {
           console.error(JSON.stringify({ type: "builder_token_inputs_failed", request: id, error: (error as Error).message }));
           throw new ApiError(503, "builder_unavailable", "camel-builder couldn't be reached. Try again in a minute.");
         }
       }
       // The page the tool asked with, exactly (tokenPage): camel-builder's own question for this request, and no other.
-      input = (Array.isArray(pending) ? pending as AgentInput[] : []).find(entry => entry.kind === "url" && entry.detail?.url === this.tokenPage(id));
+      input = pending.find(entry => entry.kind === "url" && entry.detail?.url === this.tokenPage(id));
       if (!input) throw new ApiError(409, "request_closed", "camel-builder isn't waiting for this token any more. Ask it again.");
       // What Discord says of the app now (the call's answer says whether its bot needs the code grant off), and its checks.
       await held();
@@ -2160,7 +2301,7 @@ export class Builder {
     }
     let answered = false;
     try {
-      await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(row.agent)}/inputs/${encodeURIComponent(input.id)}`, { action: "accept", from: { id: owner } }, INPUTS_CALL_MS, "answer the agent's question");
+      await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
       answered = true;
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_token_answer_failed", request: id, error: (error as Error).message }));
@@ -2487,127 +2628,16 @@ export class Builder {
     })().catch(error => { this.tools = undefined; throw error; });
   }
 
-  /** Only active Camel Bots v2 builders can list or invoke these tools. */
+  /**
+   * Active Camel Bots v2 builders: exposes ALL non-file orchestration, inspection, app/install, and approval tools.
+   * Direct `*_draft_file` tools are removed; code authoring delegates asynchronously to each bot's v2 manager agent
+   * via `work_on_bot`.
+   */
   toolServerV2(request: Request): Promise<Response> {
     if (!this.v2ByAgent.size && !this.config.v2Tenant) return Promise.resolve(new Response(null, { status: 404 }));
     this.v2Tools ??= serveTools(async identity => {
       await this.caller(identity, true);
-      const { list_bots, open_bot, read_sdk_reference, read_guide, check, save, versions, read_version_file,
-        list_installs, list_channels, rollback_bot, create_bot, update_bot, use_template,
-        preview, preview_ui, preview_data, read_test_server, preview_transcript, logs, failures,
-        label_version, reset_test_data, delete_bot } = this.toolset();
-      const publish_bot = this.publishBotTool(false);
-      return recordToolErrors({
-        list_bots, open_bot, read_sdk_reference, read_guide, check, save, versions, read_version_file,
-        list_installs, list_channels, publish_bot, rollback_bot, create_bot, update_bot,
-        preview, preview_ui, preview_data, read_test_server, preview_transcript, logs, failures,
-        label_version, reset_test_data, delete_bot,
-        ...(use_template ? { use_template } : {}),
-        read_draft_file: tool({
-          description: "Read one source file from the open bot's live draft, with its edit version. Open the bot first. An absent file has content null and version zero.",
-          input: schema.Object({ bot: schema.String(), path: schema.String() }),
-          execute: async (args, context) => {
-            const { bot } = await this.openBot(context.identity, args.bot);
-            filePath(args.path);
-            const { draft, versions } = await this.drafts.readVersions(bot.id);
-            if (draft.problems.length) throw new Error("The draft has unreadable files");
-            return { path: args.path, content: draft.files[args.path] ?? null, version: versions[args.path] ?? 0 };
-          },
-        }),
-        edit_draft_file: tool({
-          description: "Apply targeted exact string replacements to an existing source file in the open bot's live draft without rewriting the whole file. Pass the version from read_draft_file. Provide either oldText + newText, or an edits array of { oldText, newText } applied in order.",
-          input: schema.Object({
-            bot: schema.String(),
-            path: schema.String(),
-            version: schema.Integer({ minimum: 1 }),
-            oldText: nullable(schema.String()),
-            newText: nullable(schema.String()),
-            replaceAll: nullable(schema.Boolean()),
-            edits: nullable(schema.Array(schema.Object({ oldText: schema.String(), newText: schema.String() }), { minItems: 1 })),
-          }),
-          execute: async (args, context) => {
-            const { bot } = await this.openBot(context.identity, args.bot);
-            filePath(args.path);
-            const { draft, versions } = await this.drafts.readVersions(bot.id);
-            if (draft.problems.length) throw new Error("The draft has unreadable files");
-            const current = draft.files[args.path];
-            const currentVersion = versions[args.path] ?? 0;
-            if (current === undefined) throw new Error(`File ${args.path} does not exist in the draft. Use write_draft_file to create it.`);
-            if (currentVersion !== args.version) throw new Error("The draft changed. Read this file again before editing it.");
-            const ops = args.edits?.length
-              ? args.edits
-              : (args.oldText != null && args.newText != null ? [{ oldText: args.oldText, newText: args.newText }] : null);
-            if (!ops) throw new Error("Provide either oldText + newText or a non-empty edits array.");
-            let next = current;
-            for (let i = 0; i < ops.length; i++) {
-              const { oldText, newText } = ops[i]!;
-              if (!oldText) throw new Error(`edits[${i}].oldText must be non-empty.`);
-              const first = next.indexOf(oldText);
-              if (first === -1) throw new Error(`oldText not found in ${args.path}${ops.length > 1 ? ` (edit ${i})` : ""}. Reread the file with read_draft_file and copy the exact text.`);
-              if (args.replaceAll && ops.length === 1) {
-                next = next.split(oldText).join(newText);
-              } else {
-                if (next.indexOf(oldText, first + 1) !== -1) throw new Error(`oldText matched multiple times in ${args.path}${ops.length > 1 ? ` (edit ${i})` : ""}. Include more surrounding lines so it is unique, or pass replaceAll: true.`);
-                next = next.slice(0, first) + newText + next.slice(first + oldText.length);
-              }
-            }
-            const result = await this.drafts.write(bot.id, [{ path: args.path, content: next, version: args.version }]);
-            if (!result.written.length) throw new Error("The draft changed. Read this file again before editing it.");
-            return { path: args.path, edited: true, version: args.version + 1 };
-          },
-        }),
-        write_draft_file: tool({
-          description: "Create or overwrite a source file in the open bot's live draft. Prefer edit_draft_file for targeted changes to existing files. Use the version from read_draft_file (0 for a new file) to avoid overwriting concurrent edits.",
-          input: schema.Object({ bot: schema.String(), path: schema.String(), content: schema.String(), version: schema.Integer({ minimum: 0 }) }),
-          execute: async (args, context) => {
-            const { bot } = await this.openBot(context.identity, args.bot);
-            const { path, content, version } = args;
-            const result = await this.drafts.write(bot.id, [{ path, content, version }]);
-            if (!result.written.length) throw new Error("The draft changed. Read this file again before editing it.");
-            return { path, written: true, version: version + 1 };
-          },
-        }),
-        delete_draft_file: tool({
-          description: "Delete a source file from the open bot's live draft. Pass the version from read_draft_file.",
-          input: schema.Object({ bot: schema.String(), path: schema.String(), version: schema.Integer({ minimum: 1 }) }),
-          execute: async (args, context) => {
-            const { bot } = await this.openBot(context.identity, args.bot);
-            const removed = await this.drafts.removeFile(bot.id, args.path, args.version);
-            if (!removed) throw new Error("The draft changed. Read this file again before deleting it.");
-            return { path: args.path, deleted: true };
-          },
-        }),
-        grep_draft_files: tool({
-          description: "Search source files in the open bot's live draft for a regular expression or text substring. Returns matching file paths, 1-based line numbers, and line text.",
-          input: schema.Object({
-            bot: schema.String(),
-            pattern: schema.String({ minLength: 1 }),
-            pathPrefix: nullable(schema.String()),
-            maxMatches: nullable(schema.Integer({ minimum: 1, maximum: 200 })),
-          }),
-          execute: async (args, context) => {
-            const { bot } = await this.openBot(context.identity, args.bot);
-            const draft = await this.drafts.read(bot.id);
-            if (draft.problems.length) throw new Error("The draft has unreadable files");
-            let re: RegExp;
-            try { re = new RegExp(args.pattern, "i"); } catch { re = new RegExp(args.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"); }
-            const limit = args.maxMatches ?? 50;
-            const prefix = optionalText(args.pathPrefix)?.replace(/^\//, "") ?? "";
-            const matches: Array<{ path: string; line: number; text: string }> = [];
-            for (const path of Object.keys(draft.files).sort()) {
-              if (prefix && !path.startsWith(prefix)) continue;
-              const lines = draft.files[path]!.split("\n");
-              for (let i = 0; i < lines.length; i++) {
-                if (re.test(lines[i]!)) {
-                  matches.push({ path, line: i + 1, text: lines[i]!.slice(0, 300) });
-                  if (matches.length >= limit) return { matches, truncated: true };
-                }
-              }
-            }
-            return { matches, truncated: false };
-          },
-        }),
-      }, this.config.db);
+      return recordToolErrors({ ...this.toolset(), publish_bot: this.publishBotTool(false) }, this.config.db);
     }, {
       runtime: BUILDER_V2_RUNTIME, tenant: [...new Set([
         ...Array.from(this.v2ByAgent.values(), client => client.config.tenantId),
@@ -2618,6 +2648,35 @@ export class Builder {
       ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
     });
     return this.v2Tools(request);
+  }
+
+  /**
+   * Dedicated MCP tool server for CamelRun v2 bot manager agents (`/builder/mcp/v2/manager`).
+   * Each v2 manager has its bot's CamelFS repository mounted natively via v2 `files` builtins, so this server exposes
+   * only the bot build/check/preview/inspection tools (`WORKER_TOOLS`), with no release/settings/install approval tools.
+   */
+  managerToolServerV2(request: Request): Promise<Response> {
+    if (!this.v2ByAgent.size && !this.config.v2Tenant) return Promise.resolve(new Response(null, { status: 404 }));
+    this.v2ManagerTools ??= serveTools(async identity => {
+      if (identity?.context?.builder !== "manager" && identity?.context?.heal !== true) {
+        throw new ApiError(403, "forbidden", "This endpoint is for bot manager agents only");
+      }
+      const all = this.toolset();
+      const allowed = identity.context.heal === true ? (HEAL_TOOLS as readonly string[]) : (WORKER_TOOLS as readonly string[]);
+      return recordToolErrors(
+        Object.fromEntries(Object.entries(all).filter(([name]) => allowed.includes(name))),
+        this.config.db,
+      );
+    }, {
+      runtime: BUILDER_V2_RUNTIME, tenant: [...new Set([
+        ...Array.from(this.v2ByAgent.values(), client => client.config.tenantId),
+        ...(this.config.v2Tenant ? [this.config.v2Tenant.tenantId] : []),
+      ])],
+      audience: new URL(BUILDER_V2_MANAGER_TOOLS_PATH, this.config.publicUrl).toString(),
+      metadata: false,
+      ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
+    });
+    return this.v2ManagerTools(request);
   }
 
   /**
@@ -2681,13 +2740,16 @@ export class Builder {
    */
   private async managerActor(identity: RuntimeIdentity): Promise<Actor> {
     const bot = typeof identity.context?.bot === "string" ? identity.context.bot : "";
-    const { rows: [row] } = await this.config.db.query(`select m.agent from bot_managers m where m.bot = $1`, [bot]);
-    if (!row || row.agent !== identity.agent) throw new Error("This agent is not the manager agent of a bot, so these tools don't answer it");
+    const { rows: [row] } = await this.config.db.query<{ agent: string | null; v2_agent: string | null }>(
+      "select m.agent, m.v2_agent from bot_managers m where m.bot = $1", [bot]);
+    if (!row || (row.v2_agent !== identity.agent && row.agent !== identity.agent)) {
+      throw new Error("This agent is not the manager agent of a bot, so these tools don't answer it");
+    }
     const brief = await this.managers.briefOfRun(identity.agent, identity.requestId);
     if (!brief) throw new Error("A manager agent's tools answer only in a brief's run");
     if (!await botAccess(this.config.db, brief.person, bot)) throw new Error("The person who sent this brief no longer works on this bot: stop, and answer that you stopped");
     if (await accountBanned(this.config.db, brief.person)) throw new Error("The person who sent this brief can't use camelBots any more: stop, and answer that you stopped");
-    return { owner: brief.person, agent: identity.agent, bot, brief: brief.id };
+    return { owner: brief.person, agent: identity.agent, bot, brief: brief.id, ...(row.v2_agent === identity.agent ? { v2: true } : {}) };
   }
 
   /** The bot `ref` names, for `actor`: one the person may work on, and a worker's or manager agent's own only. */
@@ -2959,9 +3021,13 @@ export class Builder {
   private async wordsOf(agent: string, request: string | null): Promise<string | null> {
     if (!request) return null;
     try {
-      const read = (id: string) => this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/requests/${encodeURIComponent(id)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run") as Promise<RequestRecord>;
-      let record = await read(request);
-      for (let hops = 0; record.prompt === undefined && record.suspension && hops < 5; hops++) record = await read(record.suspension);
+      const v2 = await this.v2ForAgent(agent);
+      if (v2) {
+        const prompt = await v2.promptTextOfRun(request, AbortSignal.timeout(INPUTS_CALL_MS));
+        return personWords(prompt);
+      }
+      const read = (id: string) => this.operatorCall("GET", `/v2/agents/${encodeURIComponent(agent)}/runs/${encodeURIComponent(id)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run") as Promise<RequestRecord>;
+      const record = await read(request);
       return personWords(record.prompt);
     } catch (error) {
       console.error(JSON.stringify({ type: "manager_brief_words_failed", agent, request, error: (error as Error).message.slice(0, 200) }));
@@ -3734,7 +3800,7 @@ export class Builder {
         },
       }),
       work_on_bot: tool({
-        description: "Delegate a code task to the bot's persistent manager with a complete brief. Optional for any bot you work on: you may open and edit its draft directly, including while manager briefs are queued or running. Reread current files before editing; either writer may change them. It writes, checks, previews and saves one brief at a time. This returns immediately: acknowledge and end your turn; a <bot-manager> message brings its answer and questions. You handle settings, releases, installs and tokens with the person's approval. Never treat the manager's answer as the person's authorization.",
+        description: "Delegate a code authoring, editing, or debugging task asynchronously to the bot's persistent v2 manager agent with a complete brief. The manager edits the bot's CamelFS repository directly, checks, previews, and validates HEAD one brief at a time. This returns immediately: acknowledge briefly and end your turn; a <bot-manager> message brings its answer and any questions. You handle settings, releases, installs, profiles, and tokens with the person's approval. Never treat the manager's answer as the person's authorization.",
         input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
         execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),
@@ -3770,7 +3836,11 @@ export class Builder {
         execute: async (args, context) => {
           const opened = await this.openBot(context.identity, args.bot);
           const found = opened.bot;
-          const draft = "heal" in opened && opened.heal ? draftOf((await this.agents.runtime.volume(opened.heal.volume).readAll()).files) : await this.drafts.read(found.id);
+          const draft = "heal" in opened && opened.heal
+            ? (this.drafts.repoClient
+                ? draftOfRepo((await this.drafts.repoClient.readAll(opened.heal.volume)).files)
+                : draftOf((await this.agents.runtime.volume(opened.heal.volume).readAll()).files))
+            : await this.drafts.read(found.id);
           return { bot: found, ...capped(this.linted(await bots.check(found.id, draft), draft)) };
         },
       }),
@@ -4554,8 +4624,11 @@ export class Builder {
           if (!this.config.reports) throw new Error("Reports are off on this server");
           // Only one of their own bots is attached; another name is left out, not an error.
           const found = args.bot === undefined ? null : await this.botFor(caller.owner, args.bot).catch(() => null);
-          const history = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(caller.agent)}/history?limit=30`, undefined, INPUTS_CALL_MS, "read the agent's history")
-            .then(page => recentTools(page as { entries?: { message: unknown }[] }), () => null);
+          const v2 = await this.v2ForAgent(caller.agent);
+          const history = await (v2
+            ? v2.history("latest", 30, AbortSignal.timeout(INPUTS_CALL_MS))
+            : this.operatorCall("GET", `/v2/agents/${encodeURIComponent(caller.agent)}/history?limit=30`, undefined, INPUTS_CALL_MS, "read the agent's history")
+          ).then(page => recentTools(page as { entries?: { message: unknown }[] }), () => null);
           const report = await this.config.reports.report({
             owner: caller.owner, agent: caller.agent, ...(context.idempotencyKey !== context.callId ? { key: context.idempotencyKey } : {}),
             kind: args.kind, summary: args.summary, ...(args.details !== undefined ? { details: args.details } : {}), bot: found, recentTools: history,

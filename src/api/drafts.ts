@@ -876,7 +876,7 @@ export class Drafts {
     if (row?.repo_id && this.v2) {
       await this.v2.deleteRepo(row.repo_id).catch((error: { status?: number }) => { if (error.status !== 404) throw error; });
     }
-    if (row?.draft_volume && !this.v2) {
+    if (row?.draft_volume && !row.repo_id) {
       await this.runtime.volume(row.draft_volume).delete().catch((error: { status?: number }) => { if (error.status !== 404) throw error; });
     }
   }

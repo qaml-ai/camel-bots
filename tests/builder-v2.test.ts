@@ -229,10 +229,12 @@ test("the app routes two isolated builders and verifies their signed tools", asy
     ["agentId", config.agentId], ["proxy", true], ["token", ""],
   ]);
   const accepted = await (await list(config.owner)).json();
-  assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "write_draft_file"));
-  assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "edit_draft_file"));
-  assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "delete_draft_file"));
-  assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "grep_draft_files"));
+  assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "work_on_bot"));
+  assert.ok(!accepted.result.tools.some(({ name }: { name: string }) => name === "read_draft_file"));
+  assert.ok(!accepted.result.tools.some(({ name }: { name: string }) => name === "write_draft_file"));
+  assert.ok(!accepted.result.tools.some(({ name }: { name: string }) => name === "edit_draft_file"));
+  assert.ok(!accepted.result.tools.some(({ name }: { name: string }) => name === "delete_draft_file"));
+  assert.ok(!accepted.result.tools.some(({ name }: { name: string }) => name === "grep_draft_files"));
   assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "preview"));
   assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "publish_bot"));
   assert.equal((await list(config.owner, config.agentId, publicUrl + "/builder/mcp")).status, 401);
@@ -328,6 +330,10 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
     assert.equal(url.origin + "/v2", BUILDER_V2_RUNTIME);
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + config.apiKey);
     switch (url.pathname) {
+      case `/v2/definitions/${encodeURIComponent("camel-builder-bots-example")}`: {
+        assert.equal(init?.method, "PUT");
+        return Response.json({ slug: "camel-builder-bots-example" });
+      }
       case "/v2/agents/" + userAgentKey(publicUrl, config.owner): {
         assert.equal(init?.method, "PUT");
         setups++;

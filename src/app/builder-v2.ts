@@ -21,6 +21,7 @@ export interface BuilderV2Config extends BuilderV2Tenant {
 
 export const BUILDER_V2_RUNTIME = "https://run.camelai.com/v2";
 export const BUILDER_V2_TOOLS_PATH = "/builder/mcp/v2";
+export const BUILDER_V2_MANAGER_TOOLS_PATH = "/builder/mcp/v2/manager";
 export const BUILDER_V2_CHAT_ORIGIN = "https://builder-v2.invalid";
 
 export function builderV2TenantFromEnv(value: string | undefined): BuilderV2Tenant | undefined {
@@ -81,7 +82,7 @@ interface V2Input {
   expiresAt: number;
 }
 
-interface V2Run {
+export interface V2Run {
   id: string;
   agentId?: string;
   actor?: string;
@@ -190,7 +191,7 @@ interface V2Read {
   base64: string | null;
 }
 
-function record(run: V2Run, id = run.idempotencyKey ?? run.id): RequestRecord {
+export function v2RecordFromRun(run: V2Run, id = run.idempotencyKey ?? run.id): RequestRecord {
   const status = run.status;
   const state = status === "queued" || status === "running" ? "running" : "completed";
   const errCode = run.error?.code;
@@ -213,6 +214,7 @@ function record(run: V2Run, id = run.idempotencyKey ?? run.id): RequestRecord {
     } } } : {}),
   };
 }
+const record = v2RecordFromRun;
 
 function workspacePath(path: string) {
   if (!path.startsWith("/workspace/") || !AGENT_FILE_PATH.test(path) || path.includes("\\")) {
@@ -294,10 +296,21 @@ export class BuilderV2 {
     this.agentPath = "/agents/" + encodeURIComponent(config.agentId);
   }
 
+  /** Upsert a CamelRun v2 definition (`PUT /v2/definitions/:slug`). */
+  static async upsertDefinition(tenant: BuilderV2Tenant, slug: string, setup: Record<string, unknown>, fetcher = fetch): Promise<{ slug: string }> {
+    return builderRequest<{ slug: string }>(fetcher, tenant.apiKey, "PUT", "/definitions/" + encodeURIComponent(slug), setup);
+  }
+
+  /** Upsert a CamelRun v2 agent (`PUT /v2/agents/:key`) without creating a separate workspace repo (e.g. when binding an explicit `repoId` or syncing a definition). */
+  static async upsertAgent(tenant: BuilderV2Tenant, key: string, setup: Record<string, unknown>, fetcher = fetch): Promise<{ id: string; agentToken?: string; repoId?: string | null }> {
+    const res = await builderRequest<{ id: string; agentToken?: string; repoId?: string | null }>(fetcher, tenant.apiKey, "PUT", "/agents/" + encodeURIComponent(key), setup);
+    if (typeof res.id !== "string" || !res.id) throw new Error("Builder v2 did not return an agent ID");
+    return res;
+  }
+
   /** Provision by stable owner key and return its id + scoped agent token. The repository must be ready before the app admits the first turn. */
   static async provisionWithToken(tenant: BuilderV2Tenant, key: string, setup: Record<string, unknown>, fetcher = fetch): Promise<{ id: string; agentToken?: string }> {
-    const { id, agentToken } = await builderRequest<{ id: string; agentToken?: string }>(fetcher, tenant.apiKey, "PUT", "/agents/" + encodeURIComponent(key), setup);
-    if (typeof id !== "string" || !id) throw new Error("Builder v2 did not return an agent ID");
+    const { id, agentToken } = await BuilderV2.upsertAgent(tenant, key, setup, fetcher);
     const { repoId } = await builderRequest<{ repoId?: string }>(fetcher, tenant.apiKey, "PUT", `/agents/${encodeURIComponent(id)}/repo`);
     if (!repoId) throw new Error("Builder v2 did not return a workspace repository");
     return { id, ...(typeof agentToken === "string" && agentToken ? { agentToken } : {}) };
@@ -336,6 +349,15 @@ export class BuilderV2 {
       throw new CamelRunError(502, "Could not verify the builder's current run");
     }
     return run.idempotencyKey;
+  }
+
+  /** The user prompt text that triggered `runId`, read from recent history. */
+  async promptTextOfRun(runId: string, signal?: AbortSignal): Promise<string | undefined> {
+    const page = await this.call<{ messages: V2Message[] }>(
+      this.agentPath + "/history?before=latest&limit=30", undefined, signal,
+    );
+    const match = [...(page.messages ?? [])].reverse().find(m => m.role === "user" && m.runId === runId);
+    return match?.content?.text;
   }
 
   async send(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal) {

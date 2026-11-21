@@ -1,0 +1,341 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { testRuntime } from "@camelai/run/testing";
+import { Builder, definitionKey, userAgentKey } from "../src/api/builder.ts";
+import { BotManagers, managerDefinitionKey, managerKey } from "../src/api/bot-managers.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH } from "../src/app/builder-v2.ts";
+import { BUILDER_BUCKET, EndUserCredits } from "../src/app/credits.ts";
+import { readManagerAnswer } from "../src/shared/manager-answer.ts";
+import { testDatabase } from "./storage-helpers.ts";
+
+const OWNER = "300000000000000010";
+const PUBLIC_URL = "https://bots.example";
+const V2_TENANT = { tenantId: "tnt_v2test", apiKey: "cr_live_v2_test_key" };
+
+test("toolServerV2 exposes all non-file orchestration tools (including work_on_bot) and removes *_draft_file tools", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
+  const toolsUrl = PUBLIC_URL + BUILDER_V2_TOOLS_PATH;
+
+  await db.query("insert into users (id, name) values ($1, 'Builder Owner')", [OWNER]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, 'agt_b1', '', 'v2', 'agt_b1')", [OWNER]);
+
+  const builder = new Builder({
+    db,
+    bots: {} as never,
+    auth: {} as never,
+    credits: {} as never,
+    publicUrl: PUBLIC_URL,
+    camelRun: { url: "https://run.example", apiKey: "unused", fetch: runtime.fetch },
+    v2Tenant: V2_TENANT,
+    madeWithOff: true,
+  });
+
+  const req = await runtime.request(toolsUrl, { jsonrpc: "2.0", id: 1, method: "tools/list" }, {
+    subject: OWNER, agent: "agt_b1", tenant: V2_TENANT.tenantId, context: { builder: "user" },
+  });
+  const res = await builder.toolServerV2(req);
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  const names = new Set<string>(json.result.tools.map((t: { name: string }) => t.name));
+
+  // Direct *_draft_file tools must be removed.
+  for (const removed of ["read_draft_file", "edit_draft_file", "write_draft_file", "delete_draft_file", "grep_draft_files"]) {
+    assert.equal(names.has(removed), false, `${removed} should be removed from toolServerV2`);
+  }
+
+  // All key orchestration, elicitation, app, profile, and approval tools must be present.
+  for (const expected of [
+    "work_on_bot", "list_bots", "open_bot", "create_bot", "update_bot", "publish_bot", "rollback_bot", "delete_bot",
+    "request_bot_token", "request_client_secret", "request_bot_secret", "request_install",
+    "add_channel", "add_all_channels", "uninstall", "list_apps", "switch_app", "remove_app",
+    "update_app_profile", "set_app_pictures", "enable_message_content", "enable_server_members",
+    "set_bot_profile", "draw_picture", "save_file", "set_made_with",
+    "template_updates", "update_templates", "undo_template_update",
+    "pick_test_server", "post_hello", "search_voices", "report_issue",
+    "check", "save", "preview", "preview_ui", "preview_data", "preview_transcript", "read_test_server", "logs", "failures",
+  ]) {
+    assert.equal(names.has(expected), true, `${expected} should be present in toolServerV2`);
+  }
+});
+
+test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforces LocalEndUserCredits, and settles costUsd", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
+  const botId = "b_mgr_v2_1";
+  const repoId = "repo_bot_1";
+  const managerAgentId = "agt_mgr_1";
+  const builderAgentId = "agt_builder_1";
+  const managerToolsUrl = PUBLIC_URL + BUILDER_V2_MANAGER_TOOLS_PATH;
+
+  await db.query("insert into users (id, name) values ($1, 'Alice')", [OWNER]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'helper')", [botId]);
+  await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $2, $3)", [botId, OWNER, repoId]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v2', $2)", [OWNER, builderAgentId]);
+
+  const credits = new EndUserCredits({
+    db,
+    camelRun: { url: "https://unused.invalid", apiKey: "unused" },
+    builderDailyUsd: 1.5,
+    botDailyUsd: 0.45,
+    decideDailyUsd: 0.25,
+    triageDailyUsd: 10,
+    local: true,
+  });
+  await credits.configure();
+
+  const definitionsUpserted: Array<{ slug: string; body: any }> = [];
+  const agentsUpserted: Array<{ key: string; body: any }> = [];
+  const runsStarted: Array<{ agent: string; body: any }> = [];
+  const noticesReceived: Array<{ prompt: string; idempotencyKey: string }> = [];
+  let runStatus: "running" | "completed" = "running";
+  let lastIdempotencyKey = "";
+  const nativeRunId = "run_mgr_101";
+
+  const fetchV2: typeof fetch = async (input, init) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+    if (url.pathname.endsWith("/.well-known/jwks.json")) return runtime.fetch(input, init);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+
+    if (method === "PUT" && url.pathname.startsWith("/v2/definitions/")) {
+      const slug = decodeURIComponent(url.pathname.slice("/v2/definitions/".length));
+      definitionsUpserted.push({ slug, body });
+      return Response.json({ slug });
+    }
+    if (method === "PUT" && url.pathname.startsWith("/v2/agents/")) {
+      const key = decodeURIComponent(url.pathname.slice("/v2/agents/".length));
+      agentsUpserted.push({ key, body });
+      return Response.json({ id: managerAgentId, key, repoId: body.repoId });
+    }
+    if (method === "POST" && url.pathname === `/v2/agents/${managerAgentId}/runs`) {
+      runsStarted.push({ agent: managerAgentId, body });
+      lastIdempotencyKey = body.idempotencyKey;
+      return Response.json({
+        id: nativeRunId,
+        agentId: managerAgentId,
+        actor: body.actor,
+        idempotencyKey: body.idempotencyKey,
+        startedAt: Date.now(),
+        status: "queued",
+        text: "",
+        output: null,
+        batchedInto: null,
+        inputs: [],
+        usage: { costUsd: 0 },
+        error: null,
+      });
+    }
+    if (method === "GET" && url.pathname === `/v2/agents/${managerAgentId}/runs/${encodeURIComponent(lastIdempotencyKey)}`) {
+      return Response.json({
+        id: nativeRunId,
+        agentId: managerAgentId,
+        actor: OWNER,
+        idempotencyKey: lastIdempotencyKey,
+        startedAt: Date.now() - 1000,
+        status: runStatus,
+        text: runStatus === "completed" ? "All done" : "",
+        output: runStatus === "completed"
+          ? { summary: "Added /ping command", saved: true, checks: "passed", questions: [], objective: "Keep /ping working" }
+          : null,
+        batchedInto: null,
+        inputs: [],
+        usage: { costUsd: runStatus === "completed" ? 0.12 : 0 },
+        error: null,
+      });
+    }
+    if (method === "POST" && url.pathname === `/v2/agents/${builderAgentId}/runs`) {
+      noticesReceived.push({ prompt: body.prompt, idempotencyKey: body.idempotencyKey });
+      return Response.json({
+        id: "run_notice_1",
+        agentId: builderAgentId,
+        actor: body.actor,
+        idempotencyKey: body.idempotencyKey,
+        startedAt: Date.now(),
+        status: "queued",
+        text: "",
+        output: null,
+        batchedInto: null,
+        inputs: [],
+        usage: { costUsd: 0 },
+        error: null,
+      });
+    }
+    if (method === "GET" && url.pathname === `/v2/repos/${repoId}/read-all`) {
+      return Response.json({
+        commit: "sha_head_1",
+        files: [{ path: "bot.ts", size: 42, mode: 0o644, hash: "h1", binary: false, content: "export const manifest = { name: 'helper' };", base64: null }],
+      });
+    }
+    assert.fail(`Unexpected fetch: ${method} ${url.pathname}${url.search}`);
+  };
+
+  const builder = new Builder({
+    db,
+    bots: {
+      list: async () => [],
+      check: async () => ({ ok: true, problems: [], handlers: [], manifest: { name: "helper" } }),
+    } as never,
+    auth: {} as never,
+    credits,
+    publicUrl: PUBLIC_URL,
+    v2Model: "azure/gpt-6.2-sol",
+    camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
+    v2Tenant: V2_TENANT,
+  });
+
+  // Send a brief via BotManagers.
+  const sent = await builder.managers.send({
+    bot: { id: botId, name: "helper" },
+    owner: OWNER,
+    person: { id: OWNER, name: "Alice" },
+    builderAgent: builderAgentId,
+    builderRequest: "req_builder_1",
+    task: "Add a /ping command",
+    words: "add a /ping command please",
+    callKey: "call_1",
+  });
+
+  assert.equal(sent.brief.agent, managerAgentId);
+  // Verified v2 definition was upserted with native files builtins + manager MCP server.
+  assert.equal(definitionsUpserted.length, 1);
+  assert.equal(definitionsUpserted[0]!.slug, managerDefinitionKey(PUBLIC_URL));
+  assert.deepEqual(definitionsUpserted[0]!.body.builtins, ["files", "human", "web_search", "web_fetch"]);
+  assert.equal(definitionsUpserted[0]!.body.mcpServers[0].url, managerToolsUrl);
+  assert.equal(definitionsUpserted[0]!.body.model, "azure/gpt-6.2-sol");
+
+  // Verified v2 manager agent bound directly to bot's CamelFS repoId and stored in bot_managers.v2_agent.
+  assert.equal(agentsUpserted.length, 1);
+  assert.equal(agentsUpserted[0]!.key, managerKey(PUBLIC_URL, botId));
+  assert.equal(agentsUpserted[0]!.body.repoId, repoId);
+  assert.equal(agentsUpserted[0]!.body.definition, managerDefinitionKey(PUBLIC_URL));
+  const { rows: [mgrRow] } = await db.query("select agent, v2_agent from bot_managers where bot = $1", [botId]);
+  assert.deepEqual(mgrRow, { agent: managerAgentId, v2_agent: managerAgentId });
+
+  // Verified run started with whileRunning: "queue" and spendLimitUsd capped to local credit allowance ($1.50).
+  assert.equal(runsStarted.length, 1);
+  assert.equal(runsStarted[0]!.body.whileRunning, "queue");
+  assert.equal(runsStarted[0]!.body.spendLimitUsd, 1.5);
+  assert.equal(runsStarted[0]!.body.actor, OWNER);
+
+  // Verified managerToolServerV2 accepts signed v2 manager tool JWT using native run ID (`req: run_mgr_101`).
+  const mgrToken = await runtime.token(
+    { subject: OWNER, agent: managerAgentId, tenant: V2_TENANT.tenantId, context: { builder: "manager", bot: botId } },
+    managerToolsUrl,
+    { claims: { req: nativeRunId } },
+  );
+  const mgrListReq = new Request(managerToolsUrl, {
+    method: "POST",
+    headers: { authorization: `Bearer ${mgrToken}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  const mgrListRes = await builder.managerToolServerV2(mgrListReq);
+  assert.equal(mgrListRes.status, 200);
+  const mgrToolNames = new Set<string>((await mgrListRes.json()).result.tools.map((t: { name: string }) => t.name));
+  assert.equal(mgrToolNames.has("check"), true);
+  assert.equal(mgrToolNames.has("save"), true);
+  assert.equal(mgrToolNames.has("preview"), true);
+  assert.equal(mgrToolNames.has("publish_bot"), false);
+  assert.equal(mgrToolNames.has("read_draft_file"), false);
+
+  // Verify manager can call `check` using its native run ID (`req: run_mgr_101`).
+  const checkReq = new Request(managerToolsUrl, {
+    method: "POST",
+    headers: { authorization: `Bearer ${mgrToken}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "check", arguments: { bot: botId } } }),
+  });
+  const checkRes = await builder.managerToolServerV2(checkReq);
+  assert.equal(checkRes.status, 200);
+  const checkJson = await checkRes.json();
+  assert.equal(checkJson.result.isError, undefined);
+
+  // Complete the run and step() -> settles $0.12 into LocalEndUserCredits & delivers <bot-manager> notice.
+  runStatus = "completed";
+  const done = await builder.managers.step(sent.brief.id, 0);
+  assert.equal(done, true);
+  assert.equal(noticesReceived.length, 1);
+  const parsedNotice = readManagerAnswer(noticesReceived[0]!.prompt);
+  assert.equal(parsedNotice?.summary, "Added /ping command");
+
+  // Local credits debited $0.12 -> remaining is $1.38.
+  const remAfter = await credits.remaining(OWNER, BUILDER_BUCKET);
+  assert.ok(Math.abs(remAfter.rawUsd - 1.38) < 1e-6, `Expected 1.38 remaining, got ${remAfter.rawUsd}`);
+
+  // Objective recorded on bot_managers.
+  const { rows: [objRow] } = await db.query("select objective from bot_managers where bot = $1", [botId]);
+  assert.equal(objRow.objective, "Keep /ping working");
+
+  // Exhaust credits -> next brief is refused immediately without calling /v2/agents/.../runs!
+  await credits.debit(OWNER, BUILDER_BUCKET, 1.38, "exhaust-test");
+  const refusedBrief = await builder.managers.send({
+    bot: { id: botId, name: "helper" },
+    owner: OWNER,
+    person: { id: OWNER, name: "Alice" },
+    builderAgent: builderAgentId,
+    builderRequest: "req_builder_2",
+    task: "Add /pong command",
+    words: null,
+    callKey: "call_2",
+  });
+  assert.equal(runsStarted.length, 1); // no second run started!
+  const state = await builder.managers.state(OWNER, refusedBrief.brief.id);
+  assert.equal(state?.status, "failed");
+});
+
+test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing agents when creditsNote or model changes", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ($1, 'Def Owner')", [OWNER]);
+
+  const defCalls: Array<{ slug: string; body: any }> = [];
+  const agentCalls: Array<{ key: string; body: any }> = [];
+  const fetchV2: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (method === "PUT" && url.pathname.startsWith("/v2/definitions/")) {
+      defCalls.push({ slug: decodeURIComponent(url.pathname.slice("/v2/definitions/".length)), body });
+      return Response.json({ slug: decodeURIComponent(url.pathname.slice("/v2/definitions/".length)) });
+    }
+    if (method === "PUT" && url.pathname === `/v2/agents/${userAgentKey(PUBLIC_URL, OWNER)}`) {
+      agentCalls.push({ key: userAgentKey(PUBLIC_URL, OWNER), body });
+      return Response.json({ id: "agt_def_1" });
+    }
+    if (method === "PUT" && url.pathname === "/v2/agents/agt_def_1/repo") {
+      return Response.json({ repoId: "repo_def_1" });
+    }
+    assert.fail(`Unexpected ${method} ${url.pathname}`);
+  };
+
+  // Deploy 1: model A, with paidCredits (includes creditsNote).
+  const deploy1 = new Builder({
+    db, bots: {} as never, auth: {} as never, credits: { options: { allowances: { builder: 2, "bot:*": 1 } } } as never,
+    publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.2-sol",
+    paidCredits: { applicationId: "123456789012345678" } as never,
+    camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
+    v2Tenant: V2_TENANT, v2New: true,
+  });
+  await deploy1.ensureAgent(OWNER);
+  assert.equal(defCalls.length, 1);
+  assert.equal(defCalls[0]!.slug, definitionKey(PUBLIC_URL));
+  assert.match(defCalls[0]!.body.instructions, /work_on_bot/);
+  assert.match(defCalls[0]!.body.instructions, /Credits are bought in Discord/);
+  assert.equal(agentCalls.length, 1);
+  assert.equal(agentCalls[0]!.body.definition, definitionKey(PUBLIC_URL));
+
+  // Deploy 2: model changed -> existing v2 agent is synced automatically on next ensureAgent!
+  const deploy2 = new Builder({
+    db, bots: {} as never, auth: {} as never, credits: { options: { allowances: { builder: 2, "bot:*": 1 } } } as never,
+    publicUrl: PUBLIC_URL, v2Model: "openai/gpt-5",
+    paidCredits: { applicationId: "123456789012345678" } as never,
+    camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
+    v2Tenant: V2_TENANT, v2New: true,
+  });
+  await deploy2.ensureAgent(OWNER);
+  assert.equal(defCalls.length, 2);
+  assert.equal(defCalls[1]!.body.model, "openai/gpt-5");
+  assert.equal(agentCalls.length, 2);
+  assert.equal(agentCalls[1]!.body.model, "openai/gpt-5");
+});
