@@ -35,6 +35,11 @@
  *   none, its server; for another camel bot's message, that bot) that Discord refused
  *   MEMBER_INVALID_MAX times in the window, a tenth of the bot's ceiling, fail at once until those age out, whatever
  *   the channels, threads or content: one member can't take the bot offline for everyone else.
+ * - Traffic that isn't a bot's (guardedFetch, 2026-11-21): sign-ins, installs and the authorizations of bots' own apps
+ *   call Discord with an app's client secret or a person's token, outside DiscordRest. Each path is a class of its own
+ *   (`who`: web-signin, install, public-install, bot-authorizations, app-secrets, app-lookups, roblox-link), held at
+ *   BOT_INVALID_MAX as a bot is, and per `actor` (the person, link or bot whose doing it is) at MEMBER_INVALID_MAX: a
+ *   flood of dead codes or a wrong secret on one holds that class or that person, never the node's bots.
  *
  * Essential: an interaction's responses (routeOf's `interaction`) and what keeps the gateway connected
  * (RequestOptions.essential).
@@ -297,6 +302,22 @@ export function takeDiscordResponses(): DiscordResponses {
   const taken = counts;
   counts = none();
   return taken;
+}
+
+/**
+ * fetch, for a request to Discord that isn't a bot's (above): the guard asked first under the class `who` and `actor`
+ * (when one is known: the person, link or bot whose doing it is), and Discord's answer counted for both. Held, it
+ * rejects with DiscordHeldError before anything is sent, as a network failure rejects, so each caller's handling of
+ * one is unchanged. `route` names the call without ids or tokens (`POST /oauth2/token`): it is counted and logged.
+ */
+export async function guardedFetch(guard: { who: string; route: string; actor?: string | null }, url: string, init: RequestInit, send: typeof fetch = globalThis.fetch): Promise<Response> {
+  const { who, route } = guard, actor = guard.actor || undefined;
+  discordRoom(route, who, false, actor ? { target: route, route, actor } : undefined);
+  const response = await send(url, init);
+  const scope = response.headers.get("x-ratelimit-scope");
+  noteDiscordResponse(response.status, scope, route, who);
+  if (actor && (response.status === 401 || response.status === 403 || (response.status === 429 && scope !== "shared"))) notePersonRefusal(who, actor);
+  return response;
 }
 
 /** Forgets the guard's windows and the other nodes' count (tests). */

@@ -31,6 +31,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { Snowflake } from "../types.ts";
 import { Permissions, isSnowflake } from "./api.ts";
+import { guardedFetch } from "./invalid-requests.ts";
 
 export const BOT_PERMISSIONS =
   Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_IN_THREADS | Permissions.EMBED_LINKS | Permissions.READ_MESSAGE_HISTORY | Permissions.ADD_REACTIONS;
@@ -249,10 +250,21 @@ export interface InstalledGuild {
 }
 
 /**
+ * Whose install a call to Discord is, for the guard on its refused requests (invalid-requests.ts guardedFetch): `install`
+ * for a bot's owner's link (`actor`: the owner it was made for), `public-install` for a public link's (`actor`: the
+ * link). A flood through one holds that class, or that owner or link, and never the node's bots.
+ */
+export interface InstallGuard {
+  who: "install" | "public-install";
+  actor?: string | null;
+}
+
+/**
  * Exchange the code. With the `bot` scope, Discord's token response names the guild the bot joined (the full guild),
  * which is the one to trust; with `identify`, the access token tells who installed it. `legacyWebhook`: a link made
  * before `webhook.incoming` was dropped (they live 30 minutes) still brings the webhook Discord made in the channel
- * picked on its screen; the caller deletes it (deleteInstallWebhook) and may take that channel as picked.
+ * picked on its screen; the caller deletes it (deleteInstallWebhook) and may take that channel as picked. Held by the
+ * guard (`guard`, by default an owner's `install`), it rejects with DiscordHeldError, as Discord not answering does.
  */
 export async function completeInstall(options: {
   clientId: Snowflake;
@@ -263,10 +275,12 @@ export async function completeInstall(options: {
   guildId: Snowflake;
   apiBase?: string;
   timeoutMs?: number;
+  guard?: InstallGuard;
 }): Promise<{ guildId: Snowflake; guildName: string | null; guild: InstalledGuild; permissions: bigint | null; installer: { id: Snowflake; name: string } | null; legacyWebhook: LegacyWebhook | null }> {
   const base = (options.apiBase ?? "https://discord.com/api/v10").replace(/\/$/, "");
   const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000);
-  const response = await fetch(`${base}/oauth2/token`, {
+  const guard = options.guard ?? { who: "install" };
+  const response = await guardedFetch({ ...guard, route: "POST /oauth2/token" }, `${base}/oauth2/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${Buffer.from(`${options.clientId}:${options.clientSecret}`).toString("base64")}` },
     body: new URLSearchParams({ grant_type: "authorization_code", code: options.code, redirect_uri: options.redirectUri }),
@@ -299,7 +313,7 @@ export async function completeInstall(options: {
   }
   let installer: { id: Snowflake; name: string } | null = null;
   if (token.access_token) {
-    const me = await fetch(`${base}/users/@me`, { headers: { authorization: `Bearer ${token.access_token}` }, signal });
+    const me = await guardedFetch({ ...guard, route: "GET /users/@me" }, `${base}/users/@me`, { headers: { authorization: `Bearer ${token.access_token}` }, signal });
     if (me.ok) {
       const user = (await me.json()) as { id: string; username: string; global_name?: string | null };
       installer = { id: user.id, name: user.global_name || user.username };
@@ -324,9 +338,11 @@ export interface LegacyWebhook {
  * it would only leave a credential to guard and an extra entry in the channel's Integrations. Its token authorizes the
  * delete; a failure is the caller's to log.
  */
-export async function deleteInstallWebhook(webhook: { id: Snowflake; token: string }, options: { apiBase?: string; timeoutMs?: number } = {}): Promise<void> {
+export async function deleteInstallWebhook(webhook: { id: Snowflake; token: string }, options: { apiBase?: string; timeoutMs?: number; guard?: InstallGuard } = {}): Promise<void> {
   const base = (options.apiBase ?? "https://discord.com/api/v10").replace(/\/$/, "");
-  const response = await fetch(`${base}/webhooks/${webhook.id}/${encodeURIComponent(webhook.token)}`, { method: "DELETE", signal: AbortSignal.timeout(options.timeoutMs ?? 10_000) });
+  // Its route names no id or token: it is counted and logged.
+  const response = await guardedFetch({ ...(options.guard ?? { who: "install" }), route: "DELETE /webhooks/:id/:token" }, `${base}/webhooks/${webhook.id}/${encodeURIComponent(webhook.token)}`,
+    { method: "DELETE", signal: AbortSignal.timeout(options.timeoutMs ?? 10_000) });
   // Gone already (the user deleted it, say) is as good.
   if (!response.ok && response.status !== 404) throw new Error(`Discord didn't delete the install webhook (${response.status})`);
 }

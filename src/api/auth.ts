@@ -5,7 +5,7 @@ import type { CreatorStatus } from "../shared/creators.ts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import { isSnowflake } from "../discord/api.ts";
-import { DiscordHeldError, discordRoom, noteDiscordResponse, notePersonRefusal } from "../discord/invalid-requests.ts";
+import { DiscordHeldError, discordRoom, guardedFetch, noteDiscordResponse, notePersonRefusal } from "../discord/invalid-requests.ts";
 import type { BotJourney } from "../journey/journey.ts";
 import { emailOf, type MeEmail } from "./contact-email.ts";
 import { ApiError, cookies } from "./http.ts";
@@ -314,8 +314,13 @@ export class Auth {
     return cookies(request)[HOLD_COOKIE] === undefined ? null : `${HOLD_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
   }
 
-  private async token(params: Record<string, string>, client: DiscordSigninClient = this.config): Promise<Tokens> {
-    const response = await fetch(`${this.apiBase}/oauth2/token`, {
+  /**
+   * POST /oauth2/token: a sign-in's code exchanged, or a session's tokens refreshed (`actor`: whose they are). Through
+   * the guard as `web-signin`: a flood of refusals holds sign-ins at 1,000 in ten minutes (one person's refreshes at
+   * 100), before the node's 1,500 would stop the bots; held, it fails as Discord not answering does.
+   */
+  private async token(params: Record<string, string>, client: DiscordSigninClient = this.config, actor?: string): Promise<Tokens> {
+    const response = await guardedFetch({ who: "web-signin", route: "POST /oauth2/token", actor }, `${this.apiBase}/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, ...params }),
@@ -713,7 +718,7 @@ export class Auth {
       if (!tokens.refresh) throw new ApiError(401, "unauthenticated", "Sign in again");
       const client = refreshClient(this.config, this.config.legacyClient, tokens.clientId);
       if (!client) throw new ApiError(401, "unauthenticated", "Sign in again");
-      tokens = await this.token({ grant_type: "refresh_token", refresh_token: tokens.refresh }, client);
+      tokens = await this.token({ grant_type: "refresh_token", refresh_token: tokens.refresh }, client, session.user.id);
       sealed = this.encrypt(tokens);
       await this.config.db.query("update sessions set discord_tokens = $2 where id = $1", [session.id, sealed]);
     }

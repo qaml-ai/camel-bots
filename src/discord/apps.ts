@@ -22,6 +22,7 @@ import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
+import { guardedFetch } from "./invalid-requests.ts";
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, type ActivityType, type Presence, type PresenceStatus } from "./gateway.ts";
 import { BOT_PERMISSIONS, grantUrl } from "./install.ts";
 import { newNameRefusal } from "../shared/known-names.ts";
@@ -155,11 +156,15 @@ export interface AppGateway {
 /** What a client secret is sealed under: not the token's, so neither opens as the other. */
 const secretContext = (applicationId: Snowflake) => `${applicationId}:client-secret`;
 
-/** Whether Discord takes `secret` as the app's client secret: a client_credentials grant, whose token is thrown away. */
-export async function checkClientSecret(applicationId: Snowflake, secret: string, apiBase = "https://discord.com/api/v10"): Promise<void> {
+/**
+ * Whether Discord takes `secret` as the app's client secret: a client_credentials grant, whose token is thrown away.
+ * A wrong secret is a 401, so the guard counts these as `app-secrets`, by `owner` (who pasted it): one person retrying
+ * wrong secrets is held alone, never the node's bots; held, it fails as Discord not answering does.
+ */
+export async function checkClientSecret(applicationId: Snowflake, secret: string, apiBase = "https://discord.com/api/v10", owner?: string): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(`${apiBase.replace(/\/$/, "")}/oauth2/token`, {
+    response = await guardedFetch({ who: "app-secrets", route: "POST /oauth2/token", actor: owner }, `${apiBase.replace(/\/$/, "")}/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${Buffer.from(`${applicationId}:${secret}`).toString("base64")}` },
       body: new URLSearchParams({ grant_type: "client_credentials", scope: "identify" }),
@@ -348,12 +353,12 @@ export type AppLookup = "exists" | "unknown" | "unsure";
 /**
  * Ask Discord whether an application exists, without a token: GET /applications/<id>/rpc answers any app's public
  * profile, and 404 with code 10002 (Unknown Application) for one that doesn't exist (deleted). Anything else (no
- * answer, a rate limit, a 5xx, a 404 without that code) is `unsure`.
+ * answer, a rate limit, a 5xx, a 404 without that code, the guard holding `app-lookups`) is `unsure`.
  */
 export async function lookupApplication(applicationId: Snowflake, apiBase = "https://discord.com/api/v10"): Promise<AppLookup> {
   let response: Response;
   try {
-    response = await fetch(`${apiBase.replace(/\/$/, "")}/applications/${applicationId}/rpc`, { signal: AbortSignal.timeout(10_000) });
+    response = await guardedFetch({ who: "app-lookups", route: "GET /applications/:id/rpc" }, `${apiBase.replace(/\/$/, "")}/applications/${applicationId}/rpc`, { signal: AbortSignal.timeout(10_000) });
   } catch {
     return "unsure";
   }
@@ -857,7 +862,7 @@ export class DiscordApps {
     if (secret !== null) {
       const clean = secret.trim();
       if (!/^[A-Za-z0-9_-]{16,128}$/.test(clean)) throw new AppError("invalid_secret", 400, "That isn't a client secret: copy it from the OAuth2 page of your app in Discord's developer portal.");
-      await checkClientSecret(applicationId, clean, this.#options.apiBase);
+      await checkClientSecret(applicationId, clean, this.#options.apiBase, owner);
       sealed = await this.#options.vault.seal(secretContext(applicationId), clean);
     }
     await this.#options.db.query("update discord_apps set client_secret = $2, updated_at = now() where application_id = $1", [applicationId, sealed]);

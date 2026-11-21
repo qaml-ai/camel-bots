@@ -1,0 +1,249 @@
+// Discord calls that aren't a bot's (web sign-in, installs, own apps' authorizations, client-secret checks, app lookups,
+// the Roblox link's Discord step) go through the invalid-request guard, each path as a class of its own
+// (invalid-requests.ts guardedFetch): a flood of refusals on one holds that class, or that person, link or bot, and
+// never the node's bots. Held, a call fails as Discord not answering does, and nothing is sent.
+import { test, after, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { Auth, SigninError } from "../src/api/auth.ts";
+import { robloxLinkPages } from "../src/api/roblox-link.ts";
+import { AppError, checkClientSecret, lookupApplication } from "../src/discord/apps.ts";
+import { AuthorizationError, BotAuthorizations, type AuthorizeClaim } from "../src/discord/authorizations.ts";
+import { InstallExchangeError, completeInstall, deleteInstallWebhook } from "../src/discord/install.ts";
+import {
+  BOT_INVALID_MAX, MEMBER_INVALID_MAX, DiscordHeldError, discordRoom, guardedFetch, noteDiscordResponse, resetDiscordGuard, takeDiscordResponses,
+} from "../src/discord/invalid-requests.ts";
+import { FakeRest } from "./discord/fakes.ts";
+
+const APP = "500000000000000001";
+const GUILD = "100000000000000001";
+const fake = await new FakeRest().start();
+after(() => fake.stop());
+afterEach(() => { resetDiscordGuard(); takeDiscordResponses(); fake.handler = () => undefined; });
+
+/** An address nothing listens on: a request to it fails as Discord not answering does. */
+const closed = await new Promise<string>(resolve => {
+  const server = createServer().listen(0, "127.0.0.1", () => {
+    const { port } = server.address() as AddressInfo;
+    server.close(() => resolve(`http://127.0.0.1:${port}/api/v10`));
+  });
+});
+
+/** A class full: BOT_INVALID_MAX refusals in the window. */
+const flood = (who: string, route = "POST /oauth2/token") => { for (let i = 0; i < BOT_INVALID_MAX; i++) noteDiscordResponse(401, null, route, who); };
+const sent = () => fake.requests.length;
+/** The node's bots go on: a bot's request may still go out. */
+const botsGoOn = () => assert.doesNotThrow(() => discordRoom("POST /channels/1/messages", "bot-1", false));
+const form = (body: unknown) => new URLSearchParams(String(body));
+
+test("guardedFetch: no flood, Discord's answer as it came, counted for its class", async () => {
+  const response = await guardedFetch({ who: "web-signin", route: "GET /users/@me" }, `${fake.url}/users/@me`, {}, async () => Response.json({ id: "1" }));
+  assert.deepEqual(await response.json(), { id: "1" });
+  const counted = takeDiscordResponses();
+  assert.deepEqual([counted.responses, counted.invalid, counted.held, counted.botHeld], [1, 0, 0, 0]);
+});
+
+test("guardedFetch: a burst of 401s on one class holds that class alone, sending nothing", async () => {
+  let calls = 0;
+  const refused = async () => { calls++; return new Response(null, { status: 401 }); };
+  for (let i = 0; i < BOT_INVALID_MAX; i++) await guardedFetch({ who: "install", route: "POST /oauth2/token" }, "http://discord.test/oauth2/token", {}, refused);
+  await assert.rejects(guardedFetch({ who: "install", route: "POST /oauth2/token" }, "http://discord.test/oauth2/token", {}, refused), DiscordHeldError);
+  assert.equal(calls, BOT_INVALID_MAX, "held before sending");
+  botsGoOn();
+  assert.doesNotThrow(() => discordRoom("POST /oauth2/token", "web-signin", false), "another class goes on");
+  const counted = takeDiscordResponses();
+  assert.deepEqual([counted.unauthorized, counted.botHeld, counted.held, counted.routes["POST /oauth2/token"]], [BOT_INVALID_MAX, 1, 0, BOT_INVALID_MAX]);
+});
+
+test("guardedFetch: one person's refusals hold that person alone; a shared 429 isn't theirs", async () => {
+  const answer = (status: number, scope?: string) => async () => new Response(null, { status, headers: scope ? { "x-ratelimit-scope": scope } : {} });
+  const as = (actor: string) => ({ who: "app-secrets", route: "POST /oauth2/token", actor });
+  for (let i = 0; i < 50; i++) await guardedFetch(as("ana"), "http://discord.test/", {}, answer(429, "shared"));
+  for (let i = 0; i < MEMBER_INVALID_MAX - 1; i++) await guardedFetch(as("ana"), "http://discord.test/", {}, answer(i % 2 ? 401 : 429, "user"));
+  await guardedFetch(as("ana"), "http://discord.test/", {}, answer(200));
+  await guardedFetch(as("ana"), "http://discord.test/", {}, answer(403));
+  const held = await guardedFetch(as("ana"), "http://discord.test/", {}, answer(200)).catch(error => error);
+  assert.ok(held instanceof DiscordHeldError);
+  assert.equal(held.scope, "member");
+  // Someone else, the class and the bots go on.
+  assert.equal((await guardedFetch(as("ben"), "http://discord.test/", {}, answer(200))).status, 200);
+  botsGoOn();
+});
+
+/** Auth over a fake database: one sign-in's state, and sessions' sealed tokens by id. */
+function signinAuth(apiBase: string) {
+  const sessions = new Map<string, string>();
+  const auth = new Auth({
+    publicUrl: "https://bots.test", clientId: APP, clientSecret: "signin-secret", sessionSecret: "x".repeat(32), apiBase,
+    db: {
+      query: async (sql: string, args: unknown[]) => {
+        if (sql.startsWith("delete from oauth_states")) return { rows: [{ verifier: "v".repeat(43), next: null, idea_prompt: null, idea_ref: null, journey_visitor_id: null, terms_version: null, start: null, referral_code: null }] };
+        if (sql.startsWith("select discord_tokens")) return { rows: [{ discord_tokens: sessions.get(args[0] as string) }] };
+        if (sql.startsWith("update sessions set discord_tokens")) { sessions.set(args[0] as string, args[1] as string); return { rows: [] }; }
+        throw new Error(`unexpected query: ${sql}`);
+      },
+    } as never,
+  });
+  const session = (id: string, refresh: string) => {
+    sessions.set(id, (auth as any).encrypt({ access: "expired", refresh, expiresAt: 0, clientId: APP }));
+    return { id, user: { id: `user-${id}`, name: id, avatarUrl: null } };
+  };
+  const finish = (code: string) => auth.finish(new URL(`https://bots.test/auth/discord/callback?state=${"s".repeat(32)}&code=${code}`), new Request("https://bots.test/auth/discord/callback")).catch(error => error as SigninError);
+  return { auth, session, finish };
+}
+
+test("web sign-in: held, the code exchange fails at `token` as Discord not answering does, and sends nothing", async () => {
+  const down = await signinAuth(closed).finish("code");
+  flood("web-signin");
+  const before = sent();
+  const held = await signinAuth(fake.url).finish("code");
+  assert.equal(sent(), before);
+  assert.ok(held instanceof SigninError && down instanceof SigninError);
+  assert.deepEqual([held.status, held.code, held.stage], [down.status, down.code, down.stage]);
+  assert.deepEqual([held.status, held.code, held.stage], [500, "signin_failed", "token"]);
+  botsGoOn();
+});
+
+test("web sign-in: one person's refused refreshes hold their refreshes alone", async () => {
+  fake.handler = r => r.path === "/oauth2/token"
+    ? form(r.body).get("refresh_token") === "dead" ? { status: 401, body: { error: "invalid_client" } } : { body: { access_token: "fresh", refresh_token: "next", expires_in: 3600 } }
+    : undefined;
+  const { auth, session } = signinAuth(fake.url);
+  const ana = session("ana", "dead");
+  for (let i = 0; i < MEMBER_INVALID_MAX; i++) await assert.rejects(auth.accessToken(ana), /Discord refused the sign-in \(401\)/);
+  const before = sent();
+  await assert.rejects(auth.accessToken(ana), DiscordHeldError);
+  assert.equal(sent(), before, "held before sending");
+  // Another person's refresh, and the node's bots, go on.
+  assert.equal(await auth.accessToken(session("ben", "good")), "fresh");
+  botsGoOn();
+  assert.equal(form(fake.requests.at(-1)!.body).get("client_secret"), "signin-secret");
+});
+
+const installOk = (r: { path: string; body: unknown }) => r.path === "/oauth2/token"
+  ? form(r.body).get("code") === "dead" ? { status: 401, body: { error: "invalid_client" } } : { body: { access_token: "at", guild: { id: GUILD, name: "Cafe" } } }
+  : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
+const install = (code: string, guard?: Parameters<typeof completeInstall>[0]["guard"], apiBase = fake.url) =>
+  completeInstall({ clientId: APP, clientSecret: "secret", redirectUri: "https://bots.test/r", code, guildId: GUILD, apiBase, ...(guard ? { guard } : {}) });
+
+test("installs: one owner's refused exchanges hold their installs alone; public links count apart", async () => {
+  fake.handler = installOk;
+  for (let i = 0; i < MEMBER_INVALID_MAX; i++) await assert.rejects(install("dead", { who: "install", actor: "owner-1" }), InstallExchangeError);
+  const before = sent();
+  const held = await install("good", { who: "install", actor: "owner-1" }).catch(error => error);
+  assert.equal(sent(), before, "held before sending");
+  // As Discord not answering is: not an InstallExchangeError, so the callback neither drops a secret nor says Discord refused it.
+  const down = await install("good", { who: "install", actor: "owner-3" }, closed).catch(error => error);
+  assert.ok(held instanceof DiscordHeldError && !(held instanceof InstallExchangeError) && !(down instanceof InstallExchangeError));
+  assert.equal((await install("good", { who: "install", actor: "owner-2" })).installer?.id, "300000000000000001");
+  assert.equal((await install("good", { who: "public-install", actor: "link-1" })).guildId, GUILD);
+  botsGoOn();
+});
+
+test("installs: a flood through public links holds public installs, never owners' or the bots", async () => {
+  fake.handler = installOk;
+  flood("public-install");
+  const before = sent();
+  await assert.rejects(install("good", { who: "public-install", actor: "link-1" }), DiscordHeldError);
+  await assert.rejects(deleteInstallWebhook({ id: "700000000000000001", token: "w" }, { apiBase: fake.url, guard: { who: "public-install" } }), DiscordHeldError);
+  assert.equal(sent(), before);
+  // Owners' installs (the default class) go on, and their install's /users/@me read with them.
+  assert.equal((await install("good")).installer?.name, "ana");
+  assert.deepEqual(fake.requests.slice(before).map(r => r.path), ["/oauth2/token", "/users/@me"]);
+  botsGoOn();
+});
+
+/** BotAuthorizations over a fake database and vault: bots under APP that ask for joinServers. */
+function authorizations(apiBase = fake.url) {
+  return new BotAuthorizations({
+    db: {
+      query: async (sql: string) => sql.includes("from discord_bots") ? { rows: [{ app: APP, join: true }] }
+        : sql.includes("from bot_authorizations") ? { rows: [{ app: APP, access_token: "old", refresh_token: "refresh", expires_at: new Date(0) }] } : { rows: [] },
+    } as never,
+    vault: { seal: async (_context: string, value: string) => value, open: async (_context: string, value: string) => value } as never,
+    apps: { clientSecret: async () => "secret", hasRedirect: async () => true },
+    sign: value => value, redirectUri: "https://bots.test/auth/install/callback", apiBase,
+  });
+}
+const claimFor = (bot: string): AuthorizeClaim => ({ k: "authz", b: bot, a: APP, e: Date.now() + 60_000, n: "n" });
+
+test("bot authorizations: one bot's refused exchanges hold that bot's alone, failing as Discord not answering does", async () => {
+  fake.handler = r => r.path === "/oauth2/token"
+    ? form(r.body).get("code") === "dead" ? { status: 401, body: { error: "invalid_client" } } : { body: { access_token: "at", refresh_token: "rt", expires_in: 3600, scope: "identify guilds.join" } }
+    : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
+  const store = authorizations();
+  for (let i = 0; i < MEMBER_INVALID_MAX; i++) await assert.rejects(store.complete(claimFor("bot-a"), "dead"), (error: AuthorizationError) => error.code === "invalid_client");
+  const before = sent();
+  const held = await store.complete(claimFor("bot-a"), "good").catch(error => error);
+  assert.equal(sent(), before, "held before sending");
+  const down = await authorizations(closed).complete(claimFor("bot-c"), "good").catch(error => error);
+  assert.ok(held instanceof AuthorizationError && down instanceof AuthorizationError);
+  assert.deepEqual([held.code, held.message], [down.code, down.message]);
+  assert.equal(held.code, "discord");
+  // Another bot's go on.
+  assert.equal((await store.complete(claimFor("bot-b"), "good")).user.id, "300000000000000001");
+  botsGoOn();
+});
+
+test("bot authorizations: held, a refresh fails as Discord not answering does and keeps the authorization", async () => {
+  flood("bot-authorizations");
+  const before = sent();
+  await assert.rejects(authorizations().accessToken("bot-a", APP, "300000000000000001"), (error: AuthorizationError) => error.code === "discord");
+  assert.equal(sent(), before);
+  botsGoOn();
+});
+
+test("client-secret checks: one owner retrying wrong secrets is held alone, as Discord not answering is", async () => {
+  fake.handler = r => r.path === "/oauth2/token"
+    ? String(r.headers.authorization) === `Basic ${Buffer.from(`${APP}:${"g".repeat(32)}`).toString("base64")}` ? { body: { access_token: "x" } } : { status: 401, body: { error: "invalid_client" } }
+    : undefined;
+  for (let i = 0; i < MEMBER_INVALID_MAX; i++) await assert.rejects(checkClientSecret(APP, "w".repeat(32), fake.url, "owner-1"), (error: AppError) => error.code === "invalid_secret");
+  const before = sent();
+  const held = await checkClientSecret(APP, "g".repeat(32), fake.url, "owner-1").catch(error => error);
+  const down = await checkClientSecret(APP, "g".repeat(32), closed, "owner-3").catch(error => error);
+  assert.equal(sent(), before);
+  assert.ok(held instanceof AppError && down instanceof AppError);
+  assert.deepEqual([held.code, held.status, held.message], [down.code, down.status, down.message]);
+  await checkClientSecret(APP, "g".repeat(32), fake.url, "owner-2");
+  botsGoOn();
+});
+
+test("app lookups: held, an app's lookup is `unsure` (as Discord not answering is) and sends nothing", async () => {
+  fake.handler = r => r.path === `/applications/${APP}/rpc` ? { body: { id: APP } } : undefined;
+  assert.equal(await lookupApplication(APP, fake.url), "exists");
+  assert.equal(await lookupApplication(APP, closed), "unsure");
+  flood("app-lookups", "GET /applications/:id/rpc");
+  const before = sent();
+  assert.equal(await lookupApplication(APP, fake.url), "unsure");
+  assert.equal(sent(), before);
+  botsGoOn();
+});
+
+test("the Roblox link: held, Discord's step fails as Discord not answering does, and sign-in goes on", async () => {
+  fake.handler = r => r.path === "/oauth2/token" ? { body: { access_token: "at" } } : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
+  const { auth } = signinAuth(fake.url);
+  const pages = (apiBase: string) => robloxLinkPages({
+    links: {} as never, roblox: {} as never, publicUrl: "https://bots.test", seal: value => auth.seal(value), unseal: value => auth.unseal(value),
+    discord: { clientId: APP, clientSecret: "signin-secret", apiBase, oauthBase: "https://discord.test" },
+  });
+  /** Discord's step started and back in the same browser, with a code: where the callback sends it. */
+  const back = async (apiBase: string) => {
+    const linking = pages(apiBase);
+    const start = (await linking.handle(new Request("https://bots.test/roblox/link")))!;
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const cookie = start.headers.getSetCookie().map(line => line.split(";")[0]).join("; ");
+    const url = new URL(`https://bots.test/auth/discord/callback?code=c&state=${encodeURIComponent(state)}`);
+    return (await linking.discordBack(new Request(url, { headers: { cookie } }), url, linking.claimOf(state)!)).headers.get("location");
+  };
+  assert.equal(await back(fake.url), "/roblox/link#");
+  const down = await back(closed);
+  flood("roblox-link");
+  const before = sent();
+  assert.equal(await back(fake.url), down);
+  assert.equal(down, "/roblox/link/notice?why=failed#");
+  assert.equal(sent(), before);
+  // Web sign-in's code exchange is its own class.
+  assert.doesNotThrow(() => discordRoom("POST /oauth2/token", "web-signin", false));
+  botsGoOn();
+});

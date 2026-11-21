@@ -14,11 +14,16 @@
  *   lost it) deletes it, and the bot is told they must authorize again. `used_at` moves on each use.
  * - **Deleting**: with the bot or its app (foreign keys); one whose bot moved to another app at its next use or sweep;
  *   unused for UNUSED_DAYS by `sweep` (revoked on Discord first, best effort); and `forget`.
+ * - **The guard** on Discord's refused requests (invalid-requests.ts guardedFetch): every call here counts as
+ *   `bot-authorizations`, by bot (its link, its addToServer and its sweep drive them; the person is unknown until
+ *   Discord says who they are). A bot whose app's secret was reset is held alone, never the node's bots; held, a call
+ *   fails as Discord not answering does.
  */
 
 import type { Db } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import type { RawUser } from "./api.ts";
+import { guardedFetch } from "./invalid-requests.ts";
 import type { TokenVault } from "./vault.ts";
 
 /** What Discord's screen asks for: who they are, and leave to add them to servers. */
@@ -100,10 +105,11 @@ export class BotAuthorizations {
     const { rows: [bot] } = await this.#options.db.query<{ app: string | null; join: boolean | null }>(
       "select app, (manifest->>'joinServers')::boolean as join from discord_bots where bot = $1", [claim.b]);
     if (!bot || bot.app !== claim.a || bot.join !== true) throw new AuthorizationError("This bot doesn't add people to servers any more.", "bot_changed");
-    const answer = await this.#token(claim.a, { grant_type: "authorization_code", code, redirect_uri: this.#options.redirectUri });
+    const answer = await this.#token(claim.b, claim.a, { grant_type: "authorization_code", code, redirect_uri: this.#options.redirectUri });
     const scopes = (answer.scope ?? "").split(" ").filter(Boolean);
     if (!answer.access_token || !scopes.includes("guilds.join")) throw new AuthorizationError("Discord didn't give the bot leave to add you to servers. Try the link again and allow it.", "scope_missing");
-    const me = await fetch(`${this.#api}/users/@me`, { headers: { authorization: `Bearer ${answer.access_token}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+    const me = await guardedFetch({ who: "bot-authorizations", route: "GET /users/@me", actor: claim.b }, `${this.#api}/users/@me`,
+      { headers: { authorization: `Bearer ${answer.access_token}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
     const user = me?.ok ? await me.json() as RawUser : null;
     if (!user?.id) throw new AuthorizationError("Discord didn't say who you are. Try the link again.", "identify_failed");
     await this.#store(claim.b, claim.a, user.id, answer, scopes);
@@ -133,7 +139,7 @@ export class BotAuthorizations {
     }
     let answer: TokenAnswer;
     try {
-      answer = await this.#token(app, { grant_type: "refresh_token", refresh_token: await this.#options.vault.open(context, row.refresh_token) });
+      answer = await this.#token(bot, app, { grant_type: "refresh_token", refresh_token: await this.#options.vault.open(context, row.refresh_token) });
     } catch (error) {
       // Revoked, or gone: they authorize again. Anything else (Discord down, a secret reset) leaves it for later.
       if (error instanceof AuthorizationError && error.code === "invalid_grant") {
@@ -162,7 +168,7 @@ export class BotAuthorizations {
     const { rows } = await this.#options.db.query<{ bot: string; user: string; app: string; access_token: string }>(
       `select bot, "user", app, access_token from bot_authorizations where used_at < now() - make_interval(days => $1) limit 500`, [UNUSED_DAYS]);
     for (const row of rows) {
-      await this.#revoke(row.app, await this.#options.vault.open(sealedAs(row.app, row.bot, row.user), row.access_token)).catch(() => {});
+      await this.#revoke(row.bot, row.app, await this.#options.vault.open(sealedAs(row.app, row.bot, row.user), row.access_token)).catch(() => {});
       await this.forget(row.bot, row.user);
     }
     return (moved ?? 0) + rows.length;
@@ -180,11 +186,11 @@ export class BotAuthorizations {
       [bot, app, user, scopes, access, refresh, seconds]);
   }
 
-  /** POST /oauth2/token with the app's client secret. A refusal throws AuthorizationError with Discord's error code. */
-  async #token(app: Snowflake, form: Record<string, string>): Promise<TokenAnswer> {
+  /** POST /oauth2/token with the app's client secret, for `bot`. A refusal throws AuthorizationError with Discord's error code. */
+  async #token(bot: string, app: Snowflake, form: Record<string, string>): Promise<TokenAnswer> {
     const secret = await this.#options.apps.clientSecret(app);
     if (!secret) throw new AuthorizationError("The bot's app has no client secret in camel bots any more: its owner adds it again in the bot's Settings.", "needs_client_secret");
-    const response = await fetch(`${this.#api}/oauth2/token`, {
+    const response = await guardedFetch({ who: "bot-authorizations", route: "POST /oauth2/token", actor: bot }, `${this.#api}/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${Buffer.from(`${app}:${secret}`).toString("base64")}` },
       body: new URLSearchParams(form), signal: AbortSignal.timeout(10_000),
@@ -198,10 +204,10 @@ export class BotAuthorizations {
     return body;
   }
 
-  async #revoke(app: Snowflake, token: string): Promise<void> {
+  async #revoke(bot: string, app: Snowflake, token: string): Promise<void> {
     const secret = await this.#options.apps.clientSecret(app);
     if (!secret) return;
-    await fetch(`${this.#api}/oauth2/token/revoke`, {
+    await guardedFetch({ who: "bot-authorizations", route: "POST /oauth2/token/revoke", actor: bot }, `${this.#api}/oauth2/token/revoke`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${Buffer.from(`${app}:${secret}`).toString("base64")}` },
       body: new URLSearchParams({ token, token_type_hint: "access_token" }), signal: AbortSignal.timeout(10_000),

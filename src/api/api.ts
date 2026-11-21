@@ -10,7 +10,7 @@ import type { Rewards } from "../app/rewards.ts";
 import { REWARDS } from "../shared/rewards.ts";
 import type { Referrals } from "../app/referrals.ts";
 import { z } from "zod";
-import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
+import { ALL_CHANNELS, AppError, DiscordHeldError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { changesVia } from "./bot-changes.ts";
 import { PublicLinks, LINK_OFF, publicTextTooLong } from "./public-links.ts";
@@ -729,12 +729,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const redirect = readInstallRedirect(url, state);
       if (!redirect.ok) return publicFailed(redirect.error);
       if (claim.g && claim.g !== redirect.guildId) return publicFailed("The server changed. Start again.");
+      // Anyone can open a public link: its installs count apart from owners' for the guard, by link.
+      const guard = { who: "public-install", actor: claim.c } as const;
       const installed = await completeInstall({ ...config.discord, clientId: config.discord.clientId, clientSecret: config.discord.clientSecret,
-        redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId });
+        redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, guard });
       const { guildId, guild, legacyWebhook } = installed;
       // Exchange first, then check again: the maker may have turned it off while Discord was open.
       await links.allowed(claim.c, guildId);
-      if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, config.discord).catch(() => {});
+      if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, { ...config.discord, guard }).catch(() => {});
       const was = await directory.isInstalled(guildId);
       const union = await sharedAppPermissions(links.db, guildId, [], [row.bot], true);
       const ticked = (installed.permissions ?? 0n) & BigInt(claim.a);
@@ -802,6 +804,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return fail(redirect.error);
     }
     const discord = config.discord.apiBase ? { apiBase: config.discord.apiBase } : {};
+    // Owners' installs count for the guard by the owner the link was made for (sealed in its state).
+    const guard = { who: "install", actor: claim.u } as const;
     // The bot's own app: the code is its app's, exchanged with its client secret.
     const app = claim.a;
     let installed: Awaited<ReturnType<typeof completeInstall>>;
@@ -811,7 +815,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         failed("client_secret_missing");
         return fail("The app's client secret was removed. Add it again in the bot's Settings, or pick the channel in camel bots.");
       }
-      installed = await completeInstall({ clientId: app ?? config.discord.clientId, clientSecret, redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, ...discord });
+      installed = await completeInstall({ clientId: app ?? config.discord.clientId, clientSecret, redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, ...discord, guard });
     } catch (error) {
       if (error instanceof InstallExchangeError) {
         failed("exchange", { discordStatus: error.status, code: error.code, redirectUri: installRedirect });
@@ -821,7 +825,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
           return fail("Discord stopped accepting the app's client secret (was it reset?). Add the new one in the bot's Settings, or pick the channel in camel bots.");
         }
       } else failed("exchange", { error: (error as Error).message });
-      return fail((error as Error).message);
+      // Held by the guard (Discord refused too many installs just now): its own words are about bots.
+      return fail(error instanceof DiscordHeldError ? "Discord is busy right now. Try again in a few minutes." : (error as Error).message);
     }
     // Another browser than it started in: the Discord account that authorized must be the bot's owner's.
     if (!owner && installed.installer?.id !== claim.u) {
@@ -834,7 +839,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       await directory.guildInstalled(guildId, installed.guildName ?? "").catch(error => failed("guild_installed", { guild: guildId, error: (error as Error).message }));
     }
     // A link made before webhook.incoming was dropped: its webhook goes, and the channel picked on Discord's screen counts.
-    if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, discord).catch(error => failed("webhook_delete", { guild: guildId, channel: legacyWebhook.channelId, error: (error as Error).message }));
+    if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, { ...discord, guard }).catch(error => failed("webhook_delete", { guild: guildId, channel: legacyWebhook.channelId, error: (error as Error).message }));
     const steps = await bots.nextSteps(bot).catch(() => ({ needsChannel: true, voice: null }));
     const server = guild.name ?? "your server";
     const botPage = `/bots/${encodeURIComponent(bot)}`;
