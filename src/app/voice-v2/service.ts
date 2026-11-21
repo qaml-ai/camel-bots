@@ -8,7 +8,7 @@ import { lockPublicBot } from "../../discord/public-consent.ts";
 import type { BotEvent, Snowflake, VoiceRecording } from "../../types.ts";
 import type { ObjectStore } from "../../storage/object-store.ts";
 import { callVoice } from "../../shared/voices.ts";
-import { botCredit, creditRefused, noteCreditRefusal, type EndUserCredits } from "../credits.ts";
+import { botCredit, creditError, creditRefused, noteCreditRefusal, type EndUserCredits } from "../credits.ts";
 import { limitHit } from "../../ops/limit-hits.ts";
 import { INTERNAL_SECRET_HEADER } from "../dispatcher.ts";
 import { AUTO_JOIN, savedVoice, sharedAppBusy, type VoiceCalls, type Link, type VoiceOptions, type VoiceRequest, recordingNotice } from "../voice.ts";
@@ -183,6 +183,14 @@ export class VoiceService {
     const provider = (typeof voice === "object" ? voice.provider : undefined) ?? "openai";
     if (provider !== "openai" && provider !== "elevenlabs") throw new HostError("Voice v2 currently supports OpenAI and ElevenLabs voices");
     const selectedVoice = provider === "elevenlabs" && typeof voice === "object" ? voice.id : callVoice(typeof voice === "string" ? voice : voice.id);
+    if (this.deps.credits?.isLocal && request.subject && request.bucket) {
+      const refused = await this.deps.credits.refusal(request.subject, request.bucket);
+      if (refused) {
+        if (request.since !== undefined) await noteCreditRefusal(this.db, bot, request.since, creditError(refused));
+        limitHit("ai_budget", bot, null);
+        throw new HostError("This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.", "day");
+      }
+    }
     const claimed = await transaction(this.db, async sql => {
       await lockPublicBot(sql, bot);
       const allowed = await sql.query(`select 1 from discord_bindings b where b.bot = $1 and b.guild = $2
@@ -266,7 +274,7 @@ export class VoiceService {
         const language = baseLanguage === "tl" ? "fil" : baseLanguage;
         await worker.send({ op: "connect_signed_url", signedUrl: created.connect.signedUrl, voiceId: selectedVoice, language });
       } else {
-        if (!created.connect || !("sdpAnswer" in created.connect)) throw new HostError("camelRun did not return an OpenAI answer");
+        if (!created.connect || !("sdpAnswer" in created.connect) || typeof created.connect.sdpAnswer !== "string") throw new HostError("camelRun did not return an OpenAI answer");
         await worker.send({ op: "answer", sdp: created.connect.sdpAnswer });
       }
       await link.rest.post(`/channels/${channel}/messages`, { body: { content: notice, allowed_mentions: { parse: [] } } });

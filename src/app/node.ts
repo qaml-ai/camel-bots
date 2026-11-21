@@ -550,7 +550,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const feeds = new Feeds(db);
   const pool = config.pool ?? new V8Exec({ prespawn: 2 });
   const dailyUsd = config.camelRun.dailyUsd ?? FREE_TIER.botDailyUsd;
-  const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
+  const camelRunConfig = {
+    url: config.camelRun.url,
+    apiKey: config.camelRun.apiKey,
+    ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
+    ...(config.builderV2Tenant ? { v2: config.builderV2Tenant } : {}),
+  };
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
   // End-user credits keep every daily budget (src/app/credits.ts), configured in the background (startCredits).
@@ -840,6 +845,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   };
   const creditLedger = new CreditLedger({ db, credits });
   let api: ((request: Request) => Promise<Response | null>) | undefined;
+  let builder: Builder | undefined;
   let robloxLink: RobloxLinkPages | undefined;
   let reports: IssueReports | undefined;
   let help: Help | undefined;
@@ -878,10 +884,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const signinApp = webSigninClient(config.web, config.discord.applicationId);
     const auth: Auth = new Auth({ db, journey, referrals, creators, credits, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: signinApp.clientId, clientSecret: signinApp.clientSecret, ...(config.web.signin ? { legacyClient: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret } } : {}), sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     signedInUser = async request => (await auth.session(request))?.user.id ?? null;
-    let builder: Builder | undefined;
     reports = new IssueReports({ db, node: config.node, ...config.issueReports });
     // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.
-    const camelRun = { apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
+    const camelRun = { apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}), ...(config.builderV2Tenant ? { v2: config.builderV2Tenant } : {}) };
     const publicUrl = config.web.publicUrl;
     const drafts = new Drafts(
       db,
@@ -966,7 +971,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     };
     const managers = builder.managers;
     sweepManagers = () => managers.sweep();
-    const builderCamelRun = new CamelRun({ ...camelRunConfig, builderV2: agent => builder.v2ForAgent(agent) });
+    const builderInstance = builder;
+    const builderCamelRun = new CamelRun({ ...camelRunConfig, builderV2: agent => builderInstance.v2ForAgent(agent) });
     stopTips = user => tipsStopUrl(publicUrl, user, value => auth.seal(value));
     builderDm = new BuilderDm({
       db, node: config.node, builder, bots, referrals: config.referrals?.mode === "on", camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
@@ -1077,7 +1083,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
-  const opsCamelRun = new CamelRun(camelRunConfig);
+  const opsCamelRun = new CamelRun({ ...camelRunConfig, builderV2: async agent => builder?.v2ForAgent(agent) });
   // First real users' tips (src/ops/first-user-notices.ts), sent in the owner notices' round: the idea in the first-user
   // notice is one small run on the bots' model.
   if (firstUsers && builderDm) firstUsers.builder = builderDm;
@@ -1113,7 +1119,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   }
   // Built before the operator API, which answers /ops/prompt_categories; started with the rest below.
   const categories = config.promptCategories
-    ? new PromptCategorizer({ db, ownership, ...camelRunConfig, ...config.promptCategories })
+    ? new PromptCategorizer({
+      db, ownership, ...camelRunConfig,
+      ...(config.builderV2Tenant ? { url: BUILDER_V2_RUNTIME.replace(/\/v2\/?$/, ""), apiKey: config.builderV2Tenant.apiKey } : {}),
+      ...config.promptCategories,
+    })
     : undefined;
   const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}),

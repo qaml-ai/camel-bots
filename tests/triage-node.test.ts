@@ -40,6 +40,7 @@ async function node(publicUrl: string, triage?: NodeConfig["triage"]) {
     node: `triage-node-${nodes.length}`, database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+    localCredits: true,
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     ops: { watch: false, token: OPS_TOKEN },
     ...(triage ? { triage } : {}),
@@ -132,7 +133,7 @@ test("the script: one definition, one agent, three schedules, however often it r
   assert.equal(definition.systemPrompt, TRIAGE_INSTRUCTIONS);
   assert.deepEqual({ model: definition.model, fileTools: definition.fileTools, builtins: definition.builtins, runLimits: definition.runLimits }, { model: "anthropic/claude-sonnet-5-5", fileTools: false, builtins: [], runLimits: { maxResponses: 40, maxSeconds: 600 } });
   assert.deepEqual(definition.mcpServers, [{ name: "triage", url: "https://script.triage.example/ops/triage/mcp", auth: { type: "runtime" }, audience: `urn:camelrun:test:${key}`, exposure: "both", timeoutMs: 60_000 }]);
-  assert.doesNotMatch(JSON.stringify({ ...definition, systemPrompt: "" }), /token|bearer|secret|headers/i, "camelRun is given no credential");
+  assert.doesNotMatch(JSON.stringify({ ...definition, systemPrompt: "", instructions: "" }), /token|bearer|secret|headers/i, "camelRun is given no credential");
   const agent = camelRun.agents.get(key)!;
   assert.deepEqual({ definition: agent.body.definition, subject: agent.body.subject, context: agent.body.context, spendLimit: agent.body.spendLimit, runLimits: agent.body.runLimits },
     { definition: first.definition.id, subject: "camel-triage", context: { triage: "agent" }, spendLimit: { usd: 100 }, runLimits: { maxResponses: 40, maxSeconds: 600 } });
@@ -147,7 +148,7 @@ test("the script: one definition, one agent, three schedules, however often it r
 
   // Again, and again a day later: nothing changes, and the spend limit is not set afresh (it would count from zero).
   agent.spendLimit = { usd: 100, spent: 4.2 };
-  const writes = () => camelRun.calls.filter(entry => entry.method !== "GET" && (entry.path.includes(agent.id) || entry.path === "/v1/definitions" || entry.path === "/v1/agents")).length;
+  const writes = () => camelRun.calls.filter(entry => entry.method !== "GET" && (entry.path.includes(agent.id) || entry.path.startsWith("/v2/definitions/") || entry.path.startsWith("/v2/agents/"))).length;
   const ids = agent.schedules!.map(entry => entry.id);
   for (const now of [new Date("2026-10-13T14:31:00Z"), new Date("2026-10-14T20:00:00Z")]) {
     const before = writes();
@@ -182,8 +183,8 @@ test("the script: one definition, one agent, three schedules, however often it r
   assert.deepEqual(paused.schedules.map(entry => entry.did), ["removed", "removed", "removed"]);
   assert.deepEqual(agent.schedules!.map(entry => entry.id), ["sch_once"]);
   // camelRun refusing is told, without the key.
-  camelRun.fail("POST", /^\/v1\/definitions$/, 503);
-  await assert.rejects(setupTriage({ camelRun: runtime, publicUrl }), error => /camelRun answered 503 to POST \/v1\/definitions/.test((error as Error).message) && !(error as Error).message.includes(camelRun.apiKey));
+  camelRun.fail("PUT", /^\/v2\/definitions\//, 503);
+  await assert.rejects(setupTriage({ camelRun: runtime, publicUrl }), error => /camelRun answered 503 to PUT \/v2\/definitions\//.test((error as Error).message) && !(error as Error).message.includes(camelRun.apiKey));
 });
 
 test("the script as an update: the agent production has (revision 1, the first schedules) takes the new definition", async () => {

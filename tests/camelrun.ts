@@ -465,7 +465,11 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
     if (req.headers.authorization !== `Bearer ${apiKey}`) refuse(401, "unauthorized", "an operator's call needs the API key");
     const fault = faults.findIndex(entry => entry.method === method && entry.path.test(path));
     if (fault >= 0) { const { status, code } = faults.splice(fault, 1)[0]!; refuse(status, code ?? "injected", `fake camelRun refuses ${method} ${path}`); }
-    if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
+    if (path === "/v1/me" || path === "/v2/me") return [200, { tenant: TENANT, tenantId: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
+    if (path === "/v2/usage" && method === "GET") return [200, { days: [] }];
+    if (path === "/v2/billing" && method === "GET") return [200, { balanceUsd: 0, monthlyCapUsd: null, busyAgents: { busy: 0, limit: 100 }, usage: { costUsd: 0 } }];
+    if (path === "/v2/voices/search" && method === "GET") return [200, { voices: [] }];
+    if (path === "/v2/moderations/images" && method === "POST") return [200, { id: "mod_1", model: "omni-moderation-latest", flagged: false, categories: {}, category_scores: {} }];
     if (path === "/v1/end-user-settings" && method === "GET") return [200, credits.settings];
     if (path === "/v1/end-user-settings" && method === "PUT") {
       for (const key of ["enabled", "allowances", "sharedAllowances", "bucketLimits", "dailyLimit", "markupBps", "lowBalance"] as const) if (body?.[key] !== undefined) (credits.settings as any)[key] = body[key];
@@ -572,7 +576,10 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       if (body?.dailyLimit !== undefined) user.dailyLimit = body.dailyLimit;
       return [200, endUserView(user, [])];
     }
-    if (path === "/v1/models" && method === "GET") return [200, settings.models.filter(entry => query.get("available") !== "true" || entry.available)];
+    if ((path === "/v1/models" || path === "/v2/models") && method === "GET") {
+      const provider = query.get("provider");
+      return [200, settings.models.filter(entry => (query.get("available") !== "true" || entry.available) && (!provider || entry.provider === provider))];
+    }
     // An image made on its own (POST /v1/images): a JPEG or PNG of `imageBytes` bytes, at `imageCostUsd`, unless
     // `imageReply` says otherwise (a status and body: a refusal).
     if (path === "/v1/images" && method === "POST") {
@@ -587,10 +594,10 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       const [width, height] = String(body.size ?? "1024x1024").split("x").map(Number);
       return [200, { images: [{ contentType: jpeg ? "image/jpeg" : "image/png", width, height, data: data.toString("base64") }], model: "openai/gpt-image-2.5-flare", usage: { inputTokens: 16, outputTokens: 343 }, costUsd: settings.imageCostUsd }];
     }
-    // Decisions (POST /v1/decisions, camelRun's docs/guides/decisions.md): its strict body, one state or a batch of 1 to
+    // Decisions (POST /v1/decisions and POST /v2/decisions): its strict body, one state or a batch of 1 to
     // 100; each noul is yes (0.97) when its state says "spam", each choice its first option, each score 0; at
     // `decisionCostUsd` a state, charged to the subject's bucket, refused (402 END_USER_CREDIT) when it is used.
-    if (path === "/v1/decisions" && method === "POST") {
+    if ((path === "/v1/decisions" || path === "/v2/decisions") && method === "POST") {
       decisions.push(body);
       const extra = Object.keys(body ?? {}).filter(key => !["state", "questions", "items", "model", "maxUsd", "keyScope", "subject", "context", "actor", "bucket", "dataCollection"].includes(key));
       // The route takes it ("deny" or null), and passes it on as provider.data_collection (src/decision-providers.ts).
@@ -863,9 +870,197 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       }
     }
 
-    // Speech on its own (POST /v1/speech, a voice's preview): a WAV header and a little silence, as camelRun streams it.
-    if (method === "POST" && path === "/v1/speech") {
-      if (typeof body?.text !== "string" || !body.text.trim() || body.text.length > 4_000) refuse(400, "invalid_request", "text must be 1 to 4,000 characters");
+    // Definitions v2 (GET /v2/definitions, GET/PUT/DELETE /v2/definitions/:slug)
+    if (path === "/v2/definitions" && method === "GET") return [200, { definitions: [...definitions.values()].map(definitionView) }];
+    const v2DefPath = /^\/v2\/definitions\/([^/]+)$/.exec(path);
+    if (v2DefPath) {
+      const slug = decodeURIComponent(v2DefPath[1]!);
+      if (method === "PUT") {
+        const normalized = { ...body, ...(body.systemPrompt === undefined && typeof body.instructions === "string" ? { systemPrompt: body.instructions } : {}) };
+        checkDefinition(normalized);
+        const now = Date.now();
+        const known = definitions.get(slug) ?? [...definitions.values()].find(entry => entry.id === slug);
+        for (const server of Array.isArray(normalized.mcpServers) ? normalized.mcpServers : []) {
+          const before = (known?.fields.mcpServers ?? []).find((entry: any) => entry.name === server.name && new URL(entry.url).origin === new URL(server.url).origin);
+          if (server.headers === undefined && server.auth === undefined && before?.auth) Object.assign(server, { auth: before.auth, ...(before.headers ? { headers: before.headers } : {}) });
+        }
+        if (!known) definitions.set(slug, { id: `def_${createHash("sha256").update(`${TENANT}:${slug}`).digest("hex").slice(0, 20)}`, key: slug, revision: 1, createdAt: now, updatedAt: now, fields: normalized });
+        else if (canonical(known.fields) !== canonical(normalized)) Object.assign(known, { revision: known.revision + 1, updatedAt: now, fields: normalized });
+        const def = definitions.get(slug) ?? known!;
+        return [200, { ...definitionView(def), slug: def.key }];
+      }
+      const def = definitions.get(slug) ?? [...definitions.values()].find(entry => entry.id === slug);
+      if (!def) return refuse(404, "not_found", "No such definition");
+      if (method === "GET") return [200, { ...definitionView(def), slug: def.key }];
+      if (method === "DELETE") { definitions.delete(def.key); return [200, { deleted: true }]; }
+    }
+
+    // Agents v2 (GET/PUT/DELETE /v2/agents/:idOrKey and sub-routes)
+    const v2AgentPath = /^\/v2\/agents\/([^/]+)(?:\/(.+))?$/.exec(path);
+    if (v2AgentPath) {
+      const ref = decodeURIComponent(v2AgentPath[1]!);
+      const rest = v2AgentPath[2];
+      if (rest === undefined && method === "PUT") {
+        const key = ref;
+        const known = agents.get(key) ?? agentById(key);
+        const subject = body?.toolIdentity?.subject ?? body?.subject;
+        const context = body?.toolIdentity?.context ?? body?.context;
+        const normalized = { ...body, ...(subject !== undefined ? { subject } : {}), ...(context !== undefined ? { context } : {}) };
+        if (known) {
+          known.body = { ...known.body, ...normalized };
+          if (body.bucket !== undefined) known.bucket = body.bucket;
+          if (body.dataCollection !== undefined) known.dataCollection = body.dataCollection;
+          return [200, { id: known.id, key: known.key, agentToken: `agent-token-${known.id}` }];
+        }
+        const generation = generations.get(key) ?? 0;
+        const id = `client_${sha1(generation ? `${key}#${generation}` : key)}`;
+        if (!workspaces.has(workspaceOf(id))) workspaces.set(workspaceOf(id), { seq: 0, files: new Map(), snapshots: new Map() });
+        const mounts: FakeMount[] = [{ volumeId: workspaceOf(id), path: "/workspace", mode: "rw" }];
+        const limitUsd = typeof body?.spendLimitUsd === "number" ? body.spendLimitUsd : body?.spendLimit?.usd;
+        const agent: FakeAgent = {
+          id, key, body: normalized, mounts, dataCollection: body?.dataCollection, prompts: [], inputs: [], requests: new Map(), events: [],
+          ...(limitUsd !== undefined ? { spendLimit: { usd: limitUsd, spent: 0 } } : {}),
+          ...(body?.bucket ? { bucket: body.bucket } : {}),
+        };
+        agents.set(key, agent);
+        return [200, { id: agent.id, key: agent.key, agentToken: `agent-token-${agent.id}` }];
+      }
+      const agent = agents.get(ref) ?? agentById(ref);
+      if (!agent) return refuse(404, "not_found", "Unknown agent");
+      if (rest === undefined && method === "GET") {
+        const from = [...definitions.values()].find(entry => entry.id === agent.body?.definition || entry.key === agent.body?.definition);
+        return [200, {
+          id: agent.id, key: agent.key,
+          ...(from ? { definition: { id: from.id, slug: from.key, revision: from.revision } } : {}),
+          spendLimit: agent.spendLimit ?? null,
+          spendLimitUsd: agent.spendLimit?.usd ?? 0,
+          busy: !!agent.running, queuedRuns: 0,
+          requests: [...agent.requests.values()].map(record => ({ method: "prompt", ...record })),
+        }];
+      }
+      if (rest === undefined && method === "DELETE") {
+        agents.delete(agent.key);
+        workspaces.delete(workspaceOf(agent.id));
+        generations.set(agent.key, (generations.get(agent.key) ?? 0) + 1);
+        return [200, { deleted: true }];
+      }
+      if (rest === "spend-limit" && method === "PATCH") {
+        agent.spendLimit = { usd: Number(body?.spendLimitUsd ?? 0), spent: 0 };
+        return [200, { id: agent.id, spendLimitUsd: agent.spendLimit.usd }];
+      }
+      if (rest === "configuration" && method === "PATCH") {
+        if (body?.spendLimit !== undefined) agent.spendLimit = body.spendLimit === null ? undefined : { usd: body.spendLimit.usd, spent: 0 };
+        if (body?.bucket !== undefined) agent.bucket = body.bucket ?? undefined;
+        if (body?.dataCollection !== undefined) agent.dataCollection = body.dataCollection ?? undefined;
+        if (body?.language !== undefined) agent.language = body.language ?? undefined;
+        return [200, { id: agent.id }];
+      }
+      if (rest === "abort" && method === "POST") {
+        agent.aborts = (agent.aborts ?? 0) + 1;
+        agent.abortedChildren = body?.children === "keep" ? "keep" : "abort";
+        agent.running = false;
+        return [200, { aborted: true }];
+      }
+      if (rest === "runs" && method === "POST") {
+        const text = String(body?.prompt ?? body?.text ?? "");
+        const requestId = String(body?.idempotencyKey ?? body?.requestId ?? `run_${randomBytes(6).toString("hex")}`);
+        const known = agent.prompts.find(prompt => prompt.requestId === requestId);
+        if (known) return [200, { id: requestId, idempotencyKey: requestId, agentId: agent.id, status: "running", usage: { costUsd: 0 } }];
+        const bucket = body?.bucket ?? agent.bucket ?? agent.body?.bucket ?? "default";
+        const payer = typeof body?.endUser === "string" ? body.endUser : agent.body?.subject;
+        const left = creditLeft(payer, bucket);
+        if (left !== null && left <= 0) return creditRefusal(payer, bucket);
+        supersede(agent);
+        agent.prompts.push({ text, requestId, ...(body?.actor ? { actor: body.actor } : {}), ...(body?.whileRunning ? { whileRunning: body.whileRunning } : {}) });
+        agent.requests.set(requestId, { id: requestId, state: "running", prompt: text });
+        return [202, { id: requestId, idempotencyKey: requestId, agentId: agent.id, status: "running", usage: { costUsd: 0 } }];
+      }
+      const v2RunPath = rest && /^runs\/([^/]+)$/.exec(rest);
+      if (v2RunPath && method === "GET") {
+        const id = decodeURIComponent(v2RunPath[1]!);
+        const record = agent.requests.get(id);
+        if (!record) return refuse(404, "run_not_found", "No such run");
+        const status = record.state === "running" ? "running" : record.status === "input_required" ? "waiting_for_input" : record.outcome?.error ? "failed" : "completed";
+        const result = record.outcome?.result as Record<string, any> | undefined;
+        return [200, {
+          id: record.id, idempotencyKey: record.id, agentId: agent.id, status,
+          ...(result?.reply !== undefined ? { text: result.reply } : {}),
+          ...(record.outcome?.error ? { error: { code: "error", message: record.outcome.error } } : {}),
+          ...(result?.usage ? { usage: result.usage } : {}),
+          ...(record.suspension ? { suspension: record.suspension } : {}),
+          ...(record.method ? { method: record.method } : {}),
+        }];
+      }
+      if (rest === "history" && method === "GET") {
+        const messages = agent.history ?? [];
+        const limit = Number(query.get("limit") ?? 50);
+        if (query.has("after")) {
+          const from = Math.min(Number(query.get("after")), messages.length);
+          const to = Math.min(from + limit, messages.length);
+          const last = to > from ? to : messages.length;
+          return [200, { entries: messages.slice(from, to).map((message, index) => ({ index: from + index, message })), messages: messages.slice(from, to), next: from > 0 ? from : null, nextAfter: last, total: messages.length, ...(from > messages.length ? { truncated: true } : {}) }];
+        }
+        const beforeRaw = query.get("before");
+        const end = beforeRaw && beforeRaw !== "latest" ? Math.min(Number(beforeRaw), messages.length) : messages.length;
+        const from = Math.max(0, end - limit);
+        return [200, { entries: messages.slice(from, end).map((message, index) => ({ index: from + index, message })), messages: messages.slice(from, end), next: from > 0 ? from : null, total: messages.length }];
+      }
+      if (rest === "events" && method === "GET") {
+        const after = Number(query.get("after") ?? req.headers["last-event-id"] ?? 0);
+        const list = agent.events.filter(event => event.id > after);
+        return [200, { events: list, nextAfter: list.at(-1)?.id ?? after }];
+      }
+      if (rest === "schedules" && method === "GET") return [200, { schedules: agent.schedules ?? [] }];
+      if (rest === "schedules" && method === "POST") {
+        const every = body?.everySeconds ?? body?.intervalSeconds;
+        if (every !== undefined && !(Number.isInteger(every) && every >= 60)) refuse(400, "invalid_request", "everySeconds is at least 60");
+        const dueAt = body?.at !== undefined ? new Date(body.at).getTime() : Date.now() + (body?.inSeconds ?? every ?? 0) * 1000;
+        const schedule = {
+          id: `sch_${randomBytes(6).toString("hex")}`, agent: agent.id,
+          ...(body?.text !== undefined ? { text: body.text } : body?.code !== undefined ? { code: body.code } : { text: String(body?.prompt ?? "") }),
+          dueAt, ...(every ? { everySeconds: every } : {}), createdAt: Date.now(),
+        };
+        (agent.schedules ??= []).push(schedule);
+        return [201, schedule];
+      }
+      const v2Sched = rest && /^schedules\/([^/]+)$/.exec(rest);
+      if (v2Sched && method === "DELETE") {
+        const at = (agent.schedules ?? []).findIndex(entry => entry.id === decodeURIComponent(v2Sched[1]!));
+        if (at < 0) return refuse(404, "not_found", "Unknown schedule");
+        agent.schedules!.splice(at, 1);
+        return [200, { deleted: true }];
+      }
+      if (rest === "inputs" && method === "GET") {
+        const state = query.get("state");
+        return [200, agent.inputs.filter(input => !state || input.state === state).reverse()];
+      }
+      const v2Input = rest && /^inputs\/([^/]+)$/.exec(rest);
+      if (v2Input && method === "POST") {
+        const input = agent.inputs.find(entry => entry.id === decodeURIComponent(v2Input[1]!));
+        if (!input) return refuse(404, "not_found", "No such input");
+        const answer = answerOf(input, body);
+        const who = body.from?.id ?? body.actor;
+        const audience = input.responders.audience ?? [];
+        if (audience.length && who === undefined) refuse(400, "invalid_request", `This input is for ${audience.join(", ")}: answer with from or actor naming who answers`);
+        if (audience.length && !audience.includes(who)) refuse(403, "forbidden", "This person may not answer this input");
+        if (input.state !== "pending") {
+          const same = input.answer && !input.answer.by.system && input.answer.action === answer.action && canonical(input.answer.content ?? null) === canonical(answer.content ?? null);
+          if (same) return [200, { input, request: null }];
+          refuse(409, "conflict", `This input is already ${input.state}`);
+        }
+        Object.assign(input, {
+          state: FINAL[answer.action],
+          answer: { ...answer, by: { via: "api", ...(body.from ? { from: body.from } : {}), ...(body.actor ? { actor: body.actor } : {}) }, at: Date.now() },
+        });
+        settle(agent, input);
+        return [202, { input, request: agent.requests.get(resumeOf(input.requestId)) ?? null }];
+      }
+    }
+
+    // Speech on its own (POST /v1/speech and POST /v2/speech, a voice's preview): a WAV header and a little silence, as camelRun streams it.
+    if (method === "POST" && (path === "/v1/speech" || path === "/v2/speech")) {
+      const spoken = body?.text ?? body?.input;
+      if (typeof spoken !== "string" || !spoken.trim() || spoken.length > 4_000) refuse(400, "invalid_request", "text must be 1 to 4,000 characters");
       if (body.format !== undefined && !["pcm", "wav"].includes(body.format)) refuse(400, "invalid_request", "format must be one of: pcm, wav");
       // Without providers, OpenAI says it, and OpenAI refuses a voice it doesn't have.
       if (body.speech === undefined && !OPENAI_SPEECH_VOICES.includes(body.voice ?? "alloy")) refuse(400, "invalid_request", "OpenAI would not make this speech (HTTP 400)");

@@ -327,10 +327,22 @@ export class VoiceCalls {
   }
 
   async previewVoice(input: { bot: string; owner: string; voice: string; text: string; signal?: AbortSignal }): Promise<{ audio: ReadableStream<Uint8Array>; contentType: string }> {
+    if (this.#options.credits?.isLocal) {
+      const refusal = await this.#options.credits.refusal(input.owner, BUILDER_BUCKET);
+      if (refusal) {
+        limitHit("builder_budget", input.bot, input.owner);
+        throw new HostError("Your camel-builder budget for today is used up: previews come back tomorrow (midnight UTC)");
+      }
+    }
     try {
-      return await this.#camelRun.speech({
+      const out = await this.#camelRun.speech({
         text: input.text, voice: callVoice(input.voice), subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true },
       }, input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : undefined);
+      if (this.#options.credits?.isLocal) {
+        const estimatedUsd = Math.max(0.0001, input.text.length * 0.000015);
+        await this.#options.credits.debit(input.owner, BUILDER_BUCKET, estimatedUsd, `voice-preview:${crypto.randomUUID()}`, { call: "speech", bot: input.bot, preview: true }).catch(() => undefined);
+      }
+      return out;
     } catch (error) {
       const { status, code } = error as CamelRunError;
       console.error(JSON.stringify({ type: "voice_preview_refused", bot: input.bot, status: status ?? null, code: code ?? null }));

@@ -415,15 +415,31 @@ export class PromptCategorizer {
     return kept;
   }
 
-  /** A page of one agent's history going forward from `after` (camelRun's forward page, qaml-ai/run#594). */
+  /** A page of one agent's history going forward from `after` (`GET /v2/agents/:id/history`). */
   private async history(agent: string, after: number) {
+    const base = this.options.url.replace(/\/+$/, "").replace(/\/v2$/, "");
     const response = await (this.options.fetch ?? globalThis.fetch)(
-      new URL(`/v1/agents/${encodeURIComponent(agent)}/history?after=${after}&limit=${CATEGORY_LIMITS.agentPageMessages}`, this.options.url), {
+      new URL(`/v2/agents/${encodeURIComponent(agent)}/history?after=${after}&limit=${CATEGORY_LIMITS.agentPageMessages}`, base), {
       headers: { authorization: `Bearer ${this.options.apiKey}` },
       signal: this.abort ? AbortSignal.any([this.abort.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
     });
     if (!response.ok) throw new Error(`camelRun answered ${response.status} for ${agent}'s history`);
-    return await response.json() as { entries?: Array<{ index: number; message: any }>; nextAfter?: number; total?: number };
+    const page = await response.json() as {
+      entries?: Array<{ index: number; message: any }>;
+      messages?: Array<{ seq: number; role: string; createdAt: number; content?: { text?: string; meta?: { v1?: any } } }>;
+      nextAfter?: number;
+      total?: number;
+    };
+    if (Array.isArray(page.entries)) return page;
+    const messages = page.messages ?? [];
+    return {
+      entries: messages.map(m => ({
+        index: m.seq,
+        message: m.content?.meta?.v1 ?? { role: m.role, content: m.content?.text ?? "", timestamp: m.createdAt },
+      })),
+      nextAfter: page.nextAfter,
+      total: page.total,
+    };
   }
 
   /**
@@ -442,7 +458,8 @@ export class PromptCategorizer {
       // What camelRun's usage can attribute the spend to, beside the tenant, as the profiler's runs are named.
       actor: CATEGORY_ACTOR,
     };
-    const response = await (this.options.fetch ?? globalThis.fetch)(new URL("/v1/decisions", this.options.url), {
+    const base = this.options.url.replace(/\/+$/, "").replace(/\/v2$/, "");
+    const response = await (this.options.fetch ?? globalThis.fetch)(new URL("/v2/decisions", base), {
       method: "POST",
       headers: { authorization: `Bearer ${this.options.apiKey}`, "content-type": "application/json" },
       body: JSON.stringify(body),

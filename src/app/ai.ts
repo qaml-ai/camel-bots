@@ -451,12 +451,36 @@ export class CamelRunAi implements Ai {
       context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
       ...(request.size ? { size: request.size } : {}), ...(request.quality ? { quality: request.quality } : {}),
     };
-    let result;
+    let result: { images: Array<{ data?: string; contentType?: string; width?: number; height?: number }>; costUsd?: number };
+    let v2Bytes: Uint8Array | null = null;
+    let v2ContentType = "image/png";
     try {
       await wallet.admit();
-      result = request.images?.length
-        ? await this.agents.images.edit(request.prompt, request.images.map(image => "url" in image ? { url: image.url } : image.data), options)
-        : await this.agents.images.generate(request.prompt, options);
+      if (this.options.v2Tenant && !request.images?.length) {
+        const doFetch = this.options.fetch ?? globalThis.fetch;
+        const genRes = await doFetch(`${BUILDER_V2_RUNTIME}/images`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${this.options.v2Tenant.apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: request.prompt, ...(request.size ? { size: request.size } : {}) }),
+          signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
+        });
+        const genJson = await genRes.json().catch(() => null) as { id?: string; contentType?: string; costUsd?: number; error?: { code?: string; message?: string } } | null;
+        if (!genRes.ok || !genJson?.id) {
+          throw Object.assign(new AgentError(genJson?.error?.message ?? `HTTP ${genRes.status}`, genRes.status), genJson?.error?.code ? { code: genJson.error.code } : {});
+        }
+        const imgRes = await doFetch(`${BUILDER_V2_RUNTIME}/images/${encodeURIComponent(genJson.id)}`, {
+          headers: { Authorization: `Bearer ${this.options.v2Tenant.apiKey}` },
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!imgRes.ok) throw new AgentError(`Image download HTTP ${imgRes.status}`, imgRes.status);
+        v2Bytes = new Uint8Array(await imgRes.arrayBuffer());
+        v2ContentType = imgRes.headers.get("content-type") || genJson.contentType || "image/png";
+        result = { images: [{ data: Buffer.from(v2Bytes).toString("base64"), contentType: v2ContentType }], costUsd: genJson.costUsd };
+      } else {
+        result = request.images?.length
+          ? await this.agents.images.edit(request.prompt, request.images.map(image => "url" in image ? { url: image.url } : image.data), options)
+          : await this.agents.images.generate(request.prompt, options);
+      }
     } catch (error) {
       const { status, code } = error as { status?: number; code?: string };
       const message = (error as Error).message;
@@ -573,10 +597,10 @@ export class CamelRunAi implements Ai {
     return { results: results.map(result => result?.error ? { error: { message: maskModel(String(result.error.message ?? "The decision failed")) } } : { answers: result?.answers ?? {} }) };
   }
 
-  /** `POST /v2/decisions` (or `/v1/decisions` without v2Tenant) failing as the SDK's calls do (AgentError). */
+  /** `POST /v2/decisions` failing as the SDK's calls do (AgentError). */
   private async decisions(body: Record<string, unknown>, timeoutMs: number): Promise<Record<string, any>> {
     const v2 = this.options.v2Tenant;
-    const endpoint = v2 ? `${BUILDER_V2_RUNTIME}/decisions` : `${this.options.url.replace(/\/+$/, "")}/v1/decisions`;
+    const endpoint = v2 ? `${BUILDER_V2_RUNTIME}/decisions` : `${this.options.url.replace(/\/+$/, "").replace(/\/v2$/, "")}/v2/decisions`;
     const apiKey = v2 ? v2.apiKey : this.options.apiKey;
     const response = await (this.options.fetch ?? globalThis.fetch)(endpoint, {
       method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -584,8 +608,9 @@ export class CamelRunAi implements Ai {
     });
     const value: Record<string, any> = await response.json().catch(() => ({}));
     if (response.ok) return value;
-    const fields = Object.fromEntries(["code", "reason", "bucket", "endUser"].filter(key => typeof value[key] === "string").map(key => [key, value[key]]));
-    throw Object.assign(new AgentError(typeof value.error === "string" ? value.error : `HTTP ${response.status}`, response.status), fields);
+    const errObj = value.error && typeof value.error === "object" ? value.error : null;
+    const fields = Object.fromEntries(["code", "reason", "bucket", "endUser"].filter(key => typeof (errObj?.[key] ?? value[key]) === "string").map(key => [key, errObj?.[key] ?? value[key]]));
+    throw Object.assign(new AgentError(typeof (errObj?.message ?? value.error) === "string" ? (errObj?.message ?? value.error) : `HTTP ${response.status}`, response.status), fields);
   }
 
   private async nativeTextRun(apiKey: string, input: string, instructions: string | undefined, json: boolean, timeoutMs: number): Promise<NativeTextRun> {

@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { HostError } from "../../discord/index.ts";
 import type { BotHost, VoiceRecording } from "../../types.ts";
 import { savedVoice, type Link, type VoiceAudio, type VoiceCalls } from "../voice.ts";
 import { callVoice } from "../../shared/voices.ts";
 import { EVENT_FILES } from "../../runtime/index.ts";
-import { botCreditNow } from "../credits.ts";
+import { botCreditNow, creditError, noteCreditRefusal } from "../credits.ts";
+import { limitHit } from "../../ops/limit-hits.ts";
 import { joinOptions } from "../voice-options.ts";
 import { decodeAudio } from "./media/audio-decode.ts";
 import { recordingPrefix, type Join, type VoiceService } from "./service.ts";
@@ -49,8 +51,20 @@ export class VoiceHost {
 
   async say(bot: string, guild: string | null, text: string, options: { interrupt?: boolean } = {}): Promise<{ queued: number }> {
     const call = await this.live(bot, guild, true);
-    const { subject, bucket } = (await botCreditNow(this.service.db, bot)).credit;
+    const { credit: { subject, bucket }, since } = await botCreditNow(this.service.db, bot);
+    if (this.service.deps.credits?.isLocal) {
+      const refusal = await this.service.deps.credits.refusal(subject, bucket);
+      if (refusal) {
+        await noteCreditRefusal(this.service.db, bot, since, creditError(refusal));
+        limitHit("ai_budget", bot, null);
+        throw new HostError("This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.", "day");
+      }
+    }
     const { audio } = await this.service.deps.camelRun.speech({ text, voice: typeof call.options.voice === "object" ? callVoice(await savedVoice(this.service.db, bot)) : call.options.voice, subject, bucket, context: { bot } });
+    if (this.service.deps.credits?.isLocal) {
+      const estimatedUsd = Math.max(0.0001, text.length * 0.000015);
+      await this.service.deps.credits.debit(subject, bucket, estimatedUsd, `speech:${randomUUID()}`, { call: "speech", bot }).catch(() => undefined);
+    }
     const frames: Uint8Array[] = [];
     for await (const chunk of decodeAudio(audio)) frames.push(chunk);
     return this.service.command(call, { op: "say", pcm: Uint8Array.from(Buffer.concat(frames)), text, ...options });

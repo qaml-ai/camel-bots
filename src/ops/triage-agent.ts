@@ -197,9 +197,16 @@ export function triageSchedules(now = new Date()): TriageSchedule[] {
  * Whether a schedule camelRun lists is `wanted`: the same text or code and repeat (its time of day is left as it is).
  * One made with the old `history: "none"` is never the same: it is replaced by one without.
  */
-export function sameSchedule(listed: { text?: string; code?: string; everySeconds?: number; history?: string }, wanted: TriageSchedule): boolean {
-  return (listed.text ?? null) === (wanted.text ?? null) && (listed.code ?? null) === (wanted.code ?? null)
-    && listed.everySeconds === wanted.everySeconds && listed.history !== "none";
+export function sameSchedule(
+  listed: { text?: string; code?: string; prompt?: string; everySeconds?: number; intervalSeconds?: number; history?: string },
+  wanted: TriageSchedule,
+): boolean {
+  const every = listed.everySeconds ?? listed.intervalSeconds;
+  if (every !== wanted.everySeconds || listed.history === "none") return false;
+  if (listed.text !== undefined || listed.code !== undefined) {
+    return (listed.text ?? null) === (wanted.text ?? null) && (listed.code ?? null) === (wanted.code ?? null);
+  }
+  return (listed.prompt ?? null) === (wanted.text ?? wanted.code ?? null);
 }
 
 /** The text of the run a tick starts: what changed, as keys and counts only (the agent reads the rest with its tools). */
@@ -265,37 +272,68 @@ export async function setupTriage(options: TriageSetupOptions): Promise<TriageSe
     return answer as T;
   };
   const key = triageKey(publicUrl);
-  const { tenant } = await call<{ tenant: string }>("GET", "/v1/me");
-  const known = await call<{ id: string } | null>("GET", `/v1/agents/${encodeURIComponent(key)}/credentials`, undefined, {}, true);
+  const me = await call<{ tenant?: string; tenantId?: string }>("GET", "/v2/me");
+  const tenant = me.tenant ?? me.tenantId!;
+  const known = await call<{ id: string; definition?: string | { id?: string } | null; spendLimitUsd?: number; spendLimit?: { usd?: number } | null } | null>(
+    "GET", `/v2/agents/${encodeURIComponent(key)}`, undefined, {}, true,
+  );
   // Whether the agent's definition has GitHub's server already: its name is all the API answers of it.
   let had = false;
   if (known) {
-    const agent = await call<{ definition?: { id?: string } | null }>("GET", `/v1/agents/${encodeURIComponent(known.id)}`);
-    const current = agent.definition?.id ? await call<{ mcpServers?: Array<{ name?: string }> } | null>("GET", `/v1/definitions/${encodeURIComponent(agent.definition.id)}`, undefined, {}, true) : null;
+    const defRef = typeof known.definition === "string" ? known.definition : known.definition?.id ?? key;
+    const current = defRef ? await call<{ mcpServers?: Array<{ name?: string }> } | null>("GET", `/v2/definitions/${encodeURIComponent(defRef)}`, undefined, {}, true) : null;
     had = !!current?.mcpServers?.some(server => server.name === GITHUB_MCP_SOURCE);
   }
   const code = options.github === "remove" ? false : options.github === "add" || had;
   const github: TriageSetupResult["github"] = !code ? (had ? "removed" : "off") : had ? "kept" : "added";
-  const body = (withCode: boolean) => triageDefinition({ publicUrl, tenant, ...(options.model ? { model: options.model } : {}), ...(withCode ? { github: true } : {}) });
+  const body = (withCode: boolean) => {
+    const def = triageDefinition({ publicUrl, tenant, ...(options.model ? { model: options.model } : {}), ...(withCode ? { github: true } : {}) });
+    return { ...def, instructions: def.systemPrompt };
+  };
   // camelRun asks this app for GitHub's token as it saves the definition, and the app answers only the triage agent's
   // own definition, which it knows through the agent: so with no agent yet, GitHub's server is added once there is one.
-  let definition = await call<{ id: string; revision: number; applied?: Array<{ status: string }> }>("POST", "/v1/definitions", body(code && !!known), { "Idempotency-Key": key });
+  let definition = await call<{ id?: string; slug?: string; revision?: number; applied?: Array<{ status: string }> }>(
+    "PUT", `/v2/definitions/${encodeURIComponent(key)}`, body(code && !!known),
+  );
+  const defId = definition.id ?? definition.slug ?? key;
 
-  const { spendLimit, ...unlimited } = triageAgent(definition.id);
+  const { spendLimit, ...unlimited } = triageAgent(defId);
   // An existing agent is upserted without its spend limit, which would start counting from zero.
-  const made = await call<{ id: string }>("POST", "/v1/agents", { mcp: { tools: [] }, ...unlimited, ...(known ? {} : { spendLimit }) }, { "Idempotency-Key": key });
-  if (code && !known) definition = await call<{ id: string; revision: number; applied?: Array<{ status: string }> }>("POST", "/v1/definitions", body(true), { "Idempotency-Key": key });
+  const agentBody = {
+    ...unlimited,
+    definition: defId,
+    toolIdentity: { subject: unlimited.subject, context: unlimited.context },
+    ...(known ? {} : { spendLimit, spendLimitUsd: spendLimit.usd }),
+  };
+  const made = await call<{ id: string }>("PUT", `/v2/agents/${encodeURIComponent(key)}`, agentBody);
+  if (code && !known) {
+    definition = await call<{ id?: string; slug?: string; revision?: number; applied?: Array<{ status: string }> }>(
+      "PUT", `/v2/definitions/${encodeURIComponent(key)}`, body(true),
+    );
+    await call<{ id: string }>("PUT", `/v2/agents/${encodeURIComponent(key)}`, {
+      ...unlimited,
+      definition: definition.id ?? definition.slug ?? key,
+      toolIdentity: { subject: unlimited.subject, context: unlimited.context },
+    });
+  }
   let spend: "set" | "kept" = known ? "kept" : "set";
   if (known) {
-    const current = await call<{ spendLimit?: { usd: number } | null }>("GET", `/v1/agents/${encodeURIComponent(made.id)}`);
-    if (current.spendLimit?.usd !== spendLimit.usd) {
-      await call("PATCH", `/v1/agents/${encodeURIComponent(made.id)}/configuration`, { spendLimit });
+    const currentUsd = known.spendLimitUsd ?? known.spendLimit?.usd;
+    if (currentUsd !== spendLimit.usd) {
+      await call("PATCH", `/v2/agents/${encodeURIComponent(made.id)}/spend-limit`, {
+        spendLimitUsd: spendLimit.usd,
+        expectedSpendLimitUsd: Number(currentUsd ?? 0),
+      });
       spend = "set";
     }
   }
 
-  const schedulesPath = `/v1/agents/${encodeURIComponent(made.id)}/schedules`;
-  const listed = await call<Array<{ id: string; text?: string; code?: string; everySeconds?: number; history?: string }>>("GET", schedulesPath);
+  const schedulesPath = `/v2/agents/${encodeURIComponent(made.id)}/schedules`;
+  const listedRaw = await call<
+    Array<{ id: string; text?: string; code?: string; prompt?: string; everySeconds?: number; intervalSeconds?: number; history?: string }>
+    | { schedules?: Array<{ id: string; text?: string; code?: string; prompt?: string; everySeconds?: number; intervalSeconds?: number; history?: string }> }
+  >("GET", schedulesPath);
+  const listed = Array.isArray(listedRaw) ? listedRaw : (listedRaw?.schedules ?? []);
   const wanted = options.removeSchedules ? [] : triageSchedules(options.now);
   const schedules: TriageSetupResult["schedules"] = [];
   const kept = new Set<string>();
@@ -304,13 +342,24 @@ export async function setupTriage(options: TriageSetupOptions): Promise<TriageSe
     if (same) { kept.add(same.id); schedules.push({ name: schedule.name, id: same.id, did: "kept" }); continue; }
     const { name, ...input } = schedule;
     // The tick's first run is a minute out, not a whole period.
-    const created = await call<{ id: string }>("POST", schedulesPath, { ...input, ...(input.at ? {} : { inSeconds: 60 }) });
+    const created = await call<{ id: string }>("POST", schedulesPath, {
+      ...input,
+      prompt: input.text ?? input.code ?? "",
+      intervalSeconds: input.everySeconds,
+      ...(input.at ? {} : { inSeconds: 60 }),
+    });
     schedules.push({ name, id: created.id, did: "created" });
   }
   for (const entry of listed) {
-    if (kept.has(entry.id) || !entry.everySeconds) continue;
+    const every = entry.everySeconds ?? entry.intervalSeconds;
+    if (kept.has(entry.id) || !every) continue;
     await call("DELETE", `${schedulesPath}/${encodeURIComponent(entry.id)}`);
-    schedules.push({ name: entry.code ? "code" : (entry.text ?? "").split("\n")[0]!.slice(0, 40), id: entry.id, did: "removed" });
+    schedules.push({ name: entry.code ? "code" : (entry.text ?? entry.prompt ?? "").split("\n")[0]!.slice(0, 40), id: entry.id, did: "removed" });
   }
-  return { tenant, key, definition: { id: definition.id, revision: definition.revision, ...(definition.applied ? { applied: definition.applied.length } : {}) }, agent: { id: made.id, created: !known, spendLimit: spend }, schedules, github };
+  return {
+    tenant, key,
+    definition: { id: definition.id ?? definition.slug ?? key, revision: definition.revision ?? 1, ...(definition.applied ? { applied: definition.applied.length } : {}) },
+    agent: { id: made.id, created: !known, spendLimit: spend },
+    schedules, github,
+  };
 }
