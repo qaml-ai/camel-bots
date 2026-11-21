@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import type { Agents, DefinitionInput, VolumeHandle } from "@camelai/run";
 import type { Db } from "../db.ts";
+import { BUILDER_BUCKET } from "../app/credits.ts";
 import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { CamelRunError, DATA_POLICY } from "../app/camelrun.ts";
+import { mountDraft } from "./drafts.ts";
 import { guideDoc, leanWorkerInstructions, withoutTemplates, type PromptMode } from "./guides.ts";
-import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
+import { HEAL_BUCKET, HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
 export { WORKER_OUTPUT, WORKER_SECTIONS, guideSections };
 
@@ -132,9 +134,23 @@ export class BotWorkers {
   }
 
   private async upsertDefinition(): Promise<string> {
-    const { publicUrl, model, prompt } = this.config;
+    const { publicUrl, model, thinking, prompt } = this.config;
     const slug = workerDefinitionKey(publicUrl);
     const toolsUrl = this.config.toolsUrl ?? new URL(BUILDER_V2_MANAGER_TOOLS_PATH, publicUrl).toString();
+    if (!this.v2ApiKey && this.config.agents && this.config.tenantId) {
+      const body: DefinitionInput & { mcpServers: Array<NonNullable<DefinitionInput["mcpServers"]>[number]> } = {
+        name: "camel-bot-worker",
+        description: "Works on one of a person's camel-bots bots in the background, for their camel-builder",
+        systemPrompt: workerInstructions(prompt, this.config.templates !== false),
+        fileTools: true,
+        ...DATA_POLICY,
+        ...(model ? { model } : {}),
+        ...(thinking ? { thinkingLevel: thinking } : {}),
+        mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, exposure: "direct", audience: workerAudience(await this.config.tenantId(), publicUrl) }],
+        applyOnUpdate: true,
+      };
+      return (await this.config.agents.runtime.upsertDefinition(slug, body)).id;
+    }
     await this.v2Call("PUT", `/definitions/${encodeURIComponent(slug)}`, {
       name: "camel-bot-worker",
       instructions: workerInstructions(prompt, this.config.templates !== false),
@@ -150,6 +166,13 @@ export class BotWorkers {
   /** Legacy method retained for type compatibility; interactive bots use BotManagers.ensure. */
   async ensure(owner: string, bot: string, draft: VolumeHandle | { id: string }): Promise<string> {
     const definition = await this.definitionId();
+    if (!this.v2ApiKey && this.config.agents) {
+      const { session } = await this.config.agents.runtime.upsertAgent(workerKey(this.config.publicUrl, bot), {
+        definition, subject: owner, context: { builder: "worker", bot }, name: "bot-worker", bucket: BUILDER_BUCKET,
+      });
+      await mountDraft(this.config.agents.runtime, session.id, { id: draft.id });
+      return session.id;
+    }
     const made = await this.v2Call<{ id: string }>("PUT", `/agents/${encodeURIComponent(workerKey(this.config.publicUrl, bot))}`, {
       definition,
       repoId: draft.id,
@@ -161,6 +184,13 @@ export class BotWorkers {
   /** Provision a CamelRun v2 heal worker bound directly to the scratch CamelFS repository. */
   async ensureHeal(bot: string, scratch: { id: string }): Promise<string> {
     const definition = await this.definitionId();
+    if (!this.v2ApiKey && this.config.agents) {
+      const { session } = await this.config.agents.runtime.upsertAgent(healKey(this.config.publicUrl, bot), {
+        definition, subject: HEAL_SUBJECT, context: { builder: "worker", bot, heal: true }, name: "bot-heal", bucket: HEAL_BUCKET,
+      });
+      await mountDraft(this.config.agents.runtime, session.id, scratch);
+      return session.id;
+    }
     const made = await this.v2Call<{ id: string }>("PUT", `/agents/${encodeURIComponent(healKey(this.config.publicUrl, bot))}`, {
       definition,
       repoId: scratch.id,
@@ -169,11 +199,22 @@ export class BotWorkers {
     return made.id;
   }
 
-  async busy(agent: string, _handed?: Date): Promise<boolean> {
-    if (!this.v2ApiKey) return false;
+  async busy(agent: string, handed?: Date): Promise<boolean> {
+    if (!this.v2ApiKey) {
+      if (!this.config.call) return false;
+      try {
+        const found = await this.config.call("GET", `/v1/agents/${encodeURIComponent(agent)}`, undefined, 5_000, "read the worker") as
+          { busy?: boolean; queuedRuns?: number; requests?: Array<{ method?: string; startedAt?: number }> };
+        if (found.busy === true || (found.queuedRuns ?? 0) > 0) return true;
+        return !!handed && !(found.requests ?? []).some(request => request.method === "prompt" && (request.startedAt ?? 0) >= handed.getTime() - 5_000);
+      } catch (error) {
+        if ((error as { status?: number }).status === 404) return false;
+        throw error;
+      }
+    }
     try {
       const found = await this.v2Call<{ busy?: boolean; status?: string; activeRunId?: string | null }>("GET", `/agents/${encodeURIComponent(agent)}`, undefined, 5_000);
-      return found.busy === true || found.status === "running" || (found.activeRunId !== undefined && found.activeRunId !== null);
+      return found.busy === true || found.status === "running" || Boolean(found.activeRunId);
     } catch (error) {
       if ((error as { status?: number }).status === 404) return false;
       throw error;
@@ -195,6 +236,8 @@ export class BotWorkers {
       await this.v2Call("POST", `/agents/${encodeURIComponent(agent)}/abort`, {}).catch((error: { status?: number }) => {
         if (error.status !== 404) throw error;
       });
+    } else if (this.config.call) {
+      await this.config.call("POST", `/v1/agents/${encodeURIComponent(agent)}/abort`, {}, 5_000, "stop the worker");
     }
     return true;
   }
@@ -202,18 +245,18 @@ export class BotWorkers {
   async remove(bot: string) {
     const { rows: heal } = await this.config.db.query(`select distinct agent from heal_attempts where bot = $1 and mode = 'shadow' and agent is not null
       and agent not in (select agent from heal_attempts where mode = 'on' and agent is not null)`, [bot]);
-    if (this.v2ApiKey) {
-      for (const { agent } of heal) {
-        try { await this.v2Call("DELETE", `/agents/${encodeURIComponent(agent)}`); }
-        catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
-      }
+    for (const { agent } of heal) {
+      try {
+        if (this.v2ApiKey) await this.v2Call("DELETE", `/agents/${encodeURIComponent(agent)}`);
+        else if (this.config.call) await this.config.call("DELETE", `/v1/agents/${encodeURIComponent(agent)}`, undefined, 5_000, "delete the heal worker");
+      } catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
     }
     const { rows: [row] } = await this.config.db.query("select agent from bot_workers where bot = $1", [bot]);
     if (!row) return;
-    if (this.v2ApiKey) {
-      try { await this.v2Call("DELETE", `/agents/${encodeURIComponent(row.agent)}`); }
-      catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
-    }
+    try {
+      if (this.v2ApiKey) await this.v2Call("DELETE", `/agents/${encodeURIComponent(row.agent)}`);
+      else if (this.config.call) await this.config.call("DELETE", `/v1/agents/${encodeURIComponent(row.agent)}`, undefined, 5_000, "delete the worker");
+    } catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
     await this.config.db.query("delete from bot_workers where bot = $1 and agent = $2", [bot, row.agent]);
   }
 }

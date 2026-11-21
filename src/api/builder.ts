@@ -693,27 +693,31 @@ export class Builder {
       bot => draftKey(config.publicUrl, bot),
       config.v2Tenant ? { apiKey: config.v2Tenant.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) } : undefined,
     );
-    const v2Url = config.v2Tenant ? BUILDER_V2_RUNTIME : `${config.camelRun.url.replace(/\/+$/, "")}/v2`;
-    const v2ApiKey = config.v2Tenant?.apiKey ?? config.camelRun.apiKey;
+    const legacyToolsUrl = new URL("/builder/mcp", config.publicUrl).toString();
     const managerToolsUrl = new URL(BUILDER_V2_MANAGER_TOOLS_PATH, config.publicUrl).toString();
     this.workers = new BotWorkers({
       db: config.db,
       agents: this.agents,
       publicUrl: config.publicUrl,
-      toolsUrl: managerToolsUrl,
-      ...(config.v2Tenant ? { v2Tenant: config.v2Tenant } : { v2Url, v2ApiKey }),
+      toolsUrl: config.v2Tenant ? managerToolsUrl : legacyToolsUrl,
+      ...(config.v2Tenant ? { v2Tenant: config.v2Tenant } : {}),
       ...(config.camelRun.fetch ? { v2Fetch: config.camelRun.fetch } : {}),
       tenantId: () => this.tenantId(),
       call: (...args) => this.operatorCall(...args),
-      ...(config.v2Model ?? config.model ? { model: config.v2Model ?? config.model } : {}),
+      ...(config.v2Tenant ? (config.v2Model ?? config.model ? { model: config.v2Model ?? config.model } : {}) : (config.model ? { model: config.model } : {})),
       ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.prompt ? { prompt: config.prompt } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
     this.managers = new BotManagers({
       db: config.db,
+      agents: this.agents,
       publicUrl: config.publicUrl,
-      ...(config.v2Tenant ? { v2Tenant: config.v2Tenant } : { v2Url, v2ApiKey }),
+      toolsUrl: legacyToolsUrl,
+      tenantId: () => this.tenantId(),
+      call: (...args) => this.operatorCall(...args),
+      draft: bot => this.drafts.volume(bot),
+      ...(config.v2Tenant ? { v2Tenant: config.v2Tenant } : {}),
       ...(config.camelRun.fetch ? { v2Fetch: config.camelRun.fetch } : {}),
       managerToolsUrl,
       ensureRepo: bot => this.drafts.hasV2 ? this.drafts.ensureRepo(bot) : this.drafts.volume(bot).then(v => v.id),
@@ -721,7 +725,8 @@ export class Builder {
       workers: this.workers,
       sendNotice: notice => this.sendManagerNotice(notice),
       credits: config.credits,
-      ...(config.v2Model ?? config.model ? { model: config.v2Model ?? config.model } : {}),
+      ...(config.v2Tenant ? (config.v2Model ?? config.model ? { model: config.v2Model ?? config.model } : {}) : (config.model ? { model: config.model } : {})),
+      ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
     this.sharing = new Sharing({
@@ -1742,7 +1747,7 @@ export class Builder {
       const contentType = image?.contentType || drawnContentType || "image/jpeg";
       const ext = contentType.includes("png") ? "png" : "jpg";
       const name = `${createHash("sha256").update(key).digest("hex").slice(0, 12)}-${args.kind}.${ext}`;
-      const savedPath = await this.intoWorkspace(caller.agent, DRAW_LIMITS.folder, name, data, contentType);
+      const savedPath = await this.intoWorkspace(caller.agent, DRAW_LIMITS.folder, name, data, contentType, undefined, true);
       const fits = data.byteLength <= PROFILE_LIMITS.imageBytes;
       const result = {
         path: savedPath, kind: args.kind, size: DRAW_SIZES[args.kind], quality: args.quality, kb: Math.ceil(data.byteLength / 1024),
@@ -2101,12 +2106,13 @@ export class Builder {
   }
 
   /** Bytes written into the agent's own workspace, in `folder`, under a name of their own: the path the agent sees. */
-  private async intoWorkspace(agent: string, folder: string, name: string, data: Uint8Array, contentType: string, destination?: BuilderV2 | null): Promise<string> {
+  private async intoWorkspace(agent: string, folder: string, name: string, data: Uint8Array, contentType: string, destination?: BuilderV2 | null, keepName = false): Promise<string> {
     const v2 = destination === undefined ? await this.v2ForAgent(agent) : destination;
     if (v2) return (await v2.upload(folder, name, data, contentType)).path;
     const mount = (await this.agents.runtime.mounts(agent)).find(entry => entry.path === WORKSPACE);
     if (!mount) throw new Error("No workspace to save into");
-    const safe = `${randomBytes(4).toString("hex")}-${name.replace(/[^\w.-]+/g, "_").replace(/^[._]+/, "").slice(-80) || "file"}`;
+    const cleaned = name.replace(/[^\w.-]+/g, "_").replace(/^[._]+/, "").slice(-80) || "file";
+    const safe = keepName ? cleaned : `${randomBytes(4).toString("hex")}-${cleaned}`;
     const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), folder, safe].join("/");
     await this.agents.runtime.volume(mount.volumeId).write(inVolume, data, { contentType });
     return `${WORKSPACE}/${folder}/${safe}`;
@@ -3028,8 +3034,9 @@ export class Builder {
         const prompt = await v2.promptTextOfRun(request, AbortSignal.timeout(INPUTS_CALL_MS));
         return personWords(prompt);
       }
-      const read = (id: string) => this.operatorCall("GET", `/v2/agents/${encodeURIComponent(agent)}/runs/${encodeURIComponent(id)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run") as Promise<RequestRecord>;
-      const record = await read(request);
+      const read = (id: string) => this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/requests/${encodeURIComponent(id)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run") as Promise<RequestRecord>;
+      let record = await read(request);
+      for (let hops = 0; record.prompt === undefined && record.suspension && hops < 5; hops++) record = await read(record.suspension);
       return personWords(record.prompt);
     } catch (error) {
       console.error(JSON.stringify({ type: "manager_brief_words_failed", agent, request, error: (error as Error).message.slice(0, 200) }));
@@ -4629,7 +4636,7 @@ export class Builder {
           const v2 = await this.v2ForAgent(caller.agent);
           const history = await (v2
             ? v2.history("latest", 30, AbortSignal.timeout(INPUTS_CALL_MS))
-            : this.operatorCall("GET", `/v2/agents/${encodeURIComponent(caller.agent)}/history?limit=30`, undefined, INPUTS_CALL_MS, "read the agent's history")
+            : this.operatorCall("GET", `/v1/agents/${encodeURIComponent(caller.agent)}/history?limit=30`, undefined, INPUTS_CALL_MS, "read the agent's history")
           ).then(page => recentTools(page as { entries?: { message: unknown }[] }), () => null);
           const report = await this.config.reports.report({
             owner: caller.owner, agent: caller.agent, ...(context.idempotencyKey !== context.callId ? { key: context.idempotencyKey } : {}),

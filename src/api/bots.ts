@@ -2986,7 +2986,9 @@ export class Bots {
       from bot_versions v join app_bots b using (bot) where v.bot = $1 and v.version = $2`, [bot, version]);
     if (!recorded?.source_ref) throw new Error(`Version ${version}'s source was not recorded`);
     if (clean && !await clean()) return false;
-    const restored = await this.deps.drafts.restoreRepo(bot, recorded.source_ref);
+    const restored = typeof this.deps.drafts.restoreRepo === "function"
+      ? await this.deps.drafts.restoreRepo(bot, recorded.source_ref)
+      : { seq: await this.deps.drafts.restore(bot, recorded.source_ref), commit: undefined };
     const nextSnapshot = restored.commit ?? recorded.source_ref;
     const { rowCount } = await this.deps.db.query(`
       update app_bots set saved_snapshot = $2, saved_hash = $3, saved_seq = $4, saved_at = now(), updated_at = now()
@@ -3093,7 +3095,10 @@ export class Bots {
         .catch(error => console.error(JSON.stringify({ type: "draft_restore_failed", bot, version, error: (error as Error).message })));
     } else {
       await this.deps.db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now() where bot = $1", [bot, recorded.source_ref, recorded.source_hash]);
-      await this.deps.drafts.restoreRepo(bot, recorded.source_ref)
+      const doRestore = () => typeof this.deps.drafts.restoreRepo === "function"
+        ? this.deps.drafts.restoreRepo(bot, recorded.source_ref)
+        : this.deps.drafts.restore(bot, recorded.source_ref).then(seq => ({ seq, commit: undefined }));
+      await doRestore()
         .then(async restored => {
           if (restored.commit) {
             await this.deps.db.query("update app_bots set saved_snapshot = $2 where bot = $1", [bot, restored.commit]);
