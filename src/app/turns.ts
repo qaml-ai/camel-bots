@@ -11,7 +11,7 @@ import type { AgentEvent, Snowflake } from "../types.ts";
 import { DiscordRest, nameLine, replyLine, type BotDirectory, type DmChat, type DmCounter, type DmSender, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
-import { dayRefused, refusedAtStart } from "./credits.ts";
+import { BUILDER_BUCKET, botCredit, dayRefused, refusedAtStart, type EndUserCredits } from "./credits.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import { CamelRunError, type RequestRecord } from "./camelrun.ts";
@@ -51,6 +51,8 @@ export interface TurnsOptions {
    * finishing its run: `costUsd` is what the turn cost.
    */
   previewDeliver?: (event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>;
+  /** Local Postgres end-user credits (when enabled, debited as turns end). */
+  credits?: EndUserCredits;
 }
 
 /** How a turn ended, as its row keeps it and its agent event says it. */
@@ -432,6 +434,12 @@ export class Turns {
       return rows[0] as TurnRow;
     });
     if (!ended) return;
+    if (costUsd > 0 && this.options.credits?.isLocal) {
+      const credit = row.preview ? { subject: row.preview.owner, bucket: BUILDER_BUCKET } : await botCredit(db, row.bot);
+      await this.options.credits.debit(credit.subject, credit.bucket, costUsd, `turn:${row.id}`, { call: "response", agent: row.agent_id }).catch(error => {
+        console.error(JSON.stringify({ type: "local_credit_debit_failed", bot: row.bot, turn: row.id, error: (error as Error).message }));
+      });
+    }
     console.log(JSON.stringify({
       type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd,
       // Which budget stopped it: the turn's own (its maxUsd or the default) or the day's, so hits of either can be counted.

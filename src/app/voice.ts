@@ -10,7 +10,7 @@ import { lockPublicBot, publicServers, requirePublicCapability } from "../discor
 import { type Sql } from "../db.ts";
 import { gatewayNodes, registerGateway } from "./gateway-nodes.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
-import { BUILDER_BUCKET, botCreditNow } from "./credits.ts";
+import { BUILDER_BUCKET, botCreditNow, creditError, noteCreditRefusal, type EndUserCredits } from "./credits.ts";
 import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
@@ -51,6 +51,7 @@ export interface VoiceOptions {
   released?(bot: string): Promise<{ handlers?: string[]; manifest: { listen?: boolean; speak?: boolean; wakeWords?: string[]; recordVoice?: boolean } } | null>;
   realtimeAgent?(bot: string, guild: Snowflake): Promise<VoiceAgent>;
   previewAgent?(bot: string, manifest: BotManifest, preview: { generation: number; code: "saved" | "draft" }): Promise<VoiceAgent>;
+  credits?: EndUserCredits;
 }
 
 type CallOptions = VoiceJoinOptions & { voiceFallback?: boolean; voiceName?: string; voiceProvider?: string; rejoined?: boolean };
@@ -196,6 +197,14 @@ export class VoiceCalls {
     if (out) {
       limitHit("ai_budget", bot, null);
       throw new HostError(LISTEN_CREDIT_USED);
+    }
+    if (this.#options.credits?.isLocal) {
+      const refused = await this.#options.credits.refusal(credit.subject, credit.bucket);
+      if (refused) {
+        await noteCreditRefusal(this.#options.db, bot, since, creditError(refused));
+        limitHit("ai_budget", bot, null);
+        throw new HostError(LISTEN_CREDIT_USED);
+      }
     }
     const realtime = await this.#realtime(bot, raw.guild_id, profile.name, options.style, wakeWords);
     const { rows: [released] } = await this.#options.db.query<{ manifest: BotManifest }>(

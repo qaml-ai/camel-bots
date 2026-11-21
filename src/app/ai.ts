@@ -5,10 +5,10 @@ import type { AiImage, AudioInput, BotHost, DecisionAnswer, DecisionRequest, Dec
 import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
 import { opsEvent } from "../ops/events.ts";
-import { BUILDER_BUCKET, botCreditNow, decideBucket, creditRefused, creditStopped, noteCreditRefusal, type Credit } from "./credits.ts";
+import { BUILDER_BUCKET, botCreditNow, decideBucket, creditRefused, creditStopped, creditError, noteCreditRefusal, type Credit, type EndUserCredits } from "./credits.ts";
 import { DATA_POLICY } from "./camelrun.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { BUILDER_V2_RUNTIME } from "./builder-v2.ts";
+import { BUILDER_V2_RUNTIME, type BuilderV2Tenant } from "./builder-v2.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type AiCallOptions = NonNullable<Parameters<BotHost["ai"]>[1]>;
@@ -37,8 +37,10 @@ interface Wallet {
   bot: string;
   /** None for a heal replay: the tenant pays, within the attempt's own cap. */
   credit: Credit | Record<string, never>;
+  /** Check local end-user credits before running (throws 402 END_USER_CREDIT when exhausted). */
+  admit(bucketOverride?: string): Promise<void>;
   /** Total cost, with the part paid by the separate decide allowance marked when requested. */
-  record(usd: number, decide?: boolean): Promise<void>;
+  record(usd: number, decide?: boolean, call?: string): Promise<void>;
   used: string;
   /** A bot camelRun refused for credit today, its owner's credit unchanged since (bot_credit_out): its calls are refused here. */
   out?: boolean;
@@ -150,6 +152,10 @@ export interface AiOptions {
   fetch?: typeof globalThis.fetch;
   /** The shared v2 tenant. When enabled, eligible live Azure Sol text calls use it. */
   nativeTextApiKey?: string;
+  /** Shared CamelRun v2 tenant for native v2 decisions/media calls. */
+  v2Tenant?: BuilderV2Tenant;
+  /** Local Postgres end-user credits (when enabled, checked and debited in-process). */
+  credits?: EndUserCredits;
   /** Counts ctx.ai's calls and failures for the watcher (ai_calls_failing). */
   stats?: AiCallStats;
 }
@@ -309,24 +315,38 @@ export class CamelRunAi implements Ai {
 
   /** The budget a payer's calls come out of, the bot's or (a preview's) its owner's camel-builder's. */
   private async wallet(payer: AiPayer): Promise<Wallet> {
-    const { db, dailyUsd } = this.options;
+    const { db, dailyUsd, credits } = this.options;
     const { bot, preview, heal, spent } = typeof payer === "string" ? { bot: payer, preview: undefined, heal: undefined, spent: undefined } : payer;
+    const admitCredit = async (credit: Credit, bucketOverride?: string) => {
+      if (!credits?.isLocal) return;
+      const refused = await credits.refusal(credit.subject, bucketOverride ?? credit.bucket);
+      if (refused) throw creditError(refused);
+    };
+    const debitCredit = async (credit: Credit, usd: number, decide: boolean, call: string) => {
+      if (!credits?.isLocal || !(usd > 0)) return;
+      await credits.debit(credit.subject, decide ? decideBucket(bot) : credit.bucket, usd, undefined, { call }).catch(error => {
+        console.error(JSON.stringify({ type: "local_credit_debit_failed", bot, call, error: (error as Error).message }));
+      });
+    };
     if (heal) {
       if (!(heal.left() > 0)) throw new HostError(HEAL_BUDGET_USED);
-      return { bot, credit: {}, record: async usd => { if (usd > 0) spent?.(usd); }, used: HEAL_BUDGET_USED };
+      return { bot, credit: {}, admit: async () => {}, record: async usd => { if (usd > 0) spent?.(usd); }, used: HEAL_BUDGET_USED };
     }
     if (preview) {
       // A preview with nobody to pay for it (no owner).
       if (!preview.owner) throw new HostError("AI is not available in previews here");
+      const credit: Credit = { subject: preview.owner, bucket: BUILDER_BUCKET };
       return {
         bot,
-        credit: { subject: preview.owner, bucket: BUILDER_BUCKET },
-        record: async usd => {
+        credit,
+        admit: bucketOverride => admitCredit(credit, bucketOverride),
+        record: async (usd, decide = false, call = "response") => {
           if (!(usd > 0)) return;
           spent?.(usd);
           await db.query(`
             insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
             on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [preview.owner, usd]);
+          await debitCredit(credit, usd, decide, call);
         },
         used: previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd),
       };
@@ -337,13 +357,15 @@ export class CamelRunAi implements Ai {
       credit,
       out,
       since,
-      record: async (usd, decide = false) => {
+      admit: bucketOverride => admitCredit(credit, bucketOverride),
+      record: async (usd, decide = false, call = "response") => {
         if (!(usd > 0)) return;
         spent?.(usd);
         await db.query(`
           insert into bot_ai_spend (bot, day, usd, decide_usd) values ($1, (now() at time zone 'utc')::date, $2, $3)
           on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd,
             decide_usd = bot_ai_spend.decide_usd + excluded.decide_usd`, [bot, usd, decide ? usd : 0]);
+        await debitCredit(credit, usd, decide, call);
       },
       used: "This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.",
     };
@@ -368,6 +390,7 @@ export class CamelRunAi implements Ai {
     this.outOfCredit(wallet);
     let result;
     try {
+      await wallet.admit();
       result = await this.agents.transcriptions.create({
         ...(audio.data ? { file: audio.data } : { url: audio.url }), context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
         ...(options.language ? { language: options.language } : {}), ...(options.prompt ? { prompt: options.prompt } : {}),
@@ -386,7 +409,7 @@ export class CamelRunAi implements Ai {
       if (status === 400 || status === 413 || status === 415) throw new HostError(`The audio could not be transcribed: ${(error as Error).message}`);
       throw new HostError("The transcription failed; try again");
     }
-    await wallet.record(Number(result.costUsd ?? 0));
+    await wallet.record(Number(result.costUsd ?? 0), false, "transcription");
     return { text: result.text, language: result.language ?? null, seconds: result.durationSeconds };
   }
 
@@ -430,6 +453,7 @@ export class CamelRunAi implements Ai {
     };
     let result;
     try {
+      await wallet.admit();
       result = request.images?.length
         ? await this.agents.images.edit(request.prompt, request.images.map(image => "url" in image ? { url: image.url } : image.data), options)
         : await this.agents.images.generate(request.prompt, options);
@@ -451,7 +475,7 @@ export class CamelRunAi implements Ai {
       if (status === 400 || status === 413 || status === 415) throw new HostError(`The image could not be made: ${message}`);
       throw new HostError("Making the image failed; try again");
     }
-    await wallet.record(Number(result.costUsd ?? 0));
+    await wallet.record(Number(result.costUsd ?? 0), false, "image");
     const image = result.images[0];
     if (typeof image?.data !== "string") throw new HostError("Making the image failed; try again");
     return { data: new Uint8Array(Buffer.from(image.data, "base64")), contentType: image.contentType ?? "image/png", width: image.width ?? 0, height: image.height ?? 0 };
@@ -491,7 +515,11 @@ export class CamelRunAi implements Ai {
       if (day !== this.decideDay) { this.decideDay = day; this.decideSpent.clear(); }
       const plainBot = typeof payer === "string" || (!payer.preview && !payer.heal);
       // The bot's own wallet, unless it is out of credit today: refused as camelRun would (below), without asking it.
-      const ask = (credit: Wallet["credit"]) => credit === wallet.credit && wallet.out ? Promise.reject(OUT_OF_CREDIT) : this.decisions({ ...request, context: { bot }, ...credit, ...(left !== undefined ? { maxUsd: left } : {}) }, Math.min(DECIDE_TIMEOUT_MS, remaining()));
+      const ask = async (credit: Wallet["credit"]) => {
+        if (credit === wallet.credit && wallet.out) throw OUT_OF_CREDIT;
+        await wallet.admit("bucket" in credit ? credit.bucket : undefined);
+        return this.decisions({ ...request, context: { bot }, ...credit, ...(left !== undefined ? { maxUsd: left } : {}) }, Math.min(DECIDE_TIMEOUT_MS, remaining()));
+      };
       if (plainBot && wallet.credit.subject !== undefined && !this.decideSpent.has(bot)) {
         try {
           answered = await ask({ subject: wallet.credit.subject, bucket: decideBucket(bot) });
@@ -539,16 +567,19 @@ export class CamelRunAi implements Ai {
       if (code === "DECISIONS_UNAVAILABLE" || status === 404) throw new HostError(DECIDE_UNAVAILABLE);
       throw new HostError("The decision failed; try again");
     }
-    await wallet.record(Number(answered.costUsd ?? 0), decide);
+    await wallet.record(Number(answered.costUsd ?? 0), decide, "decision");
     if (!("items" in request)) return { answers: answered.answers ?? {} };
     const results: Array<Record<string, any>> = Array.isArray(answered.results) ? answered.results : [];
     return { results: results.map(result => result?.error ? { error: { message: maskModel(String(result.error.message ?? "The decision failed")) } } : { answers: result?.answers ?? {} }) };
   }
 
-  /** `POST /v1/decisions` with the node's key (the SDK has no call for it), failing as the SDK's calls do (AgentError). */
+  /** `POST /v2/decisions` (or `/v1/decisions` without v2Tenant) failing as the SDK's calls do (AgentError). */
   private async decisions(body: Record<string, unknown>, timeoutMs: number): Promise<Record<string, any>> {
-    const response = await (this.options.fetch ?? globalThis.fetch)(`${this.options.url.replace(/\/+$/, "")}/v1/decisions`, {
-      method: "POST", headers: { Authorization: `Bearer ${this.options.apiKey}`, "Content-Type": "application/json" },
+    const v2 = this.options.v2Tenant;
+    const endpoint = v2 ? `${BUILDER_V2_RUNTIME}/decisions` : `${this.options.url.replace(/\/+$/, "")}/v1/decisions`;
+    const apiKey = v2 ? v2.apiKey : this.options.apiKey;
+    const response = await (this.options.fetch ?? globalThis.fetch)(endpoint, {
+      method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     });
     const value: Record<string, any> = await response.json().catch(() => ({}));
@@ -630,6 +661,7 @@ export class CamelRunAi implements Ai {
     const attempt = async (model: string | undefined): Promise<{ run: AiRun } | { refused: Error & { status?: number } }> => {
       let run: AiRun;
       try {
+        await wallet.admit();
         run = nativeTextApiKey ? await this.nativeTextRun(
           nativeTextApiKey, input, request.system, request.json === true,
           Math.max(1, Math.floor(Math.min(timeoutS * 1000, remaining()))),

@@ -181,7 +181,7 @@ export class CreditLedger {
     const buckets = [BUILDER_BUCKET, ...bots.map(bot => botBucket(bot.bot))];
     const [user, usage, active] = await Promise.all([
       this.todayBuckets(owner, buckets, day).catch(() => null),
-      this.credits.camelRun.endUserUsage(owner, { from, to: now, step: "hour" }).catch(() => null),
+      (typeof this.credits.usage === "function" ? this.credits.usage(owner, { from, to: now, step: "hour" }) : this.credits.camelRun.endUserUsage(owner, { from, to: now, step: "hour" })).catch(() => null),
       this.db.query<{ bot: string }>(`select distinct s.bot from bot_ai_spend s join app_bots b using(bot)
         where b.owner=$1 and s.day >= $2::date - 6 and s.day <= $2::date and s.usd > 0`, [owner, day]),
     ]);
@@ -332,7 +332,9 @@ export class CreditLedger {
     const step = range === "day" ? 3_600_000 : 86_400_000;
     const to = Math.ceil(now / step) * step;
     const from = to - (range === "day" ? 24 : 7) * step;
-    const usage = await this.credits.camelRun.endUserUsage(owner, { from, to, step: range === "day" ? "hour" : "day" });
+    const usage = typeof this.credits.usage === "function"
+      ? await this.credits.usage(owner, { from, to, step: range === "day" ? "hour" : "day" })
+      : await this.credits.camelRun.endUserUsage(owner, { from, to, step: range === "day" ? "hour" : "day" });
     const sums = new Map<string, SpendRow>();
     for (const sum of usage.rows) {
       const pool = poolOf(sum.bucket, decides);

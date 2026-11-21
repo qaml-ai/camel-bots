@@ -8,7 +8,7 @@ import { lockPublicBot } from "../../discord/public-consent.ts";
 import type { BotEvent, Snowflake, VoiceRecording } from "../../types.ts";
 import type { ObjectStore } from "../../storage/object-store.ts";
 import { callVoice } from "../../shared/voices.ts";
-import { creditRefused, noteCreditRefusal } from "../credits.ts";
+import { botCredit, creditRefused, noteCreditRefusal, type EndUserCredits } from "../credits.ts";
 import { limitHit } from "../../ops/limit-hits.ts";
 import { INTERNAL_SECRET_HEADER } from "../dispatcher.ts";
 import { AUTO_JOIN, savedVoice, sharedAppBusy, type VoiceCalls, type Link, type VoiceOptions, type VoiceRequest, recordingNotice } from "../voice.ts";
@@ -27,7 +27,7 @@ export type Call = {
   session: string; created_at: Date; speak: boolean; options: CallOptions; recording: string | null;
 };
 export type Webhook = { id: string; type: string; created?: number; data: Record<string, any> };
-export type Dependencies = Pick<VoiceOptions, "db" | "node" | "internalSecret" | "directory" | "restOf" | "released" | "accept" | "fetch" | "joinTimeoutMs" | "publicUrl">
+export type Dependencies = Pick<VoiceOptions, "db" | "node" | "internalSecret" | "directory" | "restOf" | "released" | "accept" | "fetch" | "joinTimeoutMs" | "publicUrl" | "credits">
   & { camelRun: CamelRun; objects: ObjectStore; outbound: Pick<Outbound, "fetchBytes"> };
 export type Rpc = { session: string; app: string; guild: string; command: Exclude<Command, { op: "recordStart" | "offer" | "answer" | "connect_signed_url" | "connect" | "update" | "people" }> | { op: "leave"; reason: string; ended?: boolean } | { op: "startRecording"; given: unknown } };
 const CALL_TIMEOUT = 15_000;
@@ -511,7 +511,14 @@ export class VoiceService {
     if (elevenlabs !== (typeof voice === "object" && voice.provider === "elevenlabs")) return true;
     if (event.type === "voice.session.ended") {
       const metrics = await this.command<{ firstAudioMs: number[] }>(call, { op: "metrics" }).catch(() => null);
-      log("voice_v2_call_ended", callEndedLine(call, elevenlabs ? "elevenlabs" : "openai", data, metrics?.firstAudioMs ?? []));
+      const endedLine = callEndedLine(call, elevenlabs ? "elevenlabs" : "openai", data, metrics?.firstAudioMs ?? []);
+      log("voice_v2_call_ended", endedLine);
+      if (endedLine.costUsd && endedLine.costUsd > 0 && this.deps.credits?.isLocal) {
+        const credit = await botCredit(this.db, call.bot);
+        await this.deps.credits.debit(credit.subject, credit.bucket, endedLine.costUsd, `voice:${call.session}`, { call: "voice_realtime" }).catch(error => {
+          console.error(JSON.stringify({ type: "local_credit_debit_failed", bot: call.bot, call: "voice_realtime", error: (error as Error).message }));
+        });
+      }
       await this.command(call, { op: "leave", reason: String(data.reason ?? "error"), ended: true });
     } else if (event.type === "voice.agent.replied") {
       if (elevenlabs && data.late === true && typeof data.reply === "string" && data.reply.trim()) {

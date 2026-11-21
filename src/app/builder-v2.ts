@@ -4,6 +4,7 @@ import type { AgentInput, Message } from "@camelai/run";
 import type { RuntimeIdentity } from "@camelai/run/server";
 import { AGENT_FILE_PATH, CamelRunError, type EventFrame, type RequestRecord } from "./camelrun.ts";
 import { BuilderReadUnavailable, readBuilder } from "./builder-read.ts";
+import { BUILDER_BUCKET, LocalCreditError, creditError, type EndUserCredits } from "./credits.ts";
 
 /** One isolated builder. Values come from the server's deployment secret. */
 export interface BuilderV2Tenant {
@@ -192,7 +193,11 @@ interface V2Read {
 function record(run: V2Run, id = run.idempotencyKey ?? run.id): RequestRecord {
   const status = run.status;
   const state = status === "queued" || status === "running" ? "running" : "completed";
-  const stopped = status === "input_required" || status === "cancelled" ? status : undefined;
+  const errCode = run.error?.code;
+  const isRunSpend = errCode === "spend_limit_exceeded" || errCode === "run_spend_limit_exceeded";
+  const isTenantSpend = errCode === "insufficient_credits";
+  const stopped = isRunSpend || isTenantSpend ? "spend_limit"
+    : status === "input_required" || status === "cancelled" ? status : undefined;
   return {
     id, state, method: "prompt", startedAt: run.startedAt,
     ...(status === "queued" ? {} : { began: run.startedAt }),
@@ -202,7 +207,9 @@ function record(run: V2Run, id = run.idempotencyKey ?? run.id): RequestRecord {
     ...(state === "completed" ? { outcome: { result: {
       reply: run.text, output: run.output, usage: run.usage,
       ...(stopped ? { stopped } : {}),
-      ...(run.error ? { code: run.error.code, error: run.error.message } : {}),
+      ...(isRunSpend ? { code: "spend_limit", limit: "run", error: run.error!.message }
+        : isTenantSpend ? { code: "spend_limit", limit: "credit", error: run.error!.message }
+        : run.error ? { code: run.error.code, error: run.error.message } : {}),
     } } } : {}),
   };
 }
@@ -275,13 +282,15 @@ export class BuilderV2 {
   readonly config: BuilderV2Config;
   readonly publicAgentId: string;
   private readonly fetcher: typeof fetch;
+  private readonly credits?: EndUserCredits;
   private readonly agentPath: string;
   private readonly runKeys = new Map<string, string>();
 
-  constructor(config: BuilderV2Config, fetcher: typeof fetch = fetch) {
+  constructor(config: BuilderV2Config, fetcher: typeof fetch = fetch, credits?: EndUserCredits) {
     this.config = config;
     this.publicAgentId = config.legacyAgentId ?? config.agentId;
     this.fetcher = fetcher;
+    this.credits = credits;
     this.agentPath = "/agents/" + encodeURIComponent(config.agentId);
   }
 
@@ -341,11 +350,36 @@ export class BuilderV2 {
     }
   }
 
-  private start(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal, actor?: string) {
-    return this.call<V2Run>(this.agentPath + "/runs", {
-      prompt: input.text, idempotencyKey: input.requestId, whileRunning: input.whileRunning,
-      files: input.files, spendLimitUsd: input.spendLimit?.usd, actor, wait: false,
+  private settleRun(run: V2Run) {
+    if (!this.credits?.isLocal || !this.config.owner) return;
+    if (run.status !== "completed" && run.status !== "failed" && run.status !== "cancelled") return;
+    const costUsd = Number(run.usage?.costUsd ?? 0);
+    void this.credits.settleV2Run(run.id, this.config.owner, BUILDER_BUCKET, costUsd, this.config.agentId).catch(error => {
+      console.error(JSON.stringify({ type: "local_credit_v2_settle_failed", owner: this.config.owner, run: run.id, error: (error as Error).message }));
+    });
+  }
+
+  private async start(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal, actor?: string) {
+    let spendLimitUsd = input.spendLimit?.usd;
+    if (this.credits?.isLocal && this.config.owner) {
+      const rem = await this.credits.remaining(this.config.owner, BUILDER_BUCKET);
+      if (!rem.allowed && !actor) throw creditError(rem.refusal!);
+      if (rem.enabled) {
+        const cap = rem.allowed ? rem.rawUsd : 0.05;
+        spendLimitUsd = spendLimitUsd === undefined ? cap : Math.min(spendLimitUsd, cap);
+      }
+    }
+    const whileRunning = spendLimitUsd !== undefined && input.whileRunning === "steer" ? "queue" : input.whileRunning;
+    const run = await this.call<V2Run>(this.agentPath + "/runs", {
+      prompt: input.text, idempotencyKey: input.requestId, whileRunning,
+      files: input.files, spendLimitUsd, actor, wait: false,
     }, signal);
+    if (this.credits?.isLocal && this.config.owner && run?.id) {
+      void this.credits.trackV2Run(run.id, this.config.agentId, this.config.owner, BUILDER_BUCKET).catch(error => {
+        console.error(JSON.stringify({ type: "local_credit_v2_track_failed", owner: this.config.owner, run: run.id, error: (error as Error).message }));
+      });
+    }
+    return run;
   }
 
   async request(id: string, wait = 0, signal?: AbortSignal): Promise<RequestRecord> {
@@ -355,6 +389,7 @@ export class BuilderV2 {
         this.agentPath + "/runs/" + encodeURIComponent(id) + "?by=idempotency-key", undefined, signal,
       );
       this.remember(run);
+      this.settleRun(run);
       const result = record(run, id);
       if (result.state !== "running" || Date.now() >= deadline) return result;
       await pause(Math.min(deadline - Date.now(), 500), undefined, { signal });
@@ -476,7 +511,16 @@ export class BuilderV2 {
         return [{ id, data: { type: "snapshot", requestId, turn: streamingTurn(event.createdAt) } }];
       case "run_completed":
       case "run_failed":
-      case "run_cancelled":
+      case "run_cancelled": {
+        if (this.credits?.isLocal && this.config.owner) {
+          const usageCost = Number((event.data.usage as { costUsd?: unknown } | undefined)?.costUsd ?? Number.NaN);
+          if (Number.isFinite(usageCost)) {
+            void this.credits.settleV2Run(event.runId, this.config.owner, BUILDER_BUCKET, usageCost, this.config.agentId).catch(() => {});
+          } else {
+            void this.call<V2Run>(this.agentPath + "/runs/" + encodeURIComponent(event.runId), undefined, AbortSignal.timeout(10_000))
+              .then(run => this.settleRun(run), () => {});
+          }
+        }
         return [
           { id: "", data: { type: "snapshot" } },
           ...(event.type === "run_failed" ? [failureFrame(requestId)] : []),
@@ -485,6 +529,7 @@ export class BuilderV2 {
             ...(event.type === "run_failed" ? { outcome: { error: (event.data.error as { message?: string } | undefined)?.message } } : {}),
           } },
         ];
+      }
       default: return [];
     }
   }
@@ -521,6 +566,7 @@ export class BuilderV2 {
       },
     }];
     if (last && !active && last.status !== "queued") {
+      this.settleRun(last);
       const result = record(last, this.remember(last));
       if (last.status === "failed") events.push(failureFrame(result.id));
       events.push({ id: cursor, data: { type: "response", id: result.id, outcome: result.outcome } });
@@ -799,7 +845,7 @@ export class BuilderV2 {
       if (request.method === "POST" && url.pathname === path + "/abort") return Response.json(await this.abort(signal));
       throw new CamelRunError(404, "Unknown builder v2 chat operation");
     } catch (error) {
-      if (!(error instanceof CamelRunError) && !(error instanceof BuilderReadUnavailable)) throw error;
+      if (!(error instanceof CamelRunError) && !(error instanceof BuilderReadUnavailable) && !(error instanceof LocalCreditError)) throw error;
       return Response.json({ error: error.message, code: error.code }, { status: error.status });
     }
   };

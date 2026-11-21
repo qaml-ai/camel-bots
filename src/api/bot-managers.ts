@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Agents, DefinitionInput } from "@camelai/run";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { BUILDER_BUCKET } from "../app/credits.ts";
+import { BUILDER_BUCKET, type EndUserCredits } from "../app/credits.ts";
 import { DATA_POLICY, type RequestRecord } from "../app/camelrun.ts";
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
@@ -161,6 +161,8 @@ export interface ManagersConfig {
   draft: (bot: string) => Promise<{ id: string }>;
   /** An owner's worker may still be finishing when the first editor joins. */
   workers: Pick<BotWorkers, "holds">;
+  /** Local Postgres end-user credits (when enabled, debited as manager briefs settle). */
+  credits?: EndUserCredits;
   /** How long a follow waits on a brief in this process before the sweep takes over. */
   followMs?: number;
 }
@@ -441,6 +443,11 @@ export class BotManagers {
           where id = $1 and state = 'sent'`, [id, status, JSON.stringify(answer), typeof answer.error === "string" ? answer.error : null, costUsd]);
         const objective = typeof answer.objective === "string" ? answer.objective.replace(/\s+/g, " ").trim().slice(0, 200) : "";
         if (objective) await db.query("update bot_managers set objective = $2, objective_at = now() where bot = $1", [row.bot, objective]);
+        if (costUsd > 0 && this.config.credits?.isLocal) {
+          await this.config.credits.debit(row.person, BUILDER_BUCKET, costUsd, `brief:${id}`, { call: "manager", bot: row.bot, agent: row.agent }).catch(error => {
+            console.error(JSON.stringify({ type: "local_credit_manager_debit_failed", brief: id, bot: row.bot, person: row.person, error: (error as Error).message }));
+          });
+        }
         console.log(JSON.stringify({ type: "manager_brief_ended", brief: id, bot: row.bot, person: row.person, status, costUsd }));
       }
       // Its run over: the next brief goes.

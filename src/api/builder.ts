@@ -695,7 +695,7 @@ export class Builder {
     this.managers = new BotManagers({
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
       tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot), dayUsed: () => this.dayUsed(), workers: this.workers,
-      sendNotice: notice => this.sendManagerNotice(notice),
+      sendNotice: notice => this.sendManagerNotice(notice), credits: config.credits,
       ...(config.model ? { model: config.model } : {}), ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
@@ -730,7 +730,7 @@ export class Builder {
 
   private v2Entry(entry: BuilderV2Config): BuilderV2Entry {
     const { config } = this;
-    const client = new BuilderV2(entry, config.camelRun.fetch ?? fetch);
+    const client = new BuilderV2(entry, config.camelRun.fetch ?? fetch, config.credits);
     const chat = createAgentHandler({
       apiKey: "builder-v2-proxy",
       url: BUILDER_V2_CHAT_ORIGIN,
@@ -843,7 +843,7 @@ export class Builder {
     const { rows: [row] } = await this.config.db.query<BuilderRoute & { owner: string }>(
       "select owner, runtime, agent, v2_agent from builder_agents where agent = $1 and runtime = 'v2' and v2_agent is not null", [agent],
     );
-    return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch) : undefined;
+    return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits) : undefined;
   }
 
   private async sendManagerNotice({ originalBuilder, owner, requestId, body }: ManagerNotice) {
@@ -856,7 +856,7 @@ export class Builder {
         await this.operatorCall("POST", `/v1/agents/${id}/prompt`, { ...await body(sql), requestId }, LOCKED_CALL_MS, "give camel-builder the manager agent's answer");
         return;
       }
-      const destination = new BuilderV2(this.v2Config(owner, row), this.config.camelRun.fetch ?? fetch);
+      const destination = new BuilderV2(this.v2Config(owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits);
       const signal = AbortSignal.timeout(LOCKED_CALL_MS);
       if (row.agent !== destination.config.agentId) {
         // A legacy prompt may have committed before the app recorded delivery and the builder moved.
@@ -1538,6 +1538,13 @@ export class Builder {
    */
   private async drawClaimed(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality: "low" | "medium" }, key: string, claim: string, drawing: number, estimate: number) {
     const { db } = this.config;
+    if (this.config.credits.isLocal) {
+      const refused = await this.config.credits.refusal(caller.owner, BUILDER_BUCKET);
+      if (refused) {
+        await db.query("delete from builder_calls where key = $1 and claim = $2 and result is null", [key, claim]).catch(() => {});
+        throw new Error(`${this.dayUsed()} No more pictures until then.`);
+      }
+    }
     let made;
     try {
       made = await this.agents.images.generate(args.prompt, {
@@ -1584,6 +1591,11 @@ export class Builder {
         }
         await new Promise(resolve => setTimeout(resolve, 200 * attempt));
       }
+    }
+    if (costUsd > 0 && this.config.credits.isLocal) {
+      await this.config.credits.debit(caller.owner, BUILDER_BUCKET, costUsd, `draw:${key}`, { call: "image", agent: caller.agent }).catch(error => {
+        console.error(JSON.stringify({ type: "local_credit_draw_debit_failed", owner: caller.owner, costUsd, error: clipError(error, 200) }));
+      });
     }
     try {
       const image = made.images[0];
@@ -1665,8 +1677,10 @@ export class Builder {
       limitHit("builder_messages", null, owner, messages);
       return { text: `That's ${messages} messages in ${windowMs / 60_000} minutes, the most camel-builder takes. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`, credit: false };
     }
-    const v2 = await this.v2ForAgent(agent);
-    if (v2?.config.owner === owner) return count ? this.counted(owner, source) : null;
+    if (!this.config.credits.isLocal) {
+      const v2 = await this.v2ForAgent(agent);
+      if (v2?.config.owner === owner) return count ? this.counted(owner, source) : null;
+    }
     let user;
     try {
       user = await this.config.credits.today(owner, [BUILDER_BUCKET], AbortSignal.timeout(INPUTS_CALL_MS));
@@ -1745,7 +1759,7 @@ export class Builder {
    */
   async budget(owner: string, tell = false): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; freeLow?: string }> {
     const v2 = await this.activeV2(owner);
-    if (v2 && v2.client.config.legacyAgentId === undefined) {
+    if (v2 && !this.config.credits.isLocal && v2.client.config.legacyAgentId === undefined) {
       const { balanceUsd, usage } = await v2.client.billing().catch(error => {
         if (error instanceof BuilderReadUnavailable) throw new ApiError(error.status, error.code, error.message, undefined, 1);
         throw error;

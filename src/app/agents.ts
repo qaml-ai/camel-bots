@@ -8,7 +8,7 @@ import { HostError, sendDepth } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BuilderV2, type BuilderV2Tenant } from "./builder-v2.ts";
-import { BUILDER_BUCKET, botBucket, botCreditNow, botSubject, creditRefused, noteCreditRefusal } from "./credits.ts";
+import { BUILDER_BUCKET, botBucket, botCreditNow, botSubject, creditError, creditRefused, noteCreditRefusal, type EndUserCredits } from "./credits.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import { EVENT_LIMITS } from "../runtime/index.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
@@ -120,6 +120,8 @@ export interface AgentsOptions {
   v2Tenant?: BuilderV2Tenant;
   /** Provision new bot/preview/voice agents directly on CamelRun v2 instead of v1 definitions/agents. */
   v2Agents?: boolean;
+  /** Local Postgres end-user credits (when enabled, checked before starting turns). */
+  credits?: EndUserCredits;
 }
 
 /** What the definitions sweep found (BotAgents.sweepDefinitions), and with `apply`, did. */
@@ -772,13 +774,23 @@ export class BotAgents {
     const files = this.checkSend(request);
     const { name, config, manifest } = await this.declared(bot, request.name);
     // camelRun keeps the day (src/app/credits.ts): the turn is refused at its start, or stopped, at the line.
-    const [dailyUsd, { out, since }] = await Promise.all([botDailyUsd(db, bot, this.options.dailyUsd), botCreditNow(db, bot)]);
+    const [dailyUsd, { credit, out, since }] = await Promise.all([botDailyUsd(db, bot, this.options.dailyUsd), botCreditNow(db, bot)]);
     // Refused for credit today, its owner's credit unchanged since (bot_credit_out): refused here as camelRun would.
     if (out) {
       limitHit("ai_budget", bot, null);
       throw new HostError(dailyLimit(dailyUsd), "day");
     }
-    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? Math.max(TURN_LIMITS.defaultBudgetUsd, dailyUsd * TURN_LIMITS.defaultBudgetShare), config.limits?.maxUsd ?? Infinity);
+    let creditCap = Number.POSITIVE_INFINITY;
+    if (this.options.credits?.isLocal) {
+      const rem = await this.options.credits.remaining(credit.subject, credit.bucket);
+      if (!rem.allowed) {
+        await noteCreditRefusal(db, bot, since, creditError(rem.refusal!));
+        limitHit("ai_budget", bot, null);
+        throw new HostError(dailyLimit(dailyUsd), "day");
+      }
+      if (rem.enabled) creditCap = rem.rawUsd;
+    }
+    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? Math.max(TURN_LIMITS.defaultBudgetUsd, dailyUsd * TURN_LIMITS.defaultBudgetShare), config.limits?.maxUsd ?? Infinity, creditCap);
     // In a DM the turn is the person's in it: `user` names a speaker elsewhere (in a voice channel, say), never someone
     // else in a DM, where its owner's DMs may carry what others' may not (docs/operations/camel-app-rules.md).
     const inDm = !event.guild && !!event.channel;
@@ -862,8 +874,17 @@ export class BotAgents {
     const { rows: [allowance] } = await this.options.db.query(`select ${dailyAllowanceSql("u", "$2", "builder")} as usd from users u where u.id=$1`,
       [preview.owner, this.options.previewDailyUsd ?? this.options.dailyUsd]);
     const daily = Number(allowance?.usd ?? this.options.previewDailyUsd ?? this.options.dailyUsd);
+    let previewCreditCap = Number.POSITIVE_INFINITY;
+    if (this.options.credits?.isLocal) {
+      const rem = await this.options.credits.remaining(preview.owner, BUILDER_BUCKET);
+      if (!rem.allowed) {
+        limitHit("builder_budget", bot, null);
+        throw new HostError(previewBudgetUsed(daily), "day");
+      }
+      if (rem.enabled) previewCreditCap = rem.rawUsd;
+    }
     const share = daily * TURN_LIMITS.defaultBudgetShare;
-    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? share, config.limits?.maxUsd ?? Infinity);
+    const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? share, config.limits?.maxUsd ?? Infinity, previewCreditCap);
     const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
     const botName = (await this.options.db.query("select name from discord_bots where bot = $1", [bot])).rows[0]?.name ?? bot;
