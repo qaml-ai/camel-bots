@@ -23,7 +23,7 @@ it("says when it reads the test server or waits for the person to pick one", () 
 function builderTools(): string[] {
   const source = readFileSync(path.resolve(import.meta.dirname, "../../../src/api/builder.ts"), "utf8");
   const body = source.slice(source.indexOf("  toolset() {"));
-  return [...body.matchAll(/^ {6}([a-z_]+): (?:tool|publishTool)\(\{/gm)].map((match) => match[1]!);
+  return [...body.matchAll(/^ {6}([a-z_]+): (?:(?:tool|publishTool)\(\{|this\.publishBotTool\()/gm)].map((match) => match[1]!);
 }
 /** camelRun's tools the builder can get: its file tools, code mode, and builtins (src/api/builder.ts upsertDefinition). */
 const CAMELRUN = ["read", "write", "edit", "ls", "glob", "grep", "present_file", "codemode", "js_exec", "tool_search", "ask_user", "web_search", "web_fetch", "generate_image", "schedule", "list_schedules", "cancel_schedule", "delegate"];
