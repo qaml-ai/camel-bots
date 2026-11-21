@@ -229,7 +229,7 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   assert.equal(await v2.handles(bot), false);
   assert.deepEqual(await voice.leave(bot, guild), { left: true });
   assert.deepEqual(run.calls.at(-1)?.body, { reason: "requested" });
-  assert.equal(run.calls.at(-1)?.path, "/v1/voice/sessions/vc_fixture/end");
+  assert.equal(run.calls.at(-1)?.path, "/v2/voice/calls/vc_fixture/end");
   assert.equal(ops.at(-1)?.d.channel_id, null);
   assert.equal((await db.query("select * from voice_calls where bot = $1", [bot])).rowCount, 0);
 });

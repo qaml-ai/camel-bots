@@ -42,12 +42,12 @@ test("ElevenLabs v2 plays Discord audio, reports attributed transcripts and repl
   const config = { url: "http://run.test", apiKey: "fixture", fetch: (async (input, init) => {
     const path = new URL(String(input)).pathname;
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    if (path === "/v1/voice/sessions") {
+    if (path === "/v2/voice/calls") {
       const id = `vc_fixture_${creates.length + 1}`;
       creates.push({ id, body });
       return Response.json({ id, connect: { signedUrl: `${elevenlabs.url}?token=${id}`, conversationId: id }, maxMinutes: 30 }, { status: 201 });
     }
-    const [, id, action] = /^\/v1\/voice\/sessions\/([^/]+)(?:\/(end|transcript))?$/.exec(path) ?? [];
+    const [, id, action] = /^\/v2\/voice\/calls\/([^/]+)(?:\/(end|transcript))?$/.exec(path) ?? [];
     if (action === "end") ends.push({ id, body });
     if (action === "transcript") {
       transcripts.push({ id, body });

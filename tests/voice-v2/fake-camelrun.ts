@@ -20,14 +20,14 @@ export async function fakeCamelRunCalls(t: { after(fn: () => Promise<void> | voi
     const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    if (path === "/v1/voice/sessions" && method === "POST" && body?.provider === "openai") {
+    if (path === "/v2/voice/calls" && method === "POST" && body?.provider === "openai") {
       calls.push({ method, path, body });
       await connection.setRemoteDescription({ type: "offer", sdp: body.sdp });
       connection.addTrack(outgoing);
       await connection.setLocalDescription(await connection.createAnswer());
       return Response.json({ id: "vc_fixture", state: "live", connect: { sdpAnswer: connection.localDescription!.sdp }, maxMinutes: 5 }, { status: 201 });
     }
-    if (path === "/v1/voice/sessions/vc_fixture/end" || path === "/v1/voice/sessions/vc_fixture") {
+    if (path === "/v2/voice/calls/vc_fixture/end" || path === "/v2/voice/calls/vc_fixture") {
       calls.push({ method, path, body });
       return Response.json({ id: "vc_fixture" });
     }
