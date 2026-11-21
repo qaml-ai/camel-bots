@@ -1,3 +1,4 @@
+import { signinClientFromEnv } from "../api/discord-signin.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { DEFAULT_CREATORS_MODE } from "../shared/creators.ts";
 // A camel-bots node from its environment (README, "Run locally"). SIGTERM or SIGINT drains it: no new work, running
@@ -19,14 +20,20 @@ import { promptCategoriesFromEnv } from "../ops/prompt-categories.ts";
 import { ownerNoticesFromEnv } from "../ops/owner-notices.ts";
 import { autoUpdatesFromEnv, autoUpdatesBatchFromEnv } from "../templates/update.ts";
 import { healMode } from "../ops/heal-verdict.ts";
-import { OPS_MCP_USERS } from "../ops/mcp.ts";
+import { productionOpsAccess } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
 import { createNode } from "./node.ts";
 import { parseCreditSkus } from "./credit-skus.ts";
 import { twitchFromEnv } from "./twitch.ts";
 import { releaseSha } from "./release.ts";
+import { builderV2FromEnv, builderV2TenantFromEnv } from "./builder-v2.ts";
 
 const env = process.env;
+const builderV2Canary = builderV2FromEnv(env.BUILDER_V2_CANARY);
+const builderV2Tenant = builderV2TenantFromEnv(env.BUILDER_V2_TENANT);
+const builderV2New = env.BUILDER_V2_NEW === "on";
+const nativeBotAiText = env.BOT_AI_V2_TEXT === "on";
+const nativeBotAgents = env.BOT_AGENTS_V2 === "on";
 const required = (name: string) => {
   const value = env[name];
   if (!value) throw new Error(`Set ${name} (see the README's "Run locally")`);
@@ -125,7 +132,8 @@ const builderPrompt = promptMode(env.BUILDER_PROMPT);
 // longer turns anything off. The rollback is camelRun's (docs/operations/staged-rollouts.md).
 if (env.END_USER_CREDITS && env.END_USER_CREDITS !== "on") throw new Error(`END_USER_CREDITS=${JSON.stringify(env.END_USER_CREDITS)} does nothing now: end-user credits are always on. To turn camelRun's metering off, see docs/operations/staged-rollouts.md ("Rolling back credits"); else unset it`);
 if (env.END_USER_CREDITS_OWNERS) throw new Error("END_USER_CREDITS_OWNERS does nothing now: end-user credits are on for everyone. Unset it");
-const opsTeam = env.OPS_MCP_USERS ? env.OPS_MCP_USERS.split(",").map(id => id.trim()).filter(Boolean) : OPS_MCP_USERS;
+const opsAccess = productionOpsAccess();
+const opsTeam = opsAccess.mcpUsers;
 // VOICE: `on`, bots with `listen` join voice channels and hear speech (src/app/voice.ts), with camelRun's voice.* webhooks
 // signed with CAMELRUN_WEBHOOK_SECRET (required then). Off unless `on`.
 if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
@@ -177,14 +185,19 @@ const node = await createNode({
   host: env.HOST ?? "0.0.0.0",
   ...(internalUrl ? { internalUrl } : {}),
   internalSecret: required("INTERNAL_SECRET"),
+  ...(builderV2Canary ? { builderV2Canary } : {}),
+  ...(builderV2Tenant ? { builderV2Tenant } : {}),
+  ...(builderV2New ? { builderV2New } : {}),
+  ...(nativeBotAiText ? { nativeBotAiText } : {}),
+  ...(nativeBotAgents ? { nativeBotAgents } : {}),
   discord: {
     token: required("DISCORD_TOKEN"), applicationId: required("DISCORD_APPLICATION_ID"), publicKey: required("DISCORD_PUBLIC_KEY"),
     ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
     gateway: shards(env.DISCORD_SHARDS),
   },
-  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: FREE_TIER.botDailyUsd, decideDailyUsd: Number(env.DECIDE_DAILY_USD ?? 0.25), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, builderWeb: builderWeb(env.BUILDER_WEB), builderTemplates: builderTemplates(env.BUILDER_TEMPLATES), builderLimits: { dailyUsd: FREE_TIER.builderDailyUsd } },
+  camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: FREE_TIER.botDailyUsd, decideDailyUsd: Number(env.DECIDE_DAILY_USD ?? 0.25), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_V2_MODEL ? { builderV2Model: env.BUILDER_V2_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, builderWeb: builderWeb(env.BUILDER_WEB), builderTemplates: builderTemplates(env.BUILDER_TEMPLATES), builderLimits: { dailyUsd: FREE_TIER.builderDailyUsd } },
   // The web app's API, when PUBLIC_URL is set.
-  ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET"),
+  ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), signin: signinClientFromEnv(env), sessionSecret: required("SESSION_SECRET"),
     ...(env.BOT_JOURNEY_ENABLED === "true" ? { journey: {
       salesUrl: env.BOT_JOURNEY_SALES_URL ?? "https://camelai.com",
       salesSecret: required("BOT_JOURNEY_SALES_SECRET"),
@@ -203,11 +216,12 @@ const node = await createNode({
   help: { ...(env.HELP_TO ? { to: env.HELP_TO } : {}) },
   // Operations (docs/operations/observability.md): the operator API with OPS_TOKEN; the watcher's alerts to OPS_ALERT_TO.
   // CAMELRUN_MONTHLY_CAP_USD: the camelRun tenant's monthly cap (its maxMonthlyCost), which the watcher compares spend with.
-  // OPS_MCP_USERS: the Discord user ids (comma separated) who may use /ops/mcp; Miguel, Illiana and lettucee by default.
+  // Production ops: Miguel, Illiana and lettucee only, with equal access to every tool.
+  // Legacy OPS_MCP_*_USERS environment overrides are ignored.
   // OPS_READ_TOKEN: read-only bearer tokens (comma separated, to rotate) for GET /api/ops/:tool only (src/ops/read-tokens.ts).
   ops: {
     ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}), ...(env.OPS_ALERT_TO ? { alertTo: env.OPS_ALERT_TO } : {}),
-    ...(env.OPS_MCP_USERS ? { mcpUsers: opsTeam } : {}),
+    ...opsAccess,
     ...(env.OPS_READ_TOKEN ? { readTokens: env.OPS_READ_TOKEN.split(",").map(token => token.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
     ...(env.CAMELRUN_DEFINITIONS_LIMIT ? { camelRunDefinitionsLimit: Number(env.CAMELRUN_DEFINITIONS_LIMIT) } : {}),

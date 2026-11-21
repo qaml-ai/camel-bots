@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
  * `closing`: while it says so (a draining node), every response says `Connection: close`, so the load balancer opens no
  * more requests on that socket, and the node closes it once the response is written rather than resetting it later.
  */
-export function nodeListener(handler: (request: Request) => Promise<Response>, { maxBodyBytes = 1 << 20, closing }: { maxBodyBytes?: number | ((url: string, headers: Headers) => number); closing?: () => boolean } = {}) {
+export function nodeListener(handler: (request: Request) => Promise<Response>, { maxBodyBytes = 1 << 20, bodyTooLarge, closing }: { maxBodyBytes?: number | ((url: string, headers: Headers) => number); bodyTooLarge?: (url: string, headers: Headers, method: string) => Response | undefined | Promise<Response | undefined>; closing?: () => boolean } = {}) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const headers = new Headers();
@@ -18,7 +18,9 @@ export function nodeListener(handler: (request: Request) => Promise<Response>, {
       for await (const chunk of req) {
         size += (chunk as Buffer).length;
         if (size > limit) {
-          res.writeHead(413).end("too large");
+          const response = await bodyTooLarge?.(req.url ?? "/", headers, req.method ?? "GET");
+          if (response) res.writeHead(response.status, Object.fromEntries(response.headers)).end(await response.text());
+          else res.writeHead(413).end("too large");
           req.destroy();
           return;
         }
@@ -27,13 +29,14 @@ export function nodeListener(handler: (request: Request) => Promise<Response>, {
       const method = req.method ?? "GET";
       // Aborted when the client goes away, so a stream (server-sent events) stops.
       const closed = new AbortController();
-      res.on("close", () => closed.abort());
       const request = new Request(`http://${req.headers.host ?? "localhost"}${req.url ?? "/"}`, {
         method,
         headers,
         body: method === "GET" || method === "HEAD" ? undefined : Buffer.concat(chunks),
         signal: closed.signal,
       });
+      // Node can disconnect a Request's inherited signal if the Request is collected while streaming.
+      res.once("close", () => { if (!request.signal.aborted) closed.abort(); });
       const response = await handler(request);
       // Each Set-Cookie on a line of its own (a sign-in's session and its start cookie): as one object's key, all but
       // the last would be lost.

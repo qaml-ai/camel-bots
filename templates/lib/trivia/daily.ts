@@ -181,14 +181,43 @@ async function typedRight(ctx: Ctx, core: TriviaCore, guild: string, asked: Aske
 /** 🔔 Notify me: on or off, 40 people at most. */
 export async function toggleNotify(ctx: Ctx, guild: string, user: { id: string; name: string }): Promise<string> {
   const [me] = await ctx.sql.query<{ notify: number }>("select notify from trivia_scores where guild_id = ? and user_id = ?", guild, user.id);
-  if (me?.notify) {
-    await ctx.sql.exec("update trivia_scores set notify = 0 where guild_id = ? and user_id = ?", guild, user.id);
-    return COPY.notifyOff;
+  const now = await setNotify(ctx, guild, user, !me?.notify);
+  return now === "off" ? COPY.notifyOff : now === "full" ? COPY.notifyFull(NOTIFY_MAX) : COPY.notifyOn;
+}
+
+/**
+ * Mentions for the daily question, on or off for one person (the page's switch: the state they want). On is refused
+ * past NOTIFY_MAX ("full"), unless they are on the list already.
+ */
+export async function setNotify(ctx: Ctx, guild: string, user: { id: string; name: string }, on: boolean): Promise<"on" | "off" | "full"> {
+  const [me] = await ctx.sql.query<{ notify: number }>("select notify from trivia_scores where guild_id = ? and user_id = ?", guild, user.id);
+  if (!on) {
+    if (me?.notify) await ctx.sql.exec("update trivia_scores set notify = 0 where guild_id = ? and user_id = ?", guild, user.id);
+    return "off";
   }
+  if (me?.notify) return "on";
   const [count] = await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_scores where guild_id = ? and notify = 1", guild);
-  if ((count?.count ?? 0) >= NOTIFY_MAX) return COPY.notifyFull(NOTIFY_MAX);
+  if ((count?.count ?? 0) >= NOTIFY_MAX) return "full";
   await ctx.sql.exec("insert into trivia_scores (guild_id, user_id, name, notify) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set notify = 1", guild, user.id, user.name);
-  return COPY.notifyOn;
+  return "on";
+}
+
+/**
+ * After staff change settings (/settings, and the page's Save): the daily and weekly timers follow the channel, the
+ * hour and the time zone; a change of where daily questions come from, to a topic, writes a batch on it now. That
+ * batch is one of the day's AI rounds (`aiRounds`), so a manager can't spend the bot's AI by saving the topic again
+ * and again. With none left today the setting is saved and nothing is written now: the topic's questions are written
+ * after the next daily question posts (postDaily), as always. What it did: "written", "used" (none left), or null.
+ */
+export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: TriviaCore): Promise<"written" | "used" | null> {
+  if (changed.some(key => ["dailyChannel", "dailyHour", "weekly", "core.timezone"].includes(key))) await armDaily(core, guild);
+  const settings = await core.settings(guild);
+  if (!changed.some(key => key === "dailySource" || key === "dailyTopic") || settings.dailySource !== "topic" || !settings.dailyTopic) return null;
+  const today = localDate(Date.now(), await core.timezone(guild));
+  if ((await usageToday(ctx, guild, today)).ai_rounds >= settings.aiRounds) return "used";
+  await addUsage(ctx, guild, today, 1, 0);
+  await core.timers.set({ guild, kind: "gen", key: "daily", when: 1_000 });
+  return "written";
 }
 
 /** The `week` timer: last week's top 3 in the daily question's channel (and, with TRIVIA_CHAMPION, the role moves). */

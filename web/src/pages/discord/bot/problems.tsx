@@ -138,6 +138,9 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
         ) : null}
       </Notice>
     );
+  // Banned by the camelBots team: paused, and nothing its owner does turns it back on, so no Resume.
+  else if (problem.kind === "paused" && bot.banned)
+    shown = <Notice ref={notice} icon="info" text={translateMessage("This bot is banned by the camelBots team, so it stays off.")}>{null}</Notice>;
   else if (problem.kind === "paused")
     shown = (
       <Notice ref={notice} icon="info" text={translateMessage("{value1} is paused. It ignores messages and commands until you resume it.", { value1: bot.name })}>
@@ -382,10 +385,11 @@ function AddToServers({ appId, servers, waiting, onWait }: { appId: string; serv
   });
 }
 
-/** Always shown, including beside unrelated bot problems; Resume only changes the named schedule. */
+/** Always shown, including beside unrelated bot problems; Resume only changes the named schedule. Not for a banned bot: it stays off. */
 function SchedulePauses({ bot }: { bot: Bot }) {
   const { t: translateMessage } = useMessageTranslation();
   const resume = useUpdateBot(bot.id);
+  if (bot.banned) return null;
   return <>{bot.pausedSchedules?.map(schedule => <Notice key={schedule.name}
     text={translateMessage("Schedule “{value1}” is paused after {value2} failures in a day: {value3}. Other features keep working. Ask camel-builder to fix it, or resume it.", { value1: schedule.name, value2: schedule.failures, value3: schedule.reason })}>
     <Button variant="blurple" className={small} disabled={resume.isPending}

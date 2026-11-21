@@ -100,6 +100,8 @@ export function DashboardFrame(props: DashboardFrameProps) {
 function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer, viewer, onEdit, onSignOut, tabsEnd, note, pagesOnTop, className, children }: DashboardFrameProps) {
   const { t } = useI18n();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  // Round 5: the page's unsaved changes bar, docked under the page area.
+  const [dock, setDock] = useState<HTMLDivElement | null>(null);
   const nav = useRef<HTMLElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const [fade, setFade] = useState(false);
@@ -202,15 +204,19 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
           <button type="button" className="dash-signout dash-focus" aria-label={t("Sign out")} onClick={onSignOut}><LogOut aria-hidden="true" /></button>
         </Tip> : null}
       </div> : null}
-      <div className="dash-main">
-        <div className="dash-content">
-          {/* The unsaved changes bar of whatever the page holds comes after the footer and sticks to the bottom. */}
-          <UnsavedBarRoom>
-            {note ? <div className="dash-note">{note}</div> : null}
-            <div className="dash-body">{children}</div>
-            <footer className="dash-foot">{made("")}</footer>
-          </UnsavedBarRoom>
+      <div className="dash-main-box">
+        <div className="dash-main">
+          <div className="dash-content">
+            {/* The unsaved changes bar of whatever the page holds is docked under the page area (round 5, the probe):
+                the page scrolls above it, so it never lies over a Form's own Save. */}
+            <UnsavedBarRoom room={dock}>
+              {note ? <div className="dash-note">{note}</div> : null}
+              <div className="dash-body">{children}</div>
+              <footer className="dash-foot">{made("")}</footer>
+            </UnsavedBarRoom>
+          </div>
         </div>
+        <div className="dash-content dash-dock"><div ref={setDock} className="dash-save-slot dash-page-dock" /></div>
       </div>
     </div>
   </div>;

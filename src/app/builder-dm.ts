@@ -30,13 +30,16 @@
  *
  * Only turns started here (and their workers') stream here: the web chat shows them all.
  */
+import { AppDmsStopped } from "../discord/dm-stops.ts";
+import { dmDeliveryRefused } from "../discord/rest.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import { endUserCredit, type AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, MADE_WITH_LINE, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, led, resumeId, type Builder } from "../api/builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, isAccountBanned, led, resumeId, type Builder } from "../api/builder.ts";
+import { ACCOUNT_BANNED, accountBanned } from "./bans.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, buyRow, premiumRefused, withStoreLink, type PaidCredits } from "./credit-skus.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -44,7 +47,7 @@ import { attachedBlock } from "../shared/attached.ts";
 import { ownWords, releaseTeamMessages, teamMessageDm } from "../api/team-messages.ts";
 import type { Bots } from "../api/bots.ts";
 import { changesVia } from "../api/bot-changes.ts";
-import type { CamelRun, RequestRecord } from "./camelrun.ts";
+import { CamelRunError, type CamelRun, type RequestRecord } from "./camelrun.ts";
 import { TurnStream, type StreamState } from "./stream.ts";
 import { TurnText, toolStatus } from "./turns.ts";
 import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal.ts";
@@ -533,9 +536,15 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 
 /** What a question input's card asks: each question with its options, up to the card's limits. */
 type Question = { question: string; header?: string; options: { label: string; description?: string }[]; multiSelect: boolean; allowOther: boolean };
 
+/** How often a banned account's DMs are answered (BuilderDm.accountFor): a flood of DMs gets one answer. */
+const BANNED_TOLD_MS = 10 * 60_000;
+
 export class BuilderDm {
   private readonly options: BuilderDmOptions;
   private readonly following = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private loggedDmStopUntil = 0;
+  /** When each banned account was last told so in its DMs (accountFor). */
+  private readonly bannedTold = new Map<string, number>();
   /** DMs held for the person's next one (receive), by channel and author, and how the first came. */
   private readonly gathering = new Map<string, { messages: RawMessage[]; first: number; timer: ReturnType<typeof setTimeout> | undefined; via?: BuilderVia }>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -562,18 +571,34 @@ export class BuilderDm {
    * refuses a message whose premium buttons it won't show (a 4xx: a SKU not yet published, say): then it goes once more
    * without them, with the store's link in the words, so the person is never left with nothing.
    */
-  private async sayUsed(channel: Snowflake, used: { text: string; components?: Component[] }) {
+  private async sayUsed(person: string, channel: Snowflake, used: { text: string; components?: Component[] }) {
     try {
-      return await this.say(channel, used.text, used.components);
+      return await this.say(person, channel, used.text, used.components);
     } catch (error) {
       const { paidCredits } = this.options;
-      if (!used.components || !paidCredits || !premiumRefused(error)) throw error;
+      if (dmDeliveryRefused(error) || !used.components || !paidCredits || !premiumRefused(error)) throw error;
       console.error(JSON.stringify({ type: "buy_buttons_refused", channel, error: (error as Error).message.slice(0, 300) }));
-      return await this.say(channel, withStoreLink(used.text, paidCredits.applicationId));
+      return await this.say(person, channel, withStoreLink(used.text, paidCredits.applicationId));
     }
   }
 
   // --- Messages ---
+
+  private async canReceiveDm() {
+    try {
+      await this.options.rest.checkDm();
+      this.loggedDmStopUntil = 0;
+      return true;
+    } catch (error) {
+      if (!(error instanceof AppDmsStopped)) throw error;
+      const until = error.until?.getTime() ?? Infinity;
+      if (this.loggedDmStopUntil !== until) {
+        this.loggedDmStopUntil = until;
+        console.log(JSON.stringify({ type: "builder_dm_skipped", code: error.code, until: error.until }));
+      }
+      return false;
+    }
+  }
 
   /**
    * A DM as the gateway hands it over: held a moment for the person's next one (BUILDER_DM_LIMITS.gatherMs), so what
@@ -584,6 +609,7 @@ export class BuilderDm {
   async receive(message: RawMessage, via?: BuilderVia): Promise<void> {
     const wait = this.options.gatherMs ?? BUILDER_DM_LIMITS.gatherMs;
     if (wait <= 0) return this.message(message, via);
+    if (!await this.canReceiveDm()) return;
     const key = `${message.channel_id}:${message.author.id}`;
     const now = Date.now();
     const held = this.gathering.get(key) ?? { messages: [], first: now, timer: undefined as ReturnType<typeof setTimeout> | undefined };
@@ -656,32 +682,54 @@ export class BuilderDm {
    * as of when they wrote it (`first`: the first of the messages it gathers; else its own).
    */
   async message(message: RawMessage, via?: BuilderVia, first: Snowflake = message.id): Promise<void> {
+    if (!await this.canReceiveDm()) return;
     const author = message.author;
     const read = await this.readTextFiles(message.content.trim(), message.attachments ?? []);
     const replyTo = dmReplyTo(message);
     const at = Math.min(snowflakeTime(first), Date.now());
     const given: Waiting = { channel: message.channel_id, text: read.text, attached: read.rest, ...(replyTo ? { replyTo } : {}), ...(via ? { via } : {}), at };
     if (!await this.sendable(author, given)) return;
-    await this.options.builder.discordUser(author);
+    // A banned account (src/app/bans.ts) is told so, once a message: nothing is kept, made or sent.
+    if (!await this.accountFor(author, given.channel)) return;
     const going = await this.hold(author, given);
     if (going) await this.deliver(author, going);
+  }
+
+  /**
+   * The person as a camel-bots user (Builder.discordUser), made on first use. False for a banned account: that is said
+   * in `channel` (when there is one, at most once in BANNED_TOLD_MS), and nothing else is done.
+   */
+  private async accountFor(user: RawUser, channel: Snowflake | null, options: { ref?: string; locale?: string | undefined } = {}): Promise<{ created: boolean } | false> {
+    try { return await this.options.builder.discordUser(user, options); }
+    catch (error) {
+      if (!isAccountBanned(error)) throw error;
+      console.log(JSON.stringify({ type: "builder_dm_banned", user: user.id }));
+      const now = Date.now();
+      if (channel && now - (this.bannedTold.get(user.id) ?? 0) >= BANNED_TOLD_MS) {
+        this.bannedTold.set(user.id, now);
+        if (this.bannedTold.size > 1000) this.bannedTold.delete(this.bannedTold.keys().next().value!);
+        try { await this.say(user.id, channel, ACCOUNT_BANNED); }
+        catch (error) { if (!dmDeliveryRefused(error)) throw error; }
+      }
+      return false;
+    }
   }
 
   /** Whether a DM can go to camel-builder at all: too big, too long or a bot token in it is said here, and goes nowhere. */
   private async sendable(author: RawUser, given: Waiting): Promise<boolean> {
     const { files, tooBig } = BuilderDm.filesOf(given.attached);
     if (!given.text && !files.length) {
-      if (tooBig) await this.say(given.channel, `That file is too big for camel-builder (${BUILDER_DM_LIMITS.fileBytes / 1024 / 1024} MB at most).`);
+      if (tooBig) await this.say(author.id, given.channel, `That file is too big for camel-builder (${BUILDER_DM_LIMITS.fileBytes / 1024 / 1024} MB at most).`);
       return false;
     }
     if (given.text.length > MAX_MESSAGE) {
-      await this.say(given.channel, `That's too long for camel-builder: ${MAX_MESSAGE.toLocaleString("en-US")} characters at most. Send it as a .txt file.`);
+      await this.say(author.id, given.channel, `That's too long for camel-builder: ${MAX_MESSAGE.toLocaleString("en-US")} characters at most. Send it as a .txt file.`);
       return false;
     }
     if (containsToken(given.text)) {
       // Never to the model; and a token posted in a Discord message is one to reset (scanners find them).
       console.error(JSON.stringify({ type: "builder_token_refused", owner: author.id, via: "discord" }));
-      await this.say(given.channel, DM_TOKEN_REFUSED(this.options.publicUrl));
+      await this.say(author.id, given.channel, DM_TOKEN_REFUSED(this.options.publicUrl));
       return false;
     }
     return true;
@@ -696,6 +744,7 @@ export class BuilderDm {
    */
   private async hold(author: RawUser, given: Waiting): Promise<Waiting[] | null> {
     const { db } = this.options;
+    if (!await this.waitForAdmission(author.id, given.channel)) return null;
     if (await termsAgreed(db, author.id)) return [...await BuilderDm.claim(db, author.id), given];
     type Held = { going: Waiting[] } | { id: string | null; card: boolean; remind: boolean };
     const held = await transaction<Held>(db, async sql => {
@@ -718,7 +767,7 @@ export class BuilderDm {
     });
     if ("going" in held) return held.going;
     console.log(JSON.stringify({ type: "builder_dm_terms_held", owner: author.id, kept: held.id !== null, card: held.card, kind: given.kind ?? "message" }));
-    if (held.remind) await this.say(given.channel, TERMS_FIRST);
+    if (held.remind) await this.say(author.id, given.channel, TERMS_FIRST);
     if (held.card) {
       // Its row keeps the card's id; one that couldn't be posted leaves none, so the next DM posts one.
       const card = await this.termsCard(given.channel, author.id, given.kind ?? "message");
@@ -739,13 +788,24 @@ export class BuilderDm {
       .map(row => ({ channel: row.channel, text: row.text, attached: row.attachments, ...(row.kind !== "message" ? { kind: row.kind } : { at: row.created_at.getTime() }) }));
   }
 
+  private async waitForAdmission(owner: string, channel: Snowflake) {
+    try {
+      await this.options.builder.waitForAdmission(owner);
+      return true;
+    } catch (error) {
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "builder_moving") throw error;
+      await this.say(owner, channel, error.message);
+      return false;
+    }
+  }
+
   /**
    * The Terms card in `channel` (termsCard) for `owner`, saying what changed when they agreed to an earlier version;
    * recorded as camel-builder's, as `say`'s messages are. Its message id.
    */
   private async termsCard(channel: Snowflake, owner: string, kind: "message" | "idea" | "greet"): Promise<Snowflake> {
     const changed = await termsChanged(this.options.db, owner);
-    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { ...termsCard(kind, changed), allowed_mentions: NONE } });
+    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, dmSource: { kind: "camel-builder", person: owner }, body: { ...termsCard(kind, changed), allowed_mentions: NONE } });
     await this.options.directory.recordSent(BUILDER, channel, sent.id).catch(() => {});
     return sent.id;
   }
@@ -758,8 +818,8 @@ export class BuilderDm {
   private async deliver(author: RawUser, going: Waiting[]) {
     const sent = going.filter(entry => entry.kind !== "greet");
     const channel = going.at(-1)!.channel;
-    if (!sent.length) return void await this.say(channel, GREETING);
-    for (const entry of sent) if (entry.kind === "idea") await this.say(channel, onIt(entry.text));
+    if (!sent.length) return void await this.say(author.id, channel, GREETING);
+    for (const entry of sent) if (entry.kind === "idea") await this.say(author.id, channel, onIt(entry.text));
     if (sent.length === 1) return this.send(author, viaOf(sent[0]!));
     // Whole messages, from the first, as many as fit camel-builder's limit; any past it are said.
     const texts: string[] = [];
@@ -769,7 +829,7 @@ export class BuilderDm {
       if ([...texts, entry.text].join("\n\n").length > MAX_MESSAGE) { dropped++; continue; }
       texts.push(entry.text);
     }
-    if (dropped) await this.say(channel, `-# ${dropped === 1 ? "One of your messages was" : `${dropped} of your messages were`} too long to pass on with the rest. Send ${dropped === 1 ? "it" : "them"} again.`);
+    if (dropped) await this.say(author.id, channel, `-# ${dropped === 1 ? "One of your messages was" : `${dropped} of your messages were`} too long to pass on with the rest. Send ${dropped === 1 ? "it" : "them"} again.`);
     console.log(JSON.stringify({ type: "builder_dm_waited_sent", owner: author.id, messages: sent.length }));
     // For the `<dm>` block: how the newest DM came, as of when the first was written.
     const via = sent.map(viaOf).findLast(entry => entry.via)?.via;
@@ -788,10 +848,10 @@ export class BuilderDm {
     let agent = await builder.ensureAgent(author.id);
     const refused = await builder.admit(author.id, agent, "dm");
     // The day used up: with paid credits on, the buy buttons go with it.
-    if (refused) return void await this.sayUsed(channel, refused.credit ? this.dayUsed(refused.text) : { text: refused.text });
+    if (refused) return void await this.sayUsed(author.id, channel, refused.credit ? this.dayUsed(refused.text) : { text: refused.text });
     if (masked.hidden.length) {
       console.error(JSON.stringify({ type: "builder_secret_hidden", owner: author.id, via: "discord", kinds: masked.hidden }));
-      await this.say(channel, `-# ${secretsHiddenNotice(masked.hidden, "your Discord message")}`);
+      await this.say(author.id, channel, `-# ${secretsHiddenNotice(masked.hidden, "your Discord message")}`);
     }
     if (text && !files.length && await this.answerWithWords(author, agent, channel, text)) return;
     // Pictures camel-builder's model can't see: described for it, by a model that can (Builder.describePicture), after
@@ -806,7 +866,7 @@ export class BuilderDm {
       described = attachedBlock(seen.map(({ file, name }, index) => ({
         path: `/workspace/uploads/${id}/${name}`, name, contentType: file.content_type!.split(";")[0]!, size: file.size, shows: shown[index] ?? "(couldn't be described: ask the person what it shows)",
       })), false);
-      if (shown.some(text => text === null)) await this.say(channel, "-# camel-builder can't see pictures right now, and this one couldn't be described for it. Say in words what it should take from it.");
+      if (shown.some(text => text === null)) await this.say(author.id, channel, "-# camel-builder can't see pictures right now, and this one couldn't be described for it. Say in words what it should take from it.");
     }
 
     // A DM's `<dm>` block (dmBlock): how it came, and the bots in the picture, as of before this turn.
@@ -824,7 +884,7 @@ export class BuilderDm {
     // The `<dm>` block last, before the person's words.
     for (const block of [card, context]) if (block) lead.text = lead.text ? `${lead.text}\n\n${block}` : block;
     for (const message of lead.team) {
-      try { await this.say(channel, teamMessageDm(message)); }
+      try { await this.say(author.id, channel, teamMessageDm(message)); }
       catch (error) { console.error(JSON.stringify({ type: "team_message_dm_failed", owner: author.id, message: message.id, error: (error as Error).message })); }
     }
     const own = [ownWords(text), described].filter(Boolean).join("\n\n");
@@ -839,21 +899,26 @@ export class BuilderDm {
     const alone = !led(lead, said).trim() && files.length && !files.some(file => /^(audio|video)\//.test(file.contentType ?? ""))
       ? `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})` : "";
     let sending = files;
-    const prompt = (to: string) => this.options.camelRun.prompt(to, {
-      text: sending.length === files.length ? led(lead, said) || alone : led(lead, `${said}\n\n(The person sent ${files.length === 1 ? "a file" : `${files.length} files`} that couldn't be fetched: they know.)`.trim()),
-      requestId: id, from: { id: author.id, name: author.global_name || author.username }, metadata: { via: "discord" },
-      ...(sending.length ? { files: sending } : {}),
-    });
+    const prompt = async (to: string) => {
+      await builder.waitForAdmission(author.id);
+      await builder.assertCurrentRuntime(author.id, to);
+      return this.options.camelRun.prompt(to, {
+        text: sending.length === files.length ? led(lead, said) || alone : led(lead, `${said}\n\n(The person sent ${files.length === 1 ? "a file" : `${files.length} files`} that couldn't be fetched: they know.)`.trim()),
+        requestId: id, from: { id: author.id, name: author.global_name || author.username }, metadata: { via: "discord" },
+        ...(sending.length ? { files: sending } : {}),
+      });
+    };
     try {
       try { await prompt(agent); }
       catch (error) {
+        if (await builder.v2ForAgent(agent)) throw error;
         const status = (error as { status?: number }).status;
         // Files camelRun couldn't fetch (a link Discord no longer serves, one too big): the words go without them, and
         // the person hears so. Files alone have nothing left to send.
         if ((status === 400 || status === 413) && sending.length && said) {
           console.error(JSON.stringify({ type: "builder_dm_files_failed", owner: author.id, status, error: (error as Error).message }));
           sending = [];
-          await this.say(channel, `-# ${files.length === 1 ? "Your file" : "Your files"} couldn't be passed on to camel-builder, only your words. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`);
+          await this.say(author.id, channel, `-# ${files.length === 1 ? "Your file" : "Your files"} couldn't be passed on to camel-builder, only your words. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`);
           await prompt(agent);
         } else {
           if (status !== 404) throw error;
@@ -872,8 +937,10 @@ export class BuilderDm {
       console.error(JSON.stringify({ type: "builder_dm_send_failed", owner: author.id, status, error: (error as Error).message }));
       if (busyAgentLimit(error)) await opsEvent(this.options.db, "busy_agent_limit", author.id, { where: "builder_dm" }, this.options.node).catch(() => undefined);
       // camelRun's end-user credit refused it (the day's read failed, so admit let it through): the day used up.
-      if (creditRefused(error)) return void await this.sayUsed(channel, this.dayUsed());
-      return void await this.say(channel, status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
+      if (creditRefused(error)) return void await this.sayUsed(author.id, channel, this.dayUsed());
+      const code = (error as { code?: string }).code;
+      return void await this.say(author.id, channel, code === "builder_moved" || code === "builder_moving" ? (error as Error).message
+        : status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment."
         : (status === 400 || status === 413) && files.length ? `${files.length === 1 ? "That file" : "Those files"} couldn't be passed on to camel-builder. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`
         : "camel-builder couldn't be reached. Try again in a minute.");
@@ -965,7 +1032,7 @@ export class BuilderDm {
     }
     console.log(JSON.stringify({ type: "builder_dm_typed_approval", owner: user.id, input: approval.id, tool: approval.detail.tool }));
     if (card) await this.settleCard(card.turn, approval.id, "answered", outcome);
-    else await this.say(channel, `-# ✅ Approved: ${(await this.card(user.id, approval)).content.split("\n")[0]!.replace(/\*\*/g, "")}`);
+    else await this.say(user.id, channel, `-# ✅ Approved: ${(await this.card(user.id, approval)).content.split("\n")[0]!.replace(/\*\*/g, "")}`);
     return true;
   }
 
@@ -997,14 +1064,14 @@ export class BuilderDm {
       throw error;
     }
     if (card) await this.settleCard(card.turn, asked.id, "answered", outcome);
-    else await this.say(channel, "-# Answered camel-builder's question.");
+    else await this.say(user.id, channel, "-# Answered camel-builder's question.");
     return true;
   }
 
   /** A message of camel-builder's own in a DM (no mentions), recorded as its, so a reply to it comes back here. */
-  private async say(channel: Snowflake, content: string, components?: Component[], files: Array<{ name: string; data: Uint8Array; contentType: string }> = []) {
+  private async say(person: string, channel: Snowflake, content: string, components?: Component[], files: Array<{ name: string; data: Uint8Array; contentType: string }> = []) {
     const checked = files.length ? checkFiles(files) : [];
-    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, {
+    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, dmSource: { kind: "camel-builder", person },
       body: { content, allowed_mentions: NONE, ...(components ? { components } : {}), ...(checked.length ? { attachments: checked.map((file, id) => ({ id, filename: file.name })) } : {}) },
       ...(checked.length ? { files: checked } : {}),
     });
@@ -1025,12 +1092,15 @@ export class BuilderDm {
    * About me line test's readout (src/discord/bio-test.ts).
    */
   async create(user: RawUser, channel: Snowflake | null, idea?: string, guild: Snowflake | null = null, locale?: string): Promise<string> {
-    const { created } = await this.options.builder.discordUser(user, { ref: CAMEL_CREATE_REF, locale });
+    const account = await this.accountFor(user, null, { ref: CAMEL_CREATE_REF, locale });
+    if (!account) return ACCOUNT_BANNED;
+    const { created } = account;
     await recordCreateRun(this.options.db, { user: user.id, guild, newAccount: created })
       .catch(error => console.error(JSON.stringify({ type: "camel_create_run_failed", user: user.id, error: (error as Error).message })));
     let dm: Snowflake;
-    try { dm = await openDm(this.options.rest, user.id); }
+    try { dm = await openDm(this.options.rest, user.id, { kind: "camel-builder", person: user.id }); }
     catch (error) {
+      if (error instanceof AppDmsStopped) return error.message;
       console.error(JSON.stringify({ type: "builder_dm_open_failed", user: user.id, error: (error as Error).message }));
       return this.unreachable();
     }
@@ -1047,13 +1117,14 @@ export class BuilderDm {
       going = await this.hold(user, waiting);
       // Agreed: the idea said back now (where a closed DM shows), or the greeting.
       if (going && given) {
-        await this.say(dm, onIt(given));
+        await this.say(user.id, dm, onIt(given));
         going = going.map(entry => entry === waiting ? { ...waiting, kind: undefined } : entry);
       } else if (going?.every(entry => entry.kind === "greet")) {
-        await this.say(dm, GREETING);
+        await this.say(user.id, dm, GREETING);
         going = null;
       } else if (!going && channel === dm) return CREATE_CARD_ABOVE;
     } catch (error) {
+      if (error instanceof AppDmsStopped) return error.message;
       if (isDmsClosed(error)) return this.unreachable();
       throw error;
     }
@@ -1071,11 +1142,11 @@ export class BuilderDm {
    * create run is kept: those count for the bio test). `locale`: the button's interaction's, for an account made now.
    */
   async about(user: RawUser, channel: Snowflake, bot: string, locale?: string): Promise<void> {
-    await this.options.builder.discordUser(user, { locale });
+    if (!await this.accountFor(user, channel, { locale })) return;
     // They talk to camel-builder from now on, as `/camel create` switches them (the switch box says so).
     if (this.options.dmChat) await this.options.dmChat.switchTo(user.id, channel, BUILDER);
     else await this.options.directory.switchDm(user.id, BUILDER);
-    await this.say(channel, `What should @${bot} do next? Tell me here, and I'll build it.`);
+    await this.say(user.id, channel, `What should @${bot} do next? Tell me here, and I'll build it.`);
   }
 
   /**
@@ -1216,15 +1287,15 @@ export class BuilderDm {
       const { content, components, tool, bot, target } = await this.card(turn.owner, input);
       // With the pictures it sets; if Discord won't take them, the card all the same; if not that, in words.
       const pictures = await this.cardPictures(turn, input, shown);
-      const sent = await this.say(turn.channel, content, components, pictures).catch(error => {
-        if (!pictures.length) throw error;
+      const sent = await this.say(turn.owner, turn.channel, content, components, pictures).catch(error => {
+        if (dmDeliveryRefused(error) || !pictures.length) throw error;
         console.error(JSON.stringify({ type: "builder_dm_card_pictures_failed", turn: turn.id, error: (error as Error).message }));
-        return this.say(turn.channel, content, components);
+        return this.say(turn.owner, turn.channel, content, components);
       }).catch(error => {
-        if (error instanceof DiscordApiError && error.status === 403) throw error;
+        if (dmDeliveryRefused(error) || (error instanceof DiscordApiError && error.status === 403)) throw error;
         console.error(JSON.stringify({ type: "builder_dm_card_post_failed", turn: turn.id, input: input.id, error: (error as Error).message }));
         const where = input.kind === "approval" ? `Reply "yes" here, or answer it in the web chat: ${this.options.publicUrl}` : `Answer it in the web chat: ${this.options.publicUrl}`;
-        return this.say(turn.channel, `${clipText(content, 1_500)}\n-# ${where}`);
+        return this.say(turn.owner, turn.channel, `${clipText(content, 1_500)}\n-# ${where}`);
       });
       turn.inputs[input.id] = { message: sent.id, content, ...(tool ? { tool } : {}), ...(bot ? { bot } : {}), ...(target ? { target } : {}) };
       await this.options.db.query("update builder_dm_turns set inputs = jsonb_set(inputs, array[$2], $3::jsonb), updated_at = now() where id = $1", [turn.id, input.id, JSON.stringify(turn.inputs[input.id])]);
@@ -1275,7 +1346,7 @@ export class BuilderDm {
     if (turn.inputs[input]) turn.inputs[input].state ??= state;
     if (!card) return;
     const shown = state === "answered" || state === "declined" ? card.answering ?? outcome : outcome;
-    await this.options.rest.patch(`/channels/${turn.channel}/messages/${card.message}`, { body: { content: `${card.content}\n${shown}`, components: [], allowed_mentions: NONE } })
+    await this.options.rest.patch(`/channels/${turn.channel}/messages/${card.message}`, { dm: true, dmSource: { kind: "camel-builder", person: turn.owner }, body: { content: `${card.content}\n${shown}`, components: [], allowed_mentions: NONE } })
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_card_failed", turn: turn.id, error: (error as Error).message })));
   }
 
@@ -1307,7 +1378,8 @@ export class BuilderDm {
   }
 
   private followUp(interaction: RawInteraction, content: string) {
-    return this.options.rest.post(`/webhooks/${this.options.applicationId}/${interaction.token}`, { auth: false, body: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } })
+    const person = (interaction.member?.user ?? interaction.user)?.id;
+    return this.options.rest.post(`/webhooks/${this.options.applicationId}/${interaction.token}`, { dm: !interaction.guild_id, dmSource: person ? { kind: "camel-builder", person } : undefined, auth: false, body: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } })
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_follow_up_failed", error: (error as Error).message })));
   }
 
@@ -1315,6 +1387,8 @@ export class BuilderDm {
     const user = interaction.member?.user ?? interaction.user;
     const [, kind, inputId, ...rest] = (interaction.data?.custom_id ?? "").split(":");
     if (!user || !inputId) return;
+    // A banned account's clicks do nothing (src/app/bans.ts): no card answered, no publish, no Terms.
+    if (await accountBanned(this.options.db, user.id)) return void await this.followUp(interaction, ACCOUNT_BANNED);
     if (kind === "p") return this.publishClick(interaction, user, inputId);
     if (kind === "try") return this.tryClick(interaction, user, inputId);
     if (kind === "t") return this.termsClick(interaction, user, inputId, rest[0] === "g");
@@ -1352,7 +1426,7 @@ export class BuilderDm {
       if (choice !== "post" && choice !== "copy") return;
       await answer({ action: "accept", content: { hello: choice } }, choice === "post" ? "answered" : "copied", choice === "post" ? "✅ Post it" : "📋 Copied below.");
       const where = found?.turn.channel ?? interaction.channel_id;
-      if (choice === "copy" && where) await this.say(where, input.message.split("\n\n").slice(1).join("\n\n"));
+      if (choice === "copy" && where) await this.say(user.id, where, input.message.split("\n\n").slice(1).join("\n\n"));
       return;
     }
     if (kind === "o") {
@@ -1454,7 +1528,14 @@ export class BuilderDm {
     if (this.stopped || this.following.has(turn.id)) return;
     const controller = new AbortController();
     const done = this.run(turn, controller.signal)
-      .catch(error => { if (!controller.signal.aborted) console.error(JSON.stringify({ type: "builder_dm_follow_failed", turn: turn.id, error: (error as Error).message })); })
+      .catch(async error => {
+        if (controller.signal.aborted) return;
+        if (dmDeliveryRefused(error)) {
+          await this.endRefused(turn);
+          return;
+        }
+        console.error(JSON.stringify({ type: "builder_dm_follow_failed", turn: turn.id, error: (error as Error).message }));
+      })
       .finally(() => this.following.delete(turn.id));
     this.following.set(turn.id, { controller, done });
   }
@@ -1463,7 +1544,7 @@ export class BuilderDm {
     const state = turn.stream ?? { target: { kind: "channel" as const, channel: turn.channel }, messages: [] };
     turn.stream = state;
     return new TurnStream({
-      bot: BUILDER, rest: this.options.rest, directory: this.options.directory, state,
+      bot: BUILDER, rest: this.options.rest.within({ dm: true, dmSource: { kind: "camel-builder", person: turn.owner } }), dm: true, directory: this.options.directory, state,
       // Only while this node holds the turn: a write still in flight as another took it over keeps nothing.
       save: async next => { await this.options.db.query("update builder_dm_turns set stream = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(next), this.options.node]); },
       // The images camel-builder presents (one it drew, say): attached to its answer once the run ends, before its cards.
@@ -1472,6 +1553,12 @@ export class BuilderDm {
       messages: BUILDER_DM_LIMITS.answerMessages,
       cut: `-# (cut short: the whole answer is in the web chat, ${this.options.publicUrl})`,
     });
+  }
+
+  private async endRefused(turn: TurnRow) {
+    turn.state = "ended";
+    await this.options.db.query(`update builder_dm_turns set state = 'ended', lease_node = null, lease_until = null, updated_at = now()
+      where id = $1 and lease_node = $2`, [turn.id, this.options.node]);
   }
 
   private async save(turn: TurnRow) {
@@ -1607,9 +1694,9 @@ export class BuilderDm {
           await this.save(turn);
           return;
         }
-        const next = resumeId(turn.request);
+        const next = await this.options.builder.v2ForAgent(turn.agent) ? turn.request : resumeId(turn.request);
         const resumed = await camelRun.requestOrNull(turn.agent, next, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
-        if (resumed) {
+        if (resumed && (next !== turn.request || resumed.status !== "input_required")) {
           turn.request = next;
           turn.state = "running";
           turn.stream = null;
@@ -1648,7 +1735,7 @@ export class BuilderDm {
       values ($1, $2, $3, $4, $5, 'queued', $6, $7, now() + $8 * interval '1 millisecond') on conflict (id) do nothing`,
       [id, turn.owner, turn.agent, turn.channel, worker.notice ?? `child_${worker.request}`, JSON.stringify(follow), node, BUILDER_DM_LIMITS.leaseMs]);
     if (!rowCount) return;
-    const sent = await this.say(turn.channel, worker.notice ? `🧑‍🔧 Sent to **@${bot}**'s manager…` : `🧑‍🔧 Working on **@${bot}** in the background…`).catch(() => null);
+    const sent = await this.say(turn.owner, turn.channel, worker.notice ? `🧑‍🔧 Sent to **@${bot}**'s manager…` : `🧑‍🔧 Working on **@${bot}** in the background…`).catch(() => null);
     if (sent) await db.query("update builder_dm_turns set worker = jsonb_set(worker, '{message}', to_jsonb($2::text)) where id = $1", [id, sent.id]);
     await this.watch(id);
   }
@@ -1681,15 +1768,22 @@ export class BuilderDm {
         else if (!await pause()) return false;
         continue;
       }
-      if (!record && !await pause()) return false;
-      if (!record) continue;
+      const failedAt = !record && worker.manager
+        ? await this.options.builder.managers.undeliveredFailure(turn.owner, turn.agent, turn.request, worker.agent, worker.request)
+        : undefined;
+      if (signal.aborted) return false;
+      if (!record && failedAt === undefined) {
+        if (!await pause()) return false;
+        continue;
+      }
       if (!worker.manager) await this.options.builder.workerEnded(worker.agent)
         .catch(error => console.error(JSON.stringify({ type: "manager_dispatch_failed", agent: worker.agent, error: (error as Error).message })));
-      worker.endedAt = Date.now();
+      worker.endedAt = failedAt ?? Date.now();
       // Only while this node holds the turn.
       await this.options.db.query("update builder_dm_turns set worker = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(worker), this.options.node]);
       if (worker.message) {
-        await this.options.rest.patch(`/channels/${turn.channel}/messages/${worker.message}`, { body: { content: BuilderDm.workerStatus(worker.bot, record, !!this.options.paidCredits), allowed_mentions: NONE } })
+        const settled = record ?? { id: worker.request, state: "completed", status: "failed" as const };
+        await this.options.rest.patch(`/channels/${turn.channel}/messages/${worker.message}`, { dm: true, dmSource: { kind: "camel-builder", person: turn.owner }, body: { content: BuilderDm.workerStatus(worker.bot, settled, !!this.options.paidCredits), allowed_mentions: NONE } })
           .catch(error => console.error(JSON.stringify({ type: "builder_dm_worker_line_failed", turn: turn.id, error: (error as Error).message })));
       }
     }
@@ -1732,6 +1826,7 @@ export class BuilderDm {
     const stopped = result?.stopped ?? record.stopped;
     if (record.status === "input_required" || stopped === "input_required") {
       await stream.finish(shownReply(streamed));
+      if (stream.dmFailed) return this.endRefused(turn);
       const shown = new Set(stream.presented);
       turn.state = "waiting";
       turn.stream = null;
@@ -1763,14 +1858,15 @@ export class BuilderDm {
     // Its free AI nearly used up: a footnote on an answer that finished, once a day. For the person, never the model.
     const note = shown.note || (used ? "" : await this.options.builder.freeLow(turn.owner) ?? "");
     await stream.finish(written, note);
+    if (stream.dmFailed) return this.endRefused(turn);
     // Discord took none of it (the stream's edits failed): the answer as a message of its own, so a turn never ends
     // without a word.
     if (!stream.messages.length && !stream.hasFiles && (written || note)) {
-      await this.say(turn.channel, clipText([written, note ? `-# ${note}` : ""].filter(Boolean).join("\n\n"), 1_900))
+      await this.say(turn.owner, turn.channel, clipText([written, note ? `-# ${note}` : ""].filter(Boolean).join("\n\n"), 1_900))
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_answer_failed", turn: turn.id, error: (error as Error).message })));
     }
     if (used) {
-      await this.sayUsed(turn.channel, used)
+      await this.sayUsed(turn.owner, turn.channel, used)
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_answer_failed", turn: turn.id, error: (error as Error).message })));
     }
     turn.state = "ended";
@@ -1792,9 +1888,9 @@ export class BuilderDm {
         where b.bot = $1 and b.owner = $2 and r.released_at >= $3`, [id, turn.owner, turn.created_at]);
       if (!rows[0]) continue;
       const bot = { id: rows[0].bot as string, name: rows[0].name as string };
-      await this.addCard(turn.channel, bot)
+      await this.addCard(turn.owner, turn.channel, bot)
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_offer_failed", turn: turn.id, error: (error as Error).message })));
-      await this.tryCard(turn.channel, bot)
+      await this.tryCard(turn.owner, turn.channel, bot)
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_try_offer_failed", turn: turn.id, error: (error as Error).message })));
     }
   }
@@ -1803,9 +1899,9 @@ export class BuilderDm {
    * Try it here, for a bot just published that chats in DMs (src/discord/dm-chat.ts): its click (`cb:try:<bot>`) has
    * them talk to it in this DM. None without DM chats (dmChat).
    */
-  private async tryCard(channel: Snowflake, bot: { id: string; name: string }) {
+  private async tryCard(person: string, channel: Snowflake, bot: { id: string; name: string }) {
     if (!(await this.chatsHere(bot.id))) return;
-    await this.say(channel, `**@${bot.name}** chats in DMs. Try it here. To come back, press **Back to camel-builder** on its message.`,
+    await this.say(person, channel, `**@${bot.name}** chats in DMs. Try it here. To come back, press **Back to camel-builder** on its message.`,
       [row([button("Try it here", ButtonStyle.primary, { customId: `cb:try:${bot.id}` })])]);
   }
 
@@ -1836,13 +1932,13 @@ export class BuilderDm {
    * One that chats in DMs answers there with no server (Try it here follows), so this says only what a channel adds:
    * people in a server.
    */
-  private async addCard(channel: Snowflake, bot: { id: string; name: string }) {
+  private async addCard(person: string, channel: Snowflake, bot: { id: string; name: string }) {
     if ((await this.options.directory.botGuilds(bot.id)).length) return;
     const url = this.options.addUrl?.(bot) ?? new URL(`/bots/${bot.id}/add`, this.options.publicUrl).toString();
     const lead = (await this.chatsHere(bot.id).catch(() => false))
       ? `**@${bot.name}** is published. People in a server can use it once it's in a channel there.`
       : `**@${bot.name}** is live, but it only answers in the channels it's added to.`;
-    await this.say(channel, `${lead} Add it to one, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to a channel", ButtonStyle.link, { url })])]);
+    await this.say(person, channel, `${lead} Add it to one, or run \`/camel add bot:${bot.name}\` in your server.`, [row([button("Add to a channel", ButtonStyle.link, { url })])]);
   }
 
   /**
@@ -1864,7 +1960,7 @@ export class BuilderDm {
         const changes = await bots.changes(id);
         const { nextVersion, files } = changes;
         const changed = files.slice(0, 6).map(file => `\`${file.path}\` ${file.change}`).join(", ") + (files.length > 6 ? `, and ${files.length - 6} more` : "");
-        await this.say(turn.channel, clipText(`**Publish @${bot.name} as version ${nextVersion}?**\n-# ${publishSummary(bot, changes)}${changed ? `\n-# Details: ||${changed}||` : ""}`, 1900),
+        await this.say(turn.owner, turn.channel, clipText(`**Publish @${bot.name} as version ${nextVersion}?**\n-# ${publishSummary(bot, changes)}${changed ? `\n-# Details: ||${changed}||` : ""}`, 1900),
           [row([button(`Publish v${nextVersion}`, ButtonStyle.success, { customId: `cb:p:${id}` })])]);
       } catch (error) {
         console.error(JSON.stringify({ type: "builder_dm_publish_offer_failed", turn: turn.id, bot: id, error: (error as Error).message }));
@@ -1881,7 +1977,7 @@ export class BuilderDm {
     if (!bots) return;
     try { await bots.owned(user.id, id); }
     catch { return void await this.followUp(interaction, "This isn't yours to publish."); }
-    const edit = (content: string) => rest.patch(`/webhooks/${applicationId}/${interaction.token}/messages/@original`, { auth: false, body: { content, components: [], allowed_mentions: NONE } });
+    const edit = (content: string) => rest.patch(`/webhooks/${applicationId}/${interaction.token}/messages/@original`, { dm: !interaction.guild_id, dmSource: { kind: "camel-builder", person: user.id }, auth: false, body: { content, components: [], allowed_mentions: NONE } });
     const card = interaction.message?.content ?? "";
     const bot = await bots.get(user.id, id);
     if (bot.releasedVersion !== null && !bot.draftChanged) return void await edit(`${card}\n-# Already published: version ${bot.releasedVersion} is live`);
@@ -1896,9 +1992,9 @@ export class BuilderDm {
     const channel = interaction.channel_id ?? interaction.channel?.id;
     if (channel) {
       // Published either way: a card that fails is logged, never said as the publish failing.
-      await this.addCard(channel, { id, name: bot.name })
+      await this.addCard(user.id, channel, { id, name: bot.name })
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_offer_failed", bot: id, error: (error as Error).message })));
-      await this.tryCard(channel, { id, name: bot.name })
+      await this.tryCard(user.id, channel, { id, name: bot.name })
         .catch(error => console.error(JSON.stringify({ type: "builder_dm_try_offer_failed", bot: id, error: (error as Error).message })));
     }
   }
@@ -1917,7 +2013,7 @@ export class BuilderDm {
     // The card in place, without its button. It keeps the flags it was posted with (SUPPRESS_EMBEDS), and its links
     // are in <>, so no previews either way. One that can't be edited doesn't stop the rest.
     const edit = (content: string) => rest.patch(`/webhooks/${applicationId}/${interaction.token}/messages/@original`,
-      { auth: false, body: { content, components: [], allowed_mentions: NONE } })
+      { dm: !interaction.guild_id, dmSource: { kind: "camel-builder", person: user.id }, auth: false, body: { content, components: [], allowed_mentions: NONE } })
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_terms_edit_failed", owner: user.id, error: (error as Error).message })));
     const channel = interaction.channel_id ?? interaction.channel?.id;
     if (!channel) return;
@@ -1931,6 +2027,7 @@ export class BuilderDm {
       console.log(JSON.stringify({ type: "builder_dm_terms_changed", owner: user.id, version }));
       return;
     }
+    if (!await this.waitForAdmission(user.id, channel)) return;
     const { recorded, going } = await transaction(db, async sql => {
       await BuilderDm.lockWaiting(sql, user.id);
       return { recorded: await agreeToTerms(db, user.id, "discord", sql), going: await BuilderDm.claim(sql, user.id) };
@@ -1938,14 +2035,14 @@ export class BuilderDm {
     await edit(TERMS_AGREED);
     console.log(JSON.stringify({ type: "builder_dm_terms_agreed", owner: user.id, recorded, waited: going.length }));
     if (!going.length) {
-      if (recorded) await this.say(channel, greet ? GREETING : SEND_AGAIN);
+      if (recorded) await this.say(user.id, channel, greet ? GREETING : SEND_AGAIN);
       return;
     }
     try { await this.deliver(user, going); }
     catch (error) {
       // Taken from the wait, but not passed on: theirs to send again.
       console.error(JSON.stringify({ type: "builder_dm_waited_failed", owner: user.id, error: (error as Error).message }));
-      await this.say(channel, SEND_AGAIN);
+      await this.say(user.id, channel, SEND_AGAIN);
     }
   }
 

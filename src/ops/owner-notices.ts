@@ -13,7 +13,7 @@ import { camelBotsFrom } from "../api/mail.ts";
 import { COLORS, button, callout, embed, heading, join, link, paragraph, statusPill, steps, strong, subheading, userEmail, type Content, type EmbedField } from "../api/user-email.ts";
 import { BREAKER_DEFAULTS, stoppedActions, tripReason, type BreakerTrip } from "../discord/breaker.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
-import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
+import { DiscordApiError, finalDmRefusal, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
 import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
@@ -428,11 +428,13 @@ export function freeAiNotice(credits: number, store: string, publicUrl: string, 
   };
 }
 
-export type TemplateUpdateNoticeKind = "applied" | "blocked" | "held" | "manifest-changed" | "draft-waiting" | "failed";
+export type TemplateUpdateNoticeKind = "applied" | "blocked" | "held" | "manifest-changed" | "draft-waiting" | "failed" | "too-big";
 
 export function templateUpdateNotice(update: {
   kind: TemplateUpdateNoticeKind; bot: string; botName: string; fixes: ChangelogEntry[];
   files: string[]; from: number | null; to: number | null;
+  /** "too-big": the limit the update would take the bot past (src/templates/fit.ts). */
+  limit?: "size" | "forms";
 }, publicUrl: string): Notice {
   const { kind, botName: bot, from, to } = update;
   const sum = [...update.fixes].sort((a, b) => Number(b.kind === "safety") - Number(a.kind === "safety")).map(fix => fix.summary).join(" ");
@@ -445,6 +447,8 @@ export function templateUpdateNotice(update: {
       ? `There is a safety fix for your bot @${bot}. ${sum} We didn't apply it, because you've changed ${files}. We never overwrite your edits. Ask camel-builder to “update @${bot}” to see exactly what changes and merge it with your edits.`
       : kind === "held" || kind === "manifest-changed"
         ? `There is a safety fix for your bot @${bot}. ${sum} ${kind === "manifest-changed" ? "It changes what the bot is allowed to do, so we didn't apply it by ourselves." : "It comes with other updates, so we didn't apply it by ourselves."} Ask camel-builder to “update @${bot}” to see everything that changes and say yes.`
+        : kind === "too-big"
+          ? `There is a safety fix for your bot @${bot}. ${sum} ${update.limit === "forms" ? "With it, the bot would have more forms than a bot can have" : "With it, the bot would be too big to run"}, so it's waiting. Ask camel-builder to drop a module you don't use, then “update @${bot}”.`
         : kind === "draft-waiting"
           ? `There is a safety fix for your bot @${bot}. ${sum} Your bot has work in progress (changes you haven't published, or camel-builder has it open), so we haven't touched anything. Once that's done we'll apply it, or ask camel-builder to “update @${bot}”.`
           : `We tried to update your bot @${bot} with a safety fix, but the new version didn't pass our checks, so we left your bot exactly as it was. It keeps working as before. We've noted what went wrong and will look into it.`;
@@ -772,6 +776,37 @@ function placementNews(problem: PlacementProblem, name: (text: string) => string
 /** Lines one `<app-news>` block holds at most; the rest wait for a later message. */
 export const APP_NEWS_ITEMS = 5;
 
+async function claimCamelRuleNews(db: Db, owner: string, limit: number, name: (name: string) => string) {
+  if (!limit) return [];
+  // Claim each count and reset it together. A concurrent hit waits and becomes the next pending count.
+  const { rows } = await db.query(`with bots as materialized (
+    select b.bot, d.name from app_bots b join discord_bots d using (bot)
+    join lateral (select min(h.since) as since from camel_rule_hits h where h.bot = b.bot and h.pending > 0
+      and (h.told_at is null or h.told_at <= now() - interval '1 day')) pending on pending.since is not null
+    where b.owner = $1 and d.app is null and b.banned_at is null
+    order by pending.since, b.bot limit $2 for update of b skip locked
+  ), due as materialized (
+    select h.bot, b.name, h.rule, h.pending, h.since from camel_rule_hits h join bots b using (bot)
+    where h.pending > 0 and (h.told_at is null or h.told_at <= now() - interval '1 day')
+    order by h.bot, h.rule for update of h
+  ) update camel_rule_hits h set pending = 0, told_at = now() from due where h.bot = due.bot and h.rule = due.rule
+    returning due.bot, due.name, due.rule, due.pending, due.since`, [owner, limit]);
+  const words: Record<string, string> = {
+    camel_app_dm_not_used: "DMs to people who hadn't used it", camel_app_dm_count: "DMs over the bot's limit",
+    camel_app_dm_invite: "DMs with server invite links (not sent, or sent without the link)", camel_app_kick_ban: "kicks or bans over the limit",
+    camel_app_dm_ceiling: "DMs over the shared app's limit",
+  };
+  const bots = new Map<string, { name: string; since: number; counts: string[] }>();
+  for (const row of rows) {
+    const bot = bots.get(row.bot) ?? { name: name(row.name), since: Number(row.since), counts: [] as string[] };
+    bot.since = Math.min(bot.since, row.since.getTime());
+    const label = words[row.rule]!;
+    bot.counts.push(`${row.pending} ${row.pending === 1 ? label.replace("DMs", "DM").replace("kicks or bans", "kick or ban") : label}`);
+    bots.set(row.bot, bot);
+  }
+  return [...bots.values()].map(bot => `- ${bot.name} is on Camel's app and was stopped by its limits since ${new Date(bot.since).toISOString()}: ${bot.counts.join(", ")}. Tell the owner plainly and offer to move it to their own app (switch_app), where none of these limits apply.`);
+}
+
 /**
  * What camel-builder hasn't been told about the person's bots yet, as a block to lead their next message with (from
  * the web, a DM or the ChatGPT app: `Builder.lead`); null when nothing. Each problem is told once
@@ -812,15 +847,15 @@ export async function appNews(db: Db, owner: string, publicUrl: string): Promise
   }
   // Each bot once: told it's live with nowhere to answer, the person adds it or decides not to.
   for (const problem of await placementProblems(db, { owner })) items.push({ key: `unplaced:${problem.bot}`, line: placementNews(problem, name, publicUrl) });
-  if (!items.length) return null;
+  const lines = await claimCamelRuleNews(db, owner, APP_NEWS_ITEMS, name);
+  if (!items.length && !lines.length) return null;
   const { rows: told } = await db.query<{ key: string }>(`
     select key from builder_app_news where owner = $1 and key = any($2::text[])`, [owner, items.map(item => item.key)]);
-  const fresh = items.filter(item => !told.some(row => row.key === item.key)).slice(0, APP_NEWS_ITEMS);
-  if (!fresh.length) return null;
+  const fresh = items.filter(item => !told.some(row => row.key === item.key)).slice(0, APP_NEWS_ITEMS - lines.length);
   // Claimed: a message from another place at the same moment doesn't tell it twice.
   const { rows: claimed } = await db.query<{ key: string }>(`
     insert into builder_app_news (owner, key) select $1, unnest($2::text[]) on conflict do nothing returning key`, [owner, fresh.map(item => item.key)]);
-  const lines = fresh.filter(item => claimed.some(row => row.key === item.key)).map(item => `- ${item.line}`);
+  lines.push(...fresh.filter(item => claimed.some(row => row.key === item.key)).map(item => `- ${item.line}`));
   if (!lines.length) return null;
   return [
     "<app-news>",
@@ -1066,7 +1101,7 @@ export class OwnerNotices {
         if (channel === "email" && (!row.email || !mail)) continue;
         if (!row.notify_offline) { results.push(`${channel}: opted out`); continue; }
         try {
-          if (channel === "dm") await this.dm(row.owner, notice.text);
+          if (channel === "dm") await this.dm(row.owner, "moderation_breaker", notice.text);
           else await mail!.mailer.send({ to: [row.email], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
           results.push(`${channel}: sent`);
           sent++;
@@ -1100,7 +1135,7 @@ export class OwnerNotices {
         if (channel === "email" && (!row.email || !mail)) continue;
         if (!row.notify_offline) { results.push(`${channel}: opted out`); continue; }
         try {
-          if (channel === "dm") await this.dm(row.owner, text);
+          if (channel === "dm") await this.dm(row.owner, "flood", text);
           else await mail!.mailer.send({ to: [row.email], from: camelBotsFrom(mail!.from), subject, text: `${text}\n`,
             html: userEmail({ title: subject, preheader: "Some messages were skipped.", publicUrl, body: [paragraph(text)], footer: noticeFooter(row.name, publicUrl) }) }, AbortSignal.timeout(15_000));
           results.push(`${channel}: sent`);
@@ -1225,7 +1260,7 @@ export class OwnerNotices {
         if (!rowCount || due.optedOut) continue;
         let result = "sent", detail: string | null = null;
         try {
-          if (via === "dm") await this.dm(due.owner, due.notice.text);
+          if (via === "dm") await this.dm(due.owner, `placement_${due.kind}`, due.notice.text);
           else await mail!.mailer.send({ to: [due.email!], from: camelBotsFrom(mail!.from), subject: due.notice.subject, text: `${due.notice.text}\n`, html: due.notice.html }, AbortSignal.timeout(15_000));
           sent++;
           console.log(JSON.stringify({ type: "owner_notice_sent", user: due.owner, bot: due.bot, kind: `placement_${due.kind}`, channel: via }));
@@ -1289,7 +1324,7 @@ export class OwnerNotices {
       const text = creditsLowNotice(balance, view.forecast.runsOutAt, view.resetsAt, now);
       let result = "sent", detail: string | null = null;
       try {
-        await this.dm(owner, text, [buyRow(paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);
+        await this.dm(owner, "credits_low", text, [buyRow(paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);
         sent++;
         console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, kind: "credits_low", channel: "dm" }));
       } catch (error) {
@@ -1356,6 +1391,7 @@ export class OwnerNotices {
         else if (row.status === "held" && fixes.some(fix => fix.kind === "safety")) {
           if (row.detail.reasonCode === "normal_fix") kind = "held";
           else if (row.detail.reasonCode === "manifest_changed") kind = "manifest-changed";
+          else if (row.detail.reasonCode === "too_big") kind = "too-big";
         } else if (row.status === "skipped" && row.detail.reasonCode === "draft_in_progress" && row.first_wait) kind = "draft-waiting";
       }
       if (!kind) {
@@ -1368,7 +1404,7 @@ export class OwnerNotices {
         bot: row.bot, botName: row.bot_name, owner: row.owner, ...await this.ownerOf(row.owner),
         firstAt: row.created_at, channels: [], permission: null, incident: row.id,
         notice: templateUpdateNotice({ kind, bot: row.bot, botName: row.bot_name, fixes,
-          files: edited, from: row.from_version, to: row.to_version }, publicUrl),
+          files: edited, from: row.from_version, to: row.to_version, ...(row.detail.limit === "forms" ? { limit: "forms" as const } : {}) }, publicUrl),
       };
       sent += await this.tellAboutBot(due, "template_update");
       const { rows: attempts } = await db.query<{ via: string; result: string; detail: string | null }>(
@@ -1460,7 +1496,7 @@ export class OwnerNotices {
       if (skipped) continue;
       let result = "sent", detail: string | null = null;
       try {
-        if (via === "dm") await this.dm(owner, due.dm?.text ?? notice.text, due.dm?.components, due.dm?.plain);
+        if (via === "dm") await this.dm(owner, kind, due.dm?.text ?? notice.text, due.dm?.components, due.dm?.plain);
         else await mail!.mailer.send({ to: [email!], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
         sent++;
         console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, bot, kind, channel: via }));
@@ -1561,7 +1597,7 @@ export class OwnerNotices {
   /** Send one notice and record how it went. Whether it was sent. */
   private async attempt(incident: number, user: string, app: string, kind: "offline" | "recovered", channel: Channel, notice: Notice, email: string | null): Promise<boolean> {
     try {
-      if (channel === "dm") await this.dm(user, notice.text);
+      if (channel === "dm") await this.dm(user, kind, notice.text);
       else await this.options.mail!.mailer.send({ to: [email!], from: camelBotsFrom(this.options.mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
       await this.record(incident, user, app, kind, channel, "sent", null);
       console.log(JSON.stringify({ type: "owner_notice_sent", user, app, kind, channel }));
@@ -1579,8 +1615,8 @@ export class OwnerNotices {
    * A DM to `user`: `text`, with `components` under it. Discord refusing the message with them (premiumRefused: buy
    * buttons whose SKU it won't show yet) sends `plain` instead, once, without them, so the notice still goes.
    */
-  private async dm(user: string, text: string, components?: unknown[], plain?: string) {
-    await ownerNoticeDm(this.options.rest, user, text, components, plain);
+  private async dm(user: string, kind: string, text: string, components?: unknown[], plain?: string) {
+    await ownerNoticeDm(this.options.rest, user, text, components, plain, kind);
   }
 
   /**
@@ -1698,20 +1734,21 @@ export class OwnerNotices {
  * 50278 (they share no server with camel and haven't added it to their apps: the usual case for an own app's owner,
  * whose bot runs in their server without camel). Recorded as `unreachable`, never retried.
  */
-export const dmUnreachable = (error: unknown) => error instanceof DiscordApiError && (error.code === 50007 || error.code === 50278);
+export const dmUnreachable = finalDmRefusal;
 
 /** Discord's SUPPRESS_EMBEDS message flag: the links stay links, without previews. */
 const SUPPRESS_EMBEDS = 1 << 2;
 
 /** The shared camel app sends a private owner notice. */
-export async function ownerNoticeDm(rest: DiscordRest, user: string, text: string, components?: unknown[], plain?: string): Promise<void> {
-  const channel = (await rest.post<{ id: string }>("/users/@me/channels", { body: { recipient_id: user } })).id;
+export async function ownerNoticeDm(rest: DiscordRest, user: string, text: string, components?: unknown[], plain?: string, kind = "owner"): Promise<void> {
+  const dmSource = { kind: "notice" as const, notice: kind, person: user };
+  const channel = (await rest.post<{ id: string }>("/users/@me/channels", { dmSource, body: { recipient_id: user } })).id;
   const send = (content: string, rows?: unknown[]) =>
-    rest.post(`/channels/${channel}/messages`, { body: { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(rows?.length ? { components: rows } : {}) } });
+    rest.post(`/channels/${channel}/messages`, { dm: true, dmSource, body: { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(rows?.length ? { components: rows } : {}) } });
   try {
     await send(text, components);
   } catch (error) {
-    if (!components?.length || plain === undefined || !premiumRefused(error)) throw error;
+    if (finalDmRefusal(error) || !components?.length || plain === undefined || !premiumRefused(error)) throw error;
     console.error(JSON.stringify({ type: "buy_buttons_refused", user, error: clip(error, 200) }));
     await send(plain);
   }

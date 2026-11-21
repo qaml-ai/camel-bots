@@ -2,7 +2,7 @@
 // channel check and alerts to staff, which every part needs. Every time people see is a Discord timestamp, shown in
 // each reader's own zone. Change the card's colours and lines in eventCard.
 import type { Button, Ctx, InteractionEvent, Message, PickerSelect, Row } from "camel-bots";
-import { COLORS, channelMention, errorText, isBusy, fillTemplate, fitText, joinList, plural, timestamp, userMention, type PostResult, type PostTarget, type Repeat } from "../core/index.ts";
+import { COLORS, channelMention, errorText, escapeMarkdown, isBusy, fillTemplate, fitText, joinList, plural, timestamp, userMention, type PostResult, type PostTarget, type Repeat } from "../core/index.ts";
 import { ZONES } from "../core/panel.ts";
 import { classifyRefusal } from "../core/post.ts";
 import { ALERTS_PER_HOUR, TEXT } from "./config.ts";
@@ -39,6 +39,11 @@ export function show(event: InteractionEvent, ctx: Ctx, message: Message) {
 /** Copy that names one of events' commands ({plan}, {manage}, {upcoming}), as people type it in this bot. */
 export const named = (core: { command(name: string): string }, text: string) => text.replace(/\{(plan|manage|upcoming)\}/g, (_, name: string) => `/${core.command(name)}`);
 export const zoneName = (zone: string) => (/^[+-]/.test(zone) ? `UTC${zone}` : (zone.split("/").pop() ?? zone).replace(/_/g, " "));
+/**
+ * A person's name as a card posts it: markdown escaped, so a name like "[Free Nitro](https://…)" can't become a link, and a
+ * zero-width joiner after each "@", so "@everyone", "@here" and mentions in a name never ping.
+ */
+export const shownName = (name: string) => escapeMarkdown(name).replace(/@/g, "@\u200d");
 const reasonOf = (problem: string) => TEXT.reasons[problem] ?? TEXT.reasons.other!;
 
 /** "20:00" → "8:00 PM". */
@@ -73,7 +78,7 @@ export function discordEvent(place: string): { link: string; rest: string } | nu
 
 /** People as a card shows them: up to 30, as mentions (edits never ping) or names (a card posted again would ping). */
 function names(people: readonly Rsvp[], mentions: boolean): string {
-  const shown = people.slice(0, 30).map(person => (mentions ? userMention(person.user_id) : person.name)).join(", ");
+  const shown = people.slice(0, 30).map(person => (mentions ? userMention(person.user_id) : shownName(person.name))).join(", ");
   return people.length > 30 ? shown + say(TEXT.andMore, { count: people.length - 30 }) : shown;
 }
 
@@ -111,7 +116,7 @@ export function eventCard(event: EventRow, people: readonly Rsvp[], options: Car
     : [button(`${id}:going`, TEXT.goingButton, "success"), button(`${id}:maybe`, TEXT.maybeButton), button(`${id}:no`, TEXT.noButton), button(`${id}:who`, TEXT.whoButton)];
   const link: Button | null = linked && !over ? { type: "button", url: linked.link, label: TEXT.discordEvent, style: "link" } : null;
   const remind = event.remind === "none" ? "" : say(TEXT.remindPart, { remind: (TEXT.remindChoices[event.remind] ?? "").toLowerCase() });
-  const footer = say(TEXT.footer, { host: event.host_name || "the host", weekly: event.rule ? TEXT.weekly : "", remind, id: event.id });
+  const footer = say(TEXT.footer, { host: shownName(event.host_name) || "the host", weekly: event.rule ? TEXT.weekly : "", remind, id: event.id });
   const shownFooter = options.preview ? footer.replace(/ · Event #0$/, "") : footer;
   return {
     layout: [{

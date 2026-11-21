@@ -1,0 +1,4307 @@
+{
+  "module": "events",
+  "recordedAt": 1795047255301,
+  "tree": {
+    "v": 1,
+    "kit": 5,
+    "id": "events",
+    "title": {
+      "lit": "Events"
+    },
+    "order": 42,
+    "access": "member",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "events_overview",
+        "args": {}
+      },
+      {
+        "name": "events_list",
+        "args": {
+          "view": {
+            "lit": "upcoming"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 12
+          }
+        }
+      },
+      {
+        "name": "events_preview",
+        "args": {
+          "events_length": {
+            "lit": 7200000
+          },
+          "repeat": {
+            "lit": "once"
+          }
+        }
+      },
+      {
+        "name": "events_list",
+        "args": {
+          "view": {
+            "lit": "past"
+          },
+          "show": {
+            "lit": ""
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "events_people",
+        "args": {
+          "event": {
+            "row": [
+              "id"
+            ]
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 50
+          }
+        }
+      }
+    ],
+    "methods": [
+      "events_host",
+      "events_signup",
+      "events_save",
+      "events_settings",
+      "events_cancel"
+    ],
+    "configKeys": [],
+    "sourceHash": "693c74b8a870f571",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Events"
+        },
+        "access": {
+          "lit": "member"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 42
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Coming up"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "coming"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "calendar"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Going"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "going"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "users"
+                },
+                "hint": {
+                  "lit": "Across all of them."
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Waiting for a spot"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "waiting"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "hourglass"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Need a look"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "attention"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "triangle-alert"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "tone": {
+              "lit": "warning"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "problem_line"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problem_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "format": {
+                  "lit": "channel"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problem_channel"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problem_channel"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Coming up"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "These need a look"
+                    },
+                    "icon": {
+                      "lit": "triangle-alert"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "attention"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "List",
+                      "p": {
+                        "of": {
+                          "data": 0,
+                          "path": [
+                            "attention_rows"
+                          ]
+                        }
+                      },
+                      "row": {
+                        "t": "Section",
+                        "p": {},
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {},
+                            "c": [
+                              {
+                                "row": [
+                                  "line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Button",
+                            "p": {
+                              "action": {
+                                "lit": "events_host"
+                              },
+                              "args": {
+                                "args": {
+                                  "event": {
+                                    "row": [
+                                      "id"
+                                    ]
+                                  },
+                                  "action": {
+                                    "lit": "resume"
+                                  }
+                                }
+                              },
+                              "label": {
+                                "lit": "Start it again"
+                              },
+                              "when": {
+                                "row": [
+                                  "can_resume"
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "t": "Button",
+                            "p": {
+                              "action": {
+                                "lit": "events_host"
+                              },
+                              "args": {
+                                "args": {
+                                  "event": {
+                                    "row": [
+                                      "id"
+                                    ]
+                                  },
+                                  "action": {
+                                    "lit": "repost"
+                                  }
+                                }
+                              },
+                              "label": {
+                                "lit": "Post the card again"
+                              },
+                              "when": {
+                                "row": [
+                                  "can_repost"
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "List",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 12
+                    },
+                    "columns": {
+                      "lit": 2
+                    },
+                    "opens": {
+                      "lit": "event"
+                    },
+                    "empty": {
+                      "lit": "Nothing planned yet."
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "lg"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "title"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "format": {
+                            "lit": "datetime"
+                          },
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "starts_at"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "place"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "place"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "repeat_line"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "repeat_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "spots_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "mine_tag"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "mine_tone"
+                            ]
+                          },
+                          "when": {
+                            "row": [
+                              "mine_tag"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "state_tag"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "state_tone"
+                            ]
+                          },
+                          "when": {
+                            "row": [
+                              "state_tag"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "can_edit"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Open it to see who's going and change it."
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "events_signup"
+                          },
+                          "args": {
+                            "args": {
+                              "event": {
+                                "row": [
+                                  "id"
+                                ]
+                              },
+                              "status": {
+                                "lit": "going"
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Going"
+                          },
+                          "when": {
+                            "row": [
+                              "can_going"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "events_signup"
+                          },
+                          "args": {
+                            "args": {
+                              "event": {
+                                "row": [
+                                  "id"
+                                ]
+                              },
+                              "status": {
+                                "lit": "maybe"
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Maybe"
+                          },
+                          "when": {
+                            "row": [
+                              "can_maybe"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "events_signup"
+                          },
+                          "args": {
+                            "args": {
+                              "event": {
+                                "row": [
+                                  "id"
+                                ]
+                              },
+                              "status": {
+                                "lit": "no"
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Can't go"
+                          },
+                          "when": {
+                            "row": [
+                              "can_no"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "DiscordLink",
+                        "p": {
+                          "channel": {
+                            "row": [
+                              "channel_id"
+                            ]
+                          },
+                          "message": {
+                            "row": [
+                              "message_id"
+                            ]
+                          },
+                          "label": {
+                            "lit": "Open the card"
+                          },
+                          "when": {
+                            "row": [
+                              "message_id"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "plan_hint"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "plan_hint"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Plan an event"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "tone": {
+                      "lit": "warning"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "plan_unset"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "plan_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "unless": {
+                      "data": 0,
+                      "path": [
+                        "plan_unset"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "plan_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Form",
+                  "p": {
+                    "action": {
+                      "lit": "events_save"
+                    },
+                    "submit": {
+                      "lit": "Post it"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "title"
+                        },
+                        "label": {
+                          "lit": "Name"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "max": {
+                          "lit": 100
+                        },
+                        "required": {
+                          "lit": true
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "events_start"
+                        },
+                        "label": {
+                          "lit": "Starts"
+                        },
+                        "type": {
+                          "lit": "datetime"
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "zone": {
+                          "data": 0,
+                          "path": [
+                            "plan_zone"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Everyone sees it in their own time in Discord."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "events_length"
+                        },
+                        "label": {
+                          "lit": "How long"
+                        },
+                        "type": {
+                          "lit": "duration"
+                        },
+                        "min": {
+                          "lit": 900000
+                        },
+                        "max": {
+                          "lit": 86400000
+                        },
+                        "default": {
+                          "lit": 7200000
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "place"
+                        },
+                        "label": {
+                          "lit": "Where"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "max": {
+                          "lit": 100
+                        },
+                        "hint": {
+                          "lit": "A voice channel's name, a game server, or a place."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "details"
+                        },
+                        "label": {
+                          "lit": "Details"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "multiline": {
+                          "lit": true
+                        },
+                        "max": {
+                          "lit": 1000
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "spots"
+                        },
+                        "label": {
+                          "lit": "Spots"
+                        },
+                        "type": {
+                          "lit": "number"
+                        },
+                        "min": {
+                          "lit": 1
+                        },
+                        "max": {
+                          "lit": 1000
+                        },
+                        "hint": {
+                          "lit": "Leave it empty for no limit. When it's full, people join a waiting list."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "repeat"
+                        },
+                        "label": {
+                          "lit": "Repeats"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "lit": "once"
+                        },
+                        "choices": {
+                          "lit": [
+                            {
+                              "label": "Just once",
+                              "value": "once"
+                            },
+                            {
+                              "label": "Every week",
+                              "value": "weekly"
+                            },
+                            {
+                              "label": "Every other week",
+                              "value": "fortnightly"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "events_days"
+                        },
+                        "label": {
+                          "lit": "On"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "multiple": {
+                          "lit": true
+                        },
+                        "max": {
+                          "lit": 7
+                        },
+                        "showIf": {
+                          "lit": {
+                            "key": "repeat",
+                            "equals": [
+                              "weekly",
+                              "fortnightly"
+                            ]
+                          }
+                        },
+                        "hint": {
+                          "lit": "Leave it empty for the day it starts."
+                        },
+                        "choices": {
+                          "lit": [
+                            {
+                              "label": "Monday",
+                              "value": "1"
+                            },
+                            {
+                              "label": "Tuesday",
+                              "value": "2"
+                            },
+                            {
+                              "label": "Wednesday",
+                              "value": "3"
+                            },
+                            {
+                              "label": "Thursday",
+                              "value": "4"
+                            },
+                            {
+                              "label": "Friday",
+                              "value": "5"
+                            },
+                            {
+                              "label": "Saturday",
+                              "value": "6"
+                            },
+                            {
+                              "label": "Sunday",
+                              "value": "0"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "events_channel"
+                        },
+                        "label": {
+                          "lit": "Post it in"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text",
+                            "announcement"
+                          ]
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "event_channel"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "reminder"
+                        },
+                        "label": {
+                          "lit": "Remind the people going"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "reminder"
+                          ]
+                        },
+                        "choices": {
+                          "data": 0,
+                          "path": [
+                            "reminder_choices"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Message",
+                      "p": {
+                        "live": {
+                          "lit": true
+                        },
+                        "of": {
+                          "data": 2,
+                          "path": []
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Past"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "plan_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Table",
+                      "p": {
+                        "of": {
+                          "data": 3,
+                          "path": [
+                            "rows"
+                          ]
+                        },
+                        "paged": {
+                          "lit": true
+                        },
+                        "limit": {
+                          "lit": 25
+                        },
+                        "opens": {
+                          "lit": "event"
+                        },
+                        "search": {
+                          "lit": "Search by name"
+                        },
+                        "filters": {
+                          "lit": [
+                            {
+                              "name": "show",
+                              "label": "Show",
+                              "choices": [
+                                {
+                                  "label": "Everything",
+                                  "value": ""
+                                },
+                                {
+                                  "label": "Ended",
+                                  "value": "ended"
+                                },
+                                {
+                                  "label": "Cancelled",
+                                  "value": "cancelled"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "empty": {
+                          "lit": "Nothing in the last 30 days. Events are kept for 30 days after they end."
+                        },
+                        "columns": {
+                          "lit": [
+                            {
+                              "key": "title",
+                              "label": "Event"
+                            },
+                            {
+                              "key": "starts_at",
+                              "label": "When",
+                              "format": "datetime"
+                            },
+                            {
+                              "key": "going",
+                              "label": "Said going",
+                              "format": "number"
+                            },
+                            {
+                              "key": "host_name",
+                              "label": "Host"
+                            }
+                          ]
+                        },
+                        "columnZones": {
+                          "args": {
+                            "1": {
+                              "data": 3,
+                              "path": [
+                                "zone"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Settings"
+                }
+              },
+              "c": [
+                {
+                  "t": "Form",
+                  "p": {
+                    "action": {
+                      "lit": "events_settings"
+                    },
+                    "submit": {
+                      "lit": "Save"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "events_event_channel"
+                        },
+                        "label": {
+                          "lit": "Events channel"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text",
+                            "announcement"
+                          ]
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "event_channel"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Where new event cards go."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "events_alert_channel"
+                        },
+                        "label": {
+                          "lit": "Staff alerts"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text"
+                          ]
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "alert_channel"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Where the bot says a card was deleted or a ping didn't go out. Leave it empty to use the event's channel."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "reminder"
+                        },
+                        "label": {
+                          "lit": "Reminder for new events"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "reminder"
+                          ]
+                        },
+                        "choices": {
+                          "data": 0,
+                          "path": [
+                            "reminder_choices"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Events already planned keep their own."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "zone"
+                        },
+                        "label": {
+                          "lit": "Server time zone"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "zone"
+                          ]
+                        },
+                        "choices": {
+                          "data": 0,
+                          "path": [
+                            "zone_choices"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Weekly events repeat at the same time here. Other parts of this bot use it too."
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "event"
+            },
+            "title": {
+              "lit": "Event"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "title": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "title"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "When"
+                  },
+                  "fact": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "datetime"
+                      },
+                      "zone": {
+                        "row": [
+                          "zone"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "starts_at"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "zone_label"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "zone_label"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Where"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "place"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "place"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Repeats"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "repeat_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "repeat_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Host"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "host_name"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "host_name"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "when": {
+                    "row": [
+                      "details"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "details"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "spots_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "events_signup"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "status": {
+                            "lit": "going"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Going"
+                      },
+                      "when": {
+                        "row": [
+                          "can_going"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "events_signup"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "status": {
+                            "lit": "maybe"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Maybe"
+                      },
+                      "when": {
+                        "row": [
+                          "can_maybe"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "events_signup"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "status": {
+                            "lit": "no"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Can't go"
+                      },
+                      "when": {
+                        "row": [
+                          "can_no"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "when": {
+                    "row": [
+                      "can_host"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "events_host"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "action": {
+                            "lit": "ping"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Message the people going"
+                      },
+                      "when": {
+                        "row": [
+                          "can_host"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "The bot pings everyone going, in the event's channel. Once every 5 minutes."
+                      },
+                      "submit": {
+                        "lit": "Send"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Message the people going"
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "message"
+                          },
+                          "label": {
+                            "lit": "Message"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "multiline": {
+                            "lit": true
+                          },
+                          "max": {
+                            "lit": 1500
+                          },
+                          "required": {
+                            "lit": true
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "events_host"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "action": {
+                            "lit": "answer"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Add someone"
+                      },
+                      "submit": {
+                        "lit": "Add them"
+                      },
+                      "when": {
+                        "row": [
+                          "can_host"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "They aren't told. It's as if they pressed the button."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Add someone to "
+                          },
+                          {
+                            "row": [
+                              "title"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "events_member"
+                          },
+                          "label": {
+                            "lit": "Member"
+                          },
+                          "type": {
+                            "lit": "member"
+                          },
+                          "required": {
+                            "lit": true
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "status"
+                          },
+                          "label": {
+                            "lit": "Answer"
+                          },
+                          "type": {
+                            "lit": "select"
+                          },
+                          "default": {
+                            "lit": "going"
+                          },
+                          "choices": {
+                            "lit": [
+                              {
+                                "label": "Going",
+                                "value": "going"
+                              },
+                              {
+                                "label": "Maybe",
+                                "value": "maybe"
+                              },
+                              {
+                                "label": "Can't go",
+                                "value": "no"
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Who's going"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Table",
+                    "p": {
+                      "of": {
+                        "data": 4,
+                        "path": [
+                          "rows"
+                        ]
+                      },
+                      "paged": {
+                        "lit": true
+                      },
+                      "limit": {
+                        "lit": 50
+                      },
+                      "columns": {
+                        "lit": [
+                          {
+                            "key": "name",
+                            "label": "Member",
+                            "avatar": "avatar"
+                          },
+                          {
+                            "key": "status",
+                            "label": "Answer",
+                            "tag": "tone"
+                          },
+                          {
+                            "key": "at",
+                            "label": "Answered",
+                            "format": "relative"
+                          }
+                        ]
+                      },
+                      "empty": {
+                        "lit": "Nobody has answered yet."
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Change it"
+                  },
+                  "fold": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "can_edit"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "events_save"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save changes"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "title"
+                          },
+                          "label": {
+                            "lit": "Name"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "max": {
+                            "lit": 100
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "row": [
+                              "title"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "events_start"
+                          },
+                          "label": {
+                            "lit": "Starts"
+                          },
+                          "type": {
+                            "lit": "datetime"
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "row": [
+                              "start_iso"
+                            ]
+                          },
+                          "zone": {
+                            "row": [
+                              "zone"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "events_length"
+                          },
+                          "label": {
+                            "lit": "How long"
+                          },
+                          "type": {
+                            "lit": "duration"
+                          },
+                          "min": {
+                            "lit": 900000
+                          },
+                          "max": {
+                            "lit": 86400000
+                          },
+                          "default": {
+                            "row": [
+                              "length"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "place"
+                          },
+                          "label": {
+                            "lit": "Where"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "max": {
+                            "lit": 100
+                          },
+                          "default": {
+                            "row": [
+                              "place"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "details"
+                          },
+                          "label": {
+                            "lit": "Details"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "multiline": {
+                            "lit": true
+                          },
+                          "max": {
+                            "lit": 1000
+                          },
+                          "default": {
+                            "row": [
+                              "details"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "spots"
+                          },
+                          "label": {
+                            "lit": "Spots"
+                          },
+                          "type": {
+                            "lit": "number"
+                          },
+                          "min": {
+                            "lit": 1
+                          },
+                          "max": {
+                            "lit": 1000
+                          },
+                          "default": {
+                            "row": [
+                              "spots"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "events_save"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "scope": {
+                            "lit": "all"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Change every week from now on"
+                      },
+                      "when": {
+                        "row": [
+                          "can_all"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "Every week from now on takes the new name, time, length, place and spots. The details stay as they are."
+                      },
+                      "submit": {
+                        "lit": "Save for every week"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Change "
+                          },
+                          {
+                            "row": [
+                              "title"
+                            ]
+                          },
+                          {
+                            "lit": " every week"
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "title"
+                          },
+                          "label": {
+                            "lit": "Name"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "max": {
+                            "lit": 100
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "row": [
+                              "title"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "events_start"
+                          },
+                          "label": {
+                            "lit": "Starts"
+                          },
+                          "type": {
+                            "lit": "datetime"
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "row": [
+                              "start_iso"
+                            ]
+                          },
+                          "zone": {
+                            "row": [
+                              "zone"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "events_length"
+                          },
+                          "label": {
+                            "lit": "How long"
+                          },
+                          "type": {
+                            "lit": "duration"
+                          },
+                          "min": {
+                            "lit": 900000
+                          },
+                          "max": {
+                            "lit": 86400000
+                          },
+                          "default": {
+                            "row": [
+                              "length"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "place"
+                          },
+                          "label": {
+                            "lit": "Where"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "max": {
+                            "lit": 100
+                          },
+                          "default": {
+                            "row": [
+                              "place"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "spots"
+                          },
+                          "label": {
+                            "lit": "Spots"
+                          },
+                          "type": {
+                            "lit": "number"
+                          },
+                          "min": {
+                            "lit": 1
+                          },
+                          "max": {
+                            "lit": 1000
+                          },
+                          "default": {
+                            "row": [
+                              "spots"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Call it off"
+                  },
+                  "when": {
+                    "row": [
+                      "can_cancel"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "events_cancel"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "what": {
+                            "lit": "stop"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Stop repeating"
+                      },
+                      "when": {
+                        "row": [
+                          "can_stop"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "This one still happens. No more are posted after it."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Stop "
+                          },
+                          {
+                            "row": [
+                              "title"
+                            ]
+                          },
+                          {
+                            "lit": " repeating?"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "events_cancel"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "what": {
+                            "lit": "this"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Skip this date"
+                      },
+                      "tone": {
+                        "lit": "danger"
+                      },
+                      "when": {
+                        "row": [
+                          "can_stop"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "Everyone going is told. The next one still happens."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Skip this date?"
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "format": {
+                            "lit": "datetime"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "starts_at"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "row": [
+                              "cancel_line"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "events_cancel"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "what": {
+                            "lit": "this"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Call off this event"
+                      },
+                      "tone": {
+                        "lit": "danger"
+                      },
+                      "when": {
+                        "row": [
+                          "can_call_off"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "Everyone going is told. The card says it's called off."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Call off "
+                          },
+                          {
+                            "row": [
+                              "title"
+                            ]
+                          },
+                          {
+                            "lit": "?"
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "row": [
+                              "cancel_line"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "events_cancel"
+                      },
+                      "args": {
+                        "args": {
+                          "event": {
+                            "row": [
+                              "id"
+                            ]
+                          },
+                          "what": {
+                            "lit": "all"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Call off every week"
+                      },
+                      "tone": {
+                        "lit": "danger"
+                      },
+                      "when": {
+                        "row": [
+                          "can_stop"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "Everyone going is told, and no more are posted."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Call off "
+                          },
+                          {
+                            "row": [
+                              "title"
+                            ]
+                          },
+                          {
+                            "lit": " every week?"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "search": [
+    "trivia",
+    "zzzz"
+  ],
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000041",
+        "name": "rules",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000042",
+        "name": "games",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000043",
+        "name": "announcements",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000044",
+        "name": "events",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000045",
+        "name": "clips",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000046",
+        "name": "town-hall",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000047",
+        "name": "staff-lounge",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000048",
+        "name": "counting",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000049",
+        "name": "join-log",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000021",
+        "name": "Lounge",
+        "kind": "voice",
+        "category": null
+      },
+      {
+        "id": "200000000000000050",
+        "name": "Game night",
+        "kind": "voice",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      },
+      {
+        "id": "400000000000000951",
+        "name": "Server Booster",
+        "color": 16023551
+      },
+      {
+        "id": "400000000000000952",
+        "name": "Giveaway Host",
+        "color": 3066993
+      },
+      {
+        "id": "400000000000000956",
+        "name": "VIP",
+        "color": 15844367
+      }
+    ],
+    "members": [
+      {
+        "id": "218340561972840000",
+        "name": "Mika",
+        "username": "mika",
+        "avatar": null
+      },
+      {
+        "id": "218340561972847919",
+        "name": "Rowan",
+        "username": "rowan",
+        "avatar": null
+      },
+      {
+        "id": "218340561972855838",
+        "name": "Ada Lin",
+        "username": "ada_lin",
+        "avatar": null
+      },
+      {
+        "id": "218340561972863757",
+        "name": "Noor",
+        "username": "noor",
+        "avatar": null
+      },
+      {
+        "id": "218340561972871676",
+        "name": "Kai",
+        "username": "kai",
+        "avatar": null
+      },
+      {
+        "id": "218340561972879595",
+        "name": "Jun Park",
+        "username": "jun_park",
+        "avatar": null
+      },
+      {
+        "id": "218340561972887514",
+        "name": "Priya",
+        "username": "priya",
+        "avatar": null
+      },
+      {
+        "id": "218340561972895433",
+        "name": "Theo",
+        "username": "theo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972903352",
+        "name": "Lena",
+        "username": "lena",
+        "avatar": null
+      },
+      {
+        "id": "218340561972911271",
+        "name": "Sam",
+        "username": "sam",
+        "avatar": null
+      },
+      {
+        "id": "218340561972919190",
+        "name": "Yuki",
+        "username": "yuki",
+        "avatar": null
+      },
+      {
+        "id": "218340561972927109",
+        "name": "Ezra",
+        "username": "ezra",
+        "avatar": null
+      },
+      {
+        "id": "218340561972935028",
+        "name": "Mateo",
+        "username": "mateo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972942947",
+        "name": "Inès",
+        "username": "inès",
+        "avatar": null
+      },
+      {
+        "id": "218340561972950866",
+        "name": "Oskar",
+        "username": "oskar",
+        "avatar": null
+      },
+      {
+        "id": "218340561972958785",
+        "name": "Hana",
+        "username": "hana",
+        "avatar": null
+      },
+      {
+        "id": "218340561972966704",
+        "name": "Felix",
+        "username": "felix",
+        "avatar": null
+      },
+      {
+        "id": "218340561972974623",
+        "name": "Zoë",
+        "username": "zoë",
+        "avatar": null
+      },
+      {
+        "id": "218340561972982542",
+        "name": "Ravi",
+        "username": "ravi",
+        "avatar": null
+      },
+      {
+        "id": "218340561972990461",
+        "name": "Nia",
+        "username": "nia",
+        "avatar": null
+      },
+      {
+        "id": "218340561972998380",
+        "name": "Ola",
+        "username": "ola",
+        "avatar": null
+      },
+      {
+        "id": "218340561973006299",
+        "name": "Bea",
+        "username": "bea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973014218",
+        "name": "Leo",
+        "username": "leo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973022137",
+        "name": "Iris",
+        "username": "iris",
+        "avatar": null
+      },
+      {
+        "id": "218340561973030056",
+        "name": "Tomás",
+        "username": "tomás",
+        "avatar": null
+      },
+      {
+        "id": "218340561973037975",
+        "name": "Amara",
+        "username": "amara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973045894",
+        "name": "Finn",
+        "username": "finn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973053813",
+        "name": "Sora",
+        "username": "sora",
+        "avatar": null
+      },
+      {
+        "id": "218340561973061732",
+        "name": "Dax",
+        "username": "dax",
+        "avatar": null
+      },
+      {
+        "id": "218340561973069651",
+        "name": "Elif",
+        "username": "elif",
+        "avatar": null
+      },
+      {
+        "id": "218340561973077570",
+        "name": "Bianca",
+        "username": "bianca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973085489",
+        "name": "Cole",
+        "username": "cole",
+        "avatar": null
+      },
+      {
+        "id": "218340561973093408",
+        "name": "Dina",
+        "username": "dina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973101327",
+        "name": "Emeka",
+        "username": "emeka",
+        "avatar": null
+      },
+      {
+        "id": "218340561973109246",
+        "name": "Freya",
+        "username": "freya",
+        "avatar": null
+      },
+      {
+        "id": "218340561973117165",
+        "name": "Gus",
+        "username": "gus",
+        "avatar": null
+      },
+      {
+        "id": "218340561973125084",
+        "name": "Hiro",
+        "username": "hiro",
+        "avatar": null
+      },
+      {
+        "id": "218340561973133003",
+        "name": "Isla",
+        "username": "isla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973140922",
+        "name": "Jonas",
+        "username": "jonas",
+        "avatar": null
+      },
+      {
+        "id": "218340561973148841",
+        "name": "Kira",
+        "username": "kira",
+        "avatar": null
+      },
+      {
+        "id": "218340561973156760",
+        "name": "Luca",
+        "username": "luca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973164679",
+        "name": "Mina",
+        "username": "mina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973172598",
+        "name": "Nate",
+        "username": "nate",
+        "avatar": null
+      },
+      {
+        "id": "218340561973180517",
+        "name": "Orla",
+        "username": "orla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973188436",
+        "name": "Pia",
+        "username": "pia",
+        "avatar": null
+      },
+      {
+        "id": "218340561973196355",
+        "name": "Quinn",
+        "username": "quinn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973204274",
+        "name": "Rhea",
+        "username": "rhea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973212193",
+        "name": "Soren",
+        "username": "soren",
+        "avatar": null
+      },
+      {
+        "id": "218340561973220112",
+        "name": "Tess",
+        "username": "tess",
+        "avatar": null
+      },
+      {
+        "id": "218340561973228031",
+        "name": "Uri",
+        "username": "uri",
+        "avatar": null
+      },
+      {
+        "id": "218340561973235950",
+        "name": "Vera",
+        "username": "vera",
+        "avatar": null
+      },
+      {
+        "id": "218340561973243869",
+        "name": "Wes",
+        "username": "wes",
+        "avatar": null
+      },
+      {
+        "id": "218340561973251788",
+        "name": "Xena",
+        "username": "xena",
+        "avatar": null
+      },
+      {
+        "id": "218340561973259707",
+        "name": "Yara",
+        "username": "yara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973267626",
+        "name": "Zed",
+        "username": "zed",
+        "avatar": null
+      },
+      {
+        "id": "218340561973275545",
+        "name": "Alma",
+        "username": "alma",
+        "avatar": null
+      },
+      {
+        "id": "218340561973283464",
+        "name": "Bruno",
+        "username": "bruno",
+        "avatar": null
+      },
+      {
+        "id": "218340561973291383",
+        "name": "Cleo",
+        "username": "cleo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973299302",
+        "name": "Dev",
+        "username": "dev",
+        "avatar": null
+      },
+      {
+        "id": "218340561973307221",
+        "name": "Eden",
+        "username": "eden",
+        "avatar": null
+      }
+    ],
+    "emojis": [
+      {
+        "id": "500000000000000001",
+        "name": "camel",
+        "animated": false
+      },
+      {
+        "id": "500000000000000002",
+        "name": "gg",
+        "animated": false
+      },
+      {
+        "id": "500000000000000003",
+        "name": "party",
+        "animated": true
+      }
+    ]
+  },
+  "access": {
+    "data": {
+      "events_list": "member",
+      "events_overview": "guildAdmin",
+      "events_people": "guildAdmin",
+      "events_preview": "guildAdmin"
+    },
+    "methods": {
+      "events_cancel": "guildAdmin",
+      "events_host": "guildAdmin",
+      "events_save": "guildAdmin",
+      "events_settings": "guildAdmin",
+      "events_signup": "member"
+    }
+  },
+  "empty": {
+    "events_list": {
+      "rows": [],
+      "total": 0
+    },
+    "events_overview": {
+      "coming": 0,
+      "going": 0,
+      "waiting": 0,
+      "attention": 0,
+      "attention_rows": [],
+      "event_channel": "",
+      "alert_channel": "",
+      "reminder": "30m",
+      "reminder_choices": [
+        {
+          "label": "No reminder",
+          "value": "none"
+        },
+        {
+          "label": "15 minutes before",
+          "value": "15m"
+        },
+        {
+          "label": "30 minutes before",
+          "value": "30m"
+        },
+        {
+          "label": "1 hour before",
+          "value": "1h"
+        },
+        {
+          "label": "1 day before",
+          "value": "1d"
+        },
+        {
+          "label": "1 day and 1 hour before",
+          "value": "1d1h"
+        }
+      ],
+      "zone": "",
+      "zone_choices": [
+        {
+          "label": "Not set (UTC)",
+          "value": ""
+        },
+        {
+          "label": "UTC",
+          "value": "UTC"
+        },
+        {
+          "label": "Honolulu",
+          "value": "Pacific/Honolulu"
+        },
+        {
+          "label": "Anchorage",
+          "value": "America/Anchorage"
+        },
+        {
+          "label": "Los Angeles",
+          "value": "America/Los_Angeles"
+        },
+        {
+          "label": "Denver",
+          "value": "America/Denver"
+        },
+        {
+          "label": "Chicago",
+          "value": "America/Chicago"
+        },
+        {
+          "label": "New York",
+          "value": "America/New_York"
+        },
+        {
+          "label": "Mexico City",
+          "value": "America/Mexico_City"
+        },
+        {
+          "label": "Bogotá and Lima",
+          "value": "America/Bogota"
+        },
+        {
+          "label": "São Paulo and Brasília",
+          "value": "America/Sao_Paulo"
+        },
+        {
+          "label": "Buenos Aires",
+          "value": "America/Argentina/Buenos_Aires"
+        },
+        {
+          "label": "London and Lisbon",
+          "value": "Europe/London"
+        },
+        {
+          "label": "Paris, Berlin and Madrid",
+          "value": "Europe/Paris"
+        },
+        {
+          "label": "Athens, Helsinki and Kyiv",
+          "value": "Europe/Athens"
+        },
+        {
+          "label": "Istanbul",
+          "value": "Europe/Istanbul"
+        },
+        {
+          "label": "Moscow",
+          "value": "Europe/Moscow"
+        },
+        {
+          "label": "Riyadh",
+          "value": "Asia/Riyadh"
+        },
+        {
+          "label": "Dubai",
+          "value": "Asia/Dubai"
+        },
+        {
+          "label": "Karachi",
+          "value": "Asia/Karachi"
+        },
+        {
+          "label": "India",
+          "value": "Asia/Kolkata"
+        },
+        {
+          "label": "Bangkok and Jakarta",
+          "value": "Asia/Bangkok"
+        },
+        {
+          "label": "China, Singapore and Manila",
+          "value": "Asia/Shanghai"
+        },
+        {
+          "label": "Tokyo and Seoul",
+          "value": "Asia/Tokyo"
+        },
+        {
+          "label": "Sydney",
+          "value": "Australia/Sydney"
+        },
+        {
+          "label": "Auckland",
+          "value": "Pacific/Auckland"
+        }
+      ],
+      "plan_line": "The server's time zone isn't set, so weekly events repeat at UTC times. Set it in Settings first.",
+      "plan_unset": true,
+      "plan_zone": "UTC"
+    },
+    "events_people": {
+      "rows": [],
+      "total": 0
+    },
+    "events_preview": {
+      "layout": []
+    }
+  },
+  "answers": [
+    {
+      "name": "events_overview",
+      "args": {},
+      "value": {
+        "coming": 6,
+        "attention": 1,
+        "going": 26,
+        "waiting": 4,
+        "attention_rows": [
+          {
+            "id": 6,
+            "line": "Sunday brunch chat didn't post next week's card. The bot couldn't post in the channel.",
+            "can_resume": true,
+            "can_repost": false
+          }
+        ],
+        "event_channel": "200000000000000044",
+        "alert_channel": "200000000000000047",
+        "reminder": "30m",
+        "reminder_choices": [
+          {
+            "label": "No reminder",
+            "value": "none"
+          },
+          {
+            "label": "15 minutes before",
+            "value": "15m"
+          },
+          {
+            "label": "30 minutes before",
+            "value": "30m"
+          },
+          {
+            "label": "1 hour before",
+            "value": "1h"
+          },
+          {
+            "label": "1 day before",
+            "value": "1d"
+          },
+          {
+            "label": "1 day and 1 hour before",
+            "value": "1d1h"
+          }
+        ],
+        "zone": "America/New_York",
+        "zone_choices": [
+          {
+            "label": "UTC",
+            "value": "UTC"
+          },
+          {
+            "label": "Honolulu",
+            "value": "Pacific/Honolulu"
+          },
+          {
+            "label": "Anchorage",
+            "value": "America/Anchorage"
+          },
+          {
+            "label": "Los Angeles",
+            "value": "America/Los_Angeles"
+          },
+          {
+            "label": "Denver",
+            "value": "America/Denver"
+          },
+          {
+            "label": "Chicago",
+            "value": "America/Chicago"
+          },
+          {
+            "label": "New York",
+            "value": "America/New_York"
+          },
+          {
+            "label": "Mexico City",
+            "value": "America/Mexico_City"
+          },
+          {
+            "label": "Bogotá and Lima",
+            "value": "America/Bogota"
+          },
+          {
+            "label": "São Paulo and Brasília",
+            "value": "America/Sao_Paulo"
+          },
+          {
+            "label": "Buenos Aires",
+            "value": "America/Argentina/Buenos_Aires"
+          },
+          {
+            "label": "London and Lisbon",
+            "value": "Europe/London"
+          },
+          {
+            "label": "Paris, Berlin and Madrid",
+            "value": "Europe/Paris"
+          },
+          {
+            "label": "Athens, Helsinki and Kyiv",
+            "value": "Europe/Athens"
+          },
+          {
+            "label": "Istanbul",
+            "value": "Europe/Istanbul"
+          },
+          {
+            "label": "Moscow",
+            "value": "Europe/Moscow"
+          },
+          {
+            "label": "Riyadh",
+            "value": "Asia/Riyadh"
+          },
+          {
+            "label": "Dubai",
+            "value": "Asia/Dubai"
+          },
+          {
+            "label": "Karachi",
+            "value": "Asia/Karachi"
+          },
+          {
+            "label": "India",
+            "value": "Asia/Kolkata"
+          },
+          {
+            "label": "Bangkok and Jakarta",
+            "value": "Asia/Bangkok"
+          },
+          {
+            "label": "China, Singapore and Manila",
+            "value": "Asia/Shanghai"
+          },
+          {
+            "label": "Tokyo and Seoul",
+            "value": "Asia/Tokyo"
+          },
+          {
+            "label": "Sydney",
+            "value": "Australia/Sydney"
+          },
+          {
+            "label": "Auckland",
+            "value": "Pacific/Auckland"
+          }
+        ],
+        "plan_line": "Weekly events repeat at the same time in New York time, the server's time zone. Change it in Settings.",
+        "plan_zone": "America/New_York"
+      }
+    },
+    {
+      "name": "events_list",
+      "args": {
+        "limit": 12,
+        "page": 1,
+        "view": "upcoming"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 1,
+            "title": "Game night",
+            "starts_at": 1795136400000,
+            "ends_at": 1795147200000,
+            "start_iso": "2026-11-20T01:00Z",
+            "length": 10800000,
+            "place": "Game night voice channel",
+            "details": "Co-op games and chaos. Bring a friend.",
+            "host_name": "Mika",
+            "spots_line": "8 going.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000001",
+            "going": 8,
+            "can_going": true,
+            "can_maybe": true,
+            "can_no": true,
+            "repeat_line": "Every Thursday at 8:00 PM, New York time",
+            "can_host": true,
+            "can_edit": true,
+            "can_cancel": true,
+            "can_stop": true,
+            "can_call_off": false,
+            "can_all": true,
+            "cancel_line": "8 people going are told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          },
+          {
+            "id": 2,
+            "title": "Mod team sync",
+            "starts_at": 1795213800000,
+            "ends_at": 1795217400000,
+            "start_iso": "2026-11-20T22:30Z",
+            "length": 3600000,
+            "place": "Staff lounge",
+            "details": "Rules review and the new appeals process.",
+            "host_name": "Noor",
+            "spots_line": "3 going.",
+            "channel_id": "200000000000000047",
+            "message_id": "950000000000000002",
+            "going": 3,
+            "can_going": true,
+            "can_maybe": true,
+            "can_no": true,
+            "can_host": true,
+            "can_edit": true,
+            "can_cancel": true,
+            "can_stop": false,
+            "can_call_off": true,
+            "can_all": false,
+            "cancel_line": "3 people going are told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          },
+          {
+            "id": 3,
+            "title": "Mario Kart tournament",
+            "starts_at": 1795307400000,
+            "ends_at": 1795314600000,
+            "start_iso": "2026-11-22T00:30Z",
+            "length": 7200000,
+            "place": "Game night voice channel",
+            "details": "Eight players, single elimination. Sign up early.",
+            "host_name": "Rowan",
+            "spots": 8,
+            "spots_line": "8 going, 4 waiting for a spot.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000003",
+            "going": 8,
+            "can_going": true,
+            "can_maybe": true,
+            "can_no": true,
+            "can_host": true,
+            "can_edit": true,
+            "can_cancel": true,
+            "can_stop": false,
+            "can_call_off": true,
+            "can_all": false,
+            "cancel_line": "8 people going are told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          },
+          {
+            "id": 4,
+            "title": "Movie night",
+            "starts_at": 1795485600000,
+            "ends_at": 1795496400000,
+            "start_iso": "2026-11-24T02:00Z",
+            "length": 10800000,
+            "place": "Lounge",
+            "details": "Vote for the movie in #events.",
+            "host_name": "Mika",
+            "spots_line": "5 going.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000004",
+            "going": 5,
+            "can_going": true,
+            "can_maybe": true,
+            "can_no": true,
+            "can_host": true,
+            "can_edit": true,
+            "can_cancel": true,
+            "can_stop": false,
+            "can_call_off": true,
+            "can_all": false,
+            "cancel_line": "5 people going are told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          },
+          {
+            "id": 6,
+            "title": "Sunday brunch chat",
+            "starts_at": 1795536000000,
+            "ends_at": 1795543200000,
+            "start_iso": "2026-11-24T16:00Z",
+            "length": 7200000,
+            "place": "Lounge",
+            "details": "Slow chat, good food pictures.",
+            "host_name": "Lena",
+            "spots_line": "2 going.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000006",
+            "going": 2,
+            "can_going": false,
+            "can_maybe": false,
+            "can_no": false,
+            "repeat_line": "Every Tuesday at 11:00 AM, New York time",
+            "state_tag": "Paused",
+            "state_tone": "warning",
+            "can_host": true,
+            "can_edit": true,
+            "can_cancel": true,
+            "can_stop": true,
+            "can_call_off": false,
+            "can_all": true,
+            "cancel_line": "2 people going are told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          },
+          {
+            "id": 5,
+            "title": "Art share",
+            "starts_at": 1795734000000,
+            "ends_at": 1795741200000,
+            "start_iso": "2026-11-26T23:00Z",
+            "length": 7200000,
+            "place": "Clips forum",
+            "details": "Show what you made this month.",
+            "host_name": "Priya",
+            "spots_line": "Nobody yet.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000005",
+            "going": 0,
+            "can_going": true,
+            "can_maybe": true,
+            "can_no": true,
+            "can_host": true,
+            "can_edit": true,
+            "can_cancel": true,
+            "can_stop": false,
+            "can_call_off": true,
+            "can_all": false,
+            "cancel_line": "Nobody is going, so nobody is told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          }
+        ],
+        "total": 6
+      }
+    },
+    {
+      "name": "events_preview",
+      "args": {
+        "events_length": 7200000,
+        "repeat": "once"
+      },
+      "value": {
+        "layout": [
+          {
+            "type": "container",
+            "accentColor": 5793266,
+            "components": [
+              {
+                "type": "text",
+                "content": "## Your event\n**<t:1795050855:F>** · <t:1795050855:R> · 2 hours"
+              },
+              {
+                "type": "separator"
+              },
+              {
+                "type": "text",
+                "content": "Nobody's going yet. Be the first."
+              },
+              {
+                "type": "row",
+                "components": [
+                  {
+                    "type": "button",
+                    "customId": "events:g:0:going",
+                    "label": "✅ Going",
+                    "style": "success",
+                    "disabled": true
+                  },
+                  {
+                    "type": "button",
+                    "customId": "events:g:0:maybe",
+                    "label": "🤔 Maybe",
+                    "style": "secondary",
+                    "disabled": true
+                  },
+                  {
+                    "type": "button",
+                    "customId": "events:g:0:no",
+                    "label": "❌ Can't go",
+                    "style": "secondary",
+                    "disabled": true
+                  },
+                  {
+                    "type": "button",
+                    "customId": "events:g:0:who",
+                    "label": "👥 Who's going",
+                    "style": "secondary",
+                    "disabled": true
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "content": "-# Hosted by Ada · Reminder 30 minutes before"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "events_list",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "",
+        "view": "past"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 7,
+            "title": "Trivia night",
+            "starts_at": 1794616200000,
+            "ends_at": 1794623400000,
+            "start_iso": "2026-11-14T00:30Z",
+            "length": 7200000,
+            "place": "",
+            "details": "Five rounds, prizes for the top three.",
+            "host_name": "Mika",
+            "spots_line": "4 going.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000007",
+            "going": 4,
+            "can_going": false,
+            "can_maybe": false,
+            "can_no": false,
+            "state_tag": "Ended",
+            "state_tone": "muted",
+            "can_host": false,
+            "can_edit": false,
+            "can_cancel": false,
+            "can_stop": false,
+            "can_call_off": false,
+            "can_all": false,
+            "cancel_line": "4 people going are told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          },
+          {
+            "id": 9,
+            "title": "Karaoke",
+            "starts_at": 1794358800000,
+            "ends_at": 1794366000000,
+            "start_iso": "2026-11-11T01:00Z",
+            "length": 7200000,
+            "place": "",
+            "details": "Cancelled: the host was sick.",
+            "host_name": "Kai",
+            "spots_line": "Nobody yet.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000009",
+            "going": 0,
+            "can_going": false,
+            "can_maybe": false,
+            "can_no": false,
+            "state_tag": "Cancelled",
+            "state_tone": "danger",
+            "can_host": false,
+            "can_edit": false,
+            "can_cancel": false,
+            "can_stop": false,
+            "can_call_off": false,
+            "can_all": false,
+            "cancel_line": "Nobody is going, so nobody is told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          },
+          {
+            "id": 8,
+            "title": "Welcome party",
+            "starts_at": 1794092400000,
+            "ends_at": 1794099600000,
+            "start_iso": "2026-11-07T23:00Z",
+            "length": 7200000,
+            "place": "",
+            "details": "",
+            "host_name": "Rowan",
+            "spots_line": "2 going.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000008",
+            "going": 2,
+            "can_going": false,
+            "can_maybe": false,
+            "can_no": false,
+            "state_tag": "Ended",
+            "state_tone": "muted",
+            "can_host": false,
+            "can_edit": false,
+            "can_cancel": false,
+            "can_stop": false,
+            "can_call_off": false,
+            "can_all": false,
+            "cancel_line": "2 people going are told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          }
+        ],
+        "total": 3,
+        "zone": "America/New_York"
+      }
+    },
+    {
+      "name": "events_list",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "ended",
+        "view": "past"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 7,
+            "title": "Trivia night",
+            "starts_at": 1794616200000,
+            "ends_at": 1794623400000,
+            "start_iso": "2026-11-14T00:30Z",
+            "length": 7200000,
+            "place": "",
+            "details": "Five rounds, prizes for the top three.",
+            "host_name": "Mika",
+            "spots_line": "4 going.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000007",
+            "going": 4,
+            "can_going": false,
+            "can_maybe": false,
+            "can_no": false,
+            "state_tag": "Ended",
+            "state_tone": "muted",
+            "can_host": false,
+            "can_edit": false,
+            "can_cancel": false,
+            "can_stop": false,
+            "can_call_off": false,
+            "can_all": false,
+            "cancel_line": "4 people going are told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          },
+          {
+            "id": 8,
+            "title": "Welcome party",
+            "starts_at": 1794092400000,
+            "ends_at": 1794099600000,
+            "start_iso": "2026-11-07T23:00Z",
+            "length": 7200000,
+            "place": "",
+            "details": "",
+            "host_name": "Rowan",
+            "spots_line": "2 going.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000008",
+            "going": 2,
+            "can_going": false,
+            "can_maybe": false,
+            "can_no": false,
+            "state_tag": "Ended",
+            "state_tone": "muted",
+            "can_host": false,
+            "can_edit": false,
+            "can_cancel": false,
+            "can_stop": false,
+            "can_call_off": false,
+            "can_all": false,
+            "cancel_line": "2 people going are told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          }
+        ],
+        "total": 2,
+        "zone": "America/New_York"
+      }
+    },
+    {
+      "name": "events_list",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "cancelled",
+        "view": "past"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 9,
+            "title": "Karaoke",
+            "starts_at": 1794358800000,
+            "ends_at": 1794366000000,
+            "start_iso": "2026-11-11T01:00Z",
+            "length": 7200000,
+            "place": "",
+            "details": "Cancelled: the host was sick.",
+            "host_name": "Kai",
+            "spots_line": "Nobody yet.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000009",
+            "going": 0,
+            "can_going": false,
+            "can_maybe": false,
+            "can_no": false,
+            "state_tag": "Cancelled",
+            "state_tone": "danger",
+            "can_host": false,
+            "can_edit": false,
+            "can_cancel": false,
+            "can_stop": false,
+            "can_call_off": false,
+            "can_all": false,
+            "cancel_line": "Nobody is going, so nobody is told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          }
+        ],
+        "total": 1,
+        "zone": "America/New_York"
+      }
+    },
+    {
+      "name": "events_list",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "trivia",
+        "show": "",
+        "view": "past"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 7,
+            "title": "Trivia night",
+            "starts_at": 1794616200000,
+            "ends_at": 1794623400000,
+            "start_iso": "2026-11-14T00:30Z",
+            "length": 7200000,
+            "place": "",
+            "details": "Five rounds, prizes for the top three.",
+            "host_name": "Mika",
+            "spots_line": "4 going.",
+            "channel_id": "200000000000000044",
+            "message_id": "950000000000000007",
+            "going": 4,
+            "can_going": false,
+            "can_maybe": false,
+            "can_no": false,
+            "state_tag": "Ended",
+            "state_tone": "muted",
+            "can_host": false,
+            "can_edit": false,
+            "can_cancel": false,
+            "can_stop": false,
+            "can_call_off": false,
+            "can_all": false,
+            "cancel_line": "4 people going are told.",
+            "zone": "America/New_York",
+            "zone_label": "New York time"
+          }
+        ],
+        "total": 1,
+        "zone": "America/New_York"
+      }
+    },
+    {
+      "name": "events_list",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "show": "",
+        "view": "past"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "zone": "America/New_York"
+      }
+    },
+    {
+      "name": "events_people",
+      "args": {
+        "event": 1,
+        "limit": 50,
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972840000",
+            "user_id": "218340561972840000",
+            "name": "Mika",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794528855276
+          },
+          {
+            "id": "218340561972847919",
+            "user_id": "218340561972847919",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794572055276
+          },
+          {
+            "id": "218340561972855838",
+            "user_id": "218340561972855838",
+            "name": "Ada Lin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794615255276
+          },
+          {
+            "id": "218340561972863757",
+            "user_id": "218340561972863757",
+            "name": "Noor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794658455276
+          },
+          {
+            "id": "218340561972871676",
+            "user_id": "218340561972871676",
+            "name": "Kai",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794701655276
+          },
+          {
+            "id": "218340561972879595",
+            "user_id": "218340561972879595",
+            "name": "Jun Park",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794744855276
+          },
+          {
+            "id": "218340561972887514",
+            "user_id": "218340561972887514",
+            "name": "Priya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794788055276
+          },
+          {
+            "id": "218340561972895433",
+            "user_id": "218340561972895433",
+            "name": "Theo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794831255276
+          },
+          {
+            "id": "218340561972903352",
+            "user_id": "218340561972903352",
+            "name": "Lena",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Maybe",
+            "tone": "default",
+            "at": 1794874455276
+          },
+          {
+            "id": "218340561972911271",
+            "user_id": "218340561972911271",
+            "name": "Sam",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Maybe",
+            "tone": "default",
+            "at": 1794960855276
+          },
+          {
+            "id": "218340561972919190",
+            "user_id": "218340561972919190",
+            "name": "Yuki",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Can't go",
+            "tone": "muted",
+            "at": 1794960855276
+          }
+        ],
+        "total": 11
+      }
+    },
+    {
+      "name": "events_people",
+      "args": {
+        "event": 2,
+        "limit": 50,
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972840000",
+            "user_id": "218340561972840000",
+            "name": "Mika",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794788055276
+          },
+          {
+            "id": "218340561972847919",
+            "user_id": "218340561972847919",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794874455276
+          },
+          {
+            "id": "218340561972863757",
+            "user_id": "218340561972863757",
+            "name": "Noor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794960855276
+          }
+        ],
+        "total": 3
+      }
+    },
+    {
+      "name": "events_people",
+      "args": {
+        "event": 3,
+        "limit": 50,
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972919190",
+            "user_id": "218340561972919190",
+            "name": "Yuki",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794615255276
+          },
+          {
+            "id": "218340561972927109",
+            "user_id": "218340561972927109",
+            "name": "Ezra",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794658455276
+          },
+          {
+            "id": "218340561972935028",
+            "user_id": "218340561972935028",
+            "name": "Mateo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794701655276
+          },
+          {
+            "id": "218340561972942947",
+            "user_id": "218340561972942947",
+            "name": "Inès",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794744855276
+          },
+          {
+            "id": "218340561972950866",
+            "user_id": "218340561972950866",
+            "name": "Oskar",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794788055276
+          },
+          {
+            "id": "218340561972958785",
+            "user_id": "218340561972958785",
+            "name": "Hana",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794831255276
+          },
+          {
+            "id": "218340561972966704",
+            "user_id": "218340561972966704",
+            "name": "Felix",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794874455276
+          },
+          {
+            "id": "218340561972974623",
+            "user_id": "218340561972974623",
+            "name": "Zoë",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794917655276
+          },
+          {
+            "id": "218340561972982542",
+            "user_id": "218340561972982542",
+            "name": "Ravi",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Waiting, number 1",
+            "tone": "warning",
+            "at": 1794917655276
+          },
+          {
+            "id": "218340561972990461",
+            "user_id": "218340561972990461",
+            "name": "Nia",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Waiting, number 2",
+            "tone": "warning",
+            "at": 1794943575276
+          },
+          {
+            "id": "218340561972998380",
+            "user_id": "218340561972998380",
+            "name": "Ola",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Waiting, number 3",
+            "tone": "warning",
+            "at": 1794969495276
+          },
+          {
+            "id": "218340561973006299",
+            "user_id": "218340561973006299",
+            "name": "Bea",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Waiting, number 4",
+            "tone": "warning",
+            "at": 1794995415276
+          }
+        ],
+        "total": 12
+      }
+    },
+    {
+      "name": "events_people",
+      "args": {
+        "event": 4,
+        "limit": 50,
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972895433",
+            "user_id": "218340561972895433",
+            "name": "Theo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794874455276
+          },
+          {
+            "id": "218340561972903352",
+            "user_id": "218340561972903352",
+            "name": "Lena",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794900375276
+          },
+          {
+            "id": "218340561972958785",
+            "user_id": "218340561972958785",
+            "name": "Hana",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794926295276
+          },
+          {
+            "id": "218340561972966704",
+            "user_id": "218340561972966704",
+            "name": "Felix",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794952215276
+          },
+          {
+            "id": "218340561972974623",
+            "user_id": "218340561972974623",
+            "name": "Zoë",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794978135276
+          },
+          {
+            "id": "218340561972871676",
+            "user_id": "218340561972871676",
+            "name": "Kai",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Maybe",
+            "tone": "default",
+            "at": 1794960855276
+          }
+        ],
+        "total": 6
+      }
+    },
+    {
+      "name": "events_people",
+      "args": {
+        "event": 6,
+        "limit": 50,
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972887514",
+            "user_id": "218340561972887514",
+            "name": "Priya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794701655276
+          },
+          {
+            "id": "218340561972911271",
+            "user_id": "218340561972911271",
+            "name": "Sam",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794788055276
+          }
+        ],
+        "total": 2
+      }
+    },
+    {
+      "name": "events_people",
+      "args": {
+        "event": 5,
+        "limit": 50,
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972919190",
+            "user_id": "218340561972919190",
+            "name": "Yuki",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Maybe",
+            "tone": "default",
+            "at": 1794960855276
+          }
+        ],
+        "total": 1
+      }
+    },
+    {
+      "name": "events_people",
+      "args": {
+        "event": 7,
+        "limit": 50,
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972871676",
+            "user_id": "218340561972871676",
+            "name": "Kai",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794356055276
+          },
+          {
+            "id": "218340561972879595",
+            "user_id": "218340561972879595",
+            "name": "Jun Park",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794442455276
+          },
+          {
+            "id": "218340561972911271",
+            "user_id": "218340561972911271",
+            "name": "Sam",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794528855276
+          },
+          {
+            "id": "218340561972895433",
+            "user_id": "218340561972895433",
+            "name": "Theo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794615255276
+          }
+        ],
+        "total": 4
+      }
+    },
+    {
+      "name": "events_people",
+      "args": {
+        "event": 9,
+        "limit": 50,
+        "page": 1
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "events_people",
+      "args": {
+        "event": 8,
+        "limit": 50,
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972887514",
+            "user_id": "218340561972887514",
+            "name": "Priya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1793924055276
+          },
+          {
+            "id": "218340561972895433",
+            "user_id": "218340561972895433",
+            "name": "Theo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "status": "Going",
+            "tone": "success",
+            "at": 1794010455276
+          }
+        ],
+        "total": 2
+      }
+    }
+  ],
+  "done": [
+    {
+      "method": "events_signup",
+      "args": {
+        "event": 5,
+        "status": "going"
+      },
+      "done": "You're going. I'll ping you 30 minutes before it starts."
+    }
+  ]
+}

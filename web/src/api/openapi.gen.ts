@@ -4,6 +4,41 @@
  */
 
 export interface paths {
+    "/api/servers/{guildId}/bots/{botId}/pictures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** This server's pictures and quota use, newest first, with fresh 10-minute private links; previews count and list only their own test server. The same rights as uploading */
+        get: operations["getApiServersBy_guildIdBotsBy_botIdPictures"];
+        put?: never;
+        /** Upload a raw PNG, JPEG, WebP or GIF, at most 10 MB; redrawn and checked before storage. Live rights as for roles: owner or editor in that server, or server manager. 503 pictures_off without a bucket; uploads fail closed when image moderation is unavailable */
+        post: operations["postApiServersBy_guildIdBotsBy_botIdPictures"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{guildId}/bots/{botId}/pictures/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a picture and delete its stored object immediately; posted Discord copies remain. The same rights as uploading */
+        delete: operations["deleteApiServersBy_guildIdBotsBy_botIdPicturesBy_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/creators/me": {
         parameters: {
             query?: never;
@@ -491,6 +526,23 @@ export interface paths {
         };
         /** The server's channels a channel setting of the bot may offer, as its Discord app sees them (every kind but threads; ones it can't view left out). For the server's managers, and the bot's owner while a member of that server (403 not_in_server: paste an id instead, checked at save). 409 app_not_installed, 429, 503 discord_unavailable when Discord can't say */
         get: operations["getApiServersBy_guildIdBotsBy_botIdChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{guildId}/bots/{botId}/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The server's active threads a page's channel field that takes threads may offer, each with its parent channel: only threads whose channel the channels list offers, no archived ones, a private one only when the bot's app is in it. Rights and failures as for channels */
+        get: operations["getApiServersBy_guildIdBotsBy_botIdThreads"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2120,6 +2172,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/builder/briefs/{briefId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The requester's manager brief lifecycle, without a prompt, conversation or ledger. Other people and revoked collaborators get 404. This read needs no AI turn or credit. */
+        get: operations["getApiBuilderBriefsBy_briefId"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/builder/briefs/{briefId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop the user's own manager brief. Pending work is cancelled before dispatch; a running request is aborted by id, keeping its writer until completion is confirmed. Other people's briefs stay queued. 404 otherwise. */
+        post: operations["postApiBuilderBriefsBy_briefIdStop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/builder/secret-requests/{requestId}": {
         parameters: {
             query?: never;
@@ -2651,6 +2737,11 @@ export interface components {
              * @enum {string}
              */
             status: "draft" | "live" | "paused" | "error";
+            /**
+             * @description Banned by the camelBots team: paused (status paused) until the team lifts it, and nothing turns it back on, publishes, shares or adds it until then
+             * @enum {boolean}
+             */
+            banned?: true;
             releasedVersion: number | null;
             /** @description Its own app's released bot has one database and custom pages a server admin or member could see: those pages stay hidden in servers its owner and editors don't own */
             strangerPagesHidden?: boolean;
@@ -4001,6 +4092,15 @@ export interface components {
         ConfigChannels: {
             channels: components["schemas"]["ConfigChannel"][];
         };
+        ConfigThread: {
+            id: string;
+            name: string;
+            /** @description Its channel's id */
+            parent: string;
+        };
+        ConfigThreads: {
+            threads: components["schemas"]["ConfigThread"][];
+        };
         ConfigRoles: {
             roles: components["schemas"]["ConfigRole"][];
         };
@@ -4600,6 +4700,21 @@ export interface components {
             /** @enum {string} */
             page?: "about" | "terms" | "privacy";
         };
+        ManagerBriefState: {
+            answer: {
+                summary?: string;
+                /** @enum {string} */
+                checks?: "passed" | "failed" | "not_run";
+                saved?: boolean;
+                questions?: string[];
+            } | null;
+            id: string;
+            /** @enum {string} */
+            status: "queued" | "running" | "done" | "failed" | "asked_back" | "stopped";
+            /** @enum {string} */
+            state: "pending" | "sent" | "ended" | "delivered" | "undelivered";
+            error: string | null;
+        };
         PageDataInput: {
             guild: string | null;
             preview: boolean;
@@ -4669,11 +4784,16 @@ export interface components {
             };
             warnings?: string[];
             imageHost?: string;
+            pictureHost?: string;
+            pictures: boolean;
         };
         PageDataResult: {
             /** @enum {boolean} */
             ok: true;
             value: unknown;
+            pictures?: {
+                [key: string]: string;
+            };
             /** @description Names from this server for Message, markdown text and role displays. Missing people and roles are left out. A channel this viewer cannot see is null. */
             mentions?: {
                 users?: {
@@ -4718,6 +4838,24 @@ export interface components {
             members: components["schemas"]["ConfigMember"][];
             emojis: components["schemas"]["ConfigEmoji"][];
         };
+        PictureUpload: {
+            id: string;
+            width: number;
+            height: number;
+            url: string;
+        };
+        PictureList: {
+            pictures: {
+                id: string;
+                width: number;
+                height: number;
+                url: string;
+                bytes: number;
+                at: string;
+            }[];
+            used: number;
+            max: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -4727,6 +4865,112 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getApiServersBy_guildIdBotsBy_botIdPictures: {
+        parameters: {
+            query?: {
+                /** @description true for the selected test server */
+                preview?: string;
+            };
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureList"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiServersBy_guildIdBotsBy_botIdPictures: {
+        parameters: {
+            query?: {
+                /** @description true for the owner's or editor's selected test server */
+                preview?: string;
+            };
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureUpload"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiServersBy_guildIdBotsBy_botIdPicturesBy_id: {
+        parameters: {
+            query?: {
+                /** @description true for the selected test server */
+                preview?: string;
+            };
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiCreatorsMe: {
         parameters: {
             query?: never;
@@ -5709,6 +5953,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigChannels"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiServersBy_guildIdBotsBy_botIdThreads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigThreads"];
                 };
             };
             /** @description An error */
@@ -9511,6 +9787,66 @@ export interface operations {
             header?: never;
             path: {
                 agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBuilderBriefsBy_briefId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                briefId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerBriefState"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBuilderBriefsBy_briefIdStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                briefId: string;
             };
             cookie?: never;
         };

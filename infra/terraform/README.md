@@ -71,6 +71,11 @@ variables.tf by PR, never in prod.tfvars, where it would replace the whole map. 
 the task definitions, and `apply.sh` rolls them out. The Postgres instance, the snapshots bucket and
 the generated secrets have `prevent_destroy`. The ALB and the instance also have deletion protection in AWS.
 
+Set the shared v2 builder secret with `infra/apply.sh builder_v2_tenant_secret_arn="$arn"`. Once every task is on the
+version that can serve v2 builder routes and the new builder flow passes its smoke test, use
+`infra/apply.sh builder_v2_new=true` to create new builders on v2. Existing builders use their recorded runtime.
+After the native Sol text route passes its live smoke, set `bot_ai_v2_text=true` to keep eligible bot text calls on v2 across app and gateway deployments.
+
 ## Architecture
 
 ```text
@@ -221,9 +226,10 @@ unset op
   releasing. Raising the cap lets it resume.
 - **Each bot's own daily AI budget**: 45 credits per bot per UTC day, from `src/shared/free-tier.ts`, metered by camelRun. Builder gets 60, or 100 on the first two UTC days; creators get 5 times the free AI. The amounts deploy with code; no infra apply needed.
   One person's bots can have their own instead: `scripts/ops.ts budget <user> <usd>` (`users.ai_daily_usd`).
-- **The bots' model**: `BOT_MODEL` (set in `var.app_env`'s default: `openrouter/deepseek/deepseek-v4.1-flash`, with `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`), a camelRun model id: what
-  every bot's `ctx.ai` and agents run on, live and in previews. Bots can't choose one, and camel-builder isn't told
-  it. Unset, camelRun's default. To change it: a PR to `app_env`'s default, then `infra/apply.sh` (which rolls it out)
+- **The bots' model**: `BOT_MODEL` (set in `var.app_env`'s default: `azure/gpt-6.2-sol`, with `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`), a camelRun model id: what
+  every bot's `ctx.ai` and agents run on, live and in previews. CamelRun defaults GPT-6.2 Sol to low reasoning.
+  Bots can't choose the model, and camel-builder isn't told it. With `BOT_MODEL` unset, camelRun chooses the model.
+  To change it: a PR to `app_env`'s default, then `infra/apply.sh` (which rolls it out)
   (docs/operations/README.md, "Model settings"); a merge alone ships the old value. Then `ctx.ai` uses it at once, and
   each bot's agents move to it at their next turn (docs/agents.md).
   `BOT_MODEL_FALLBACK` (`var.app_env`, optional), another camelRun model id: when `BOT_MODEL` fails a `ctx.ai` run for
@@ -231,13 +237,10 @@ unset op
   used, from the same budget), logged as `ai_model_fallback`. Agents have no fallback: their turns fail on `BOT_MODEL`.
   Unset, a failed run fails the call. Bots that still pass `ctx.ai({ model })` or a manifest agent `model` release fine:
   check, save and publish warn that it's ignored, and nodes log `ai_model_ignored` once per bot and place.
-- **camel-builder's model**: `BUILDER_MODEL` (set in `var.app_env`'s default: `openrouter/deepseek/deepseek-v4.1-flash`),
-  a camelRun model id for camel-builder and its workers; unset, camelRun's default. `BUILDER_THINKING` (set in
-  `var.app_env`'s default: `high`): how hard that model thinks, one of `off`, `minimal`, `low`, `medium`, `high`,
-  `xhigh`, `max` (anything else stops the node at start; DeepSeek V4.1 Flash's camelRun catalog entry lists `off`, `low`,
-  `high` and `max`). Unset, no level is sent and the model's own default
-  applies. Either changes like `BOT_MODEL` (a PR, then an apply, which rolls it out): the first node up makes a new
-  revision of the builder's definition, which camelRun applies to everyone's live builder at once.
+- **camel-builder's model**. `BUILDER_V2_MODEL` sets the model for new native v2 builders (`azure/gpt-6.2-sol`).
+  When unset, it uses `BUILDER_MODEL`. CamelRun defaults GPT-6.2 Sol to low reasoning. The legacy builder and its
+  workers keep `BUILDER_MODEL=openrouter/meta/muse-ember` and `BUILDER_THINKING=high` while v1 drains. A PR and apply
+  roll out these settings like `BOT_MODEL`. Existing v2 builders take the new model through a separate idle update.
 - **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the
   tenant's entry in camelRun's tenants secret (`camelai/agent-runtime/tenants`). `camel-bots` sets none of them, so
   the runtime's defaults apply, and tenants in the file are exempt from the self-serve usage tiers.

@@ -1,0 +1,6194 @@
+{
+  "module": "helpdesk",
+  "recordedAt": 1795118734354,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "helpdesk",
+    "title": {
+      "lit": "Help desk"
+    },
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "helpdesk_overview",
+        "args": {}
+      },
+      {
+        "name": "helpdesk_questions",
+        "args": {
+          "view": {
+            "lit": "waiting"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 10
+          }
+        }
+      },
+      {
+        "name": "helpdesk_questions",
+        "args": {
+          "view": {
+            "lit": "unanswered"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 10
+          }
+        }
+      },
+      {
+        "name": "helpdesk_notes",
+        "args": {
+          "source": {
+            "lit": "all"
+          },
+          "show": {
+            "lit": "all"
+          },
+          "order": {
+            "lit": "used"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 10
+          }
+        }
+      },
+      {
+        "name": "helpdesk_questions",
+        "args": {
+          "view": {
+            "lit": "all"
+          },
+          "what": {
+            "lit": "all"
+          },
+          "rating": {
+            "lit": "all"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 10
+          }
+        }
+      },
+      {
+        "name": "helpdesk_questions",
+        "args": {
+          "view": {
+            "lit": "rated"
+          },
+          "note": {
+            "row": [
+              "id"
+            ]
+          }
+        }
+      }
+    ],
+    "methods": [
+      "helpdesk_settings",
+      "helpdesk_question",
+      "helpdesk_add",
+      "helpdesk_note"
+    ],
+    "configKeys": [],
+    "sourceHash": "6799355f3b5d1119",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Help desk"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        }
+      },
+      "c": [
+        {
+          "t": "Text",
+          "p": {
+            "tone": {
+              "lit": "muted"
+            }
+          },
+          "c": [
+            {
+              "lit": "Your staff can keep using the help requests cards and commands in Discord."
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Waiting for staff"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "waiting"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Couldn't answer"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "unanswered"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "unanswered_hint"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Answered this week"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "answered"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "asked_hint"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Said it helped"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "helped"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "helped_hint"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Progress",
+          "p": {
+            "label": {
+              "lit": "AI answers today"
+            },
+            "value": {
+              "data": 0,
+              "path": [
+                "written"
+              ]
+            },
+            "max": {
+              "data": 0,
+              "path": [
+                "daily_answers"
+              ]
+            },
+            "hint": {
+              "data": 0,
+              "path": [
+                "written_hint"
+              ]
+            },
+            "tone": {
+              "data": 0,
+              "path": [
+                "written_tone"
+              ]
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "daily_answers"
+              ]
+            }
+          }
+        },
+        {
+          "t": "Text",
+          "p": {
+            "tone": {
+              "lit": "muted"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "written_off_line"
+              ]
+            }
+          },
+          "c": [
+            {
+              "data": 0,
+              "path": [
+                "written_off_line"
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "tone": {
+              "lit": "danger"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "down_line"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "down_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "size": {
+                  "lit": "sm"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problems_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problems_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "size": {
+                  "lit": "sm"
+                },
+                "format": {
+                  "lit": "channel"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problem_channel"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problem_channel"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "helpdesk_settings"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "recheck"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Check again"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "tone": {
+              "lit": "warning"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "setup_line"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "setup_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "format": {
+                  "lit": "markdown"
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "setup_steps"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Waiting"
+                },
+                "count": {
+                  "data": 0,
+                  "path": [
+                    "waiting"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Oldest first. I'll take it tells the other staff you're on it."
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "tickets_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "tickets_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "List",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 10
+                    },
+                    "opens": {
+                      "lit": "question"
+                    },
+                    "search": {
+                      "lit": "Search the requests"
+                    },
+                    "empty": {
+                      "lit": "Nobody is waiting. When someone presses Ask the staff, they show up here."
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Person",
+                        "p": {
+                          "name": {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          "time": {
+                            "row": [
+                              "at"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "quote": {
+                            "lit": true
+                          },
+                          "when": {
+                            "row": [
+                              "text"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "text"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "quote": {
+                            "lit": true
+                          },
+                          "spoiler": {
+                            "lit": true
+                          },
+                          "when": {
+                            "row": [
+                              "spoiler_text"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "spoiler_text"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "channel"
+                          },
+                          "when": {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "unless": {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "DiscordLink",
+                        "p": {
+                          "channel": {
+                            "row": [
+                              "channel_id"
+                            ]
+                          },
+                          "message": {
+                            "row": [
+                              "message_id"
+                            ]
+                          },
+                          "label": {
+                            "lit": "Go to the question"
+                          },
+                          "when": {
+                            "row": [
+                              "message_id"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "stands_line"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "stands_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "user"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Marked by "
+                          },
+                          {
+                            "row": [
+                              "checked_by"
+                            ]
+                          },
+                          {
+                            "lit": "."
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "take"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "I'll take it"
+                          },
+                          "when": {
+                            "row": [
+                              "can_take"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "answer"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Answer"
+                          },
+                          "when": {
+                            "row": [
+                              "can_answer"
+                            ]
+                          },
+                          "confirm": {
+                            "lit": "I'll post it where they asked, and mention them."
+                          },
+                          "submit": {
+                            "lit": "Post the answer"
+                          }
+                        },
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {
+                              "title": {
+                                "lit": true
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "Answer their question"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "when": {
+                                "row": [
+                                  "text"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "“"
+                              },
+                              {
+                                "row": [
+                                  "text"
+                                ]
+                              },
+                              {
+                                "lit": "”"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "spoiler": {
+                                "lit": true
+                              },
+                              "when": {
+                                "row": [
+                                  "spoiler_text"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "“"
+                              },
+                              {
+                                "row": [
+                                  "spoiler_text"
+                                ]
+                              },
+                              {
+                                "lit": "”"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "unless": {
+                                "row": [
+                                  "said"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "where_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Person",
+                            "p": {
+                              "name": {
+                                "row": [
+                                  "name"
+                                ]
+                              },
+                              "time": {
+                                "row": [
+                                  "at"
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "answer"
+                              },
+                              "label": {
+                                "lit": "Your answer"
+                              },
+                              "type": {
+                                "lit": "text"
+                              },
+                              "multiline": {
+                                "lit": true
+                              },
+                              "max": {
+                                "lit": 1500
+                              },
+                              "required": {
+                                "lit": true
+                              }
+                            }
+                          },
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "save"
+                              },
+                              "label": {
+                                "lit": "Save it as a note for everyone"
+                              },
+                              "type": {
+                                "lit": "boolean"
+                              },
+                              "default": {
+                                "lit": false
+                              },
+                              "hint": {
+                                "lit": "Everyone can get a note's answer, so leave out anything private."
+                              }
+                            }
+                          },
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "title"
+                              },
+                              "label": {
+                                "lit": "Note title"
+                              },
+                              "type": {
+                                "lit": "text"
+                              },
+                              "max": {
+                                "lit": 100
+                              },
+                              "showIf": {
+                                "lit": {
+                                  "key": "save",
+                                  "equals": true
+                                }
+                              },
+                              "required": {
+                                "lit": true
+                              },
+                              "hint": {
+                                "lit": "What the note answers, in a few words."
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "done"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Done"
+                          },
+                          "when": {
+                            "row": [
+                              "can_done"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "uncheck"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Clear the mark"
+                          },
+                          "when": {
+                            "row": [
+                              "can_uncheck"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "Switch",
+                  "p": {
+                    "label": {
+                      "lit": "Ping me for new help requests"
+                    },
+                    "value": {
+                      "data": 0,
+                      "path": [
+                        "ping_on"
+                      ]
+                    },
+                    "action": {
+                      "lit": "helpdesk_question"
+                    },
+                    "args": {
+                      "args": {
+                        "action": {
+                          "lit": "ping"
+                        }
+                      }
+                    },
+                    "hint": {
+                      "lit": "I'll mention you on each new request in the help requests channel."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Couldn't answer"
+                },
+                "count": {
+                  "data": 0,
+                  "path": [
+                    "unanswered"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Questions I couldn't answer in the last 30 days, one row for each wording, newest first. Teach me the answer, and I'll use it from now on."
+                    }
+                  ]
+                },
+                {
+                  "t": "List",
+                  "p": {
+                    "of": {
+                      "data": 2,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 10
+                    },
+                    "opens": {
+                      "lit": "question"
+                    },
+                    "search": {
+                      "lit": "Search the questions"
+                    },
+                    "empty": {
+                      "lit": "Nothing to teach me. When I can't answer a question, it shows up here."
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Person",
+                        "p": {
+                          "name": {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          "time": {
+                            "row": [
+                              "at"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "tag"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "tone"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "quote": {
+                            "lit": true
+                          },
+                          "when": {
+                            "row": [
+                              "text"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "text"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "quote": {
+                            "lit": true
+                          },
+                          "spoiler": {
+                            "lit": true
+                          },
+                          "when": {
+                            "row": [
+                              "spoiler_text"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "spoiler_text"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "channel"
+                          },
+                          "when": {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "unless": {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "times_line"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "times_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "teach"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Teach me the answer"
+                          },
+                          "when": {
+                            "row": [
+                              "can_teach"
+                            ]
+                          },
+                          "confirm": {
+                            "lit": "Write the answer they needed."
+                          },
+                          "submit": {
+                            "lit": "Save the answer"
+                          }
+                        },
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {
+                              "title": {
+                                "lit": true
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "Teach me the answer"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "when": {
+                                "row": [
+                                  "text"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "“"
+                              },
+                              {
+                                "row": [
+                                  "text"
+                                ]
+                              },
+                              {
+                                "lit": "”"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "spoiler": {
+                                "lit": true
+                              },
+                              "when": {
+                                "row": [
+                                  "spoiler_text"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "“"
+                              },
+                              {
+                                "row": [
+                                  "spoiler_text"
+                                ]
+                              },
+                              {
+                                "lit": "”"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "unless": {
+                                "row": [
+                                  "said"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "where_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "when": {
+                                "row": [
+                                  "teach_line"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "teach_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "when": {
+                                "row": [
+                                  "tell_why"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "tell_why"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "answer"
+                              },
+                              "label": {
+                                "lit": "The answer"
+                              },
+                              "type": {
+                                "lit": "text"
+                              },
+                              "multiline": {
+                                "lit": true
+                              },
+                              "max": {
+                                "lit": 1500
+                              },
+                              "required": {
+                                "lit": true
+                              }
+                            }
+                          },
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "save"
+                              },
+                              "label": {
+                                "lit": "Save it as a note for everyone"
+                              },
+                              "type": {
+                                "lit": "boolean"
+                              },
+                              "default": {
+                                "row": [
+                                  "save_default"
+                                ]
+                              },
+                              "hint": {
+                                "lit": "Everyone can get a note's answer, so leave out anything private."
+                              }
+                            }
+                          },
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "title"
+                              },
+                              "label": {
+                                "lit": "Note title"
+                              },
+                              "type": {
+                                "lit": "text"
+                              },
+                              "max": {
+                                "lit": 100
+                              },
+                              "showIf": {
+                                "lit": {
+                                  "key": "save",
+                                  "equals": true
+                                }
+                              },
+                              "required": {
+                                "lit": true
+                              },
+                              "hint": {
+                                "lit": "What the note answers, in a few words."
+                              }
+                            }
+                          },
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "tell"
+                              },
+                              "label": {
+                                "lit": "Tell the person who asked"
+                              },
+                              "type": {
+                                "lit": "boolean"
+                              },
+                              "default": {
+                                "lit": true
+                              },
+                              "when": {
+                                "row": [
+                                  "tell_ok"
+                                ]
+                              },
+                              "hint": {
+                                "lit": "I'll mention them where they asked, and nobody else."
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "helpdesk_question"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "dismiss"
+                              },
+                              "question": {
+                                "row": [
+                                  "id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Dismiss"
+                          },
+                          "when": {
+                            "row": [
+                              "can_dismiss"
+                            ]
+                          },
+                          "confirm": {
+                            "lit": "It leaves the list, and nobody is told."
+                          },
+                          "submit": {
+                            "lit": "Dismiss"
+                          }
+                        },
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {
+                              "title": {
+                                "lit": true
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "Dismiss this question?"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "when": {
+                                "row": [
+                                  "dismiss_line"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "dismiss_line"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Notes"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "columns": {
+                      "lit": 3
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "Notes"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "notes"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        },
+                        "unit": {
+                          "data": 0,
+                          "path": [
+                            "notes_unit"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "Used this week"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "used_week"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        },
+                        "unit": {
+                          "data": 0,
+                          "path": [
+                            "used_unit"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "Rated down"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "flagged"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        },
+                        "hint": {
+                          "lit": "At least 3 more Didn't help than Helped"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Add notes"
+                    },
+                    "fold": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "helpdesk_add"
+                        },
+                        "submit": {
+                          "lit": "Save notes"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "FieldList",
+                          "p": {
+                            "name": {
+                              "lit": "helpdesk_new"
+                            },
+                            "label": {
+                              "lit": "Notes"
+                            },
+                            "add": {
+                              "lit": "Add another note"
+                            },
+                            "min": {
+                              "lit": 1
+                            },
+                            "max": {
+                              "lit": 10
+                            },
+                            "hint": {
+                              "lit": "Everyone can get these answers, so leave out anything private."
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "title"
+                                },
+                                "label": {
+                                  "lit": "Question or topic"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "max": {
+                                  "lit": 100
+                                },
+                                "required": {
+                                  "lit": true
+                                }
+                              }
+                            },
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "body"
+                                },
+                                "label": {
+                                  "lit": "Answer"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "multiline": {
+                                  "lit": true
+                                },
+                                "max": {
+                                  "lit": 1500
+                                },
+                                "required": {
+                                  "lit": true
+                                }
+                              }
+                            },
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "helpdesk_also"
+                                },
+                                "label": {
+                                  "lit": "Other ways people ask"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "multiple": {
+                                  "lit": true
+                                },
+                                "max": {
+                                  "lit": 25
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "From channels"
+                    },
+                    "fold": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Import a channel like #rules or #faq, and its notes change when its messages do."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "helpdesk_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "import"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Import a channel"
+                        },
+                        "confirm": {
+                          "lit": "I read its newest messages, and make notes from the ones by you, the staff and bots."
+                        },
+                        "submit": {
+                          "lit": "Import"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Import a channel"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "lit": "Everyone can get the answers I make, so pick a channel anyone may read."
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "helpdesk_channel"
+                            },
+                            "label": {
+                              "lit": "Channel"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "announcement"
+                              ]
+                            },
+                            "required": {
+                              "lit": true
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "List",
+                      "p": {
+                        "of": {
+                          "data": 0,
+                          "path": [
+                            "synced"
+                          ]
+                        },
+                        "empty": {
+                          "lit": "No channels imported yet. Press Import a channel to add one."
+                        }
+                      },
+                      "row": {
+                        "t": "Section",
+                        "p": {},
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {
+                              "format": {
+                                "lit": "channel"
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "channel_id"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "size": {
+                                "lit": "sm"
+                              },
+                              "tone": {
+                                "lit": "muted"
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "notes_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Button",
+                            "p": {
+                              "action": {
+                                "lit": "helpdesk_settings"
+                              },
+                              "args": {
+                                "args": {
+                                  "action": {
+                                    "lit": "reread"
+                                  },
+                                  "synced": {
+                                    "row": [
+                                      "channel_id"
+                                    ]
+                                  }
+                                }
+                              },
+                              "label": {
+                                "lit": "Import again"
+                              }
+                            }
+                          },
+                          {
+                            "t": "Button",
+                            "p": {
+                              "action": {
+                                "lit": "helpdesk_settings"
+                              },
+                              "args": {
+                                "args": {
+                                  "action": {
+                                    "lit": "unsync"
+                                  },
+                                  "synced": {
+                                    "row": [
+                                      "channel_id"
+                                    ]
+                                  }
+                                }
+                              },
+                              "label": {
+                                "lit": "Stop following"
+                              },
+                              "confirm": {
+                                "lit": "Its notes stay, but stop changing when the channel does."
+                              },
+                              "submit": {
+                                "lit": "Stop following"
+                              }
+                            },
+                            "c": [
+                              {
+                                "t": "Text",
+                                "p": {
+                                  "title": {
+                                    "lit": true
+                                  }
+                                },
+                                "c": [
+                                  {
+                                    "lit": "Stop following this channel?"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "format": {
+                          "lit": "markdown"
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "files_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 3,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 10
+                    },
+                    "opens": {
+                      "lit": "note"
+                    },
+                    "search": {
+                      "lit": "Search the notes"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "source",
+                          "label": "From",
+                          "choices": [
+                            {
+                              "label": "Everywhere",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Added by staff",
+                              "value": "staff"
+                            },
+                            {
+                              "label": "Channels",
+                              "value": "import"
+                            },
+                            {
+                              "label": "Files",
+                              "value": "file"
+                            },
+                            {
+                              "label": "Setup",
+                              "value": "setup"
+                            },
+                            {
+                              "label": "Tickets",
+                              "value": "tickets"
+                            }
+                          ]
+                        },
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "Every note",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Rated down",
+                              "value": "flagged"
+                            },
+                            {
+                              "label": "Never used",
+                              "value": "unused"
+                            }
+                          ]
+                        },
+                        {
+                          "name": "order",
+                          "label": "Order",
+                          "choices": [
+                            {
+                              "label": "Most used",
+                              "value": "used"
+                            },
+                            {
+                              "label": "Newest",
+                              "value": "newest"
+                            },
+                            {
+                              "label": "A to Z",
+                              "value": "title"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "title",
+                          "label": "Note"
+                        },
+                        {
+                          "key": "flag",
+                          "label": "Needs a look",
+                          "tag": "flag_tone"
+                        },
+                        {
+                          "key": "tag",
+                          "label": "From"
+                        },
+                        {
+                          "key": "uses",
+                          "label": "Used",
+                          "format": "number"
+                        },
+                        {
+                          "key": "helpful",
+                          "label": "Helped",
+                          "format": "number"
+                        },
+                        {
+                          "key": "unhelpful",
+                          "label": "Didn't help",
+                          "format": "number"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No notes here. Add one above, or import a channel."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Questions"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Questions from the last 30 days, newest first, and how each went. A private question shows here only when I couldn't answer it or it went to the staff."
+                    }
+                  ]
+                },
+                {
+                  "t": "Chart",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "days"
+                      ]
+                    },
+                    "kind": {
+                      "lit": "bar"
+                    },
+                    "stacked": {
+                      "lit": true
+                    },
+                    "x": {
+                      "lit": "label"
+                    },
+                    "y": {
+                      "lit": [
+                        "handed",
+                        "quoted",
+                        "written",
+                        "unknown"
+                      ]
+                    },
+                    "names": {
+                      "lit": {
+                        "written": "AI answers",
+                        "quoted": "Note word for word",
+                        "handed": "Passed to staff",
+                        "unknown": "Couldn't answer"
+                      }
+                    },
+                    "label": {
+                      "lit": "Questions each day"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "days_any"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "List",
+                  "p": {
+                    "of": {
+                      "data": 4,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 10
+                    },
+                    "opens": {
+                      "lit": "question"
+                    },
+                    "search": {
+                      "lit": "Search by words, name or user ID"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "what",
+                          "label": "What happened",
+                          "choices": [
+                            {
+                              "label": "Everything",
+                              "value": "all"
+                            },
+                            {
+                              "label": "AI answered",
+                              "value": "answered"
+                            },
+                            {
+                              "label": "Note word for word",
+                              "value": "quoted"
+                            },
+                            {
+                              "label": "Couldn't answer",
+                              "value": "unknown"
+                            },
+                            {
+                              "label": "Passed to staff",
+                              "value": "handed"
+                            },
+                            {
+                              "label": "Answer deleted",
+                              "value": "removed"
+                            }
+                          ]
+                        },
+                        {
+                          "name": "rating",
+                          "label": "Rating",
+                          "choices": [
+                            {
+                              "label": "Any",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Helped",
+                              "value": "helped"
+                            },
+                            {
+                              "label": "Didn't help",
+                              "value": "unhelped"
+                            },
+                            {
+                              "label": "Not rated",
+                              "value": "none"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No questions here. When members ask me something, it shows up here."
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Person",
+                        "p": {
+                          "name": {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          "time": {
+                            "row": [
+                              "at"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "tag"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "tone"
+                            ]
+                          },
+                          "unless": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Check on them"
+                          },
+                          "tone": {
+                            "lit": "warning"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "rating_tag"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "rating_tone"
+                            ]
+                          },
+                          "when": {
+                            "row": [
+                              "rating_tag"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "quote": {
+                            "lit": true
+                          },
+                          "when": {
+                            "row": [
+                              "text"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "text"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "quote": {
+                            "lit": true
+                          },
+                          "spoiler": {
+                            "lit": true
+                          },
+                          "when": {
+                            "row": [
+                              "spoiler_text"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "spoiler_text"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "unless": {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "channel"
+                          },
+                          "when": {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "unless": {
+                            "row": [
+                              "channel_id"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "where_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "user"
+                          },
+                          "when": {
+                            "row": [
+                              "checked"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Marked by "
+                          },
+                          {
+                            "row": [
+                              "checked_by"
+                            ]
+                          },
+                          {
+                            "lit": "."
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Settings"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Where I answer"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "show_help_channels"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "helpdesk_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "save"
+                            },
+                            "part": {
+                              "lit": "where"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "helpdesk_helpChannels"
+                            },
+                            "label": {
+                              "lit": "Help channels"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "multiple": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 10
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "announcement"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "helpChannels"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "I answer questions asked here when my notes cover them. Run /camel add in each one so I can hear it."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "answerAddressed"
+                            },
+                            "label": {
+                              "lit": "Answer when mentioned"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "answerAddressed"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Outside help channels, I answer people who mention me, say my name or reply to me."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "whenUnknown"
+                            },
+                            "label": {
+                              "lit": "When I don't know, in help channels"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "whenUnknown"
+                              ]
+                            },
+                            "choices": {
+                              "lit": [
+                                {
+                                  "label": "Stay quiet, and save it for the staff",
+                                  "value": "quiet"
+                                },
+                                {
+                                  "label": "Say so, and offer the staff",
+                                  "value": "say"
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Where I answer"
+                    },
+                    "unless": {
+                      "data": 0,
+                      "path": [
+                        "show_help_channels"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "helpdesk_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "save"
+                            },
+                            "part": {
+                              "lit": "where"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "answerAddressed"
+                            },
+                            "label": {
+                              "lit": "Answer when mentioned"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "answerAddressed"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "I answer people who mention me, say my name or reply to me."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "How I answer"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "helpdesk_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "save"
+                            },
+                            "part": {
+                              "lit": "how"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "topic"
+                            },
+                            "label": {
+                              "lit": "What this server is about"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "max": {
+                              "lit": 200
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "topic"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "One line, like \"A Minecraft survival server.\" It helps me tell on-topic questions from the rest."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "confidence"
+                            },
+                            "label": {
+                              "lit": "How sure before answering"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "confidence"
+                              ]
+                            },
+                            "choices": {
+                              "lit": [
+                                {
+                                  "label": "Answer only when the notes clearly cover it",
+                                  "value": "careful"
+                                },
+                                {
+                                  "label": "Answer when the notes most likely cover it",
+                                  "value": "balanced"
+                                },
+                                {
+                                  "label": "Answer when the notes may cover it",
+                                  "value": "eager"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "dailyAnswers"
+                            },
+                            "label": {
+                              "lit": "AI answers a day"
+                            },
+                            "type": {
+                              "lit": "number"
+                            },
+                            "min": {
+                              "lit": 0
+                            },
+                            "max": {
+                              "lit": 2000
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "dailyAnswers"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "After this many, I reply with the closest note, word for word, which costs nothing."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "perPerson"
+                            },
+                            "label": {
+                              "lit": "Questions a person a day"
+                            },
+                            "type": {
+                              "lit": "number"
+                            },
+                            "min": {
+                              "lit": 1
+                            },
+                            "max": {
+                              "lit": 100
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "perPerson"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "How many of one person's questions I answer each day."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Help requests"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "show_ping_role"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "helpdesk_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "save"
+                            },
+                            "part": {
+                              "lit": "requests"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "helpdesk_staffChannel"
+                            },
+                            "label": {
+                              "lit": "Help requests channel"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "staffChannel"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Where Ask the staff, questions I couldn't answer and the weekly summary go. Keep it staff-only. Anyone who can see it can read the questions."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "helpdesk_pingRole"
+                            },
+                            "label": {
+                              "lit": "Ping a role"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "pingRole"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Help requests and questions I couldn't answer mention this role."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "unknownToStaff"
+                            },
+                            "label": {
+                              "lit": "Tell staff about questions I couldn't answer"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "unknownToStaff"
+                              ]
+                            },
+                            "choices": {
+                              "lit": [
+                                {
+                                  "label": "Each one, as it comes",
+                                  "value": "each"
+                                },
+                                {
+                                  "label": "Once a week",
+                                  "value": "weekly"
+                                },
+                                {
+                                  "label": "Never",
+                                  "value": "never"
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Help requests"
+                    },
+                    "unless": {
+                      "data": 0,
+                      "path": [
+                        "show_ping_role"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "helpdesk_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "save"
+                            },
+                            "part": {
+                              "lit": "requests"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "helpdesk_staffChannel"
+                            },
+                            "label": {
+                              "lit": "Help requests channel"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "staffChannel"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Where Ask the staff, questions I couldn't answer and the weekly summary go. Keep it staff-only. Anyone who can see it can read the questions."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "unknownToStaff"
+                            },
+                            "label": {
+                              "lit": "Tell staff about questions I couldn't answer"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "unknownToStaff"
+                              ]
+                            },
+                            "choices": {
+                              "lit": [
+                                {
+                                  "label": "Each one, as it comes",
+                                  "value": "each"
+                                },
+                                {
+                                  "label": "Once a week",
+                                  "value": "weekly"
+                                },
+                                {
+                                  "label": "Never",
+                                  "value": "never"
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Staff and time zone"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "helpdesk_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "save"
+                            },
+                            "part": {
+                              "lit": "staff"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "helpdesk_staffRoles"
+                            },
+                            "label": {
+                              "lit": "Staff roles"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "multiple": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 25
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "staffRoles"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Who may press the buttons in the help requests channel. The owner and anyone with Manage Server always may. Other parts of the bot use these roles too."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "timezone"
+                            },
+                            "label": {
+                              "lit": "Time zone"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "max": {
+                              "lit": 64
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "timezone"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "The weekly summary goes out on Mondays at 10:00 here. Write a city or a zone, like Europe/London. Other parts of the bot use it too."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "question"
+            },
+            "title": {
+              "lit": "Question"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Person",
+                "p": {
+                  "name": {
+                    "row": [
+                      "name"
+                    ]
+                  },
+                  "time": {
+                    "row": [
+                      "at"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Tag",
+                "p": {
+                  "text": {
+                    "lit": "Check on them"
+                  },
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "row": [
+                      "checked"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "checked"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Marked by "
+                  },
+                  {
+                    "row": [
+                      "checked_by"
+                    ]
+                  },
+                  {
+                    "lit": "."
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "quote": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "text"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "text"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "quote": {
+                    "lit": true
+                  },
+                  "spoiler": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "spoiler_text"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "spoiler_text"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "unless": {
+                    "row": [
+                      "said"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "where_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "columns": {
+                    "lit": 1
+                  },
+                  "when": {
+                    "row": [
+                      "said"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Section",
+                    "p": {
+                      "title": {
+                        "lit": "I said"
+                      },
+                      "fact": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "format": {
+                            "lit": "markdown"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "said"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "From the notes"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "sources_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "sources_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Where"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "channel_id"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "channel"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "channel_id"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Where"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "unless": {
+                    "row": [
+                      "channel_id"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "where_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "DiscordLink",
+                "p": {
+                  "channel": {
+                    "row": [
+                      "channel_id"
+                    ]
+                  },
+                  "message": {
+                    "row": [
+                      "message_id"
+                    ]
+                  },
+                  "label": {
+                    "lit": "Go to the question"
+                  },
+                  "when": {
+                    "row": [
+                      "message_id"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Where it stands"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "stands_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "stands_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "columns": {
+                    "lit": 1
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Section",
+                    "p": {
+                      "title": {
+                        "lit": "What the staff said"
+                      },
+                      "fact": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "staff_answer"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "format": {
+                            "lit": "markdown"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "staff_answer"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "times_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "times_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "missing_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "missing_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "check"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Check on them"
+                  },
+                  "when": {
+                    "row": [
+                      "can_check"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "row": [
+                      "can_check"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Puts it in Waiting with a tag until someone on staff answers it. It pings nobody, so if it's urgent, reach out to them yourself."
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "take"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "I'll take it"
+                  },
+                  "when": {
+                    "row": [
+                      "can_take"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "answer"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Answer"
+                  },
+                  "when": {
+                    "row": [
+                      "can_answer"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "I'll post it where they asked, and mention them."
+                  },
+                  "submit": {
+                    "lit": "Post the answer"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Answer their question"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "when": {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "“"
+                      },
+                      {
+                        "row": [
+                          "text"
+                        ]
+                      },
+                      {
+                        "lit": "”"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "spoiler": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "spoiler_text"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "“"
+                      },
+                      {
+                        "row": [
+                          "spoiler_text"
+                        ]
+                      },
+                      {
+                        "lit": "”"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "unless": {
+                        "row": [
+                          "said"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "where_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Person",
+                    "p": {
+                      "name": {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      "time": {
+                        "row": [
+                          "at"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "answer"
+                      },
+                      "label": {
+                        "lit": "Your answer"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "multiline": {
+                        "lit": true
+                      },
+                      "max": {
+                        "lit": 1500
+                      },
+                      "required": {
+                        "lit": true
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "save"
+                      },
+                      "label": {
+                        "lit": "Save it as a note for everyone"
+                      },
+                      "type": {
+                        "lit": "boolean"
+                      },
+                      "default": {
+                        "lit": false
+                      },
+                      "hint": {
+                        "lit": "Everyone can get a note's answer, so leave out anything private."
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "title"
+                      },
+                      "label": {
+                        "lit": "Note title"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "max": {
+                        "lit": 100
+                      },
+                      "showIf": {
+                        "lit": {
+                          "key": "save",
+                          "equals": true
+                        }
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "hint": {
+                        "lit": "What the note answers, in a few words."
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "done"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Done"
+                  },
+                  "when": {
+                    "row": [
+                      "can_done"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "uncheck"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Clear the mark"
+                  },
+                  "when": {
+                    "row": [
+                      "can_uncheck"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "teach"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Teach me the answer"
+                  },
+                  "when": {
+                    "row": [
+                      "can_teach"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "Write the answer they needed."
+                  },
+                  "submit": {
+                    "lit": "Save the answer"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Teach me the answer"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "when": {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "“"
+                      },
+                      {
+                        "row": [
+                          "text"
+                        ]
+                      },
+                      {
+                        "lit": "”"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "spoiler": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "spoiler_text"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "“"
+                      },
+                      {
+                        "row": [
+                          "spoiler_text"
+                        ]
+                      },
+                      {
+                        "lit": "”"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "unless": {
+                        "row": [
+                          "said"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "where_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "when": {
+                        "row": [
+                          "teach_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "teach_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "when": {
+                        "row": [
+                          "tell_why"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "tell_why"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "answer"
+                      },
+                      "label": {
+                        "lit": "The answer"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "multiline": {
+                        "lit": true
+                      },
+                      "max": {
+                        "lit": 1500
+                      },
+                      "required": {
+                        "lit": true
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "save"
+                      },
+                      "label": {
+                        "lit": "Save it as a note for everyone"
+                      },
+                      "type": {
+                        "lit": "boolean"
+                      },
+                      "default": {
+                        "row": [
+                          "save_default"
+                        ]
+                      },
+                      "hint": {
+                        "lit": "Everyone can get a note's answer, so leave out anything private."
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "title"
+                      },
+                      "label": {
+                        "lit": "Note title"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "max": {
+                        "lit": 100
+                      },
+                      "showIf": {
+                        "lit": {
+                          "key": "save",
+                          "equals": true
+                        }
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "hint": {
+                        "lit": "What the note answers, in a few words."
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "tell"
+                      },
+                      "label": {
+                        "lit": "Tell the person who asked"
+                      },
+                      "type": {
+                        "lit": "boolean"
+                      },
+                      "default": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "tell_ok"
+                        ]
+                      },
+                      "hint": {
+                        "lit": "I'll mention them where they asked, and nobody else."
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_question"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "dismiss"
+                      },
+                      "question": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Dismiss"
+                  },
+                  "when": {
+                    "row": [
+                      "can_dismiss"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "It leaves the list, and nobody is told."
+                  },
+                  "submit": {
+                    "lit": "Dismiss"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Dismiss this question?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "when": {
+                        "row": [
+                          "dismiss_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "dismiss_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "note"
+            },
+            "title": {
+              "lit": "Note"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "title": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "title"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "row": [
+                      "flag"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "lit": "Members said this note didn't help more often than it helped. Check that it's still right, then press Edit note."
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "format": {
+                    "lit": "markdown"
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "body"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "columns": {
+                    "lit": 1
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Section",
+                    "p": {
+                      "title": {
+                        "lit": "Other ways people ask"
+                      },
+                      "fact": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "also_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "row": [
+                              "also_line"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Where it came from"
+                  },
+                  "fact": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "source_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Channel"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "source_channel"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "channel"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "source_channel"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "DiscordLink",
+                "p": {
+                  "channel": {
+                    "row": [
+                      "source_channel"
+                    ]
+                  },
+                  "message": {
+                    "row": [
+                      "source_message"
+                    ]
+                  },
+                  "label": {
+                    "lit": "Go to the message"
+                  },
+                  "when": {
+                    "row": [
+                      "source_message"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "columns": {
+                    "lit": 1
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Section",
+                    "p": {
+                      "title": {
+                        "lit": "Used"
+                      },
+                      "fact": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "row": [
+                              "uses_line"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Questions it didn't help with"
+                  },
+                  "when": {
+                    "row": [
+                      "unhelpful"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "List",
+                    "p": {
+                      "of": {
+                        "data": 5,
+                        "path": [
+                          "rows"
+                        ]
+                      },
+                      "empty": {
+                        "lit": "None in the last 30 days, and I don't keep older questions."
+                      }
+                    },
+                    "row": {
+                      "t": "Section",
+                      "p": {},
+                      "c": [
+                        {
+                          "t": "Person",
+                          "p": {
+                            "name": {
+                              "row": [
+                                "name"
+                              ]
+                            },
+                            "time": {
+                              "row": [
+                                "at"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "quote": {
+                              "lit": true
+                            },
+                            "when": {
+                              "row": [
+                                "text"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "text"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "quote": {
+                              "lit": true
+                            },
+                            "spoiler": {
+                              "lit": true
+                            },
+                            "when": {
+                              "row": [
+                                "spoiler_text"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "spoiler_text"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "unless": {
+                              "row": [
+                                "said"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "where_line"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "size": {
+                              "lit": "sm"
+                            },
+                            "tone": {
+                              "lit": "muted"
+                            },
+                            "format": {
+                              "lit": "channel"
+                            },
+                            "when": {
+                              "row": [
+                                "channel_id"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "channel_id"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "size": {
+                              "lit": "sm"
+                            },
+                            "tone": {
+                              "lit": "muted"
+                            },
+                            "unless": {
+                              "row": [
+                                "channel_id"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "where_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_note"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "edit"
+                      },
+                      "note": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Edit note"
+                  },
+                  "confirm": {
+                    "lit": "Members get this answer as you save it."
+                  },
+                  "submit": {
+                    "lit": "Save note"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Edit this note"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "when": {
+                        "row": [
+                          "detach_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "detach_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "title"
+                      },
+                      "label": {
+                        "lit": "Question or topic"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "max": {
+                        "lit": 100
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "default": {
+                        "row": [
+                          "title"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "body"
+                      },
+                      "label": {
+                        "lit": "Answer"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "multiline": {
+                        "lit": true
+                      },
+                      "max": {
+                        "lit": 1500
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "default": {
+                        "row": [
+                          "body"
+                        ]
+                      },
+                      "hint": {
+                        "lit": "Everyone can get this answer, so leave out anything private."
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "helpdesk_also"
+                      },
+                      "label": {
+                        "lit": "Other ways people ask"
+                      },
+                      "type": {
+                        "lit": "text"
+                      },
+                      "multiple": {
+                        "lit": true
+                      },
+                      "max": {
+                        "lit": 25
+                      },
+                      "default": {
+                        "row": [
+                          "also_list"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "helpdesk_note"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "remove"
+                      },
+                      "note": {
+                        "row": [
+                          "id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Remove note"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "confirm": {
+                    "lit": "I'll stop answering from it."
+                  },
+                  "submit": {
+                    "lit": "Remove note"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Remove this note?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "remove_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000031",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000001",
+        "name": "help",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000002",
+        "name": "help-requests",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000003",
+        "name": "rules",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000032",
+        "name": "faq",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000033",
+        "name": "announcements",
+        "kind": "text",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      },
+      {
+        "id": "400000000000000001",
+        "name": "Welcome hosts",
+        "color": 3766633
+      }
+    ],
+    "members": [
+      {
+        "id": "300000000000000001",
+        "name": "Ada",
+        "username": "ada",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000002",
+        "name": "Bo",
+        "username": "bo",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000004",
+        "name": "Dee",
+        "username": "dee",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000003",
+        "name": "Cy",
+        "username": "cy",
+        "avatar": null
+      }
+    ],
+    "emojis": []
+  },
+  "access": {
+    "data": {
+      "helpdesk_notes": "guildAdmin",
+      "helpdesk_overview": "guildAdmin",
+      "helpdesk_questions": "guildAdmin"
+    },
+    "methods": {
+      "helpdesk_add": "guildAdmin",
+      "helpdesk_note": "guildAdmin",
+      "helpdesk_question": "guildAdmin",
+      "helpdesk_settings": "guildAdmin"
+    }
+  },
+  "empty": {
+    "helpdesk_notes": {
+      "rows": [],
+      "total": 0
+    },
+    "helpdesk_overview": {
+      "waiting": 0,
+      "unanswered": 0,
+      "unanswered_hint": "In the last 30 days",
+      "asked": 0,
+      "answered": 0,
+      "helped": 0,
+      "unhelped": 0,
+      "helped_hint": "This week",
+      "written": 0,
+      "written_hint": "After this, I reply with the closest note, word for word.",
+      "daily_answers": 300,
+      "notes": 0,
+      "used_week": 0,
+      "flagged": 0,
+      "notes_unit": "of 250",
+      "ping_on": false,
+      "show_help_channels": true,
+      "show_ping_role": false,
+      "setup_line": "I have no notes yet, so I can't answer anything.",
+      "setup_steps": "1. Add notes in the Notes tab, or import a channel like #rules there.\n2. Pick help channels in Settings, then run </camel add> in each one so I can hear it.\n3. Pick a help requests channel in Settings, so members can reach the staff from my answers.",
+      "files_line": "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
+      "days": [],
+      "synced": [],
+      "settings": {
+        "helpChannels": [],
+        "answerAddressed": true,
+        "topic": "",
+        "confidence": "balanced",
+        "whenUnknown": "quiet",
+        "unknownToStaff": "weekly",
+        "dailyAnswers": 300,
+        "perPerson": 15,
+        "staffRoles": [],
+        "timezone": "UTC"
+      }
+    },
+    "helpdesk_questions": {
+      "rows": [],
+      "total": 0
+    }
+  },
+  "answers": [
+    {
+      "name": "helpdesk_overview",
+      "args": {},
+      "value": {
+        "waiting": 0,
+        "unanswered": 0,
+        "unanswered_hint": "In the last 30 days",
+        "asked": 4,
+        "answered": 4,
+        "helped": 0,
+        "unhelped": 0,
+        "helped_hint": "This week",
+        "asked_hint": "Of 4 asked",
+        "written": 0,
+        "daily_answers": 0,
+        "written_off_line": "AI answers are off, so I reply with the closest note, word for word.",
+        "written_hint": "After this, I reply with the closest note, word for word.",
+        "down_line": "Something stopped my answers in a channel.",
+        "problems_line": "My role can't send messages in the channel. Give it Send Messages there, in Edit Channel, then Permissions.",
+        "problem_channel": "200000000000000031",
+        "setup_line": "A few things are left to set up.",
+        "setup_steps": "1. Pick help channels in Settings, then run </camel add> in each one so I can hear it.\n2. Pick a help requests channel in Settings, so members can reach the staff from my answers.",
+        "ping_on": false,
+        "notes": 5,
+        "notes_unit": "of 250",
+        "flagged": 0,
+        "used_week": 4,
+        "used_unit": "of 5 notes",
+        "synced": [],
+        "files_line": "To import a .txt or .md file, or download every note, use </import-notes> or </export-notes> in Discord.",
+        "days": [
+          {
+            "id": "2026-10-21",
+            "label": "Oct 21",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-10-22",
+            "label": "Oct 22",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-10-23",
+            "label": "Oct 23",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-10-24",
+            "label": "Oct 24",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-10-25",
+            "label": "Oct 25",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-10-26",
+            "label": "Oct 26",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-10-27",
+            "label": "Oct 27",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-10-28",
+            "label": "Oct 28",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-10-29",
+            "label": "Oct 29",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-10-30",
+            "label": "Oct 30",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-10-31",
+            "label": "Oct 31",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-01",
+            "label": "Nov 1",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-02",
+            "label": "Nov 2",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-03",
+            "label": "Nov 3",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-04",
+            "label": "Nov 4",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-05",
+            "label": "Nov 5",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-06",
+            "label": "Nov 6",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-07",
+            "label": "Nov 7",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-08",
+            "label": "Nov 8",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-09",
+            "label": "Nov 9",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-10",
+            "label": "Nov 10",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-11",
+            "label": "Nov 11",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-12",
+            "label": "Nov 12",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-13",
+            "label": "Nov 13",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-14",
+            "label": "Nov 14",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-15",
+            "label": "Nov 15",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-16",
+            "label": "Nov 16",
+            "written": 0,
+            "quoted": 0,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-17",
+            "label": "Nov 17",
+            "written": 0,
+            "quoted": 1,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-18",
+            "label": "Nov 18",
+            "written": 0,
+            "quoted": 2,
+            "unknown": 0,
+            "handed": 0
+          },
+          {
+            "id": "2026-11-19",
+            "label": "Nov 19",
+            "written": 0,
+            "quoted": 1,
+            "unknown": 0,
+            "handed": 0
+          }
+        ],
+        "days_any": true,
+        "settings": {
+          "helpChannels": [],
+          "answerAddressed": true,
+          "topic": "Lantern Club walks and open studios",
+          "confidence": "balanced",
+          "whenUnknown": "quiet",
+          "unknownToStaff": "weekly",
+          "dailyAnswers": 0,
+          "perPerson": 15,
+          "staffRoles": [],
+          "timezone": "UTC"
+        },
+        "show_help_channels": true,
+        "show_ping_role": false
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000031": "general"
+        }
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "view": "waiting"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "view": "unanswered"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_notes",
+      "args": {
+        "limit": 10,
+        "order": "used",
+        "page": 1,
+        "show": "all",
+        "source": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 1,
+            "title": "How do I verify?",
+            "tag": "Added by staff",
+            "uses": 6,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "Open Channels & Roles, read the welcome screen, then press the green Verify button.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 6 times, 0 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 2,
+            "title": "Event signups",
+            "tag": "Added by staff",
+            "uses": 5,
+            "helpful": 1,
+            "unhelpful": 0,
+            "body": "Use Interested on the event post. The host posts the meeting spot an hour before.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 5 times, 1 in the last 30 days. 1 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 3,
+            "title": "Quiet hours",
+            "tag": "Added by staff",
+            "uses": 4,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "Keep music off in the shared voice rooms after ten in the evening.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 4 times, 1 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 4,
+            "title": "Rain plan",
+            "tag": "Added by staff",
+            "uses": 3,
+            "helpful": 1,
+            "unhelpful": 0,
+            "body": "If the path closes, we meet in the covered hall instead.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 3 times, 1 in the last 30 days. 1 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 5,
+            "title": "Guest passes",
+            "tag": "Added by staff",
+            "uses": 2,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "A member can invite one guest to an open studio session.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 2 times, 1 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          }
+        ],
+        "total": 5
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "all",
+        "view": "all",
+        "what": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 1,
+            "at": 1795107934351,
+            "name": "noor",
+            "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "Where do I sign up for the next walk?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000001",
+            "sources_line": "Event signups"
+          },
+          {
+            "id": 2,
+            "at": 1795035934351,
+            "name": "tov",
+            "said": "Keep music off in the shared voice rooms after ten in the evening.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "When do quiet hours start?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000002",
+            "sources_line": "Quiet hours"
+          },
+          {
+            "id": 3,
+            "at": 1794963934351,
+            "name": "dax",
+            "said": "If the path closes, we meet in the covered hall instead.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "What happens if it rains on Saturday?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000003",
+            "sources_line": "Rain plan"
+          },
+          {
+            "id": 4,
+            "at": 1794891934351,
+            "name": "quill",
+            "said": "A member can invite one guest to an open studio session.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "Can my friend visit the open studio?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000004",
+            "sources_line": "Guest passes"
+          }
+        ],
+        "total": 4
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000031": "general"
+        }
+      }
+    },
+    {
+      "name": "helpdesk_notes",
+      "args": {
+        "limit": 10,
+        "order": "used",
+        "page": 1,
+        "show": "all",
+        "source": "staff"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 1,
+            "title": "How do I verify?",
+            "tag": "Added by staff",
+            "uses": 6,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "Open Channels & Roles, read the welcome screen, then press the green Verify button.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 6 times, 0 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 2,
+            "title": "Event signups",
+            "tag": "Added by staff",
+            "uses": 5,
+            "helpful": 1,
+            "unhelpful": 0,
+            "body": "Use Interested on the event post. The host posts the meeting spot an hour before.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 5 times, 1 in the last 30 days. 1 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 3,
+            "title": "Quiet hours",
+            "tag": "Added by staff",
+            "uses": 4,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "Keep music off in the shared voice rooms after ten in the evening.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 4 times, 1 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 4,
+            "title": "Rain plan",
+            "tag": "Added by staff",
+            "uses": 3,
+            "helpful": 1,
+            "unhelpful": 0,
+            "body": "If the path closes, we meet in the covered hall instead.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 3 times, 1 in the last 30 days. 1 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 5,
+            "title": "Guest passes",
+            "tag": "Added by staff",
+            "uses": 2,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "A member can invite one guest to an open studio session.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 2 times, 1 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          }
+        ],
+        "total": 5
+      }
+    },
+    {
+      "name": "helpdesk_notes",
+      "args": {
+        "limit": 10,
+        "order": "used",
+        "page": 1,
+        "show": "all",
+        "source": "import"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_notes",
+      "args": {
+        "limit": 10,
+        "order": "used",
+        "page": 1,
+        "show": "all",
+        "source": "file"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_notes",
+      "args": {
+        "limit": 10,
+        "order": "used",
+        "page": 1,
+        "show": "all",
+        "source": "setup"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_notes",
+      "args": {
+        "limit": 10,
+        "order": "used",
+        "page": 1,
+        "show": "all",
+        "source": "tickets"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_notes",
+      "args": {
+        "limit": 10,
+        "order": "used",
+        "page": 1,
+        "show": "flagged",
+        "source": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_notes",
+      "args": {
+        "limit": 10,
+        "order": "used",
+        "page": 1,
+        "show": "unused",
+        "source": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_notes",
+      "args": {
+        "limit": 10,
+        "order": "newest",
+        "page": 1,
+        "show": "all",
+        "source": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 5,
+            "title": "Guest passes",
+            "tag": "Added by staff",
+            "uses": 2,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "A member can invite one guest to an open studio session.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 2 times, 1 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 4,
+            "title": "Rain plan",
+            "tag": "Added by staff",
+            "uses": 3,
+            "helpful": 1,
+            "unhelpful": 0,
+            "body": "If the path closes, we meet in the covered hall instead.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 3 times, 1 in the last 30 days. 1 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 3,
+            "title": "Quiet hours",
+            "tag": "Added by staff",
+            "uses": 4,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "Keep music off in the shared voice rooms after ten in the evening.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 4 times, 1 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 2,
+            "title": "Event signups",
+            "tag": "Added by staff",
+            "uses": 5,
+            "helpful": 1,
+            "unhelpful": 0,
+            "body": "Use Interested on the event post. The host posts the meeting spot an hour before.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 5 times, 1 in the last 30 days. 1 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 1,
+            "title": "How do I verify?",
+            "tag": "Added by staff",
+            "uses": 6,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "Open Channels & Roles, read the welcome screen, then press the green Verify button.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 6 times, 0 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          }
+        ],
+        "total": 5
+      }
+    },
+    {
+      "name": "helpdesk_notes",
+      "args": {
+        "limit": 10,
+        "order": "title",
+        "page": 1,
+        "show": "all",
+        "source": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 2,
+            "title": "Event signups",
+            "tag": "Added by staff",
+            "uses": 5,
+            "helpful": 1,
+            "unhelpful": 0,
+            "body": "Use Interested on the event post. The host posts the meeting spot an hour before.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 5 times, 1 in the last 30 days. 1 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 5,
+            "title": "Guest passes",
+            "tag": "Added by staff",
+            "uses": 2,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "A member can invite one guest to an open studio session.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 2 times, 1 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 1,
+            "title": "How do I verify?",
+            "tag": "Added by staff",
+            "uses": 6,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "Open Channels & Roles, read the welcome screen, then press the green Verify button.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 6 times, 0 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 3,
+            "title": "Quiet hours",
+            "tag": "Added by staff",
+            "uses": 4,
+            "helpful": 0,
+            "unhelpful": 0,
+            "body": "Keep music off in the shared voice rooms after ten in the evening.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 4 times, 1 in the last 30 days. 0 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          },
+          {
+            "id": 4,
+            "title": "Rain plan",
+            "tag": "Added by staff",
+            "uses": 3,
+            "helpful": 1,
+            "unhelpful": 0,
+            "body": "If the path closes, we meet in the covered hall instead.",
+            "also_list": [],
+            "source_line": "Added by kai.",
+            "uses_line": "Used 3 times, 1 in the last 30 days. 1 said it helped and 0 said it didn't.",
+            "remove_line": "You can't undo this."
+          }
+        ],
+        "total": 5
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "all",
+        "view": "all",
+        "what": "answered"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "all",
+        "view": "all",
+        "what": "quoted"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 1,
+            "at": 1795107934351,
+            "name": "noor",
+            "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "Where do I sign up for the next walk?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000001",
+            "sources_line": "Event signups"
+          },
+          {
+            "id": 2,
+            "at": 1795035934351,
+            "name": "tov",
+            "said": "Keep music off in the shared voice rooms after ten in the evening.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "When do quiet hours start?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000002",
+            "sources_line": "Quiet hours"
+          },
+          {
+            "id": 3,
+            "at": 1794963934351,
+            "name": "dax",
+            "said": "If the path closes, we meet in the covered hall instead.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "What happens if it rains on Saturday?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000003",
+            "sources_line": "Rain plan"
+          },
+          {
+            "id": 4,
+            "at": 1794891934351,
+            "name": "quill",
+            "said": "A member can invite one guest to an open studio session.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "Can my friend visit the open studio?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000004",
+            "sources_line": "Guest passes"
+          }
+        ],
+        "total": 4
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000031": "general"
+        }
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "all",
+        "view": "all",
+        "what": "unknown"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "all",
+        "view": "all",
+        "what": "handed"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "all",
+        "view": "all",
+        "what": "removed"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "helped",
+        "view": "all",
+        "what": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "unhelped",
+        "view": "all",
+        "what": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "none",
+        "view": "all",
+        "what": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": 1,
+            "at": 1795107934351,
+            "name": "noor",
+            "said": "Use Interested on the event post. The host posts the meeting spot an hour before.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "Where do I sign up for the next walk?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000001",
+            "sources_line": "Event signups"
+          },
+          {
+            "id": 2,
+            "at": 1795035934351,
+            "name": "tov",
+            "said": "Keep music off in the shared voice rooms after ten in the evening.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "When do quiet hours start?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000002",
+            "sources_line": "Quiet hours"
+          },
+          {
+            "id": 3,
+            "at": 1794963934351,
+            "name": "dax",
+            "said": "If the path closes, we meet in the covered hall instead.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "What happens if it rains on Saturday?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000003",
+            "sources_line": "Rain plan"
+          },
+          {
+            "id": 4,
+            "at": 1794891934351,
+            "name": "quill",
+            "said": "A member can invite one guest to an open studio session.",
+            "tag": "Note word for word",
+            "tone": "default",
+            "checked": false,
+            "checked_by": "",
+            "can_check": true,
+            "can_uncheck": false,
+            "tell_ok": true,
+            "can_take": false,
+            "can_answer": false,
+            "can_done": false,
+            "can_teach": false,
+            "can_dismiss": false,
+            "save_default": true,
+            "text": "Can my friend visit the open studio?",
+            "channel_id": "200000000000000031",
+            "message_id": "700000000000000004",
+            "sources_line": "Guest passes"
+          }
+        ],
+        "total": 4
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000031": "general"
+        }
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "note": 1,
+        "view": "rated"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "note": 2,
+        "view": "rated"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "note": 3,
+        "view": "rated"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "note": 4,
+        "view": "rated"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "helpdesk_questions",
+      "args": {
+        "note": 5,
+        "view": "rated"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    }
+  ],
+  "done": []
+}

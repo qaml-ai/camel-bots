@@ -121,7 +121,11 @@ test("a bot without a message handler gets no messages, DMs neither; replies and
   assert.deepEqual([opened, await ran("dice"), await owned("dice"), toBuilder, (await directory.dmTalk(USER.id))?.to], [beforeDm, [], false, ["hi dice"], "@builder"]);
   // chatter chats in DMs (its manifest's dmChat): talked to, it gets what they type.
   await directory.switchDm(USER.id, "chatter");
-  await send(dm("hi chatter"));
+  const freshUser = { ...USER, id: snowflake() };
+  await directory.switchDm(freshUser.id, "chatter");
+  assert.equal((await directory.dmRecipient("chatter", freshUser.id, null)).chosen, false);
+  await send(dm("hi chatter", { author: freshUser }));
+  assert.equal((await directory.dmRecipient("chatter", freshUser.id, null)).chosen, true);
   assert.deepEqual(await ran("chatter"), ["message", "message", "message"]);
   // Back with camel-builder: a reply to chatter's DM message is chatter's, just that once; one to camel-builder's is
   // camel-builder's, and so is a DM from someone who never switched; one to dice's isn't sent, and camelBot says so.
@@ -258,6 +262,7 @@ test("Chat in DMs, through the node: the click opens the DM talking to the bot, 
   assert.equal(greeting.content, `-# aria\nBack at the fire from <#${SHARED}>. Where were we?`);
   assert.deepEqual(greeting.components, [dmButtonRow({ id: "aria", name: "aria" }, true)]);
   assert.deepEqual(rest.find("POST", `/webhooks/${APP}/${token}`).map(request => request.body.content), [`Check your DMs: https://discord.com/channels/@me/${DM}`]);
+  assert.equal((await node.directory.dmRecipient("aria", USER.id, GUILD)).chosen, true);
   assert.equal((await node.directory.dmTalk(USER.id))?.to, "aria");
   // Its ordinary buttons are as ever: no dmOpened, and no DM.
   const plain = await click("b:aria:again");

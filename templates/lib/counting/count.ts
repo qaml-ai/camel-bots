@@ -3,7 +3,7 @@
 // actions cap, a 5xx, a message deleted at once, no Add Reactions) never undoes the count. A counted number costs three
 // queries (the channel's row, writing it, the member's count) and one reaction; talk costs nothing.
 import type { Ctx, MessageEvent } from "camel-bots";
-import { channelMention, classifyRefusal, errorText, escapeMarkdown, isBusy } from "../core/index.ts";
+import { card, channelMention, classifyRefusal, errorText, escapeMarkdown, isBusy, type PostResult } from "../core/index.ts";
 import { COPY } from "./copy.ts";
 import { LOOKBACK_EVERY_MS, LOOKBACK_FROM, LOOKBACK_MESSAGES, SAVE_EVERY, SAVES_MAX, isNewer, judge, lookBack, nextNumber, parseCount, type CountState } from "./rules.ts";
 import type { CountingCore, CountingSettings } from "./settings.ts";
@@ -13,6 +13,42 @@ import { addToMember, countBlank, getChannel, saveChannel, setBlanks, type Chann
 const BLANKS_TO_WARN = 3;
 /** Messages read to see whether anyone's text can be read here (a blank run may be stickers and polls). */
 const READ_CHECK = 25;
+
+export const RESTORE_MAX = 10_000_000;
+export const INTRO_TRIES = 6;
+const INTRO_AGAIN_MS = 30_000;
+
+/** How counting works, posted in the channel; Discord saying "slow down" posts it again soon. */
+export async function postIntro(ctx: Ctx, core: CountingCore, guild: string, channel: string, tries: number): Promise<PostResult> {
+  const settings = await core.settings(guild);
+  const row = await getChannel(ctx, guild, channel);
+  const posted = await core.post({ guild, channel, purpose: "counting-intro" }, card({ title: COPY.intro.title, text: introText(settings, row.current) }));
+  if (!posted.ok && posted.problem === "busy" && tries < INTRO_TRIES) await core.timers.set({ guild, kind: "intro", key: channel, when: INTRO_AGAIN_MS, data: { tries: tries + 1 } });
+  return posted;
+}
+
+/** The same setting-change path for the Discord panel and the dashboard; rules do not edit an existing intro. */
+export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: CountingCore): Promise<PostResult | undefined> {
+  if (!changed.includes("channel")) return;
+  const settings = await core.settings(guild);
+  if (settings.channel) return postIntro(ctx, core, guild, settings.channel, 0);
+}
+
+export type RestoreResult = { ok: true; channel: string; number: number; next: number } | { ok: false; why: "channel" | "range" };
+
+/** Set where the count is, as /count restore does. The caller chooses the words for its result. */
+export async function restoreCount(ctx: Ctx, core: CountingCore, guild: string, number: number, at: number): Promise<RestoreResult> {
+  const channel = (await core.settings(guild)).channel;
+  if (!channel) return { ok: false, why: "channel" };
+  if (!Number.isInteger(number) || number < 0 || number > RESTORE_MAX) return { ok: false, why: "range" };
+  const row = await getChannel(ctx, guild, channel);
+  // Anyone may count next: nobody is "the last counter" after a fix.
+  await saveChannel(ctx, guild, channel, {
+    ...row, current: number, last_user_id: "", last_name: "", last_message_id: "", guard_id: "", last_at: at,
+    best: Math.max(row.best, number), best_at: number > row.best ? at : row.best_at, beaten: number >= row.best ? 1 : 0,
+  });
+  return { ok: true, channel, number, next: nextNumber(number) };
+}
 
 export async function onCountingMessage(event: MessageEvent, ctx: Ctx, core: CountingCore, settings: CountingSettings): Promise<void> {
   const guild = event.guild!;

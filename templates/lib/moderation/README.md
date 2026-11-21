@@ -222,6 +222,12 @@ is deleted. Code of the bot's own that deletes others' messages should call `del
 raises the bot's Safety limits on its page, raise `CAMEL` in `config.ts` to match. A refusal by camel's rate or
 breaker says so on the card and where the owner raises it.
 
+On Camel's app a bot can also kick or ban only so many people an hour and a day, in all its servers (raised safety
+limits don't raise it). Past that, every kick and ban answers core's `kickBanLimit` words: the page, a card's forms,
+`/mod`, a strike's step (on its card), and the raid's Ban (its card and the page's raid block say how many went and
+how many are left; those left can be banned again). Such a refusal isn't counted against the breaker. Unbans have no
+limit. A bot on its own app has none of this.
+
 ## Tables (`store.ts`)
 
 `moderation_server` (rules, counters, the ping list, bot-wide AI pause and spend), `moderation_messages` (the message

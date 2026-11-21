@@ -1,6 +1,7 @@
 import { DiscordApiError, type DiscordRest } from "./rest.ts";
 
 const refused = new Map<string, { until: number; error: DiscordApiError }>();
+const refusalKey = (baseUrl: string, bot: string, channel: string) => `${baseUrl}:${bot}:${channel}`;
 
 /**
  * Room for one lookup, asked before it goes to Discord: it throws to refuse it, or gives what to tell once it ended,
@@ -18,11 +19,12 @@ const free: LookupRoom = () => () => {};
  * works costs nothing, so a bot posting to many channels it may use has the same room as before.
  */
 export async function lookupChannel<T>(rest: DiscordRest, bot: string, channel: string, room: LookupRoom = free): Promise<T> {
-  const key = `${rest.baseUrl}:${bot}:${channel}`, hit = refused.get(key);
+  const key = refusalKey(rest.baseUrl, bot, channel), hit = refused.get(key);
   if (hit && hit.until > Date.now()) throw hit.error;
   const done = await room();
   let raw: T;
-  try { raw = await rest.get<T>(`/channels/${channel}`); }
+  // Its own memory, below: a minute, as pages' checks were reviewed with (docs/design/pages.md §10).
+  try { raw = await rest.get<T>(`/channels/${channel}`, { remember: false }); }
   catch (error) {
     if (!(error instanceof DiscordApiError && (error.status === 403 || error.status === 404))) {
       done(null);
@@ -38,6 +40,11 @@ export async function lookupChannel<T>(rest: DiscordRest, bot: string, channel: 
   }
   done(null);
   return raw;
+}
+
+/** Whether `lookupChannel` would answer this channel now from a refusal it remembers, without asking Discord. */
+export function lookupRefused(baseUrl: string, bot: string, channel: string, now = Date.now()): boolean {
+  return (refused.get(refusalKey(baseUrl, bot, channel))?.until ?? 0) > now;
 }
 
 /** Forgets every remembered refusal (tests). */

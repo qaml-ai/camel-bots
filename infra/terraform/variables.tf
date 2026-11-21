@@ -177,9 +177,10 @@ variable "app_env" {
   type        = map(string)
   default = {
     CAMELRUN_URL       = "https://run.camelai.com"
-    BOT_MODEL          = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    BOT_MODEL          = "azure/gpt-6.2-sol"
     BOT_MODEL_FALLBACK = "azure/gpt-6-luna"
-    BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash-1017:nitro"
+    BUILDER_V2_MODEL   = "azure/gpt-6.2-sol"
+    BUILDER_MODEL      = "openrouter/meta/muse-ember"
     BUILDER_THINKING   = "high"
     VOICE              = "on"
     HEAL_MODE          = "on"
@@ -188,6 +189,24 @@ variable "app_env" {
     SMOKE_BOT          = "b38b998981b759286"
     CREDIT_SKUS        = "pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534"
   }
+}
+
+variable "builder_v2_new" {
+  description = "Create new builders on the configured v2 tenant. Existing builders use their stored placement."
+  type        = bool
+  default     = false
+}
+
+variable "bot_ai_v2_text" {
+  description = "Send eligible live bot text AI calls to the shared native v2 tenant."
+  type        = bool
+  default     = false
+}
+
+variable "bot_agents_v2" {
+  description = "Provision new bot, preview, and voice agents directly on the shared native v2 tenant."
+  type        = bool
+  default     = false
 }
 
 variable "alb_idle_timeout" {

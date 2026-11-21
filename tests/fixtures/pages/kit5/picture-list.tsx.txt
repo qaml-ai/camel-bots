@@ -1,0 +1,10 @@
+import { Page, Form, Field, FieldList, Submit, bot } from "@camel/ui";
+export default <Page title="Pictures">
+  <Form action={bot.method("save")}>
+    <FieldList name="pictures" label="Pictures" default={[{ banner: "pic_0123456789abcdefghjkmnpqrst", enabled: true }, { banner: "" }, {}]}>
+      <Field name="enabled" label="Show picture" type="boolean" />
+      <Field name="banner" label="Banner" type="picture" default={bot.data("welcome").banner} hint="Choose a banner." showIf={{ key: "enabled", equals: true }} required />
+    </FieldList>
+    <Submit action={bot.method("post")} label="Save and post" />
+  </Form>
+</Page>;

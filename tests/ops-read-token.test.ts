@@ -145,6 +145,9 @@ test("without a valid token: 401; a session that isn't the team's still 403s", a
 
 test("a read token opens no other route", async () => {
   const headers = bearer(READ);
+  for (const tool of ["builder_transcript", "manager_transcript", "reward_code_new", "dm_pause", "dm_resume"]) {
+    assert.equal((await get(`/api/ops/${tool}?id=${EVE.id}&reason=support`, headers)).status, 404, tool);
+  }
   // The operator API is OPS_TOKEN's alone: its reads, its message content and its one write.
   for (const path of ["/ops/creators", "/ops/rewards", "/ops/referrals", "/ops/users", "/ops/errors", "/ops/reports", "/ops/health", `/ops/builder/${EVE.id}?content=1`, "/ops/bots/mochi"]) {
     assert.equal((await get(path, headers)).status, 401, path);

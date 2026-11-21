@@ -30,8 +30,8 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
   settings, secrets, models, budgets, log queries), [observability.md](docs/operations/observability.md) (the ops CLI, the watcher, alerts),
   [triage-agent.md](docs/operations/triage-agent.md) (the alert-triage agent's runbook),
   [deploy-safety.md](docs/operations/deploy-safety.md), [staged-rollouts.md](docs/operations/staged-rollouts.md) (risky flags team first, the post-deploy smoke test), [manual-secrets.md](docs/operations/manual-secrets.md),
-  [owner-notices.md](docs/operations/owner-notices.md), [template-updates.md](docs/operations/template-updates.md), [moderation-breaker.md](docs/operations/moderation-breaker.md),
-  [byob-token-resets.md](docs/operations/byob-token-resets.md).
+  [owner-notices.md](docs/operations/owner-notices.md), [camel-app-rules.md](docs/operations/camel-app-rules.md) (what bots on Camel's app may DM and kick, and why), [template-updates.md](docs/operations/template-updates.md), [moderation-breaker.md](docs/operations/moderation-breaker.md),
+  [byob-token-resets.md](docs/operations/byob-token-resets.md), [bans.md](docs/operations/bans.md) (the team's bans of accounts and bots).
 - [infra/terraform/README.md](infra/terraform/README.md): production's infrastructure.
 
 ## Build and test
@@ -104,17 +104,21 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
 - **Never print a secret**: no tokens, keys or `.env` values in output, logs, tests, commits, issues or PR text. Don't go
   looking for credentials (Secrets Manager, `~/.config/camel-bots/`, shell history). If a command needs one, stop and
   ask the human to run it or to give you access.
-- **Production changes go through a human**: Terraform only via `infra/apply.sh` (guarded plan, typed confirmation),
-  run by the operator. A merge to main deploys by itself once CI passes ([docs/ci.md](docs/ci.md)), so main is
-  production: test before merging.
-- **The ops CLI is read-only except sixteen commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
+- **Production changes**: use `infra/apply.sh` for Terraform changes (guarded plan and confirmation).
+  A merge to main deploys by itself once CI passes ([docs/ci.md](docs/ci.md)), so main is production: test before merging.
+- **The ops CLI is read-only except twenty-three commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
   (changes their spend), `referral void <friend> [reason...]` (removes referral credits), `reward block <user> [reason...]`
   and `reward unblock <user>` (stop/resume earned credits), `reward code new <CODE> [options]` (creates free-credit codes),
   and `reward code disable <CODE>` (stops redemptions), `creator approve <user> [--code CODE] [--note TEXT]`,
   `creator decline <user> [--reason not_about_camelbot|missing_basics|not_found|other] [--note TEXT]`, `creator extend <user> <days>`,
   `creator remove <user> [reason...]`, `creator approve-video <user> <videoId> [--note TEXT]`,
-  `creator reject-video <user> <videoId> [--reason not_about_camelbot|missing_basics|not_found|not_new|not_yours|other] [--note TEXT]` (creator decisions and limits), `public off <bot> [--remove] [reason...]` (turns off a public link and optionally removes and blocks its other servers), `public unblock <bot>` (lifts a team block; leaves the link off), and `definitions --apply` (deletes unused agent definitions). Run those only with the
-  operator's own words, when they ask.
+  `creator reject-video <user> <videoId> [--reason not_about_camelbot|missing_basics|not_found|not_new|not_yours|other] [--note TEXT]` (creator decisions and limits), `public off <bot> [--remove] [reason...]` (turns off a public link and optionally removes and blocks its other servers), `public unblock <bot>` (lifts a team block; leaves the link off), `ban user <id> [reason...]` and `ban bot <id|name> [reason...]`
+  (ban an account and its bots, or one bot: docs/operations/bans.md), `unban user <id> [reason...]` and `unban bot <id|name> [reason...]`
+  (lift them; a bot stays paused), `repair migrations <bot> [--steps <file.json>] [--dry-run] [reason...]` (puts back database steps a live
+  version dropped, as a new version; `--steps` sets the exact lists in the file instead, for a step a version edited after it ran; `--dry-run` alone lists the bots failing on their steps in the last 24 hours), `dms pause <app> <reason...>` and `dms resume <app> [note...]`
+  (pause or resume every DM from that app; `dms` reads the current stops), `picture remove <id> [reason...]` (deletes a page picture and records who removed it and why),
+  and `definitions --apply` (deletes unused agent definitions). `pictures <bot|server|user>` only reads picture rows (no links or bytes). `bans` only reads (what is banned
+  now, and the history). Run those only with the operator's own words, when they ask.
 - **New limits**: default to none. Ship one only for an observed problem or real platform risk, with `limitHit`, words saying what to do next, and a way past it or why there is none ([rule](docs/operations/README.md#budgets-and-limits)).
 - Code and docs in this repo are written plainly: short sentences, the facts and the numbers, no marketing. Match the
   file you are in.

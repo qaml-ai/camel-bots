@@ -23,7 +23,9 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [twitch.md](twitch.md) | Twitch for bots: camel's Twitch app, its EventSub subscriptions and webhook, limits, turning it on |
 | [manual-secrets.md](manual-secrets.md) | Setting or rotating a secret set by hand (Discord app, camelRun key, optional ones) |
 | [roblox.md](roblox.md) | ctx.roblox and the Roblox link page: turning on Roblox's sign-in (its OAuth app and secrets), rate limits, what is kept |
+| [camel-app-rules.md](camel-app-rules.md) | A bot on Camel's app had a DM or kick refused (`camel_app_*` limit hits), Discord stopped an app's DMs (`app_dms_stopped`), or the rules need changing |
 | [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
+| [bans.md](bans.md) | Banning or unbanning an account or a bot for abuse: what each ban does and doesn't, `scripts/ops.ts ban`/`unban`/`bans` and the ops MCP's `ban`, retrying a ban whose later steps failed |
 | [owner-notices.md](owner-notices.md) | Telling owners their own app's bot went offline or that Discord refuses its sends for Missing Permissions, and turning those notices on |
 | [template-updates.md](template-updates.md) | Template safety fixes: dry run, rollout, owner notices and undo |
 | [templates.md](templates.md) | Do the base templates earn their keep: who holds copies, and whether those bots do better |
@@ -174,10 +176,11 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 
 | Variable | Production | What |
 |---|---|---|
-| `BOT_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash` | Every bot's AI: `ctx.ai`, its agents, live and in previews. A bot can't choose its own |
+| `BOT_MODEL` | `azure/gpt-6.2-sol` | Every bot's AI: `ctx.ai`, its agents, live and in previews. CamelRun defaults this model to low reasoning |
 | `BOT_MODEL_FALLBACK` | `azure/gpt-6-luna` | What `ctx.ai` retries on once when the bots' model fails a run for credit, a rate limit or a 5xx. Agents have no fallback |
-| `BUILDER_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash-1017:nitro` (unpinned 1017 tried 2026-10-23: turn_limit 0.45% → 6%, rolled back) | camel-builder's and its workers' model |
-| `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
+| `BUILDER_V2_MODEL` | `azure/gpt-6.2-sol` | Model for new native v2 builders. Defaults to `BUILDER_MODEL` when unset. CamelRun uses low reasoning for GPT-6.2 Sol |
+| `BUILDER_MODEL` | `openrouter/meta/muse-ember` | The legacy builder's and its workers' model |
+| `BUILDER_THINKING` | `high` | The legacy builder's and its workers' thinking level. Accepted values are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` |
 | `BUILDER_WEB` | unset (on) | camelRun's `web_search` and `web_fetch` for camel-builder (not its workers), and the prompt's line on them; `off` takes both out (a new definition revision, applied to live builders at once): the kill switch, set in `var.app_env` |
 | `BUILDER_TEMPLATES` | unset (on) | camel-builder's and its workers' `use_template` (templates/), `create_bot`'s `templates`, the prompts' line on them and the `templates` guide; `off` takes them all out (a new definition revision). For the builder eval's A/B ([builder-eval.md](builder-eval.md)); production leaves it unset |
 | `TEMPLATE_AUTO_UPDATES`, `TEMPLATE_AUTO_UPDATES_BATCH` | unset (off), 20 | `on` enables automatic template safety fixes; anything else is off. Batch is a positive integer per 30-minute pass. Read the [dry run and rollout](template-updates.md) first |
@@ -193,9 +196,17 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 3. An operator runs `infra/apply.sh` with the `ALLOW_DESTROY` above. The plan shows the two task definitions replaced
    with the new value.
 4. The apply rolls the services out, waiting for the smoke and the deploy check.
-5. Check the logs. Each new node saves camel-builder's definition once, on first use, and camelRun applies a new
-   revision to every live builder (`builder_definition_applied`, with `failed: 0`). A bot's agents move to a new
+5. Check the logs. Each new node saves the v1 camel-builder definition once, on first use, and camelRun applies a
+   new revision to live v1 builders (`builder_definition_applied`, with `failed: 0`). A bot's agents move to a new
    `BOT_MODEL` at their next send (`agent_model_followed`), and `ctx.ai` uses it from the next call.
+
+Camel Bots sets `BUILDER_V2_MODEL` when it creates a native v2 builder. An idle model update applies it to existing v2
+builders and picks up builders after their v1 handoff. Legacy definitions keep their current model and thinking while
+v1 turns drain, including turns waiting for input.
+
+Deploy CamelRun's GPT-6.2 Sol support before applying these settings. To roll this model change back,
+restore `BOT_MODEL=openrouter/meta/muse-ember` and `BUILDER_V2_MODEL=openrouter/meta/muse-ember`, then update existing v2
+builders as they become idle.
 
 **Roll back** by the same steps with the old value: revert the PR, apply, roll. Between the apply and the roll nothing
 has changed in production, so a mistaken apply is undone by applying the previous value.
@@ -237,9 +248,11 @@ applications and weekly videos. The Creators tab shows the same checks beside ea
 | Events' CPU and wall time | 2 s CPU, 30 s wall (120 s waiting on AI and images), 100 log lines by default; manifest's `limits` up to 10 s, 120 s, 500 | src/runtime/run.ts `EVENT_LIMITS`. Failed events' `reason`: `cpu`, `wall` | 2026-10-30. Why: the node's CPU, other bots' events. Hits: digest `event_wall`, `event_cpu`; paying people's: `paying_person_limited` |
 | A bot's database | 400 MiB, 1 s a statement, 10,000 rows and 4 MiB a query, 16 MiB of changes an event | src/storage/local-db.ts `DEFAULT_LIMITS`. `database_mb` in the `bots` tool; `bot_storage` finding at 80% | 2026-10-30. Why: a node's disk and the Postgres log. Raised from 100 MiB on 2026-11-13 after animals-dex hit the cap; review by 2026-11-29 |
 | Discord actions a bot | 200 per 10 s; creates 100 per 20 s; moderation and roles 30 a minute (its owner can raise it), deletes 60; DMs 10, people added 10 a minute | src/discord/host.ts `SendLimiter`, src/discord/manage.ts `MANAGE_LIMITS`. Hits: `limit_hit` `rate:<what>` | 2026-10-30. Why: Discord flags apps, and the shared app is everyone's. Hits: not logged before today. Set ahead of real use; review by 2026-11-29 |
-| Discord's refused requests | A bot: 1,000 answered 401, 403 or 429 in 10 minutes (its page viewers' and public servers' apart; its `ctx.fetch` to Discord's API too). A node: 1,500 of its own; an address (an AZ's NAT, every node on it): 7,000, the other nodes' counts read once a minute. From 1,000 on a node or 5,000 on the address, bots with 50 or more of their own are held first. A channel lookup takes an action and a slot in the bot's window before it goes out, given back when it worked | src/discord/invalid-requests.ts (`BOT_INVALID_MAX`, `NODE_INVALID_MAX`, `ADDRESS_INVALID_MAX` and their `_SOFT`, `OFFENDER_MIN`); src/discord/host.ts `#lookupRoom`. A bot held: `limit_hit` `discord_refusals`, and its requests fail at once with "Discord … not sent" until those age out. At a node's or the address's ceiling: every request but an interaction's responses and `GET /gateway/bot` fails at once until the count falls; the `discord_invalid_requests` finding turns critical. No way past: Discord restricts an address at 10,000 a 10 minutes, and then every bot on it stops | 2026-11-12. Why: a bot's handler could send a 403 per id it was given, without end (300 in one event in a test), and nothing stopped a node at Discord's limit. The week before: the busiest AZ's 10 minutes 543, the busiest node's about 330. Hits: new; review by 2026-12-12 |
-| Page viewers | 300 requests a minute, 60 at once, per viewer and bot (page reads, calls and the member search; each person a call asks Discord about counts one); 25 people a call; a page's member lookups use at most half of the bot's Discord actions window | src/api/page-routes.ts `PageGuard`, `PAGE_PICKED_PEOPLE`; src/app/dispatcher.ts `PAGE_LOOKUP_SHARE`. `limit_hit` `page_viewer_calls`, `page_picked_people`, `page_lookups`. 429 `page_rate_limited` with `retryAfterMs`; "Pick at most 25 people."; a lookup past half the window shows the id, or asks to try again shortly. No way past: each is a Discord call on the bot's token, and the bot's own actions come first | 2026-11-11. Why: a stranger who adds a public bot can make page lookups on its token. Hits: new. Set ahead of real use; review by 2026-12-11 |
+| Discord's refused requests | A bot: 1,000 answered 401, 403 or 429 in 10 minutes (its page viewers' and public servers' apart; its `ctx.fetch` to Discord's API too). A node: 1,500 of its own; an address (an AZ's NAT, every node on it): 7,000, the other nodes' counts read once a minute. From 1,000 on a node or 5,000 on the address, bots with 50 or more of their own are held first. A channel lookup takes an action and a slot in the bot's window before it goes out, given back when it worked. Discord's refusal of access or a permission (50001, 50007, 50013) is remembered for the same request (its target and shape): the same again fails at once with the same error for 30 s, doubling at each refusal to 3 minutes. One route (a channel, server or role, with the request's shape) past 100 refused for access or permissions in 10 minutes (one person counting for 10 at most) fails at once, and so do one person's events past 100 refused (any channels, threads or content; an event naming no one counts as its server's), until those age out. Agents' answers count apart as `<bot>:stream` | src/discord/invalid-requests.ts (`BOT_INVALID_MAX`, `NODE_INVALID_MAX`, `ADDRESS_INVALID_MAX` and their `_SOFT`, `OFFENDER_MIN`); src/discord/host.ts `#lookupRoom`. A bot held: `limit_hit` `discord_refusals` (a route: `discord_route_refusals`; one person's events: `discord_member_refusals`), and its requests fail at once with "Discord … not sent" until those age out. At a node's or the address's ceiling: every request but an interaction's responses and `GET /gateway/bot` fails at once until the count falls; the `discord_invalid_requests` finding turns critical. No way past: Discord restricts an address at 10,000 a 10 minutes, and then every bot on it stops | 2026-11-12. Why: a bot's handler could send a 403 per id it was given, without end (300 in one event in a test), and nothing stopped a node at Discord's limit. The week before: the busiest AZ's 10 minutes 543, the busiest node's about 330. Hits: new; review by 2026-12-12. 2026-11-18: the memory and the route's 100, as a member could repeat a command whose write Discord refuses and carry the bot to its 1,000 (then every request of it held) in about 8 minutes |
+| Page viewers | 300 requests a minute, 60 at once, per viewer and bot (page reads, calls and the member search; each person a call asks Discord about counts one); 25 people a call; 25 thread checks a call (ids a call's thread fields name that the server's channel list lacks; each the check's memory can't answer is paid for before any is read); a page's member lookups and its calls' own Discord actions together use at most half of the bot's Discord actions window on each node (lookups count on the web node serving the page, calls on the bot's owner; each viewer at most a third of that, 33 per 10 s), and its calls at most half of each of the bot's other caps (creates, moderation and roles, deletes, DMs, people added), never waiting for room | src/api/page-routes.ts `PageGuard`, `PAGE_PICKED_PEOPLE`; src/api/bots.ts `PICKER_THREAD_CHECKS`; src/app/dispatcher.ts `PAGE_LOOKUP_SHARE`, `pageShare`. `limit_hit` `page_viewer_calls`, `page_picked_people`, `page_thread_checks`, `page_lookups`, `page_actions` (pages' share, at 100), `page_viewer_slice` (one viewer's slice of it, at 33). 429 `page_rate_limited` with `retryAfterMs`; "Pick at most 25 people."; a lookup past half the window shows the id, or asks to try again shortly; a call that fails for its share is 429 `page_calls_queued` with no event row: a fetch asks once more by itself when the share has room (Retry-After 1 to 10 s) and, if that fails too, says "Too many updates. Try again in N s."; a method is never tried again by itself and says "The bot is busy. Try again in a moment." No way past: each is a Discord call on the bot's token, and the bot's own actions come first | 2026-11-11. Why: a stranger who adds a public bot can make page lookups on its token. Calls' actions since 2026-11-18: a member looping a page read could fill the window and slow the bot's own posts in every server. Hits: new. Set ahead of real use; review by 2026-12-11 |
 | @everyone pings | 3 messages a channel an hour; past it they go without the ping | src/discord/manage.ts. `limit_hit` `everyone_pings` | 2026-10-30. Why: spam on the shared app. Hits: 3 in 7 days |
+| Bots on Camel's app | Bot-started DMs require use in the last 7 days or the server-owner exception. Except to the bot's owner, 20 DMs per hour and 100 per day, no server invites, and 200 per hour across bots. Kicks and bans together allow 10 per hour and 30 per day. | 2026-11-17. One bot sent 295 invite DMs before Discord quarantined the shared app. `camel_app_*` limit hits go to the owner's builder. Moving to an own app lifts these limits. |
+| Discord refuses an app's DMs | 20026 or 340002 stops that app's DM sends for one hour across nodes. | 2026-11-17. The builder and notices kept retrying while quarantined. The watcher emails the team for each stop and shared ceiling crossing. |
 | Moderation breaker | Per kind, in 10 minutes; a trip stops that bot's destructive actions for 30 minutes; its owner can raise a kind | [moderation-breaker.md](moderation-breaker.md). `limit_hit` `moderation_breaker` (`value`: kind); `moderation_breakers.trips`; a finding's `hits` | 2026-10-30. Why: stops a nuke. Hits: 22 trips and 42 owner notices in 7 days |
 | Bots hearing bots | Depth 3; 20 messages a channel, 6 a pair a minute; 5 minutes' pause | src/discord/hear-bots.ts. `bot_chat_breaker` and `limit_hit` `bot_chat_<scope>`, by bot | 2026-10-30. Why: bots looping each other. Hits: 1,743 trips in 7 days |
 | Agent turns and agents | 16 turns at once a bot (previews 2); 1,000 agents a bot (previews 50); 8 agents in a manifest, 16,000 characters a send | src/app/agents.ts `TURN_LIMITS`, src/runtime/bundle.ts `AGENT_LIMITS`. `limit_hit` `agent_turns`, `preview_turns`, `agents`, `preview_agents` | 2026-10-30. Why: camelRun's busy agents, a bot's share of them. Hits: not logged before today. Set ahead of real use; review by 2026-11-29 |
@@ -251,7 +264,7 @@ applications and weekly videos. The Creators tab shows the same checks beside ea
 | Twitch | 100 channels a bot, 300 a person; 60 reads a minute a bot | src/app/twitch.ts. `limit_hit` `twitch_channels`, `twitch_channels_owner`, `rate:Twitch reads...`, `twitch_budget` | 2026-10-30. Why: Twitch's budget for our app. Hits: not logged before today. Set ahead of real use; review by 2026-11-29 |
 | Voice calls | camelRun's sessions at once across all bots, 429 `VOICE_SESSION_LIMIT` | src/app/voice.ts. `limit_hit` `voice_sessions`; `voice_session_refused` ops events | 2026-10-30. Why: realtime providers' sessions. Hits: 696 in 7 days. Past it: wait, and raise it in camelRun |
 | Inbox events | 14 minutes or 20 tries, then given up; 20 a bot a batch | src/app/inbox.ts `INBOX_LIMITS`. `event_given_up` with `bots`; `limit_hit` `inbox_expired` | 2026-10-30. Why: a stale event is worse than none, and one bot mustn't hold the rest. Hits: 21,953 given up in 7 days |
-| Sizes people can't reach by use | Discord's or the protocol's: files 10 and 20 MiB, content 2,000, command options, modals, about-me text; bundles 200 files and 2 MiB; `ctx.ai` audio 25 MB and 30 min; voice options; personas need 2 camel bots in a server; pictures, drawings 4 a turn; `MAX_WORKERS` 9 | Their `*_LIMITS` in src/discord/, src/runtime/, src/api/, src/app/voice-options.ts | 2026-10-30. Why: each answers with what to change at release or at the call. Hits: not counted; as failed events or release errors |
+| Sizes people can't reach by use | Discord's or the protocol's: files 10 and 20 MiB, content 2,000, command options, modals, about-me text; bundles 200 files and 2.5 MiB; `ctx.ai` audio 25 MB and 30 min; voice options; personas need 2 camel bots in a server; pictures, drawings 4 a turn; `MAX_WORKERS` 9 | Their `*_LIMITS` in src/discord/, src/runtime/, src/api/, src/app/voice-options.ts | 2026-10-30. Why: each answers with what to change at release or at the call. Hits: not counted; as failed events or release errors |
 | Our own agents and ops | Triage's, self-healing's (`HEAL_LIMITS`, $20 a day), the profiler's, owner notices', sign-in and ops events' per minute | src/ops/ | 2026-10-30. Why: bound what we run for ourselves; no person is refused. Hits: not counted |
 
 Rows reviewed 2026-10-30 unless a row says otherwise. Hits come from logs and ops events; "not logged before today"
@@ -426,6 +439,13 @@ So do servers where no bot has a look (they show camelBot's own About me, one fo
 
 ## Protecting servers and owners
 
+- **Paused DMs.** `scripts/ops.ts dms` shows each active stop, who set it, why, what was being sent and when a timed stop ends.
+  `scripts/ops.ts dms pause <app> <reason...>` pauses until resumed. After investigating, use
+  `scripts/ops.ts dms resume <app> [note...]`. Use `camel` or an own app's id. The CLI records its author (`--as` to set it).
+  The ops connector has `dms`, `dm_pause` and `dm_resume`. Its writes record the signed-in operator.
+- **Bans** (bans.md): the team bans an account or a bot (`scripts/ops.ts ban user|bot <id>`, or the ops MCP's `ban`).
+  A banned bot is paused, its public link is off and blocked, and it leaves every server. A banned account loses its
+  sessions and MCP connections, can't sign in or build, and every bot it owns is banned. Paid credits are not touched.
 - **Moderation breaker** (moderation-breaker.md): over 20 members banned or kicked, 5 channels deleted or 500 messages
   deleted by one bot in 10 minutes, and its destructive actions are refused for 30 minutes. The owner is told once.
   The limits are the `MODERATION_BREAKER_*` variables.
@@ -510,9 +530,26 @@ logs for detail they don't keep, or for anything older than their windows.
 
 ### Bot managers
 
-Every bot has a persistent manager, created on its first `work_on_bot` brief. The builder coordinates the person,
-settings and releases; its `/bot` mount is read-only and its save/use_template calls are refused. Managers write,
-check, preview and save draft code. Sharing controls who can send briefs, not whether a manager is used. Unsharing
-revokes former collaborators and their pending/running work while preserving the owner's manager and history.
-Existing builder mounts are reconciled read-only at startup and on setup/open/brief submission. Existing worker
-jobs may finish; manager dispatch waits for them. This is unconditional and does not change the configured model.
+Builders can open, edit, check, preview, save and apply templates directly on any bot they may work on,
+including shared bots and while manager briefs are queued or running. Managers remain available for background
+work. Both may change the same draft; the latest save wins. This is intentional: direct editing does not wait
+for a handoff or stop the manager. The agent instructions say to reread current files before editing.
+
+Startup/setup/open reconcile existing read-only builder mounts to writable using current access. Revoked
+collaborators lose their mounts and briefs; unsharing preserves the owner's queue, draft and manager history.
+No existing brief or conversation is discarded to restore the direct tools.
+
+A run beyond its 900-second runtime limit plus a minute to settle is cancelled by request id. An uncertain abort
+keeps the brief claimed; only a completed request releases it and advances the queue. The timeout is reported as
+incomplete work with its cost, not a finished build. Clearly empty placeholder results also fail; informational
+no-change results and questions remain valid. Sweeps traverse all open briefs in batches rather than repeatedly
+checking only the oldest 200. These changes do not change the configured model.
+
+The chat's Stop now targets the requester's brief, not the shared manager agent. Pending briefs end without being
+sent; a stop while a prompt is in flight is recorded and applied after it lands. A running stop retains its writer
+until the runtime confirms completion. Other people's queued work is preserved.
+
+Answers carry a brief id so queued or out-of-order results cannot settle the wrong chat row. Old answers without an
+id settle the oldest matching row. The requester's authenticated lifecycle read requires no AI turn or credit, so a
+failed or undelivered notification cannot leave their row displaying working forever. It returns only their task's
+status and result, never prompts, conversation history, another requester's brief, or a billing ledger.

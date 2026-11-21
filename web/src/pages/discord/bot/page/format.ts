@@ -83,9 +83,10 @@ export function durationText(ms: number): string {
 
 /**
  * A value as text. `undefined` (a missing field) is "—"; anything the format can't use is shown as written, never
- * thrown on, since bot data is whatever the bot returned.
+ * thrown on, since bot data is whatever the bot returned. Kit 5: `zone`, the clock a date or a date and time is shown
+ * on (a zone the browser knows, `knownZone`), else the viewer's own.
  */
-export function formatPageValue(value: unknown, format: PageFormat | undefined, locale: string, now = Date.now()): string {
+export function formatPageValue(value: unknown, format: PageFormat | undefined, locale: string, now = Date.now(), zone?: string): string {
   if (value === undefined) return PAGE_MISSING_TEXT;
   if (value === null) return "";
   if (format === "number" || format === "percent") {
@@ -105,7 +106,8 @@ export function formatPageValue(value: unknown, format: PageFormat | undefined, 
       for (const [unit, size] of units) if (abs >= size) return rtf.format(Math.round(diff / size), unit);
       return rtf.format(Math.round(diff / 1000), "second");
     }
-    return dateFormat(locale, format === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" }).format(date);
+    const on = zone ? { timeZone: zone } : {};
+    return dateFormat(locale, format === "date" ? { dateStyle: "medium", ...on } : { dateStyle: "medium", timeStyle: "short", ...on }).format(date);
   }
   if (format === "duration") {
     const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
@@ -113,6 +115,15 @@ export function formatPageValue(value: unknown, format: PageFormat | undefined, 
   }
   // "user": the server has already swapped the id for @name (or left the raw id), so it is shown as it came.
   return plain(value);
+}
+
+/**
+ * Kit 5: a zone a page names for its times (`zone`, a Field's too): an IANA name the browser knows, as it names it,
+ * else nothing, and the time is the viewer's own (as an older tab shows it).
+ */
+export function knownZone(zone: unknown): string | undefined {
+  if (typeof zone !== "string" || !zone.trim() || zone.length > 64) return undefined;
+  try { return new Intl.DateTimeFormat("en-US", { timeZone: zone.trim() }).resolvedOptions().timeZone; } catch { return undefined; }
 }
 
 /** Any value as text: strings as they are, objects as JSON (never as HTML). */

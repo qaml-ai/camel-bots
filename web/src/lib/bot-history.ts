@@ -100,6 +100,14 @@ export function changeWords(change: BotHistoryChange, count = 1): { parts: Part[
       return say(translateText("{who} paused it"));
     case "resumed":
       return say(translateText("{who} turned it back on"));
+    // The camelBots team's ban (docs/operations/bans.md): nobody by name, and never its reason.
+    case "banned":
+      return say(translateText("Banned by the camelBots team"));
+    case "unbanned":
+      return say(translateText("The camelBots team lifted its ban"));
+    // The team's repair of a live version that dropped its database steps: a new version, and never the team's reason.
+    case "migrations_restored":
+      return say(translateText("The camelBots team published version {version} to fix its database"), { version: { text: text(detail.version) ?? "?" } });
     case "schedule_resumed":
       return text(detail.schedule)
         ? say(translateText("{who} restarted its {schedule} schedule"), { schedule: { text: text(detail.schedule)! } })
@@ -257,8 +265,12 @@ export function historyEntries(changes: BotHistoryChange[]): HistoryEntry[] {
   return entries.map(({ change, count }) => ({ key: change.id, change, count, ...changeWords(change, count) }));
 }
 
-/** How a change was made, after its time: "with camel-builder"; Camel's own, "automatically". Null when not known. */
-export function viaText(via: BotHistoryChange["via"], by: BotHistoryChange["by"] = null): string | null {
+/**
+ * How a change was made, after its time: "with camel-builder"; Camel's own, "automatically". Null when not known, and
+ * for the camelBots team's (`byTeam`, a ban): its sentence says who.
+ */
+export function viaText(via: BotHistoryChange["via"], by: BotHistoryChange["by"] = null, byTeam = false): string | null {
+  if (byTeam) return null;
   if (via === "web") return translateText("on the website");
   if (via === "camel-builder" || via === "manager") return translateText("with camel-builder");
   if (via === "discord") return translateText("in Discord");

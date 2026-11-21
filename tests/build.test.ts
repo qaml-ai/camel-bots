@@ -8,8 +8,13 @@ import { createRequire } from "node:module";
 import { dirname, posix } from "node:path";
 import ts from "typescript";
 import { TEMPLATE } from "../src/api/bots.ts";
-import { BUNDLE_LIMITS, Builds, BundleError } from "../src/runtime/build.ts";
+import { BUNDLE_LIMITS, Builds, BundleError, codeOf } from "../src/runtime/build.ts";
+import { bundleBot } from "../src/runtime/bundle.ts";
+import { SANDBOX_LIMITS } from "../src/runtime/codemode.ts";
 import { checkTypes, libPath } from "../src/runtime/typecheck.ts";
+import { assembleTemplate, sizeProblems } from "../src/templates/assemble.ts";
+import { pastLimit } from "../src/templates/fit.ts";
+import { ALL_IN_ONE } from "./template-harness.ts";
 
 const LIB_DIR = realpathSync(dirname(createRequire(import.meta.url).resolve("typescript/lib/lib.es2023.d.ts")));
 
@@ -111,16 +116,70 @@ test("bundles report esbuild's problems as a BundleError", async () => {
   await assert.rejects(builds.bundle({ "lib.ts": "" }, "bot.ts"), /No entry/);
 });
 
+test("a bundle for its size makes no map, and its script is the one a mapped bundle makes", async () => {
+  const builds = new Builds({ workers: 0 });
+  const sources = { "bot.ts": `${TEMPLATE}\nexport { words } from "./lib/words.ts";\n`, "lib/words.ts": "export const words = `one\ntwo`;\n" };
+  const mapped = await builds.bundleMapped(sources, "bot.ts");
+  assert.equal(await builds.bundle(sources, "bot.ts"), mapped.script);
+  assert.deepEqual(JSON.parse(mapped.sourceMap).sources.sort(), ["bot.ts", "lib/words.ts"]);
+  assert.doesNotMatch(mapped.script, /sourceMappingURL/);
+});
+
 test("a bot's files add up to at most BUNDLE_LIMITS.totalBytes, checked before any work", async () => {
   const builds = new Builds({ workers: 0 });
   const file = "//".padEnd(BUNDLE_LIMITS.fileBytes - 1024, "x");
   const sources = Object.fromEntries(Array.from({ length: Math.ceil(BUNDLE_LIMITS.totalBytes / file.length) + 1 }, (_, index) => [`f${index}.ts`, file]));
   sources["bot.ts"] = "export default {};";
-  assert.equal(BUNDLE_LIMITS.totalBytes, 2 * 1024 * 1024);
+  assert.equal(BUNDLE_LIMITS.totalBytes, 2.5 * 1024 * 1024);
   // With no workers, a typecheck that got past the limits would wait forever.
-  await assert.rejects(builds.typecheck(sources), /^BundleError: Too large:\nA bot's files add up to at most 2097152 bytes$/m);
-  await assert.rejects(builds.bundle(sources, "bot.ts"), /A bot's files add up to at most 2097152 bytes/);
+  await assert.rejects(builds.typecheck(sources), /^BundleError: Too large:\nA bot's files add up to at most 2621440 bytes$/m);
+  await assert.rejects(builds.bundle(sources, "bot.ts"), /A bot's files add up to at most 2621440 bytes/);
   await assert.rejects(builds.bundle({ "bot.ts": "x".repeat(BUNDLE_LIMITS.fileBytes + 1) }, "bot.ts"), /A file is too large:\nbot.ts: at most/);
+});
+
+/** Main's all-in-one template (tests/template-harness.ts ALL_IN_ONE) with files added under lib/, until its files add up to `bytes`. */
+async function allInOneOf(bytes: number) {
+  const { files } = await assembleTemplate(ALL_IN_ONE);
+  const own = Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+  assert.ok(own < bytes, `${own} bytes already`);
+  for (let left = bytes - own, n = 0; left > 0; n++) {
+    const size = Math.min(left, 200 * 1024);
+    const head = `export const part${n} = 0;\n`;
+    files[`lib/extra/part${n}.ts`] = size > head.length ? head.padEnd(size, " ") : " ".repeat(size);
+    left -= size;
+  }
+  assert.equal(Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0), bytes);
+  return files;
+}
+
+test("the all-in-one with every page is within the files' total and loads, whatever the catalog weighs; past 2.5 MiB is refused as before", async () => {
+  const builds = new Builds({ workers: 0 });
+  // Held to the limits themselves, never to a measured size that each batch growing the catalog would have to move.
+  // Notes and pages count in use_template's total (sizeProblems); the bundle's own check sees the code alone. Measured
+  // 2026-11-19 with the staff and fun batches' pages: 2,245,830 bytes, a load of 1,175,051 characters, 25 forms.
+  const { files } = await assembleTemplate(ALL_IN_ONE);
+  const own = Object.values(files).reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+  assert.ok(own <= BUNDLE_LIMITS.totalBytes, `${own} bytes`);
+  assert.deepEqual(sizeProblems(files), []);
+  assert.equal(await pastLimit(files, ALL_IN_ONE, []), null);
+  // The line itself: the all-in-one filled to the total exactly passes both checks, and one byte more is refused by both.
+  const full = await allInOneOf(BUNDLE_LIMITS.totalBytes);
+  assert.deepEqual(sizeProblems(full), []);
+  assert.equal(typeof await builds.bundle(codeOf(full), "bot.ts"), "string");
+  const over = await allInOneOf(BUNDLE_LIMITS.totalBytes + 1);
+  assert.deepEqual(sizeProblems(over), [`The files add up to ${BUNDLE_LIMITS.totalBytes + 1} bytes: a bot's are ${BUNDLE_LIMITS.totalBytes} at most`]);
+  await assert.rejects(builds.bundle(over, "bot.ts"), /^BundleError: Too large:\nA bot's files add up to at most 2621440 bytes$/m);
+});
+
+test("bundleBot says a script too big to run in words, before the sandbox can refuse it as oversized", async () => {
+  // Seven files of 230,000 characters, each within a file's limit and together within the files' total: bundled, past
+  // what v8-exec takes. bundleBot refuses before any load, so no sandbox is needed.
+  const parts = Array.from({ length: 7 }, (_, n) => [`big${n}.ts`, `export const big${n} = "${"x".repeat(230_000)}";\n`] as const);
+  const sources = { ...Object.fromEntries(parts), "bot.ts": `${parts.map((_, n) => `import { big${n} } from "./big${n}.ts";`).join("\n")}\nexport default { async message() { return [${parts.map((_, n) => `big${n}`).join(", ")}].length; } };\n` };
+  const refused = await bundleBot(sources, "bot.ts").then(() => assert.fail("bundled"), (error: unknown) => error);
+  assert.ok(refused instanceof BundleError);
+  assert.match(refused.message, new RegExp(`^Too large:\\nThe bot is too big to run\\. Its bundled code comes to [\\d,]+ characters with the runtime's, and the sandbox takes ${SANDBOX_LIMITS.codeCharacters.toLocaleString("en-US")} at most\\. Make it smaller, with fewer modules or less code of its own\\.$`));
+  assert.doesNotMatch(refused.message, /oversized/i);
 });
 
 test("the typecheck reads only the bot's files, the SDK and the standard library: paths climbing out reach nothing", async () => {

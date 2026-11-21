@@ -1,7 +1,10 @@
 // Voice's settings, as /settings shows them on its "Voice" page (in this order): what each server's staff change.
 // Change a default here. The character, its name and its voice are the bot owner's, in code (persona.ts, config.ts).
 // Help is fixed text, so it names commands by their own name: whether they sit in a group depends on the bot.
+import type { Ctx } from "camel-bots";
 import type { Core, Settings } from "../core/index.ts";
+import { TALKS, TEXT_REPLIES } from "./config.ts";
+import { dropLines } from "./notes.ts";
 
 const MINUTE = 60_000;
 
@@ -38,3 +41,19 @@ export const SETTINGS = {
 
 export type VoiceSettings = typeof SETTINGS;
 export type VoiceCore = Core<VoiceSettings>;
+
+/** Settings another module owns, or that this bot doesn't use. Shared by /settings and the dashboard. */
+export function hiddenSettings(core: VoiceCore): Array<keyof VoiceSettings> {
+  const character = core.module("character") !== null;
+  const textElsewhere = !TEXT_REPLIES || character || core.module("helpdesk") !== null;
+  return [
+    ...(character ? (["serverNotes", "memory"] as const) : []),
+    ...(textElsewhere ? (["textReplies"] as const) : []),
+    ...(TALKS ? [] : (["idleLeave"] as const)),
+  ];
+}
+
+/** Turning notes off deletes every line and summary kept in that server. */
+export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: VoiceCore): Promise<void> {
+  if (changed.includes("notes") && !(await core.settings(guild)).notes) await dropLines(ctx, guild);
+}

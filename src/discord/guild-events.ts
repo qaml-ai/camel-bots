@@ -2,7 +2,8 @@
  * Reactions and members → the `ReactionEvent`s and `MemberEvent`s of the bots that should see them, for bots whose
  * released manifest asks (`reactions`, `members`):
  * - MESSAGE_REACTION_ADD and _REMOVE in a guild reach the bots bound to its channel (a thread counts as its parent
- *   channel), and the bot that sent the message reacted to. Reactions by bots and by the app itself are ignored, so
+ *   channel). They also reach the bot that sent the message when the author is the app or Discord omitted the author.
+ *   Reactions by bots and by the app itself are ignored, so
  *   bots can't loop each other (a bot's own ctx.discord.react never comes back to it).
  * - GUILD_MEMBER_ADD and _REMOVE reach the bots bound in that guild (the shared app's gateway asks for them only while
  *   Discord lets it have the Server Members intent, as for Message Content: sharedIntents in apps.ts).
@@ -108,11 +109,13 @@ export async function routeReaction(directory: BotDirectory, appUserId: Snowflak
   const direct = bots.some((b) => b.channels.includes(raw.channel_id));
   const parent = !direct && threads && bots.some((b) => b.channels.length) ? await threads.parentOf(raw.channel_id) : null;
   const bound = bots.filter((b) => hears(b, raw.channel_id, parent));
-  // The bot that sent the message hears its reactions wherever it is (a role menu in a channel it made). Its author
-  // doesn't settle it: a bot's persona's messages (personas.ts) are by a webhook of the app's, so the ledger is asked.
-  const ask = bound.length < bots.length;
+  // Discord supplies the author on adds. Only the shared user (or an unknown author) needs a bot lookup.
+  const ask = (raw.message_author_id === undefined || raw.message_author_id === appUserId) &&
+    (action === "add" || bound.length < bots.length);
   const author = ask ? await directory.sentBy(raw.channel_id, raw.message_id) : null;
-  return bots.filter((b) => bound.includes(b) || b.bot.id === author).map((b) => reactionEvent(b.bot.id, action, raw));
+  return bots.filter((b) => bound.includes(b) || b.bot.id === author).map(({ bot }) => ({
+    ...reactionEvent(bot.id, action, raw), ...(action === "add" && author === bot.id ? { dmChoice: true as const } : {}),
+  }));
 }
 
 export async function routeMember(directory: BotDirectory, appUserId: Snowflake, action: MemberEvent["action"], raw: RawMemberEvent): Promise<MemberEvent[]> {

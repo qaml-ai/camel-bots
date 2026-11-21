@@ -12,28 +12,48 @@ import { startRedraw } from "./finish.ts";
 import { staffLog } from "./log.ts";
 import { postLink, prizeLine } from "./views.ts";
 
-export async function claimClick(event: InteractionEvent, ctx: Ctx, core: GiveawaysCore, guild: string, number: number): Promise<void> {
-  const say = async (text: string) => { await ctx.reply(privately(text)); };
+/**
+ * A claim, as the button makes it and the dashboard: only the presser's own win, once, in time. Saved before anything
+ * else; then the prize ticket (with tickets in the bot) and the host's notice (queued). `ticket`: the channel of the
+ * prize ticket opened, or tickets' refusal.
+ */
+export type Claimed =
+  | { ok: true; g: Giveaway; ticket: { opened: string } | { refused: string } | null }
+  | { ok: false; why: "notWinner" | "claimed" | "drawing" | "replaced" | "over" };
+
+export async function claimPrize(ctx: Ctx, core: GiveawaysCore, guild: string, user: { id: string; name: string }, number: number): Promise<Claimed> {
   const g = await getGiveaway(ctx, guild, number);
-  const w = g?.status === "ended" ? (await winnersOf(ctx, g)).find(found => found.user_id === event.user.id) : undefined;
+  const w = g?.status === "ended" ? (await winnersOf(ctx, g)).find(found => found.user_id === user.id) : undefined;
   // A winner of a round still being drawn has no button yet: only committed winners can claim.
   const committed = w && g && !(w.round === g.round && ["draw", "post", "commit"].includes(g.step));
-  if (!g || !w || w.status === "skipped" || !committed) return say(TEXT.notWinner);
-  if (w.status === "claimed") return say(TEXT.claimedAlready);
+  if (!g || !w || w.status === "skipped" || !committed) return { ok: false, why: "notWinner" };
+  if (w.status === "claimed") return { ok: false, why: "claimed" };
   // Replaced by a redraw that is still being drawn (its winner isn't known yet): say that, not that someone else won.
-  if (w.status === "replaced") return say(w.out_round === g.round && g.step !== "" ? TEXT.stillDrawing : TEXT.claimReplaced);
+  if (w.status === "replaced") return { ok: false, why: w.out_round === g.round && g.step !== "" ? "drawing" : "replaced" };
   const now = Date.now();
-  if (!(await markClaimed(ctx, g, w.user_id, now))) return say(TEXT.claimOver);
+  if (!(await markClaimed(ctx, g, w.user_id, now))) return { ok: false, why: "over" };
 
   // Saved: now the prize ticket (when tickets is in the bot), and the host told.
-  const host = escapeMarkdown(g.host_name);
-  const prize = escapeMarkdown(g.prize);
-  const ticket = core.module("tickets") ? await openTicket(core, g, w, event.user.name) : null;
-  const opened = ticket && "opened" in ticket ? channelMention(ticket.opened.channel) : null;
+  const ticket = core.module("tickets") ? await openTicket(core, g, w, user.name) : null;
+  const opened = ticket && "opened" in ticket ? ticket.opened.channel : null;
   // Through the queue, as the DMs go: if Discord says wait, the notice is tried again and the host is still told.
-  await core.queue.add(guild, "claim-notice", [{ number, name: event.user.name, ticket: opened }], "send");
-  if (opened) return say(TEXT.claimedTicket(prize, opened));
-  await say(ticket && "refused" in ticket ? TEXT.claimedRefused(prize, ticket.refused, host) : TEXT.claimed(prize, host));
+  await core.queue.add(guild, "claim-notice", [{ number, name: user.name, ticket: opened ? channelMention(opened) : null }], "send");
+  return { ok: true, g, ticket: opened ? { opened } : ticket && "refused" in ticket ? { refused: ticket.refused } : null };
+}
+
+const CLAIM_REFUSED: Record<Exclude<Claimed, { ok: true }>["why"], string> = {
+  notWinner: TEXT.notWinner, claimed: TEXT.claimedAlready, drawing: TEXT.stillDrawing, replaced: TEXT.claimReplaced, over: TEXT.claimOver,
+};
+
+export async function claimClick(event: InteractionEvent, ctx: Ctx, core: GiveawaysCore, guild: string, number: number): Promise<void> {
+  const say = async (text: string) => { await ctx.reply(privately(text)); };
+  const claimed = await claimPrize(ctx, core, guild, event.user, number);
+  if (!claimed.ok) return say(CLAIM_REFUSED[claimed.why]);
+  const host = escapeMarkdown(claimed.g.host_name);
+  const prize = escapeMarkdown(claimed.g.prize);
+  const { ticket } = claimed;
+  if (ticket && "opened" in ticket) return say(TEXT.claimedTicket(prize, channelMention(ticket.opened)));
+  await say(ticket ? TEXT.claimedRefused(prize, ticket.refused, host) : TEXT.claimed(prize, host));
 }
 
 /** A prize ticket, through tickets' seam: what tickets answered (opened, or a refusal), or null when nobody did. */

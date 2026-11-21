@@ -108,13 +108,14 @@ declare module "camel-bots" {
     kind: "interaction";
     /** The presser's permissions in the channel, as Discord computed them for this click, select or form submit in a server; absent in a DM. By name, as memberPermissions returns: every one for the owner or an Administrator. */
     permissions?: CommandPermission[];
-    /** The component's customId as the bot set it: a form's submit has its button's, or a command's form the command's name. */
+    /** The component's customId as the bot set it (can't start with /): a form's submit has its button's,
+     * a manifest command's form the command's name, or a page command's form "/" + the command's name (no message). */
     customId: string;
     /** A grouped command's form, submitted: its group. */
     group?: string;
     /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names; a form a select opened: what was chosen. */
     values?: string[];
-    /** A form's submit: the name of the manifest modal its button or select opened. */
+    /** A form's name on submits opened by a button or select, a page command, or any command using a stored form; absent for manifest commands using manifest forms. */
     modal?: string;
     /** A form's text fields and radio groups' choices (absent when none was chosen), by field id. */
     fields?: Record<string, string>;
@@ -644,6 +645,9 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
 
   export type BotEvent = ConfigChangedEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
+  /** A picture id from this bot and server goes wherever an embed image URL goes.
+   * Uploads are flattened onto #2b2d31 and saved as JPEG. Pictures only attach in their own server (DMs use the
+   * event's server). An event reads at most 10 pictures; extras are left out with an activity warning. */
   export interface Embed {
     title?: string;
     description?: string;
@@ -783,6 +787,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   /** A box around its components, with an accent bar of `accentColor` (0xRRGGBB); `spoiler` hides it until clicked. */
   export interface LayoutContainer { type: "container"; components: Array<Exclude<LayoutComponent, LayoutContainer>>; accentColor?: number; spoiler?: boolean }
   export type LayoutComponent = LayoutContainer | LayoutSection | LayoutText | LayoutGallery | LayoutFile | LayoutSeparator | Row;
+  /** A picture id from this bot and server may replace an image URL in embeds or layout media. */
   export type Message = string | OutgoingMessage;
 
   /** A file to attach: its bytes (a Uint8Array, or base64), an image the bot made, or a file it fetched. */
@@ -958,6 +963,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     readonly config: Readonly<ConfigValues>;
     /** The bot's current name on the shared app ("mochi" for /mochi end), or "" on its own app (/end). */
     readonly commandPrefix: string;
+    /** True when this server was reached through the bot's public link, or when the bot is on its own app and the server's Discord owner is not on the owner's side (the bot's owner or one of its editors). False with no server. Looked up only for code that names `othersServer`. */
+    readonly othersServer: boolean;
     webhooks: WebhookApi; crypto: WebhookCrypto;
     feeds: Feeds;
     /** Answer the event: a reply to a message, or the response to a command or component. */
@@ -1080,10 +1087,11 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     deleteMessages(messageIds: Snowflake[], channel?: Snowflake, options?: ModerationOptions): Promise<void>;
     /**
      * DM a member of one of the bot's servers (10 a minute per bot: past that it waits for room while the event has time, then throws). Discord refuses when they turned off DMs from
-     * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). A reply to it
+     * server members or blocked the app: that throws, with why. A reply to it
      * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
      * it, the reply isn't sent and the person is told the bot can't read replies). Needs `messages: true`, except to
      * the person of a Chat in DMs click (`event.dmOpened`), who asked for it.
+     * Camel's app: owner or people who used the bot in 7 days; except to its owner, no invites and 20 DMs an hour, 100 a day.
      * A server owner also needs no flag: pass options.guild from a timer, or omit it for the event's server.
      * The bot must be in that server. At most one DM attempt per bot and owner every 10 minutes.
      * The cooldown survives restarts and throws when the owner was already DMed in the last 10 minutes.
@@ -1188,9 +1196,9 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     // Its owner alone (not camel-builder) can raise these for the bot, up to 5 times (60 a minute … 150; the stop's
     // limits likewise), or have actions past the rate wait for room while the event has time instead of throwing:
     // the bot's page, Settings → Safety limits (https://bots.camelai.com/bots/<id>?tab=settings).
-    /** Remove a member (they can join again with an invite). */
+    /** Remove a member (they can join again with an invite). Camel's app allows 10 kicks and bans together an hour, 30 a day. */
     kick(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
-    /** Ban a user (a member or not), deleting their recent messages when asked. */
+    /** Ban a user (a member or not), deleting their recent messages when asked. Camel's app allows 10 kicks and bans together an hour, 30 a day. */
     ban(guild: Snowflake, user: Snowflake, options?: ModerationOptions & { deleteMessageSeconds?: number }): Promise<void>;
     unban(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
     /** Time a member out: for `until` seconds, or until a Date or ISO time (28 days at most); null or 0 lifts it. */
@@ -1218,10 +1226,12 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     /** The app's highest role in this server, or null for only @everyone. Needs `roles` or `moderation`. */
     botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
     /**
-     * A role's name and whether anyone may mention it; null when it isn't in the server. Needs no capability.
-     * Pass undefined for the event's server (or the bot's only server when the event has none).
+     * A role's name, whether anyone may mention it, and whether Discord manages it (`managed`: a bot's or an
+     * integration's own role, such as Server Booster or a Twitch subscriber role, which nobody can give or take); null
+     * when it isn't in the server. Needs no capability. Pass undefined for the event's server (or the bot's only server
+     * when the event has none).
      */
-    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null>;
+    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean; managed: boolean } | null>;
     /**
      * A member's roles and when they joined; null when they aren't in the server. Needs nothing in the manifest (no
      * permission, no Server Members intent): a staff check by role (`roles.some(…)`) asks servers for nothing.
@@ -1231,7 +1241,9 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
      * A member's permissions by name, in the server or in one of its `channel`s (its overwrites applied; a thread's
      * are its channel's): every one for the server's owner or an Administrator (check `includes("administrator")`
      * before acting on someone), none in a channel they can't view, only `view` and `history` while they are timed out
-     * (as Discord leaves a timed-out member). null when they aren't in the server.
+     * (as Discord leaves a timed-out member). null when they aren't in the server. Needs `roles` or `moderation`, except
+     * in a page call for its own caller in its own server (`call.user.id` in `call.guild.id`). That one, in a channel but
+     * the call's own (`call.channel`), still needs a server reached by a public link to have allowed roles or moderation.
      */
     memberPermissions(guild: Snowflake, user: Snowflake, channel?: Snowflake): Promise<CommandPermission[] | null>;
   }
@@ -1287,6 +1299,23 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
      * Its events from there stop, and adding it back takes its install link. `left` false when it wasn't in it.
      */
     leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
+    /**
+     * Replace call.guild.id's commands, only from a ui.methods handler whose call.rights is owner or manager.
+     * Returns how people type them, in order: ["/mochi rules"] on Camel's app, ["/rules"] on its own app.
+     * At most 10; [] clears them. Save forms with setServerForms first. Throws with words a page can show.
+     * Commands and forms together may change 20 times an hour; an unchanged set costs nothing. Own apps may try
+     * at most 50 new command names per server per UTC day, retries included. The manifest always wins on release:
+     * clashing commands, or last ones that don't fit, are left out. Other nodes see changes within 10 seconds.
+     */
+    setServerCommands(commands: ServerCommand[]): Promise<string[]>;
+    /**
+     * Replace call.guild.id's forms, under the same dashboard-action rights as setServerCommands. At most 10 forms,
+     * 16 KB of JSON together; {} clears them. Names: 1-32 lowercase letters, digits, - or _. A name also in the
+     * manifest overrides that form in this server. Removing a form a stored command names is refused: change the
+     * command first. A form changed while open must be opened again before submitting.
+     * Previews record both calls and keep their sets for that test-data generation, without writing to Discord.
+     */
+    setServerForms(forms: Record<string, Modal>): Promise<void>;
     /**
      * Move a member who is in voice to another voice or stage channel of the server, or disconnect them (`channel`
      * null; someone already out of voice is fine): needs `moveMembers: true` (its servers are asked for Move Members
@@ -1671,6 +1700,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
 
   export interface AgentSendOptions {
     stream?: boolean | { channel: Snowflake };
+    /** Who the turn is for, when not the event's person (a voice speaker). In a DM it's always the person there. */
     user?: { id: string; name: string };
     maxUsd?: number;
     data?: Record<string, string>;
@@ -1856,6 +1886,18 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     | (ModalFieldBase & { type: "checkbox"; default?: boolean })
     /** Text shown in the form (markdown), not asked. */
     | { type: "text"; content: string };
+  /** A command set by this server's manager from a dashboard action (ctx.discord.setServerCommands). */
+  export interface ServerCommand {
+    /** 1-32 lowercase letters (any script), digits, -, _ or '. Not a manifest command or group name, or camel, help, settings. */
+    name: string;
+    /** 1-100 characters on one line. */
+    description: string;
+    /** Open this form instead of running command: a manifest modal's name or one saved with setServerForms. */
+    form?: string;
+    /** Answer privately. */
+    ephemeral?: boolean;
+  }
+
   export interface Command {
     /** 1-32 letters (lowercase; any script, such as Arabic or Japanese), digits, -, _ or '. */
     name: string;
@@ -2109,47 +2151,57 @@ declare module "@camel/ui" {
   export type Content = Element | Element[];
   /** `when={value}` hides a part while the value is false, 0, empty or missing; `when={!value}` (written `unless` in the tree) while it isn't. Not both on one part. It is for looks: the handler still checks. Every part takes it but Page, Tab and Window. */
   export interface Shown { when?: Value; unless?: Value }
+  /** Shows a Form part while an earlier Field matches. A select controller has fixed choices. The controller has no showIf of its own. */
+  export type ShowIf = { key: string; equals: string | number | boolean | Array<string | number | boolean> };
   /** A small icon beside a Stat's, Progress's or titled Section's words: one of these names, never a web address. */
   export type Icon = "users" | "user" | "user-plus" | "user-minus" | "user-check" | "message-square" | "messages-square" | "hash" | "at-sign" | "shield" | "shield-check" | "shield-alert" | "ban" | "gavel" | "ticket" | "coins" | "wallet" | "gem" | "gift" | "party-popper" | "trophy" | "medal" | "crown" | "star" | "heart" | "flame" | "zap" | "sparkles" | "target" | "clock" | "calendar" | "timer" | "hourglass" | "trending-up" | "trending-down" | "activity" | "server" | "gamepad-2" | "dice-5" | "swords" | "music" | "mic" | "bell" | "megaphone" | "mail" | "book-open" | "scroll-text" | "circle-help" | "info" | "circle-check" | "triangle-alert" | "lock" | "flag" | "settings" | "bot" | "globe";
   /** `order={10}` sorts a bot's pages: low first, pages with no order after them. */
   export interface PageProps { title: Value; access?: import("camel-bots").PageAccess; refresh?: "live" | "off"; order?: number; children?: Content }
   /** `tone` makes a notice box for Text and Buttons. `fact` (with a `title`) is a small label over one Text, Tag, DiscordLink or Person. `fold` (with a `title`) is closed until clicked, and what it reads loads then: rules, FAQs, long logs. `icon` goes before the title. */
   export interface SectionProps extends Shown { title?: Value; description?: Value; columns?: 1 | 2 | 3 | 4; tone?: "danger" | "warning"; fact?: true; fold?: true; icon?: Icon; children?: Content }
-  /** `quote` is for someone's words. `spoiler` hides the words until pressed. `title` is the title of a Window or of a Button's window, written first in it. */
-  export interface TextProps extends Shown { tone?: Tone; size?: "sm" | "md" | "lg"; format?: Format | "markdown" | "role"; quote?: true; spoiler?: true; title?: true; children?: Value | Value[] }
-  /** `unit` is words after the value ("2,500 coins"), not with a date or duration format. `icon` goes before the label. */
-  export interface StatProps extends Shown { label: Value; value: Value; format?: Format; hint?: Value; icon?: Icon; unit?: Value }
+  /** `quote` is for someone's words. `spoiler` hides the words until pressed. `title` is the title of a Window or of a Button's window, written first in it. In a Form, plain Text reads fixed words or config. `live` reads data with the Form values, sharing at most two fetches across its live parts. `showIf` only applies inside a Form. `zone` on date, datetime or relative reads an IANA name, timezone config, a Window row or a field of data this Text already reads. */
+  export interface TextProps extends Shown { showIf?: ShowIf; zone?: Value; live?: true; tone?: Tone; size?: "sm" | "md" | "lg"; format?: Format | "markdown" | "role"; quote?: true; spoiler?: true; title?: true; children?: Value | Value[] }
+  /** `unit` is words after the value ("2,500 coins"), not with a date or duration format. `icon` goes before the label. `zone` on date, datetime or relative reads an IANA name, timezone config, a Window row or a field of data this Stat already reads. Invalid data zones fall back to the viewer's zone. */
+  export interface StatProps extends Shown { zone?: Value; label: Value; value: Value; format?: Format; hint?: Value; icon?: Icon; unit?: Value }
   /** A bar: `value` of `max` (100 when left out), the label over it on the left and "1,240 / 2,000" on the right, `hint` under it. `tone` may come from data, as a Tag's. */
   export interface ProgressProps extends Shown { value: Value; max?: Value; label?: Value; hint?: Value; tone?: Value; format?: Format; icon?: Icon; unit?: Value }
-  /** What the bot will post, drawn as Discord draws it: `of` is what `ctx.discord.send` takes (words, content with embeds and rows, or a layout). Build it in the data handler with the same code that posts it. Links show as words; buttons do nothing. `time` is when it is posted (a date from data or the row); without it, now. */
-  export interface MessageProps extends Shown { of: Value; time?: Value; live?: true }
-  /** `avatar`, `tag`, `channel`, `message` and `progress` each name another field of the row: a picture beside the name, the tone of a label, the ids of a link into Discord, the most for a small bar of `key`. One kind per column. `unit` is words after the value. */
-  export interface Column { key: string; label: string; format?: Format | "markdown" | "role"; align?: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string; progress?: string; unit?: string }
+  /** What the bot will post, drawn as Discord draws it: `of` is what `ctx.discord.send` takes (words, content with embeds and rows, or a layout). Build it in the data handler with the same code that posts it. Links show as words; buttons do nothing. `time` is when it is posted (a date from data or the row); without it, now. Inside a Form, use `live` to follow its values and optionally `showIf`. Only `of` is live; `time`, `when` and `unless` keep their saved reads. At most one live Message and two distinct live fetches per Form. */
+  export interface MessageProps extends Shown { showIf?: ShowIf; of: Value; time?: Value; live?: true }
+  /** A Discord form preview. Without `live`, `of` reads a Window row or a fetch another part on this page or in this Window already reads. Its buttons do nothing and mentions stay unnamed. Inside a Form use `live`, with optional `showIf`. At most one live Modal and two distinct live fetches shared by all live parts per Form. */
+  export interface ModalProps extends Shown { showIf?: ShowIf; of: Value; live?: true }
+  /** `avatar`, `tag`, `channel`, `message` and `progress` each name another field of the row: a picture beside the name, the tone of a label, the ids of a link into Discord, the most for a small bar of `key`. One kind per column. `unit` is words after the value. `zone` on date, datetime or relative reads an IANA name, timezone config, a Window row or a field of the Table's fetch. The column names the zone after its label. */
+  export interface Column { zone?: Value; key: string; label: string; format?: Format | "markdown" | "role"; align?: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string; progress?: string; unit?: string }
   /** A pick list over a Table or List. The handler gets the picked choice's value in `args` under `name`. It starts on the first choice. */
   export interface Filter { name: string; label: string; choices: Array<{ label: string; value: string | number }> | string }
-  /** `paged` needs `of={bot.data("x").rows}`: the handler gets `page` (from 1) and `limit` in `args` and returns `{ rows, total }`. `search` is the box's grey hint: the handler gets `q`. `opens` is a Window's id. */
-  export interface TableProps extends Shown { of: Value; columns: Column[]; numbered?: boolean; empty?: Value; limit?: number; paged?: true; search?: string; filters?: Filter[]; opens?: string; reorder?: string; reorderArgs?: Record<string, Value>; children?: (row: any) => Element }
-  /** `columns` draws the rows as cards in a grid of 2 or 3 (a shop, giveaways). */
-  export interface ListProps extends Shown { of: Value; empty?: Value; limit?: number; columns?: 2 | 3; paged?: true; search?: string; filters?: Filter[]; opens?: string; reorder?: string; reorderArgs?: Record<string, Value>; children: (row: any) => Element }
+  /** `paged` needs `of={bot.data("x").rows}`: the handler gets `page` (from 1) and `limit` in `args` and returns `{ rows, total }`. `search` is the box's grey hint: the handler gets `q`. `opens` is a Window's id and works inside a Window, opening another over it. `highlight="isMe"` names a row field and highlights rows where it is true. */
+  export interface TableProps extends Shown { of: Value; columns: Column[]; numbered?: boolean; empty?: Value; limit?: number; paged?: true; search?: string; filters?: Filter[]; opens?: string; highlight?: string; reorder?: string; reorderArgs?: Record<string, Value>; children?: (row: any) => Element }
+  /** `columns` draws the rows as cards in a grid of 2 or 3 (a shop, giveaways). `opens` works inside a Window, opening another over it. `highlight="isMe"` names a row field and highlights rows where it is true. */
+  export interface ListProps extends Shown { of: Value; empty?: Value; limit?: number; columns?: 2 | 3; paged?: true; search?: string; filters?: Filter[]; opens?: string; highlight?: string; reorder?: string; reorderArgs?: Record<string, Value>; children: (row: any) => Element }
   /** A donut takes one `y` and names its slices by `x`. `stacked` bars take 2 to 4 `y`. `names` gives each `y` its words in the legend: `{ warns: "Warnings" }`. */
   export interface ChartProps extends Shown { of: Value; kind: "line" | "bar" | "donut"; x: string; y: string | string[]; names?: Record<string, string>; label?: string; format?: Format; stacked?: true }
+  /** Fields and live parts, plus up to two Submits. Enter and Save changes run the Form action. */
   export interface FormProps extends Shown { action: string; submit?: string; confirm?: string; args?: Record<string, Value>; children?: Content }
+  /** An extra Form action, directly inside it and outside list row templates. Sends the same fields and args. Use a different method and 1 to 40 fixed characters for label. `confirm` is a sentence asking first. `keep` keeps edits after success. */
+  export interface SubmitProps { action: string; label: string; confirm?: string; keep?: true }
   /**
    * What the method gets: text, a number, true or false, a choice's value; `date` "2026-11-12"; `datetime` a UTC ISO time
    * ("2026-11-12T15:00:00.000Z"), picked in the person's own time zone; `duration` whole milliseconds; `channel`, `role`,
    * `member` a Discord id, checked by the server to be in this server. Channel, role and member pickers are for a
    * method with `access: "guildAdmin"` or "owner". `multiple` (text, select, channel, role, member) sends a list, at most `max`
-   * (25, up to 500 for text chips). `channelTypes` narrows a channel picker. `color` sends an integer from 0 to
-   * 16777215, `emoji` one emoji, `time` "HH:MM". `zone` reads an IANA name or a timezone setting. `hint` reads fixed
-   * words, config or a Window row. `showIf` names an earlier sibling without showIf. Required applies while shown.
+   * (25, up to 500 for text chips). `channelTypes` narrows a channel picker; only with "thread" in it does the picker take
+   * threads (it offers the active ones under their channel, when it takes that channel's kind too; one saved before passes while it exists). `color` sends an integer from 0 to
+   * 16777215, `emoji` one emoji, `time` "HH:MM". `zone` reads an IANA name, a timezone setting, a Window row or a data
+   * field from a fetch the Form already reads (such as a Field default). A non-IANA data value falls back to the
+   * viewer's zone. `hint` reads fixed words, config or a Window row. `showIf` names an earlier sibling without showIf. Required applies while shown.
    * Dynamic choices are checked for shape by the server. Check membership in the method.
+   * `picture` is for admins: the method gets a picture id `pic_...`, which goes where an image URL goes in send.
    */
-  export interface FieldProps extends Shown { name: string; label: string; type: "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration" | "color" | "emoji" | "time"; default?: Value; choices?: Value; hint?: Value; zone?: Value; showIf?: { key: string; equals: string | number | boolean | Array<string | number | boolean> }; min?: number; max?: number; multiple?: true; channelTypes?: Array<"text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category">; multiline?: boolean; required?: boolean }
-  /** A Form's ordered rows, each with 1 to 5 Fields. Sends an array of objects, including [] when empty. No nesting. */
+  export interface FieldProps extends Shown { name: string; label: string; type: "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration" | "color" | "emoji" | "time" | "picture"; default?: Value; choices?: Value; hint?: Value; zone?: Value; showIf?: { key: string; equals: string | number | boolean | Array<string | number | boolean> }; min?: number; max?: number; multiple?: true; channelTypes?: Array<"text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category" | "thread">; multiline?: boolean; required?: boolean }
+  /** A Form's ordered rows, each with 1 to 5 Fields. Sends an array of objects, including [] when empty. `max` defaults to 25 and is at most 25. No nesting. */
   export interface FieldListProps { name: string; label: string; add?: string; min?: number; max?: number; hint?: Value; default?: Value; children: Content }
-  /** Saves immediately. Sends args plus the boolean named by name ("on" when omitted). */
+  /** Saves immediately. `disabled={!row.enabled}` fades it while the value is false. Sends args plus the boolean named by name ("on" when omitted). */
   export interface SwitchProps extends Shown { label: Value; value: Value; action: string; args?: Record<string, Value>; name?: string; hint?: Value; disabled?: Value }
-  /** With `confirm`, the Button asks first in a window. Its children go in that window: a `<Text title>`, Texts, a Person, and Fields that reach the method beside `args`. `disabled={row.full}` keeps it in its place, faded, unpressable; the method still checks. A method that returns `{ done: "Words." }` has them shown to whoever pressed. */
+  /** With `confirm`, the Button asks first in a window. Its children go in that window: a `<Text title>`, Texts, a Person, and Fields that reach the method beside `args`. `disabled={row.full}` keeps it in its place, faded, unpressable; `disabled={!row.enabled}` fades it while the value is false. The method still checks. A method that returns `{ done: "Words." }` has them shown to whoever pressed. */
   export interface ButtonProps extends Shown { action: string; label: Value; submit?: string; args?: Record<string, Value>; confirm?: string; tone?: "default" | "danger"; disabled?: Value; children?: Content }
   export interface TabsProps extends Shown { children?: Content }
   export interface TabProps { title: string; count?: Value; children?: Content }
@@ -2157,8 +2209,8 @@ declare module "@camel/ui" {
   export interface SettingsProps extends Shown { fields?: string[] }
   /** A round picture, the name, and a small grey line (`detail`). `time` is a date from data or the row, shown beside the name. */
   export interface PersonProps extends Shown { name: Value; avatar?: Value; detail?: Value; time?: Value }
-  /** A small label. The tone comes from the data handler: `{ status: "Open", tone: "warning" }`. */
-  export interface TagProps extends Shown { text: Value; tone?: Value }
+  /** A small label. The tone comes from the data handler: `{ status: "Open", tone: "warning" }`. Inside a Form use `live` to follow its current values, with optional `showIf`. Its reads share the Form's limit of two distinct live fetches. */
+  export interface TagProps extends Shown { showIf?: ShowIf; live?: true; text: Value; tone?: Value }
   /** A link into Discord from ids: `channel` (and `message`), or `user`. `label` is fixed words; `name` in its place draws a #mention or @mention. A page can't hold a web address. */
   export interface DiscordLinkProps extends Shown { channel?: Value; message?: Value; user?: Value; label?: string; name?: Value }
   /** One row's details, as a child of Page. A Table or List opens it with `opens="<id>"`. Only inside it may `bot.data` take the row: `bot.data("person", { user: row.user_id })`. */
@@ -2169,10 +2221,12 @@ declare module "@camel/ui" {
   export function Stat(props: StatProps): Element;
   export function Progress(props: ProgressProps): Element;
   export function Message(props: MessageProps): Element;
+  export function Modal(props: ModalProps): Element;
   export function Table(props: TableProps): Element;
   export function List(props: ListProps): Element;
   export function Chart(props: ChartProps): Element;
   export function Form(props: FormProps): Element;
+  export function Submit(props: SubmitProps): Element;
   export function Field(props: FieldProps): Element;
   export function FieldList(props: FieldListProps): Element;
   export function Switch(props: SwitchProps): Element;

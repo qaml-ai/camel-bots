@@ -582,6 +582,8 @@ export const botSchema = z.object({
   /** On Camel's app, the picture uploaded for it, shown in place of its emoji (under its own app: the app's picture). */
   picture: z.string().nullable().optional().transform((picture) => picture ?? null),
   status: botStatusSchema,
+  /** Banned by the camelBots team: paused (`status` paused) until the team lifts it, and nothing turns it back on, publishes, shares or adds it. Absent: not banned. */
+  banned: z.literal(true).optional(),
   releasedVersion: z.number().nullable(),
   /** Its released version has one database and a page others could see: in servers its owner doesn't own, those pages stay hidden. Absent from older servers. */
   strangerPagesHidden: z.boolean().optional(),
@@ -891,6 +893,10 @@ export const configRoleSchema = z.object({ id: z.string(), name: z.string(), col
 export type ConfigChannel = z.infer<typeof configChannelSchema>;
 export type ConfigRole = z.infer<typeof configRoleSchema>;
 export const configChannelsSchema = z.object({ channels: z.array(configChannelSchema) });
+/** A server's active thread, as a page's channel field that takes threads offers it under `parent`, its channel (GET /api/servers/:guild/bots/:bot/threads). */
+export const configThreadSchema = z.object({ id: z.string(), name: z.string(), parent: z.string() });
+export type ConfigThread = z.infer<typeof configThreadSchema>;
+export const configThreadsSchema = z.object({ threads: z.array(configThreadSchema) });
 export const configRolesSchema = z.object({ roles: z.array(configRoleSchema) });
 /**
  * A server's member, as a page's member field offers one (kit 3): `GET /api/servers/:guild/bots/:bot/members?q=` and the
@@ -1609,3 +1615,10 @@ export type OpsCreatorRow = OpsCreators["creators"][number];
 export type OpsCreatorVideo = OpsCreators["recent_videos"][number];
 export type OpsCreatorWaitingVideo = OpsCreators["waiting_videos"][number];
 export type OpsCreatorDeclined = OpsCreators["declined"][number];
+
+export const managerBriefStateSchema = z.object({
+  answer: z.object({ summary: z.string().optional(), checks: z.enum(["passed", "failed", "not_run"]).optional(), saved: z.boolean().optional(), questions: z.array(z.string()).optional() }).nullable(),
+  id: z.string(), status: z.enum(["queued", "running", "done", "failed", "asked_back", "stopped"]),
+  state: z.enum(["pending", "sent", "ended", "delivered", "undelivered"]), error: z.string().nullable(),
+});
+export type ManagerBriefState = z.infer<typeof managerBriefStateSchema>;

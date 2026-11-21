@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { api, ApiError, type Bot, type DiscordApp } from "@/api";
 import { appsUnavailable, errorText, keys, storeApp, storeBot, useAppGuilds, useApps, useBots, useCamelBot, useGuilds, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { CamelLimitsNote } from "@/components/discord/camel-limits-note";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
@@ -346,6 +347,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                       {row.id === current ? <span className="rounded bg-secondary px-1.5 py-px text-[11px] font-bold"><T source={"Current"} /></span> : null}
                     </span>
                     <span className="text-[13px] text-muted-foreground">{row.sub}</span>
+                    {/* What Camel's app limits and an own app doesn't (docs/operations/camel-app-rules.md). */}
+                    {row.id === CAMEL ? <CamelLimitsNote className="mt-0.5" /> : null}
                   </span>
                 </button>
                 {on && row.app && row.id !== current && row.app.status === "needs_token" ? (

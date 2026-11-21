@@ -253,7 +253,7 @@ export class VoiceService {
       };
       const created = provider === "elevenlabs"
         ? await this.deps.camelRun.createVoiceCall({ ...body, provider, maxMinutes: 30 })
-        : await this.deps.camelRun.createVoiceCall({ ...body, provider, sdp: await worker.send<string>({ op: "offer" }) });
+        : await this.deps.camelRun.createVoiceCall({ ...body, provider, interruptResponse: false, sdp: await worker.send<string>({ op: "offer" }) });
       call.session = created.id;
       await worker.send({ op: "identify", session: created.id, provider });
       const live = await this.db.query("update voice_calls set session = $3 where app = $1 and guild = $2 and v2 and node = $4", [app, guild, call.session, this.deps.node]);

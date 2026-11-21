@@ -4,7 +4,9 @@ import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-b
 import { COLORS, channelMention, pager, userMention } from "../core/index.ts";
 import { DAY } from "./config.ts";
 import { COPY, inWords } from "./copy.ts";
-import { canReview, canReviewAny } from "./reviewers.ts";
+import { canReview, canReviewAny, refuse, reviewState, type Actor, type Result } from "./reviewers.ts";
+import { pageWords } from "./problem-words.ts";
+import { ROLES_BACK, raise, refreshRolesBack } from "./problems.ts";
 import { postMissingCards } from "./send.ts";
 import type { AppsCore } from "./settings.ts";
 import { appsOf, forgetMember, getApp, listAnswers, listNotes, listPanels, listPings, listPositions, listVotes, sentSince, waitingApps, type App } from "./store.ts";
@@ -88,20 +90,26 @@ export async function recordsCommand(event: CommandEvent, ctx: Ctx, core: AppsCo
 /** Records' buttons: pages, Open one, the numbers' days, Post them again, Delete records and its asking step. */
 export async function recordsClick(event: InteractionEvent, ctx: Ctx, core: AppsCore, action: string, args: string[]): Promise<void> {
   const guild = event.guild!;
-  if (!(await canReviewAny(ctx, core, guild, event.user.id))) return tell(ctx, COPY.onlyReviewers);
   const edit = async (page: LayoutMessage): Promise<void> => {
     if (event.message) await ctx.discord.edit(event.message.id, inPlace(page));
     else await ctx.reply(page);
   };
   const user = args[0] ?? "";
+  if (action === "repost") return tell(ctx, (await repostCards(ctx, core, guild, event.user)).text);
+  if (action === "rec-del-yes") {
+    const result = await forgetRecords(ctx, core, guild, event.user, user);
+    if (!result.ok) return tell(ctx, result.text);
+    return edit(box(COLORS.muted, [text(result.text)], true));
+  }
+  if (!(await canReviewAny(ctx, core, guild, event.user.id))) return tell(ctx, COPY.onlyReviewers);
   if (action === "rec") return edit(await memberPage(ctx, core, guild, user, event.user.id, "That member", Number(args[1]) || 0));
   if (action === "stats") return edit(await overviewPage(ctx, core, guild, event.user.id, Number(args[0]) || 30));
-  if (action === "repost") return tell(ctx, COPY.postedAgain(await postMissingCards(ctx, core, guild)));
   if (action === "rec-open") {
     const app = await getApp(ctx, guild, Number(event.values?.[0]));
     if (!app) return tell(ctx, COPY.gone);
     const position = (await listPositions(ctx, guild)).find(found => found.id === app.position_id);
-    if (!(await canReview(ctx, core, guild, event.user.id, position?.reviewerRoles ?? []))) return tell(ctx, COPY.notReviewer);
+    const state = await reviewState(ctx, core, guild, event.user.id, position?.reviewerRoles ?? []);
+    if (state !== "ok") return tell(ctx, state === "timedOut" ? COPY.timedOut : COPY.notReviewer);
     await ctx.reply(fullAnswers(app, answerPages(app, await listAnswers(ctx, guild, app.number)), 0, await reviewLines(ctx, app)));
     return;
   }
@@ -112,12 +120,39 @@ export async function recordsClick(event: InteractionEvent, ctx: Ctx, core: Apps
   if (action === "rec-del") {
     return edit(box(COLORS.bad, [text(COPY.deleteAsk(name)), row(button(`applications:rec-del-yes:${user}`, COPY.remove, "danger"), button(`applications:rec:${user}:0`, COPY.keep))], true));
   }
-  for (const app of await forgetMember(ctx, guild, user)) {
+}
+
+export async function repostCards(ctx: Ctx, core: AppsCore, guild: string, actor: Actor): Promise<Result<{ posted: number }>> {
+  if (!(await canReviewAny(ctx, core, guild, actor.id))) return refuse("reviewer", COPY.onlyReviewers);
+  // Posting is acting: never while timed out, on `/apply records`' Post again as on the page.
+  if (((await core.member(guild, actor.id))?.timedOutUntil ?? 0) > Date.now()) return refuse("timedOut", COPY.timedOut);
+  const [missing] = await ctx.sql.query("select number from applications_apps where guild_id = ? and status in ('waiting', 'interview') and review_message_id = '' limit 1", guild);
+  if (!missing) return refuse("nothing", COPY.postedAgain(0));
+  const posted = await postMissingCards(ctx, core, guild);
+  return { ok: true, text: COPY.postedAgain(posted), posted };
+}
+
+/** Delete records (the card's and the page's): staff, not timed out, never their own. Bounded however many there are. */
+export async function forgetRecords(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, member: string): Promise<Result<{ count: number; name: string }>> {
+  if (member === actor.id) return refuse("own", COPY.ownRecords);
+  if (!(await canReviewAny(ctx, core, guild, actor.id))) return refuse("reviewer", COPY.onlyReviewers);
+  if (!(await core.isStaff(guild, actor.id))) return refuse("staff", COPY.onlyStaffDelete);
+  if (((await core.member(guild, actor.id))?.timedOutUntil ?? 0) > Date.now()) return refuse("timedOut", COPY.timedOut);
+  const apps = await forgetMember(ctx, guild, member);
+  // Only unfinished ones have timers; a timer left behind finds nothing and stops.
+  for (const app of apps.filter(app => ["drafting", "waiting", "interview"].includes(app.status))) {
+    if (core.callsLeft() < 150) break;
     for (const kind of ["draft", "remind"]) await core.timers.cancel({ guild, kind, key: String(app.number) });
-    if (app.thread_id) await core.queue.add(guild, "drop-thread", [{ thread: app.thread_id }], "delete");
-    if (app.review_message_id) await core.queue.add(guild, "drop-card", [{ channel: app.review_channel, message: app.review_message_id }], "delete");
   }
-  await edit(box(COLORS.muted, [text(COPY.deleted(name))], true));
+  // One queue add each: core writes many jobs in a statement.
+  await core.queue.add(guild, "drop-thread", apps.filter(app => app.thread_id).map(app => ({ thread: app.thread_id })), "delete");
+  await core.queue.add(guild, "drop-card", apps.filter(app => app.review_message_id).map(app => ({ channel: app.review_channel, message: app.review_message_id })), "delete");
+  // Their applications are gone, so the roles-back line no longer names them (ruling 64).
+  // A line Recheck cleared keeps no words either: they may name them (ruling 71).
+  if ((await core.problems(guild)).some(problem => problem.purpose === ROLES_BACK)) await refreshRolesBack(ctx, core, guild);
+  else if (ROLES_BACK in (await pageWords(ctx, guild))) await raise(ctx, core, guild, ROLES_BACK, null);
+  const name = apps[0]?.user_name ?? "";
+  return { ok: true, text: COPY.deleted(safe(name || "That member"), apps.length), count: apps.length, name };
 }
 
 /** Above an application's answers in records: its AI notes, votes and notes. */

@@ -1,5 +1,5 @@
 import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
-import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "./pages";
+import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PagePicture, PagePictureList, PageScope } from "./pages";
 import type { CreditProduct, PaywallAction, PaywallTrigger } from "@shared/paywall";
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type { CreateFlowStep } from "@shared/create-flow-steps";
@@ -7,10 +7,10 @@ import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type { FrontDoorEvent, FrontDoorSource } from "@shared/front-door";
 import type {
-  TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
+  ManagerBriefState, TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ServerEmoji, ServerMember, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ConfigThread, ServerEmoji, ServerMember, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -251,6 +251,11 @@ export interface Api {
    * managers, and its owner while a member there (403 not_in_server: an id can still be pasted, checked on save).
    */
   serverBotChannels(guildId: string, botId: string): Promise<ConfigChannel[]>;
+  /**
+   * A page's channel field that takes threads: the server's active threads, each with its channel (`parent`), only under
+   * channels `serverBotChannels` lists. The same rights as `serverBotChannels`, and the same 403 not_in_server.
+   */
+  serverBotThreads(guildId: string, botId: string): Promise<ConfigThread[]>;
   serverBotRoles(guildId: string, botId: string): Promise<ConfigRole[]>;
   /** The test server's channels and roles, for the Preview settings' pickers, and (kit 3) its people for a page's member field. */
   previewConfigTargets(botId: string): Promise<ConfigTargets>;
@@ -264,6 +269,20 @@ export interface Api {
    * `serverBotRoles` (its managers), and the same 403 not_in_server.
    */
   serverBotEmojis(guildId: string, botId: string): Promise<ServerEmoji[]>;
+  /**
+   * Kit 5, a page's picture field (spec-pictures.md, "The route"): the server's pictures for this bot, newest first,
+   * with fresh signed links, and how many of its 50 are used (`preview`: the owner's test server's). The server's
+   * managers, the bot's owner and editors; 503 pictures_off while uploads are off.
+   */
+  serverBotPictures(guildId: string, botId: string, preview: boolean): Promise<PagePictureList>;
+  /**
+   * Upload one picture (a PNG, JPEG, WebP or GIF of 10 MB at most, the raw bytes): the server redraws and checks it, and
+   * answers with its id and a signed link, or says why not (400 with words, 429, 503). `onProgress`: how much of it
+   * has gone, from 0 to 1.
+   */
+  uploadServerBotPicture(guildId: string, botId: string, picture: Blob, options: { preview: boolean; onProgress?: (fraction: number) => void }): Promise<PagePicture>;
+  /** Remove one of the server's pictures: its file is deleted at once; messages already posted keep it. */
+  removeServerBotPicture(guildId: string, botId: string, id: string, preview: boolean): Promise<void>;
   /** Its secrets (ctx.secrets): names only. */
   botSecrets(id: string): Promise<BotSecrets>;
   /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */
@@ -296,6 +315,9 @@ export interface Api {
   submitSecretRequest(id: string, secret: string): Promise<TokenRequestAnswer>;
   /** Stops one of camel-builder's workers (work_on_bot's agent): its task ends; camel-builder hears so and goes on. */
   stopWorker(agentId: string): Promise<void>;
+  /** Stop only a manager brief sent by this user, preserving other people's queued work. */
+  stopManagerBrief(briefId: string): Promise<void>;
+  managerBrief(briefId: string): Promise<ManagerBriefState>;
   /** A browser token to watch camel-builder's workers' own streams (their steps, live wherever they run). */
   workerToken(): Promise<WorkerToken>;
 

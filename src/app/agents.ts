@@ -7,6 +7,7 @@ import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifes
 import { HostError, sendDepth } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
+import { BuilderV2, type BuilderV2Tenant } from "./builder-v2.ts";
 import { BUILDER_BUCKET, botBucket, botCreditNow, botSubject, creditRefused, noteCreditRefusal } from "./credits.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import { EVENT_LIMITS } from "../runtime/index.ts";
@@ -115,6 +116,10 @@ export interface AgentsOptions {
   previewDailyUsd?: number;
   /** The model of every bot's agents (BOT_MODEL), whatever their manifests name; camelRun's default without it. */
   model?: string;
+  /** The shared v2 tenant, used for any `agt_...` bot agent and (when `v2Agents` is on) new agent provisioning. */
+  v2Tenant?: BuilderV2Tenant;
+  /** Provision new bot/preview/voice agents directly on CamelRun v2 instead of v1 definitions/agents. */
+  v2Agents?: boolean;
 }
 
 /** What the definitions sweep found (BotAgents.sweepDefinitions), and with `apply`, did. */
@@ -174,8 +179,8 @@ function preamble(botName: string, images: boolean) {
 /** camelRun's builtins for a bot agent's. */
 const BUILTINS = { web: ["web_search", "web_fetch"], images: ["generate_image"] } satisfies Record<string, Builtin[]>;
 
-/** A voice call's agent, as the call's realtime brain gets it: its id, the persona, and what it can do. */
-export type VoiceAgent = { agent: string | null; instructions: string | null; abilities: string[] };
+/** A voice call's agent, as the call's realtime brain gets it: its id, optional v2 scoped token, the persona, and what it can do. */
+export type VoiceAgent = { agent: string | null; agentToken?: string | null; instructions: string | null; abilities: string[] };
 
 /** What a voice call's agent is told about the requests its voice sends. */
 const VOICE_NOTE = "You also answer for the bot's voice in Discord voice calls: those requests say so. Do the work they need with your tools first, then answer in a few plain spoken sentences (no markdown, lists, links or emoji): your reply is read aloud.";
@@ -241,7 +246,15 @@ export class BotAgents {
   constructor(options: AgentsOptions) {
     this.options = options;
     this.runtime = new AgentRuntime({ apiKey: options.camelRun.apiKey, url: options.camelRun.url, ...(options.camelRun.fetch ? { fetch: options.camelRun.fetch } : {}) });
-    this.camelRun = new CamelRun(options.camelRun);
+    const v2Tenant = options.v2Tenant;
+    this.camelRun = new CamelRun({
+      ...options.camelRun,
+      ...(v2Tenant ? {
+        builderV2: async agentId => agentId.startsWith("agt_")
+          ? new BuilderV2({ ...v2Tenant, owner: "", agentId }, options.camelRun.fetch)
+          : options.camelRun.builderV2?.(agentId),
+      } : {}),
+    });
     this.env = environment(options.publicUrl);
     this.model = options.model ?? "";
   }
@@ -291,11 +304,44 @@ export class BotAgents {
     };
   }
 
+  private v2AgentSetup(
+    bot: string, botName: string, name: string, config: BotAgentConfig, manifest: BotManifest,
+    subject: string, context: Record<string, unknown>, extraInstructions?: string,
+  ): Record<string, unknown> {
+    const builtins = new Set(config.builtins ?? []);
+    const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
+    if (config.model) modelIgnored(bot, `agent:${name}`);
+    const v2Builtins = [
+      ...(builtins.has("web") ? ["web_search", "web_fetch"] : []),
+      ...(builtins.has("images") ? ["images"] : []),
+      ...(builtins.has("files") ? ["files"] : []),
+      ...(builtins.has("code") ? ["codemode"] : []),
+    ];
+    const baseInstructions = `${preamble(botName, builtins.has("images"))}\n\n${config.instructions}`;
+    const instructions = extraInstructions ? `${baseInstructions}\n\n${extraInstructions}` : baseInstructions;
+    return {
+      instructions,
+      model: this.model || "azure/gpt-6.2-sol",
+      spendLimitUsd: 0,
+      builtins: v2Builtins,
+      mcpServers: tools.length && this.options.publicUrl && this.options.v2Tenant ? [{
+        name: "bot",
+        url: new URL(toolsPath(bot), this.options.publicUrl).toString(),
+        auth: { type: "runtime" as const },
+        audience: toolsAudience(this.options.v2Tenant.tenantId, bot, this.options.publicUrl),
+      }] : [],
+      toolIdentity: { subject, context },
+    };
+  }
+
   /**
    * A release's agents in camelRun: each manifest agent's definition upserted (camelRun refuses a model it does not
    * know, and its message fails the release before anything changes). Returns what `apply` then applies.
    */
   async prepare(bot: string, botName: string, manifest: BotManifest): Promise<Array<{ name: string; id: string; revision: number }>> {
+    if (this.options.v2Agents && this.options.v2Tenant) {
+      return Object.keys(manifest.agents ?? {}).map(name => ({ name, id: "v2", revision: 1 }));
+    }
     const prepared = [];
     const tenant = Object.keys(manifest.agents ?? {}).length ? await this.tenant() : "";
     for (const [name, config] of Object.entries(manifest.agents ?? {})) {
@@ -335,6 +381,26 @@ export class BotAgents {
         insert into bot_agent_definitions (bot, name, definition_id, revision, model) values ($1, $2, $3, $4, $5)
         on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision, model = excluded.model,
           model_failed = null, model_failed_at = null`, [bot, name, id, revision, this.model]);
+      if (id === "v2") {
+        if (this.options.v2Tenant) {
+          const version = await this.options.versions.releasedManifest(bot);
+          const config = version?.manifest.agents?.[name];
+          if (config) {
+            const profile = await this.options.db.query("select name from discord_bots where bot = $1", [bot]);
+            const botName = profile.rows[0]?.name ?? bot;
+            const owner: string | undefined = (await this.options.db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+            const { rows: live } = await this.options.db.query<{ key: string; agent_id: string }>(
+              "select key, agent_id from bot_agents where bot = $1 and name = $2 and agent_id like 'agt_%'", [bot, name]);
+            for (const row of live) {
+              const setup = this.v2AgentSetup(bot, botName, name, config, version!.manifest, botSubject(bot, owner), { bot, agent: name, key: row.key });
+              await BuilderV2.provision(this.options.v2Tenant, this.agentKey(bot, name, row.key), setup, this.options.camelRun.fetch).catch(error => {
+                console.error(JSON.stringify({ type: "agent_v2_apply_failed", bot, name, agent: row.agent_id, error: (error as Error).message }));
+              });
+            }
+          }
+        }
+        continue;
+      }
       if (rows[0]?.definition_id === id && rows[0]?.revision === revision) continue;
       const agents = await this.options.db.query("select 1 from bot_agents where bot = $1 and name = $2 limit 1", [bot, name]);
       if (!agents.rowCount) continue;
@@ -379,6 +445,7 @@ export class BotAgents {
 
   /** A definition gone from camelRun: already gone is fine. */
   private async deleteDefinition(id: string) {
+    if (id === "v2") return;
     await this.runtime.deleteDefinition(id).catch(error => { if ((error as { status?: number }).status !== 404) throw error; });
   }
 
@@ -401,7 +468,7 @@ export class BotAgents {
     const unused: DefinitionsSweep["unused"] = [];
     for (const row of recorded) {
       if (!names.has(row.bot)) {
-        const released = await versions.released(row.bot);
+        const released = await versions.releasedManifest(row.bot);
         const exists = (await db.query("select 1 from discord_bots where bot = $1", [row.bot])).rowCount;
         names.set(row.bot, released && exists ? new Set(Object.keys(released.manifest.agents ?? {})) : null);
       }
@@ -465,7 +532,7 @@ export class BotAgents {
 
   /** The manifest agent `name` names (its only one, when null) and its configuration in the released version. */
   private async declared(bot: string, name: string | null): Promise<{ name: string; config: BotAgentConfig; manifest: BotManifest }> {
-    const version = await this.options.versions.released(bot);
+    const version = await this.options.versions.releasedManifest(bot);
     return pickAgent(version?.manifest ?? {}, name);
   }
 
@@ -594,13 +661,11 @@ export class BotAgents {
    */
   async voiceAgent(bot: string, guild: Snowflake): Promise<VoiceAgent> {
     const { db } = this.options;
-    const manifest = (await this.options.versions.released(bot))?.manifest ?? {};
+    const manifest = (await this.options.versions.releasedManifest(bot))?.manifest ?? {};
     const { rows: [row] } = await db.query<{ name: string; description: string | null }>("select name, description from discord_bots where bot = $1", [bot]);
     const botName = row?.name ?? bot;
     const voice = voiceAgentConfig(manifest, botName, row?.description ?? null);
     const key = `voice-${guild}`;
-    const tenant = await this.tenant();
-    const { name: _name, ...configuration } = this.definitionInput(bot, botName, voice.name, voice.config, voice.manifest, tenant);
     const known = await db.query("select agent_id from bot_agents where bot = $1 and name = $2 and key = $3", [bot, voice.name, key]);
     if (!known.rows[0]) {
       const count = await db.query("select count(*)::int as n from bot_agents where bot = $1", [bot]);
@@ -610,21 +675,33 @@ export class BotAgents {
       }
     }
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
-    // Its camelRun key is not the one an agent made from the definition had: an agent's definition cannot change.
-    const { session } = await this.runtime.upsertAgent(this.agentKey(bot, voice.name, `voice-inline:${guild}`), {
-      ...configuration as Omit<CreateAgentOptions, "subject">, systemPrompt: `${configuration.systemPrompt}\n\n${VOICE_NOTE}`,
-      subject: botSubject(bot, owner), context: { bot, agent: voice.name, key }, name: `${bot}/${voice.name}/${key}`.slice(0, 100), bucket: botBucket(bot),
-    });
+    let sessionId: string;
+    let agentToken: string | undefined;
+    if (this.options.v2Agents && this.options.v2Tenant) {
+      const setup = this.v2AgentSetup(bot, botName, voice.name, voice.config, voice.manifest, botSubject(bot, owner), { bot, agent: voice.name, key }, VOICE_NOTE);
+      const provisioned = await BuilderV2.provisionWithToken(this.options.v2Tenant, this.agentKey(bot, voice.name, `voice-inline:${guild}`), setup, this.options.camelRun.fetch);
+      sessionId = provisioned.id;
+      agentToken = provisioned.agentToken;
+    } else {
+      const tenant = await this.tenant();
+      const { name: _name, ...configuration } = this.definitionInput(bot, botName, voice.name, voice.config, voice.manifest, tenant);
+      // Its camelRun key is not the one an agent made from the definition had: an agent's definition cannot change.
+      const { session } = await this.runtime.upsertAgent(this.agentKey(bot, voice.name, `voice-inline:${guild}`), {
+        ...configuration as Omit<CreateAgentOptions, "subject">, systemPrompt: `${configuration.systemPrompt}\n\n${VOICE_NOTE}`,
+        subject: botSubject(bot, owner), context: { bot, agent: voice.name, key }, name: `${bot}/${voice.name}/${key}`.slice(0, 100), bucket: botBucket(bot),
+      });
+      sessionId = session.id;
+    }
     await db.query(`
       insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
-      on conflict (bot, name, key) do update set agent_id = excluded.agent_id, last_used_at = now()`, [bot, voice.name, key, session.id]);
+      on conflict (bot, name, key) do update set agent_id = excluded.agent_id, last_used_at = now()`, [bot, voice.name, key, sessionId]);
     // One made from the agent's definition before: replaced by this one.
     const before = known.rows[0]?.agent_id;
-    if (before && before !== session.id) {
+    if (before && before !== sessionId) {
       console.log(JSON.stringify({ type: "agent_deleted", bot, agent: before, why: "voice_inline" }));
       await this.camelRun.deleteAgent(before).catch(() => undefined);
     }
-    return { agent: session.id, instructions: voice.persona, abilities: voice.abilities };
+    return { agent: sessionId, ...(agentToken ? { agentToken } : {}), instructions: voice.persona, abilities: voice.abilities };
   }
 
   /**
@@ -635,7 +712,8 @@ export class BotAgents {
     const { rows: [row] } = await this.options.db.query<{ name: string; description: string | null }>("select name, description from discord_bots where bot = $1", [bot]);
     const botName = row?.name ?? bot;
     const voice = voiceAgentConfig(manifest, botName, row?.description ?? null);
-    return { agent: await this.previewAgentFor(bot, botName, preview, voice.name, "voice-test", voice.manifest), instructions: voice.persona, abilities: voice.abilities };
+    const { id, agentToken } = await this.previewAgentWithToken(bot, botName, preview, voice.name, "voice-test", voice.manifest);
+    return { agent: id, ...(agentToken ? { agentToken } : {}), instructions: voice.persona, abilities: voice.abilities };
   }
 
   /** The bot's agent for (name, key), made in camelRun on first use from the bot's definition. */
@@ -647,6 +725,18 @@ export class BotAgents {
     if (count.rows[0].n >= TURN_LIMITS.agentsPerBot) {
       limitHit("agents", bot, null, TURN_LIMITS.agentsPerBot);
       throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
+    }
+    if (this.options.v2Agents && this.options.v2Tenant) {
+      const config = manifest.agents![name];
+      const profile = await db.query("select name from discord_bots where bot = $1", [bot]);
+      const botName = profile.rows[0]?.name ?? bot;
+      const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+      const setup = this.v2AgentSetup(bot, botName, name, config, manifest, botSubject(bot, owner), { bot, agent: name, key });
+      const agentId = await BuilderV2.provision(this.options.v2Tenant, this.agentKey(bot, name, key), setup, this.options.camelRun.fetch);
+      await db.query(`
+        insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
+        on conflict (bot, name, key) do update set agent_id = excluded.agent_id, last_used_at = now()`, [bot, name, key, agentId]);
+      return agentId;
     }
     let definition = (await db.query("select definition_id from bot_agent_definitions where bot = $1 and name = $2", [bot, name])).rows[0]?.definition_id;
     if (!definition) {
@@ -689,7 +779,10 @@ export class BotAgents {
       throw new HostError(dailyLimit(dailyUsd), "day");
     }
     const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? Math.max(TURN_LIMITS.defaultBudgetUsd, dailyUsd * TURN_LIMITS.defaultBudgetShare), config.limits?.maxUsd ?? Infinity);
-    const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
+    // In a DM the turn is the person's in it: `user` names a speaker elsewhere (in a voice channel, say), never someone
+    // else in a DM, where its owner's DMs may carry what others' may not (docs/operations/camel-app-rules.md).
+    const inDm = !event.guild && !!event.channel;
+    const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: (inDm ? event.user : options.user ?? event.user) ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
     await this.followModel(bot, manifest);
     const agentId = await this.agentFor(bot, name, key, manifest);
@@ -707,7 +800,7 @@ export class BotAgents {
    * (deleted, or never published), or that version declares no agents. A setting to fix, not a failure of bots' AI.
    */
   async smokeUnusable(bot: string): Promise<string | null> {
-    const version = await this.options.versions.released(bot);
+    const version = await this.options.versions.releasedManifest(bot);
     if (!version) return `SMOKE_BOT ${bot} has no released version (deleted, or never published)`;
     if (!Object.keys(version.manifest?.agents ?? {}).length) return `SMOKE_BOT ${bot}'s released version ${version.version} declares no agents`;
     return null;
@@ -723,7 +816,7 @@ export class BotAgents {
     const started = Date.now();
     const { name, manifest } = await this.declared(bot, null).catch(async () => {
       // A bot with several agents: its first.
-      const version = await this.options.versions.released(bot);
+      const version = await this.options.versions.releasedManifest(bot);
       return pickAgent(version?.manifest ?? {}, Object.keys(version?.manifest?.agents ?? {})[0] ?? null);
     });
     const agentId = await this.agentFor(bot, name, SMOKE_KEY, manifest);
@@ -800,11 +893,13 @@ export class BotAgents {
    * preview's agents are few and short-lived.
    */
   private async previewAgentFor(bot: string, botName: string, preview: Omit<PreviewTurn, "run" | "owner" | "actor">, name: string, key: string, manifest: BotManifest): Promise<string> {
+    return (await this.previewAgentWithToken(bot, botName, preview, name, key, manifest)).id;
+  }
+
+  private async previewAgentWithToken(bot: string, botName: string, preview: Omit<PreviewTurn, "run" | "owner" | "actor">, name: string, key: string, manifest: BotManifest): Promise<{ id: string; agentToken?: string }> {
     const { db } = this.options;
     const { generation, code } = preview;
     const config = manifest.agents![name];
-    const tenant = await this.tenant();
-    const { name: _name, ...configuration } = this.definitionInput(bot, botName, name, config, manifest, tenant);
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
     const known = await db.query("select agent_id from preview_agents where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5", [bot, generation, code, name, key]);
     if (!known.rows[0]) {
@@ -815,27 +910,42 @@ export class BotAgents {
       }
     }
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
-    // A preview's runs spend from its owner's camel-builder day, set as it is made (as agentFor's). Its key is not the
-    // one agents made from a preview definition had: an agent's definition cannot change.
-    const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, `preview-inline:${generation}:${code}:${key}`), {
-      ...configuration as Omit<CreateAgentOptions, "subject">, subject: botSubject(bot, owner), context: { bot, agent: name, key, preview: generation, code },
-      name: `${bot}/preview/${name}/${key}`.slice(0, 100), bucket: BUILDER_BUCKET,
-    }).catch(async error => {
-      // camelRun's words for a configuration it refuses (a model it does not know), as a definition's.
-      const status = (error as { status?: number }).status ?? 0;
-      throw status >= 400 && status < 500 && status !== 429 ? await this.refused(error, bot, name, code) : error;
-    });
+    let sessionId: string;
+    let agentToken: string | undefined;
+    if (this.options.v2Agents && this.options.v2Tenant) {
+      const setup = this.v2AgentSetup(bot, botName, name, config, manifest, botSubject(bot, owner), { bot, agent: name, key, preview: generation, code });
+      const provisioned = await BuilderV2.provisionWithToken(this.options.v2Tenant, this.agentKey(bot, name, `preview-inline:${generation}:${code}:${key}`), setup, this.options.camelRun.fetch).catch(async error => {
+        const status = (error as { status?: number }).status ?? 0;
+        throw status >= 400 && status < 500 && status !== 429 ? await this.refused(error, bot, name, code) : error;
+      });
+      sessionId = provisioned.id;
+      agentToken = provisioned.agentToken;
+    } else {
+      const tenant = await this.tenant();
+      const { name: _name, ...configuration } = this.definitionInput(bot, botName, name, config, manifest, tenant);
+      // A preview's runs spend from its owner's camel-builder day, set as it is made (as agentFor's). Its key is not the
+      // one agents made from a preview definition had: an agent's definition cannot change.
+      const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, `preview-inline:${generation}:${code}:${key}`), {
+        ...configuration as Omit<CreateAgentOptions, "subject">, subject: botSubject(bot, owner), context: { bot, agent: name, key, preview: generation, code },
+        name: `${bot}/preview/${name}/${key}`.slice(0, 100), bucket: BUILDER_BUCKET,
+      }).catch(async error => {
+        // camelRun's words for a configuration it refuses (a model it does not know), as a definition's.
+        const status = (error as { status?: number }).status ?? 0;
+        throw status >= 400 && status < 500 && status !== 429 ? await this.refused(error, bot, name, code) : error;
+      });
+      sessionId = session.id;
+    }
     await db.query(`
       insert into preview_agents (bot, generation, code, name, key, agent_id, tools) values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (bot, generation, code, name, key) do update set agent_id = excluded.agent_id, tools = excluded.tools, last_used_at = now()`,
-      [bot, generation, code, name, key, session.id, JSON.stringify(tools)]);
+      [bot, generation, code, name, key, sessionId, JSON.stringify(tools)]);
     // One made from a preview definition before: replaced by this one.
     const before = known.rows[0]?.agent_id;
-    if (before && before !== session.id) {
+    if (before && before !== sessionId) {
       console.log(JSON.stringify({ type: "agent_deleted", bot, agent: before, why: "preview_inline" }));
       await this.camelRun.deleteAgent(before).catch(() => undefined);
     }
-    return session.id;
+    return { id: sessionId, ...(agentToken ? { agentToken } : {}) };
   }
 
   /** A preview's agent.stop and agent.reset: on its own agent for (name, key). */
@@ -902,7 +1012,7 @@ export class BotAgents {
     }
     for (const { definition_id } of (await db.query("select definition_id from bot_agent_definitions where bot = $1", [bot])).rows) {
       try {
-        await this.runtime.deleteDefinition(definition_id).catch(error => { if ((error as { status?: number }).status !== 404) throw error; });
+        await this.deleteDefinition(definition_id);
         await db.query("delete from bot_agent_definitions where definition_id = $1", [definition_id]);
       } catch (error) { failures.push(error); }
     }

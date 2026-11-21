@@ -157,8 +157,8 @@ export type VoiceRequest =
   | { op: "refresh"; app: Snowflake; guild: Snowflake; session: string }
   | { op: "ended"; app: Snowflake; guild: Snowflake; session: string; voiceFailure?: boolean; dropped?: boolean };
 type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string } | { notHere: true };
-/** A join's realtime brain: the agent it asks, the persona it speaks as, and the names that address it (its wake words). */
-type RealtimeJoin = { agent: string | null; instructions: string; names?: string[]; voiceCharacter?: VoiceCharacter };
+/** A join's realtime brain: the agent it asks, optional v2 scoped token, the persona it speaks as, and the names that address it (its wake words). */
+type RealtimeJoin = { agent: string | null; agentToken?: string; instructions: string; names?: string[]; voiceCharacter?: VoiceCharacter };
 
 /** How long a bot doesn't join a server's voice by itself after it was told to leave, disconnected, or failed to join. */
 export const AUTO_JOIN = Object.freeze({ holdMs: 10 * 60_000 });
@@ -358,7 +358,7 @@ export class VoiceCalls {
       console.error(JSON.stringify({ type: "voice_realtime_agent_failed", bot, error: (error as Error).message.slice(0, 200) }));
       return null;
     });
-    return realtimePersona({ name, description: row?.description ?? null, instructions: found?.instructions ?? null, style, agent: found?.agent ?? null, abilities: found?.abilities, wakeWords });
+    return realtimePersona({ name, description: row?.description ?? null, instructions: found?.instructions ?? null, style, agent: found?.agent ?? null, agentToken: found?.agentToken ?? null, abilities: found?.abilities, wakeWords });
   }
 
   /**
@@ -716,7 +716,7 @@ export class VoiceCalls {
       console.error(JSON.stringify({ type: "voice_test_agent_failed", bot: input.bot, error: (error as Error).message.slice(0, 200) }));
       return null;
     }) ?? null;
-    const realtime = realtimePersona({ name: input.name, description: row?.description ?? null, instructions: agent?.instructions ?? null, style: options.style, agent: agent?.agent ?? null, abilities: agent?.abilities, wakeWords: input.wakeWords });
+    const realtime = realtimePersona({ name: input.name, description: row?.description ?? null, instructions: agent?.instructions ?? null, style: options.style, agent: agent?.agent ?? null, agentToken: agent?.agentToken ?? null, abilities: agent?.abilities, wakeWords: input.wakeWords });
     const voice = options.voice ?? input.manifest.voiceCharacter ?? await savedVoice(db, input.bot);
     const selectedVoice = sessionVoice(voice);
     const common = {
@@ -726,12 +726,13 @@ export class VoiceCalls {
     };
     let created;
     try {
+      const voiceHeaders = realtime.agentToken ? { "x-camelrun-v2-agent-token": realtime.agentToken } : undefined;
       created = speaks ? await this.#camelRun.createBrowserVoiceSession({
         ...common, deliver: { webhooks: false, ...(realtime.agent ? { agent: realtime.agent } : {}) },
         // As live: a join option, the manifest character, then the saved Voice setting.
         ...(typeof voice === "string" ? { voice: selectedVoice.voice } : {}), ...(options.bargeIn !== undefined ? { bargeIn: options.bargeIn } : {}),
         brain: "realtime", realtime: { instructions: realtime.instructions, ...selectedVoice }, ...(realtime.names ? { addressing: { names: realtime.names } } : {}),
-      }) : await listening(body => this.#camelRun.createBrowserVoiceSession(body), { ...common, deliver: { webhooks: false as const } });
+      }, voiceHeaders) : await listening(body => this.#camelRun.createBrowserVoiceSession(body), { ...common, deliver: { webhooks: false as const } });
     } catch (error) {
       const { status, code } = error as CamelRunError;
       console.error(JSON.stringify({ type: "voice_test_refused", bot: input.bot, status: status ?? null, code: code ?? null }));
@@ -946,9 +947,10 @@ export class VoiceCalls {
       } : {}),
     };
     let session;
+    const voiceHeaders = request.realtime?.agentToken ? { "x-camelrun-v2-agent-token": request.realtime.agentToken } : undefined;
     try {
       // A bot that only listens: a muted session that transcribes (brain "listen").
-      session = speak && request.realtime ? await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS))
+      session = speak && request.realtime ? await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS), voiceHeaders)
         : await listening(input => this.#camelRun.createVoiceSession(input, AbortSignal.timeout(SESSION_TIMEOUT_MS)), body);
     } catch (firstError) {
       let error = firstError;
@@ -962,7 +964,7 @@ export class VoiceCalls {
         delete body.realtime.publicOwnerId;
         delete body.voice;
         await this.#fallbackNotice(link, bot, channel, options.voiceName);
-        try { session = await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS)); }
+        try { session = await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS), voiceHeaders); }
         catch (retryError) { error = retryError; }
       }
       if (!session) {
@@ -1614,6 +1616,16 @@ function answer(answered: VoiceAnswer): unknown {
  * part, sent within 5 minutes.
  */
 export function verifyWebhook(body: string, headers: Headers, secret: string, now = Date.now()): boolean {
+  const v2Sig = headers.get("x-camelrun-signature");
+  if (v2Sig) {
+    const parts = Object.fromEntries(v2Sig.split(",").map(p => p.trim().split("=", 2)));
+    const ts = parts.t, sig = parts.v1;
+    if (!ts || !sig || !/^\d+$/.test(ts) || !/^[0-9a-f]{64}$/i.test(sig)) return false;
+    if (Math.abs(now / 1000 - Number(ts)) > 300) return false;
+    const expected = createHmac("sha256", secret).update(`${ts}.${body}`).digest();
+    const given = Buffer.from(sig, "hex");
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  }
   const id = headers.get("webhook-id"), timestamp = headers.get("webhook-timestamp"), signatures = headers.get("webhook-signature");
   if (!id || !timestamp || !signatures || !/^\d+$/.test(timestamp)) return false;
   if (Math.abs(now / 1000 - Number(timestamp)) > 300) return false;
@@ -1645,7 +1657,7 @@ async function listening<T, B extends object>(create: (body: B & { brain?: "list
  * can do (ask_agent: so the model knows what to ask it for), and how it speaks (ctx.voice.join's `style`). Without one
  * it is the bot. With wake words, the names that address it (its name, a longer name's first word, its wake words).
  */
-export function realtimePersona(input: { name: string; description: string | null; instructions: string | null; style?: string; agent: string | null; abilities?: string[]; wakeWords?: string[] }): RealtimeJoin {
+export function realtimePersona(input: { name: string; description: string | null; instructions: string | null; style?: string; agent: string | null; agentToken?: string | null; abilities?: string[]; wakeWords?: string[] }): RealtimeJoin {
   const name = input.name.replace(/[-_]+/g, " ");
   const about = input.description ? `: ${input.description}` : "";
   const how = input.style ? `How you speak: ${input.style}` : "";
@@ -1663,7 +1675,7 @@ export function realtimePersona(input: { name: string; description: string | nul
   // The character gives way first: the rest says what the call needs.
   const room = 8_000 - [who, abilities, how].join("\n\n\n\n").length;
   const character = (input.instructions ?? "").slice(0, Math.max(0, room));
-  return { agent: input.agent, instructions: [who, character, abilities, how].filter(Boolean).join("\n\n").slice(0, 8_000), ...names };
+  return { agent: input.agent, ...(input.agentToken ? { agentToken: input.agentToken } : {}), instructions: [who, character, abilities, how].filter(Boolean).join("\n\n").slice(0, 8_000), ...names };
 }
 
 /**

@@ -12,6 +12,12 @@ import { named } from "./views.ts";
 
 export interface Piece { title: string; body: string; also: string }
 
+export type Imported =
+  | { kind: "staff" }
+  | { kind: "unreadable"; name: string }
+  | { kind: "done"; name: string; existing: boolean; updated: number; added: number; removed: number; used: number;
+      skipped: number; pictures: number; full: boolean; hidden: boolean; more: boolean };
+
 /** A heading: `#` or `##`, a whole **bold** line, or a FAQ's "Q:" (its "A:" lines are the note). */
 const HEADING = /^\s*#{1,6}\s+(.+?)\s*#*\s*$|^\s*(?:\*\*|__)([^*_].*?)(?:\*\*|__):?\s*$|^\s*q\s*[:.]\s*(.+?)\s*$/i;
 const NUMBERED = /^\s*(?:\*\*)?(?:rule\s*)?(\d{1,3})(?:[.):]|\s*-)(?:\*\*)?\s+(.+)$/i;
@@ -125,23 +131,27 @@ const outOfRoom = (core: Pick<HelpdeskCore, "callsLeft" | "timeLeft">) => core.c
 /** Go on with an import in a second, from the start: what it made already is skipped at no cost. */
 const goOn = (core: HelpdeskCore, guild: string, key: string, later: ImportLater) => core.timers.set({ guild, kind: "import", key, when: 1_000, data: { ...later } });
 
-/** Whether @everyone can't see a channel (`listChannels` needs nothing in the manifest): its notes are still answers for everyone. */
-async function hiddenFromEveryone(ctx: Ctx, guild: string, channel: string): Promise<boolean> {
+/** The channel's name and whether @everyone can't see it: its notes are still answers for everyone. One read. */
+async function hiddenFromEveryone(ctx: Ctx, guild: string, channel: string): Promise<{ name: string; hidden: boolean }> {
   try {
     const found = (await ctx.discord.listChannels(guild)).find(({ id }) => id === channel);
-    return Boolean(found?.overwrites.some(overwrite => "role" in overwrite && overwrite.role === guild && overwrite.deny.includes("view")));
+    return { name: found?.name ?? "", hidden: Boolean(found?.overwrites.some(overwrite => "role" in overwrite && overwrite.role === guild && overwrite.deny.includes("view"))) };
   } catch (error) {
     if (isBusy(error)) throw error;
-    return false;
+    return { name: "", hidden: false };
   }
 }
 
-async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, by: Person): Promise<string> {
-  const where = channelMention(channel);
+/**
+ * Import a channel's notes and report what changed, for a command or page. `listed`: only a channel in the server's
+ * own channel list (a page's id may be anything; a command's picker is the server's).
+ */
+export async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, by: Person, listed = false): Promise<Imported> {
   const settings = await core.settings(guild);
   // The help requests channel is the staff's own talk: never made into answers anyone can get.
-  if (channel === settings.staffChannel) return fillTemplate(COPY.cantImportStaff, { channel: where });
-  const hidden = await hiddenFromEveryone(ctx, guild, channel);
+  if (channel === settings.staffChannel) return { kind: "staff" };
+  const { name, hidden } = await hiddenFromEveryone(ctx, guild, channel);
+  if (listed && !name) return { kind: "unreadable", name };
   // The newest LIMITS.importMessages messages, oldest first, 100 at a time while the event has time.
   const messages: FetchedMessage[] = [];
   let all = false;
@@ -154,7 +164,7 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
   } catch (error) {
     if (isBusy(error)) throw error;
     console.warn(`[helpdesk] import of ${channel}: ${error}`);
-    return fillTemplate(COPY.cantRead, { channel: where });
+    return { kind: "unreadable", name };
   }
   const before = (await ctx.kv.get<string[]>(trustKey(guild, channel))) ?? [];
   const people = new Set([...before, by.id, (await ctx.discord.getServer(guild)).owner]);
@@ -169,16 +179,25 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
   if (!synced.includes(channel) && synced.length < 10) await core.setSetting(guild, "syncChannels", [...synced, channel]);
   await ctx.kv.set(trustKey(guild, channel), [...people].slice(0, 100));
   const existing = (await allNotes(ctx, guild)).filter(note => note.source === "import" && note.source_channel === channel);
+  // History can see an edit before its event. Existing note sources still sync; a question's edit cannot start a note.
+  const edited = messages.filter(message => message.editedAt).map(message => message.id);
+  const erased = new Set((await ctx.sql.query<{ message_id: string }>(
+    `select message_id from helpdesk_questions where guild_id = ? and channel_id = ? and message_id in (select value from json_each(?))
+     and (prompt in ('edited', 'deleted') or message_id in (select value from json_each(?)))`,
+    guild, channel, JSON.stringify(messages.map(message => message.id)), JSON.stringify(edited)))
+    .map(row => row.message_id));
   const totals = { updated: 0, added: 0, removed: 0, used: 0, skipped: 0, pictures: 0, full: false };
   let more = false;
   for (const message of messages) {
     if (outOfRoom(core)) { more = true; break; }
+    const old = existing.filter(note => note.source_message === message.id);
+    if (erased.has(message.id) && !old.length) continue;
     const text = messageText(message.content, message.embeds);
     if (!message.author.bot && !people.has(message.author.id)) totals.skipped += text.trim() ? 1 : 0;
     else if (!text.trim()) totals.pictures += message.attachments?.length ? 1 : 0;
     else {
       const pieces = splitNotes(text);
-      const done = await syncMessage(ctx, guild, channel, message.id, pieces, existing.filter(note => note.source_message === message.id), message.author);
+      const done = await syncMessage(ctx, guild, channel, message.id, pieces, old, message.author);
       totals.updated += done.updated; totals.added += done.added; totals.removed += done.removed; totals.full ||= done.full;
       if (pieces.length) totals.used++;
     }
@@ -192,11 +211,18 @@ async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channe
     await removeNotes(ctx, guild, gone);
     totals.removed += gone.length;
   }
+  return { kind: "done", name, existing: existing.length > 0, ...totals, hidden, more };
+}
+
+/** The import command's words, also usable by a page. `where` is the channel mention. */
+export function importWords(core: HelpdeskCore, result: Imported, where: string): string {
+  if (result.kind === "staff") return named(core, fillTemplate(COPY.cantImportStaff, { channel: where }));
+  if (result.kind === "unreadable") return named(core, fillTemplate(COPY.cantRead, { channel: where }));
   // At the cap nothing was made, and the cap's own words say so.
-  const said = existing.length ? fillTemplate(COPY.reimported, { u: totals.updated, a: totals.added, r: totals.removed, channel: where })
-    : totals.added ? COPY.imported(totals.added, totals.used, where) : totals.used ? "" : fillTemplate(COPY.nothingUsable, { channel: where });
-  return [said, totals.skipped ? COPY.skipped(totals.skipped) : "", totals.pictures ? COPY.pictures(totals.pictures) : "", totals.full ? COPY.noteCap : "",
-    hidden ? fillTemplate(COPY.hiddenChannel, { channel: where }) : "", more ? COPY.importMore : ""].filter(Boolean).join("\n");
+  const said = result.existing ? fillTemplate(COPY.reimported, { u: result.updated, a: result.added, r: result.removed, channel: where })
+    : result.added ? COPY.imported(result.added, result.used, where) : result.used ? "" : fillTemplate(COPY.nothingUsable, { channel: where });
+  return named(core, [said, result.skipped ? COPY.skipped(result.skipped) : "", result.pictures ? COPY.pictures(result.pictures) : "", result.full ? COPY.noteCap : "",
+    result.hidden ? fillTemplate(COPY.hiddenChannel, { channel: where }) : "", result.more ? COPY.importMore : ""].filter(Boolean).join("\n"));
 }
 
 const sameTitle = (title: string) => clean({ title, body: "" }).title.toLowerCase();
@@ -274,7 +300,8 @@ export async function importCommand(event: CommandEvent, ctx: Ctx, core: Helpdes
   await ensureState(ctx, core, guild);
   // Discord or camel asking to wait: nothing is lost (what was made stays, and an import goes on where it left off), so
   // the person is asked to try again.
-  const said = await (file ? importFile(ctx, core, guild, file, event.user) : importChannel(ctx, core, guild, channel!, event.user))
+  const said = await (file ? importFile(ctx, core, guild, file, event.user)
+    : importChannel(ctx, core, guild, channel!, event.user).then(result => importWords(core, result, channelMention(channel!))))
     .catch(error => { if (isBusy(error)) return COPY.busy; throw error; });
   const tip = await tipFor(ctx, core, guild);
   await ctx.reply(privately(named(core, tip ? `${said}\n${tip}` : said)));
@@ -301,19 +328,21 @@ export async function syncPosted(event: MessageEvent, ctx: Ctx): Promise<void> {
 }
 
 /** An edit in a synced channel: its notes follow (or, by a trusted author, it makes some). */
-export async function syncEdited(event: MessageEditedEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+export async function syncEdited(event: MessageEditedEvent, ctx: Ctx, core: HelpdeskCore, existingOnly = false): Promise<void> {
   const guild = event.guild;
   if (!guild || !following(await core.settings(guild), event.channel)) return;
   const old = await notesFromMessage(ctx, guild, event.message.id);
-  if (!old.length && !(await trusted(ctx, guild, event.channel, event.user.id))) return;
+  if (!old.length && (existingOnly || !(await trusted(ctx, guild, event.channel, event.user.id)))) return;
   await syncMessage(ctx, guild, event.channel, event.message.id, splitNotes(messageText(event.message.content, event.message.embeds)), old, event.user);
 }
 
 /** Messages deleted in a synced channel: their notes go. */
-export async function syncDeleted(event: MessageDeletedEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+export async function syncDeleted(event: Pick<MessageDeletedEvent, "guild" | "channel" | "messages">, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  const messages = event.messages?.filter(Boolean);
+  if (!messages?.length) return;
   if (!(await core.settings(event.guild)).syncChannels.includes(event.channel)) return;
   const notes = await ctx.sql.query<{ id: number }>(
-    "select id from helpdesk_notes where guild_id = ? and source_message in (select value from json_each(?))", event.guild, JSON.stringify(event.messages));
+    "select id from helpdesk_notes where guild_id = ? and source_message in (select value from json_each(?))", event.guild, JSON.stringify(messages));
   await removeNotes(ctx, event.guild, notes.map(note => note.id));
 }
 

@@ -2,16 +2,17 @@
 // server has), a test that gives it to whoever runs setup (a role-order problem shows now, not on the first new
 // member), and the panel. 2. Hide the rest: guided steps in Discord's own screens (with CHANNELS the bot does most of
 // it, channels.ts), checked with the server's roles and channels when staff say it's done. 3. The staff channel.
-// Setup's buttons carry the id of whoever ran it (they had Manage Server): staff roles may not exist yet on day one.
+// Setup's buttons carry the id of whoever ran it, and each press checks they still have Manage Server: staff roles may
+// not exist yet on day one.
 // Also the daily safety check, which notices a gate whose #verify new people can't see.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutMessage } from "camel-bots";
-import { COLORS, channelMention, idParts, isBusy, privately, roleMention, type Timer } from "../core/index.ts";
+import { COLORS, channelMention, errorText, idParts, isBusy, privately, roleMention, type Timer } from "../core/index.ts";
 import { CHANNELS, DAY, GAME, GIVE_ALL_MAX, ROLE_CHANGES_PER_MINUTE, SAFETY_DAYS, SAFETY_GROWTH, TEXT } from "./config.ts";
 import type { VerificationCore, VerificationSettings } from "./settings.ts";
-import { countEvents, getServer, saveServer, type Server } from "./store.ts";
+import { EMPTY_SERVER, countEvents, getServer, saveServer, type Server } from "./store.ts";
 import { buttons, panelCard, type PanelMode } from "./views.ts";
 import { robloxApi } from "./roblox.ts";
-import { channelsCard, channelsClick, makeVerify, verifyChannelRights } from "./channels.ts";
+import { channelsCard, channelsClick, makeVerify, verifyChannelChanged, verifyChannelRights } from "./channels.ts";
 
 type InContainer = Exclude<LayoutComponent, { type: "container" }>;
 
@@ -54,7 +55,10 @@ export async function checklist(ctx: Ctx, core: VerificationCore, guild: string,
   return { layout: [{ type: "container", accentColor: COLORS.brand, components: parts }], ephemeral: true };
 }
 
-/** Setup's buttons and pickers: only the person who ran it may press them. */
+/**
+ * Setup's buttons and pickers: only the person who ran it may press them, and only while they have Manage Server (the
+ * click carries their permissions, free), so a manager demoted since can't use an old card.
+ */
 export async function setupClick(event: InteractionEvent, ctx: Ctx, core: VerificationCore): Promise<void> {
   const guild = event.guild;
   const [, step, caller] = idParts(event.customId);
@@ -63,19 +67,34 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Verifi
     await ctx.reply(privately(TEXT.notYourSetup));
     return;
   }
-  const edit = async (message: LayoutMessage) => (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message).then(() => undefined));
-  if (step === "here" || step === "make" || step === "use" || step === "role") return edit(await checklist(ctx, core, guild, caller, await stepOne(event, ctx, core, guild, step)));
-  if (step === "post") return edit(await checklist(ctx, core, guild, caller, [await postPanel(ctx, core, guild, event.channel)]));
+  if (!event.permissions?.some(permission => permission === "manageServer" || permission === "administrator")) {
+    await ctx.reply(privately(TEXT.setupNeedsManager));
+    return;
+  }
+  // The checklist drawn and shown again after the step: a step may have changed Discord (a role made, a panel posted),
+  // so any failure here is only logged and said, never the event's (a retry would make them twice).
+  const edit = (draw: () => Promise<LayoutMessage>) => showAfterChange(ctx, core, async () => {
+    const message = await draw();
+    await (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message));
+  });
+  if (step === "here" || step === "make" || step === "use" || step === "role") {
+    const notes = await stepOne(event, ctx, core, guild, step);
+    return edit(() => checklist(ctx, core, guild, caller, notes));
+  }
+  if (step === "post") {
+    const note = await postPanel(ctx, core, guild, event.channel);
+    return edit(() => checklist(ctx, core, guild, caller, [note]));
+  }
   if (step === "staff") {
     const channel = event.values?.[0];
     if (channel) await core.setSetting(guild, "staffChannel", channel);
-    return edit(await checklist(ctx, core, guild, caller, []));
+    return edit(() => checklist(ctx, core, guild, caller, []));
   }
   if (step === "how") {
     await ctx.reply(await stepTwoCard(ctx, core, guild, caller, []));
     return;
   }
-  if (step === "back") return edit(await stepTwoCard(ctx, core, guild, caller, []));
+  if (step === "back") return edit(() => stepTwoCard(ctx, core, guild, caller, []));
   if (step === "heads") {
     await ctx.reply(privately(TEXT.headsUpText));
     return;
@@ -83,29 +102,116 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Verifi
   if (step === "done") {
     const now = Date.now();
     const before = await getServer(ctx, guild);
+    // The warnings first, before anything is saved (ruling 62): Discord saying wait ticks nothing and says so, so the
+    // @everyone warning is never lost behind a ✅. They read only what step 2 doesn't change (hidden, the panel's channel).
+    let warnings: string[];
+    try {
+      warnings = await gateWarnings(ctx, guild, await core.settings(guild), { ...EMPTY_SERVER, ...before });
+    } catch (error) {
+      if (!isBusy(error)) throw error;
+      // Nothing changed, and the card keeps its I've done it button.
+      await ctx.reply(privately(TEXT.cantCheckNow)).catch(() => undefined);
+      return;
+    }
     // started_at is the gate's start, set the first time step 2 is done: pressing I've done it again must not make
     // people who joined since look like members from before setup.
-    const server = await saveServer(ctx, guild, { step2_at: now, ...((before?.step2_at ?? null) === null ? { started_at: now } : {}) });
+    await saveServer(ctx, guild, { step2_at: now, ...((before?.step2_at ?? null) === null ? { started_at: now } : {}) });
     await armCleanup(core, guild);
-    return edit(await checklist(ctx, core, guild, caller, await gateWarnings(ctx, guild, await core.settings(guild), server)));
+    return edit(() => checklist(ctx, core, guild, caller, warnings));
   }
-  if (step === "give") return edit(await stepTwoCard(ctx, core, guild, caller, [await giveEveryone(ctx, core, guild)]));
+  if (step === "give") {
+    const note = await giveEveryone(ctx, core, guild);
+    return edit(() => stepTwoCard(ctx, core, guild, caller, [note]));
+  }
   // With CHANNELS: Keep these open, Hide picked channels instead, its preview, Hide them, Undo.
   if (CHANNELS) {
     const done = await channelsClick(event, ctx, core, guild, step, caller);
-    await edit(done.card ?? (await stepTwoCard(ctx, core, guild, caller, done.notes)));
+    await edit(async () => done.card ?? (await stepTwoCard(ctx, core, guild, caller, done.notes)));
   }
 }
 
-/** Why a role can't be the Verified (or an Also give) role, in plain words: it would hand out staff powers, or an
- * integration manages it. Null when it's fine (or one the bot can't read, where the give test catches what it can't do). */
-export async function roleRefusal(ctx: Ctx, core: VerificationCore, guild: string, role: string): Promise<string | null> {
-  if ((await core.staffRoles(guild)).includes(role)) return TEXT.roleIsStaff(roleMention(role));
-  const found = (await ctx.discord.listRoles(guild)).find(entry => entry.id === role);
+/**
+ * A setup card drawn and shown after a setup step (ruling 59): any failure there, busy or not, is logged and never
+ * fails the event, so a retry makes nothing twice; they're told the step is kept instead.
+ */
+async function showAfterChange(ctx: Ctx, core: VerificationCore, show: () => Promise<unknown>): Promise<void> {
+  try {
+    await show();
+  } catch (error) {
+    core.log("the setup card wasn't shown again:", errorText(error));
+    await ctx.reply(privately(TEXT.setupSaved)).catch(() => undefined);
+  }
+}
+
+/** Powers a role verification gives must not carry: they make whoever has them staff here (staff.ts), or more. */
+const STAFF_POWERS: readonly string[] = ["kick", "timeout", "manageMessages", "manageRoles", "manageChannels"];
+
+/** Why a role can't be the Verified, an Also give or the Unverified role, in plain words: it would hand out staff
+ * powers, or an integration manages it. Null when it's fine (or one the bot can't read, where the give test catches what
+ * it can't do). */
+export async function roleProblem(ctx: Ctx, core: VerificationCore, guild: string, role: string): Promise<{ why: "staff" | "managed" | "strong" | "powers"; name: string | null } | null> {
+  const staff = (await core.staffRoles(guild)).includes(role);
+  // A staff role is refused even when the roles can't be read (its name is then unknown).
+  let roles: Awaited<ReturnType<Ctx["discord"]["listRoles"]>> = [];
+  try { roles = await ctx.discord.listRoles(guild); } catch (error) { if (!staff || isBusy(error)) throw error; }
+  const found = roles.find(entry => entry.id === role);
+  const name = found?.name ?? null;
+  if (staff) return { why: "staff", name };
   if (!found) return null;
-  if (found.managed) return TEXT.roleManaged(roleMention(role));
-  if (found.permissions.some(permission => permission === "administrator" || permission === "ban" || permission === "manageServer")) return TEXT.roleTooStrong(roleMention(role));
+  if (found.managed) return { why: "managed", name };
+  if (found.permissions.some(permission => permission === "administrator" || permission === "ban" || permission === "manageServer")) return { why: "strong", name };
+  if (found.permissions.some(permission => STAFF_POWERS.includes(permission))) return { why: "powers", name };
   return null;
+}
+
+export async function roleRefusal(ctx: Ctx, core: VerificationCore, guild: string, role: string): Promise<string | null> {
+  const problem = await roleProblem(ctx, core, guild, role);
+  if (!problem) return null;
+  const mention = roleMention(role);
+  return problem.why === "staff" ? TEXT.roleIsStaff(mention) : problem.why === "managed" ? TEXT.roleManaged(mention) : problem.why === "powers" ? TEXT.roleStaffPowers(mention) : TEXT.roleTooStrong(mention);
+}
+
+/**
+ * What a settings change does, for /settings and the page's settings method alike: the panel follows its words and
+ * kind, a Verified, Also give or Unverified role with staff powers (or that is a staff role) is undone, staff roles that
+ * include one of those are a problem until they don't, and with CHANNELS the verify channel's hiding.
+ */
+export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: VerificationCore): Promise<void> {
+  const panel = ["panelMessage", "robloxRequired", "minecraftRequired"] as const;
+  if (changed.some(key => (panel as readonly string[]).includes(key))) await editPanel(ctx, core, guild);
+  const given = changed.some(key => (GIVEN as readonly string[]).includes(key));
+  if (given) await refuseStrongRoles(ctx, core, guild);
+  // /settings' General page can save staff roles that include one of these, and core takes them: said, not undone.
+  if (given || changed.includes("core.staffRoles")) await staffOverlap(core, guild);
+  if (CHANNELS && changed.some(key => key === "hideVerify" || key === "core.staffRoles")) await verifyChannelChanged(ctx, core, guild);
+}
+
+/** The roles a pass (or, for the Unverified role, a join) hands out: none of them may be a staff role. */
+const GIVEN = ["verifiedRole", "alsoGive", "unverifiedRole"] as const;
+
+/** Which of the roles verification gives is one of `staff` (the Verified role first), or null. No Discord read. */
+export function overlapOf(settings: VerificationSettings, staff: readonly string[]): (typeof GIVEN)[number] | null {
+  if (settings.verifiedRole && staff.includes(settings.verifiedRole)) return "verifiedRole";
+  if (settings.alsoGive.some(role => staff.includes(role))) return "alsoGive";
+  if (settings.unverifiedRole && staff.includes(settings.unverifiedRole)) return "unverifiedRole";
+  return null;
+}
+
+/**
+ * General's staff roles against the roles verification gives: a problem (on /settings and the page) while they share
+ * one, so everyone who verifies counts as staff, cleared once they don't. The words for it: TEXT.staffOverlap.
+ */
+export async function staffOverlap(core: VerificationCore, guild: string): Promise<string | null> {
+  const which = overlapOf(await core.settings(guild), await core.staffRoles(guild));
+  const text = which ? TEXT.staffOverlap(TEXT.overlap[which]) : null;
+  await core.problem(guild, "staff-roles", text);
+  return text;
+}
+
+/** /settings' Recheck on one of verification's problems: staff roles are checked again now; the rest, as core says. */
+export async function recheck(guild: string, purpose: string, _ctx: Ctx, core: VerificationCore): Promise<string> {
+  if (purpose !== "staff-roles") return TEXT.recheckLater;
+  return (await staffOverlap(core, guild)) ?? TEXT.recheckFixed;
 }
 
 /**
@@ -126,6 +232,12 @@ export async function refuseStrongRoles(ctx: Ctx, core: VerificationCore, guild:
     else keep.push(role);
   }
   if (keep.length !== settings.alsoGive.length) await core.setSetting(guild, "alsoGive", keep);
+  // The Unverified role goes to everyone who joins, raiders too.
+  const unverified = settings.unverifiedRole ? await roleRefusal(ctx, core, guild, settings.unverifiedRole) : null;
+  if (unverified) {
+    said ??= unverified;
+    await core.setSetting(guild, "unverifiedRole", null);
+  }
   if (said) await core.problem(guild, "verified-role", said);
 }
 
@@ -147,7 +259,20 @@ async function stepOne(event: InteractionEvent, ctx: Ctx, core: VerificationCore
       core.log("couldn't make the Verified role:", String(error));
       return [TEXT.testRefused("@Verified")];
     }
+    // Kept at once (View Channels only, so never refused below): the next press uses it, never a second one.
+    await core.setSetting(guild, "verifiedRole", role);
   }
+  // From here a step may have changed Discord (the role made or given, #verify made, the panel posted): a failure, a
+  // busy Discord's too, stops here with what's done kept, and the next press goes on from there.
+  try {
+    return await stepOneRest(event, ctx, core, guild, step, role, picked, notes);
+  } catch (error) {
+    core.log("setup stopped partway:", errorText(error));
+    return [...notes, TEXT.setupStopped];
+  }
+}
+
+async function stepOneRest(event: InteractionEvent, ctx: Ctx, core: VerificationCore, guild: string, step: string, role: string, picked: string | undefined, notes: string[]): Promise<string[]> {
   // A role that can manage the server or ban people (or one an integration manages) would hand that to everyone who
   // passes: refuse it before anything is stored or given.
   const refusal = await roleRefusal(ctx, core, guild, role);
@@ -180,7 +305,9 @@ async function stepOne(event: InteractionEvent, ctx: Ctx, core: VerificationCore
     const done = await verifyChannelRights(ctx, core, guild, channel, await core.settings(guild));
     if (!done) return [...notes, TEXT.needManageChannels(core.command("setup"))];
   }
-  notes.push(await postPanel(ctx, core, guild, channel));
+  // Pressed again (a card that wasn't redrawn, a retry): the panel already here isn't posted twice. Post again does that.
+  const kept = await getServer(ctx, guild);
+  notes.push(kept?.panel_message && kept.panel_channel === channel ? TEXT.panelAlready : await postPanel(ctx, core, guild, channel));
   await saveServer(ctx, guild, { setup_by: event.user.id, ...(CHANNELS && step === "make" ? { made_channel: 1 } : {}) });
   await armCleanup(core, guild);
   return notes;
@@ -193,7 +320,7 @@ export function panelMode(core: VerificationCore, settings: VerificationSettings
 }
 
 /** Post the panel in `channel` (the event's), and keep it: a gate's start too, when there was none. */
-async function postPanel(ctx: Ctx, core: VerificationCore, guild: string, channel: string): Promise<string> {
+export async function postPanel(ctx: Ctx, core: VerificationCore, guild: string, channel: string): Promise<string> {
   const settings = await core.settings(guild);
   const info = await ctx.discord.getServer(guild);
   try {

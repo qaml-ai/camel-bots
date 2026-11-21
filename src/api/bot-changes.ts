@@ -23,6 +23,7 @@ export type BotChangeKind =
   | "created" | "renamed" | "description" | "picture" | "voice" | "paused" | "resumed" | "schedule_resumed"
   // Its look in Discord's servers on Camel's app (display name, About me, avatar, banner; the name only by value), or cleared.
   | "look"
+  | "picture_uploaded" | "picture_removed"
   // Its own Discord app: moved onto one or back to Camel's, the app's profile (picture, banner, About me, presence),
   // a new token (never the token), its settings (client secret set or removed, never the secret; intents turned on),
   // the app removed from under it.
@@ -30,13 +31,19 @@ export type BotChangeKind =
   // A server's live settings (names only), its safety limits, secrets (names only), webhooks (names only, never their
   // URLs), the made-with line.
   | "settings" | "safety_limits" | "secret_set" | "secret_removed" | "webhook_added" | "webhook_rotated" | "webhook_removed" | "made_with"
+  | "server_commands" | "server_forms"
   // Where it runs.
   | "channel_added" | "channel_removed"
   | "public_link_on" | "public_link_off" | "public_link_code" | "public_server_removed" | "public_text"
   // Its code: saved (its hash, never the code), released, rolled back, a version's label.
   | "code_saved" | "released" | "rolled_back" | "version_label"
   // Sharing (src/api/sharing.ts): on and off, named invites made and cancelled, editors joining, removed and leaving.
-  | "shared" | "unshared" | "invite_made" | "invite_cancelled" | "editor_joined" | "editor_removed" | "editor_left";
+  | "shared" | "unshared" | "invite_made" | "invite_cancelled" | "editor_joined" | "editor_removed" | "editor_left"
+  // Banned and unbanned by the camelBots team (src/app/bans.ts): the team's reason stays in the detail, never shown to its owner.
+  | "banned" | "unbanned"
+  // The team put back database steps its live version dropped (src/app/migration-repair.ts), as a new version; the
+  // team's reason stays in the detail, never shown to its owner.
+  | "migrations_restored";
 
 export const BOT_CHANGES_RETENTION_DAYS = 90;
 /** The longest string a detail keeps, and the most entries of a list. */
@@ -235,6 +242,7 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
 }): Record<string, unknown> {
   const where = () => ({ server: typeof detail.guild === "string" ? names.server : undefined });
   switch (kind) {
+    case "picture_uploaded": case "picture_removed": return only({ ...where(), id: typeof detail.id === "string" ? detail.id : undefined, preview: on(detail.preview) });
     case "public_text": return only({ kind: detail.kind === "terms" || detail.kind === "privacy" ? detail.kind : undefined,
       chars: typeof detail.chars === "number" ? detail.chars : undefined, reset: on(detail.reset) });
     case "created": return only({ name: typeof detail.name === "string" ? detail.name : undefined });
@@ -257,6 +265,7 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
     });
     // `manager`: someone who manages that server changed it there (Server settings), not its owner or an editor.
     case "settings": return only({ ...where(), fields: strings(detail.fields).map(key => names.labels[key] ?? key), reset: on(detail.reset), manager: on(detail.rights === "manager") });
+    case "server_commands": case "server_forms": return { ...where(), names: strings(detail.names) };
     case "safety_limits": return only({ raised: typeof detail.raised === "string" ? detail.raised : undefined });
     // Secret names are the owner's alone, as in Settings.
     case "secret_set": case "secret_removed": return only({ secret: names.owner && typeof detail.name === "string" ? detail.name : undefined });
@@ -271,6 +280,8 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
       again: on(detail.again), heal: on(detail.heal), templateUpdate: on(detail.templateUpdate),
     });
     case "rolled_back": return only({ version: typeof detail.version === "number" ? detail.version : undefined, copyOf: typeof detail.copyOf === "number" ? detail.copyOf : undefined });
+    // The team's: its version and that it was the team's, never its reason.
+    case "migrations_restored": return only({ version: typeof detail.version === "number" ? detail.version : undefined, byTeam: true });
     // A label of null: its name was removed.
     case "version_label": return only({ version: typeof detail.version === "number" ? detail.version : undefined, label: typeof detail.label === "string" ? detail.label : null });
     case "unshared": return only({ editors: typeof detail.editors === "number" ? detail.editors : undefined });

@@ -1,0 +1,2514 @@
+{
+  "module": "counting",
+  "recordedAt": 1795047247712,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "counting",
+    "title": {
+      "lit": "Counting"
+    },
+    "order": 31,
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "counting_overview",
+        "args": {}
+      },
+      {
+        "name": "counting_people",
+        "args": {
+          "order": {
+            "lit": "counts"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      }
+    ],
+    "methods": [
+      "counting_channel",
+      "counting_rule",
+      "counting_set"
+    ],
+    "configKeys": [],
+    "sourceHash": "c6ff4dcf17c8344e",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Counting"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 31
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Start counting"
+            },
+            "icon": {
+              "lit": "hash"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "setup"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "lit": "Pick the channel where members count. The bot posts how it works there. A channel with no count starts from 1."
+                }
+              ]
+            },
+            {
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "counting_channel"
+                },
+                "submit": {
+                  "lit": "Start counting"
+                }
+              },
+              "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "counting_channel"
+                    },
+                    "label": {
+                      "lit": "Counting channel"
+                    },
+                    "type": {
+                      "lit": "channel"
+                    },
+                    "channelTypes": {
+                      "lit": [
+                        "text"
+                      ]
+                    },
+                    "required": {
+                      "lit": true
+                    },
+                    "hint": {
+                      "lit": "The bot must be able to see the channel, send messages and add reactions there."
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            },
+            "unless": {
+              "data": 0,
+              "path": [
+                "setup"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "The count"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "current"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "hash"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "next_line"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Best run"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "best"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "trophy"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "best_line"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Saves"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "saves"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "shield"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "saves_line"
+                  ]
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "saves_on"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Counters"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "people"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "users"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "people_line"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Progress",
+          "p": {
+            "label": {
+              "lit": "To the best run"
+            },
+            "value": {
+              "data": 0,
+              "path": [
+                "current"
+              ]
+            },
+            "max": {
+              "data": 0,
+              "path": [
+                "best"
+              ]
+            },
+            "hint": {
+              "data": 0,
+              "path": [
+                "record_line"
+              ]
+            },
+            "icon": {
+              "lit": "target"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "chasing"
+              ]
+            }
+          }
+        },
+        {
+          "t": "Tabs",
+          "p": {
+            "unless": {
+              "data": 0,
+              "path": [
+                "setup"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Rules"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Something needs fixing"
+                    },
+                    "tone": {
+                      "lit": "warning"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "problem_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "problem_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Where people count"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "format": {
+                          "lit": "channel"
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "channel"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "last_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "last_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Rules"
+                    },
+                    "icon": {
+                      "lit": "scroll-text"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Take turns"
+                        },
+                        "hint": {
+                          "lit": "Nobody counts twice in a row. Someone else has to count in between."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "turns"
+                          ]
+                        },
+                        "action": {
+                          "lit": "counting_rule"
+                        },
+                        "args": {
+                          "args": {
+                            "rule": {
+                              "lit": "turns"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "A wrong number starts again from 1"
+                        },
+                        "hint": {
+                          "lit": "Turn it off and wrong numbers are ignored. The count stays."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "resets"
+                          ]
+                        },
+                        "action": {
+                          "lit": "counting_rule"
+                        },
+                        "args": {
+                          "args": {
+                            "rule": {
+                              "lit": "resets"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Saves"
+                        },
+                        "hint": {
+                          "data": 0,
+                          "path": [
+                            "saves_hint"
+                          ]
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "saves_setting"
+                          ]
+                        },
+                        "disabled": {
+                          "data": 0,
+                          "path": [
+                            "saves_locked"
+                          ]
+                        },
+                        "action": {
+                          "lit": "counting_rule"
+                        },
+                        "args": {
+                          "args": {
+                            "rule": {
+                              "lit": "saves"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "React to right numbers"
+                        },
+                        "hint": {
+                          "lit": "A check mark on each right number. Records and mistakes always get one."
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "react"
+                          ]
+                        },
+                        "action": {
+                          "lit": "counting_rule"
+                        },
+                        "args": {
+                          "args": {
+                            "rule": {
+                              "lit": "react"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Move counting"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Each channel keeps its own count. A channel with no count starts from 1. Everyone keeps their numbers on the leaderboard."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "counting_channel"
+                        },
+                        "submit": {
+                          "lit": "Move counting"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "counting_channel"
+                            },
+                            "label": {
+                              "lit": "New counting channel"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text"
+                              ]
+                            },
+                            "required": {
+                              "lit": true
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Stop counting"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "counting_channel"
+                        },
+                        "args": {
+                          "args": {
+                            "off": {
+                              "lit": true
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Turn counting off"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "confirm": {
+                          "lit": "Members can't count until you pick a channel again. The count and leaderboard are kept."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Turn counting off?"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Counters"
+                }
+              },
+              "c": [
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "search": {
+                      "lit": "Search by name"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "order",
+                          "label": "Sort by",
+                          "choices": [
+                            {
+                              "label": "Most numbers",
+                              "value": "counts"
+                            },
+                            {
+                              "label": "Most mistakes",
+                              "value": "mistakes"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "place",
+                          "label": "#",
+                          "format": "number"
+                        },
+                        {
+                          "key": "name",
+                          "label": "Member",
+                          "avatar": "avatar"
+                        },
+                        {
+                          "key": "counts",
+                          "label": "Numbers",
+                          "format": "number"
+                        },
+                        {
+                          "key": "mistakes",
+                          "label": "Mistakes",
+                          "format": "number"
+                        },
+                        {
+                          "key": "right",
+                          "label": "Right answers",
+                          "format": "percent"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No counters match this view. Numbers members type in the counting channel show up here."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Fix the count"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "lit": "Use this when the count is wrong, like after the bot was offline. Anyone can count next."
+                    }
+                  ]
+                },
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "counting_set"
+                    },
+                    "label": {
+                      "lit": "Set the count"
+                    },
+                    "confirm": {
+                      "lit": "The best run never goes down. A number above it becomes the new best."
+                    },
+                    "submit": {
+                      "lit": "Set the count"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "title": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Set the count"
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "set_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "number"
+                        },
+                        "label": {
+                          "lit": "The last number counted"
+                        },
+                        "type": {
+                          "lit": "number"
+                        },
+                        "min": {
+                          "lit": 0
+                        },
+                        "max": {
+                          "lit": 10000000
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "default": {
+                          "data": 0,
+                          "path": [
+                            "current"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Start over"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "counting_set"
+                        },
+                        "args": {
+                          "args": {
+                            "number": {
+                              "lit": 0
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Start again from 1"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "confirm": {
+                          "lit": "The count goes back to 0, so the next number is 1. The best run and the leaderboard stay."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Start the count again?"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "search": [
+    "mika",
+    "zzzz"
+  ],
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000041",
+        "name": "rules",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000042",
+        "name": "games",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000043",
+        "name": "announcements",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000044",
+        "name": "events",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000045",
+        "name": "clips",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000046",
+        "name": "town-hall",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000047",
+        "name": "staff-lounge",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000048",
+        "name": "counting",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000049",
+        "name": "join-log",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000021",
+        "name": "Lounge",
+        "kind": "voice",
+        "category": null
+      },
+      {
+        "id": "200000000000000050",
+        "name": "Game night",
+        "kind": "voice",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      },
+      {
+        "id": "400000000000000951",
+        "name": "Server Booster",
+        "color": 16023551
+      },
+      {
+        "id": "400000000000000952",
+        "name": "Giveaway Host",
+        "color": 3066993
+      },
+      {
+        "id": "400000000000000956",
+        "name": "VIP",
+        "color": 15844367
+      }
+    ],
+    "members": [
+      {
+        "id": "218340561972840000",
+        "name": "Mika",
+        "username": "mika",
+        "avatar": null
+      },
+      {
+        "id": "218340561972847919",
+        "name": "Rowan",
+        "username": "rowan",
+        "avatar": null
+      },
+      {
+        "id": "218340561972855838",
+        "name": "Ada Lin",
+        "username": "ada_lin",
+        "avatar": null
+      },
+      {
+        "id": "218340561972863757",
+        "name": "Noor",
+        "username": "noor",
+        "avatar": null
+      },
+      {
+        "id": "218340561972871676",
+        "name": "Kai",
+        "username": "kai",
+        "avatar": null
+      },
+      {
+        "id": "218340561972879595",
+        "name": "Jun Park",
+        "username": "jun_park",
+        "avatar": null
+      },
+      {
+        "id": "218340561972887514",
+        "name": "Priya",
+        "username": "priya",
+        "avatar": null
+      },
+      {
+        "id": "218340561972895433",
+        "name": "Theo",
+        "username": "theo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972903352",
+        "name": "Lena",
+        "username": "lena",
+        "avatar": null
+      },
+      {
+        "id": "218340561972911271",
+        "name": "Sam",
+        "username": "sam",
+        "avatar": null
+      },
+      {
+        "id": "218340561972919190",
+        "name": "Yuki",
+        "username": "yuki",
+        "avatar": null
+      },
+      {
+        "id": "218340561972927109",
+        "name": "Ezra",
+        "username": "ezra",
+        "avatar": null
+      },
+      {
+        "id": "218340561972935028",
+        "name": "Mateo",
+        "username": "mateo",
+        "avatar": null
+      },
+      {
+        "id": "218340561972942947",
+        "name": "Inès",
+        "username": "inès",
+        "avatar": null
+      },
+      {
+        "id": "218340561972950866",
+        "name": "Oskar",
+        "username": "oskar",
+        "avatar": null
+      },
+      {
+        "id": "218340561972958785",
+        "name": "Hana",
+        "username": "hana",
+        "avatar": null
+      },
+      {
+        "id": "218340561972966704",
+        "name": "Felix",
+        "username": "felix",
+        "avatar": null
+      },
+      {
+        "id": "218340561972974623",
+        "name": "Zoë",
+        "username": "zoë",
+        "avatar": null
+      },
+      {
+        "id": "218340561972982542",
+        "name": "Ravi",
+        "username": "ravi",
+        "avatar": null
+      },
+      {
+        "id": "218340561972990461",
+        "name": "Nia",
+        "username": "nia",
+        "avatar": null
+      },
+      {
+        "id": "218340561972998380",
+        "name": "Ola",
+        "username": "ola",
+        "avatar": null
+      },
+      {
+        "id": "218340561973006299",
+        "name": "Bea",
+        "username": "bea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973014218",
+        "name": "Leo",
+        "username": "leo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973022137",
+        "name": "Iris",
+        "username": "iris",
+        "avatar": null
+      },
+      {
+        "id": "218340561973030056",
+        "name": "Tomás",
+        "username": "tomás",
+        "avatar": null
+      },
+      {
+        "id": "218340561973037975",
+        "name": "Amara",
+        "username": "amara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973045894",
+        "name": "Finn",
+        "username": "finn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973053813",
+        "name": "Sora",
+        "username": "sora",
+        "avatar": null
+      },
+      {
+        "id": "218340561973061732",
+        "name": "Dax",
+        "username": "dax",
+        "avatar": null
+      },
+      {
+        "id": "218340561973069651",
+        "name": "Elif",
+        "username": "elif",
+        "avatar": null
+      },
+      {
+        "id": "218340561973077570",
+        "name": "Bianca",
+        "username": "bianca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973085489",
+        "name": "Cole",
+        "username": "cole",
+        "avatar": null
+      },
+      {
+        "id": "218340561973093408",
+        "name": "Dina",
+        "username": "dina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973101327",
+        "name": "Emeka",
+        "username": "emeka",
+        "avatar": null
+      },
+      {
+        "id": "218340561973109246",
+        "name": "Freya",
+        "username": "freya",
+        "avatar": null
+      },
+      {
+        "id": "218340561973117165",
+        "name": "Gus",
+        "username": "gus",
+        "avatar": null
+      },
+      {
+        "id": "218340561973125084",
+        "name": "Hiro",
+        "username": "hiro",
+        "avatar": null
+      },
+      {
+        "id": "218340561973133003",
+        "name": "Isla",
+        "username": "isla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973140922",
+        "name": "Jonas",
+        "username": "jonas",
+        "avatar": null
+      },
+      {
+        "id": "218340561973148841",
+        "name": "Kira",
+        "username": "kira",
+        "avatar": null
+      },
+      {
+        "id": "218340561973156760",
+        "name": "Luca",
+        "username": "luca",
+        "avatar": null
+      },
+      {
+        "id": "218340561973164679",
+        "name": "Mina",
+        "username": "mina",
+        "avatar": null
+      },
+      {
+        "id": "218340561973172598",
+        "name": "Nate",
+        "username": "nate",
+        "avatar": null
+      },
+      {
+        "id": "218340561973180517",
+        "name": "Orla",
+        "username": "orla",
+        "avatar": null
+      },
+      {
+        "id": "218340561973188436",
+        "name": "Pia",
+        "username": "pia",
+        "avatar": null
+      },
+      {
+        "id": "218340561973196355",
+        "name": "Quinn",
+        "username": "quinn",
+        "avatar": null
+      },
+      {
+        "id": "218340561973204274",
+        "name": "Rhea",
+        "username": "rhea",
+        "avatar": null
+      },
+      {
+        "id": "218340561973212193",
+        "name": "Soren",
+        "username": "soren",
+        "avatar": null
+      },
+      {
+        "id": "218340561973220112",
+        "name": "Tess",
+        "username": "tess",
+        "avatar": null
+      },
+      {
+        "id": "218340561973228031",
+        "name": "Uri",
+        "username": "uri",
+        "avatar": null
+      },
+      {
+        "id": "218340561973235950",
+        "name": "Vera",
+        "username": "vera",
+        "avatar": null
+      },
+      {
+        "id": "218340561973243869",
+        "name": "Wes",
+        "username": "wes",
+        "avatar": null
+      },
+      {
+        "id": "218340561973251788",
+        "name": "Xena",
+        "username": "xena",
+        "avatar": null
+      },
+      {
+        "id": "218340561973259707",
+        "name": "Yara",
+        "username": "yara",
+        "avatar": null
+      },
+      {
+        "id": "218340561973267626",
+        "name": "Zed",
+        "username": "zed",
+        "avatar": null
+      },
+      {
+        "id": "218340561973275545",
+        "name": "Alma",
+        "username": "alma",
+        "avatar": null
+      },
+      {
+        "id": "218340561973283464",
+        "name": "Bruno",
+        "username": "bruno",
+        "avatar": null
+      },
+      {
+        "id": "218340561973291383",
+        "name": "Cleo",
+        "username": "cleo",
+        "avatar": null
+      },
+      {
+        "id": "218340561973299302",
+        "name": "Dev",
+        "username": "dev",
+        "avatar": null
+      },
+      {
+        "id": "218340561973307221",
+        "name": "Eden",
+        "username": "eden",
+        "avatar": null
+      }
+    ],
+    "emojis": [
+      {
+        "id": "500000000000000001",
+        "name": "camel",
+        "animated": false
+      },
+      {
+        "id": "500000000000000002",
+        "name": "gg",
+        "animated": false
+      },
+      {
+        "id": "500000000000000003",
+        "name": "party",
+        "animated": true
+      }
+    ]
+  },
+  "access": {
+    "data": {
+      "counting_overview": "guildAdmin",
+      "counting_people": "guildAdmin"
+    },
+    "methods": {
+      "counting_channel": "guildAdmin",
+      "counting_rule": "guildAdmin",
+      "counting_set": "guildAdmin"
+    }
+  },
+  "empty": {
+    "counting_overview": {
+      "setup": true,
+      "current": 0,
+      "best": 0,
+      "saves": 0,
+      "people": 0,
+      "runs": 0,
+      "chasing": false,
+      "turns": true,
+      "resets": true,
+      "saves_setting": true,
+      "saves_locked": false,
+      "react": true,
+      "saves_on": true,
+      "next_line": "1 is next.",
+      "best_line": "Nobody has counted yet.",
+      "saves_line": "One per 100 numbers.",
+      "people_line": "Counted at least once.",
+      "record_line": "1 more to beat it.",
+      "saves_hint": "Every 100 numbers earns a save, 3 at most. A mistake uses one instead of starting again.",
+      "set_line": "It's at 0 now, so the next number is 1."
+    },
+    "counting_people": {
+      "rows": [],
+      "total": 0
+    }
+  },
+  "answers": [
+    {
+      "name": "counting_overview",
+      "args": {},
+      "value": {
+        "setup": false,
+        "channel": "200000000000000048",
+        "current": 1234,
+        "best": 1500,
+        "saves": 2,
+        "people": 60,
+        "runs": 17,
+        "next_line": "1,235 is next.",
+        "best_line": "Reached 1 week ago.",
+        "saves_line": "One per 100 numbers.",
+        "people_line": "Counted at least once.",
+        "record_line": "267 more to beat it.",
+        "last_line": "Last counted by Priya, 4 minutes ago.",
+        "chasing": true,
+        "turns": true,
+        "resets": true,
+        "saves_setting": true,
+        "react": true,
+        "saves_on": true,
+        "saves_locked": false,
+        "saves_hint": "Every 100 numbers earns a save, 3 at most. A mistake uses one instead of starting again.",
+        "set_line": "It's at 1,234 now, so the next number is 1,235.",
+        "problem_line": "The bot can't add reactions in the counting channel. Give the bot's role Add Reactions there in the channel's settings."
+      },
+      "mentions": {
+        "channels": {
+          "200000000000000048": "counting"
+        }
+      }
+    },
+    {
+      "name": "counting_people",
+      "args": {
+        "limit": 25,
+        "order": "counts",
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972840000",
+            "user_id": "218340561972840000",
+            "place": 1,
+            "name": "Mika",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 520,
+            "mistakes": 5,
+            "right": 0.99
+          },
+          {
+            "id": "218340561972847919",
+            "user_id": "218340561972847919",
+            "place": 2,
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 475,
+            "mistakes": 19,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972855838",
+            "user_id": "218340561972855838",
+            "place": 3,
+            "name": "Ada Lin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 424,
+            "mistakes": 15,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972863757",
+            "user_id": "218340561972863757",
+            "place": 4,
+            "name": "Noor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 389,
+            "mistakes": 12,
+            "right": 0.97
+          },
+          {
+            "id": "218340561972871676",
+            "user_id": "218340561972871676",
+            "place": 5,
+            "name": "Kai",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 347,
+            "mistakes": 9,
+            "right": 0.97
+          },
+          {
+            "id": "218340561972879595",
+            "user_id": "218340561972879595",
+            "place": 6,
+            "name": "Jun Park",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 309,
+            "mistakes": 6,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972887514",
+            "user_id": "218340561972887514",
+            "place": 7,
+            "name": "Priya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 285,
+            "mistakes": 4,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972895433",
+            "user_id": "218340561972895433",
+            "place": 8,
+            "name": "Theo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 254,
+            "mistakes": 3,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972903352",
+            "user_id": "218340561972903352",
+            "place": 9,
+            "name": "Lena",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 225,
+            "mistakes": 9,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972911271",
+            "user_id": "218340561972911271",
+            "place": 10,
+            "name": "Sam",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 209,
+            "mistakes": 7,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972919190",
+            "user_id": "218340561972919190",
+            "place": 11,
+            "name": "Yuki",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 185,
+            "mistakes": 6,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972927109",
+            "user_id": "218340561972927109",
+            "place": 12,
+            "name": "Ezra",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 163,
+            "mistakes": 4,
+            "right": 0.97
+          },
+          {
+            "id": "218340561972935028",
+            "user_id": "218340561972935028",
+            "place": 13,
+            "name": "Mateo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 154,
+            "mistakes": 3,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972942947",
+            "user_id": "218340561972942947",
+            "place": 14,
+            "name": "Inès",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 135,
+            "mistakes": 2,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972950866",
+            "user_id": "218340561972950866",
+            "place": 15,
+            "name": "Oskar",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 129,
+            "mistakes": 1,
+            "right": 0.99
+          },
+          {
+            "id": "218340561972958785",
+            "user_id": "218340561972958785",
+            "place": 16,
+            "name": "Hana",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 113,
+            "mistakes": 5,
+            "right": 0.95
+          },
+          {
+            "id": "218340561972966704",
+            "user_id": "218340561972966704",
+            "place": 17,
+            "name": "Felix",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 98,
+            "mistakes": 3,
+            "right": 0.97
+          },
+          {
+            "id": "218340561972974623",
+            "user_id": "218340561972974623",
+            "place": 18,
+            "name": "Zoë",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 96,
+            "mistakes": 3,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972982542",
+            "user_id": "218340561972982542",
+            "place": 19,
+            "name": "Ravi",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 83,
+            "mistakes": 2,
+            "right": 0.97
+          },
+          {
+            "id": "218340561972990461",
+            "user_id": "218340561972990461",
+            "place": 20,
+            "name": "Nia",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 71,
+            "mistakes": 1,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972998380",
+            "user_id": "218340561972998380",
+            "place": 21,
+            "name": "Ola",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 71,
+            "mistakes": 1,
+            "right": 0.98
+          },
+          {
+            "id": "218340561973006299",
+            "user_id": "218340561973006299",
+            "place": 22,
+            "name": "Bea",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 61,
+            "mistakes": 1,
+            "right": 0.98
+          },
+          {
+            "id": "218340561973022137",
+            "user_id": "218340561973022137",
+            "place": 23,
+            "name": "Iris",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 53,
+            "mistakes": 2,
+            "right": 0.96
+          },
+          {
+            "id": "218340561973014218",
+            "user_id": "218340561973014218",
+            "place": 24,
+            "name": "Leo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 51,
+            "mistakes": 2,
+            "right": 0.96
+          },
+          {
+            "id": "218340561973037975",
+            "user_id": "218340561973037975",
+            "place": 25,
+            "name": "Amara",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 47,
+            "mistakes": 1,
+            "right": 0.97
+          }
+        ],
+        "total": 60
+      }
+    },
+    {
+      "name": "counting_people",
+      "args": {
+        "limit": 25,
+        "order": "counts",
+        "page": 2
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561973030056",
+            "user_id": "218340561973030056",
+            "place": 26,
+            "name": "Tomás",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 44,
+            "mistakes": 1,
+            "right": 0.97
+          },
+          {
+            "id": "218340561973045894",
+            "user_id": "218340561973045894",
+            "place": 27,
+            "name": "Finn",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 40,
+            "mistakes": 1,
+            "right": 0.97
+          },
+          {
+            "id": "218340561973061732",
+            "user_id": "218340561973061732",
+            "place": 28,
+            "name": "Dax",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 36,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973053813",
+            "user_id": "218340561973053813",
+            "place": 29,
+            "name": "Sora",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 32,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973069651",
+            "user_id": "218340561973069651",
+            "place": 30,
+            "name": "Elif",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 29,
+            "mistakes": 1,
+            "right": 0.96
+          },
+          {
+            "id": "218340561973085489",
+            "user_id": "218340561973085489",
+            "place": 31,
+            "name": "Cole",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 28,
+            "mistakes": 1,
+            "right": 0.96
+          },
+          {
+            "id": "218340561973077570",
+            "user_id": "218340561973077570",
+            "place": 32,
+            "name": "Bianca",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 23,
+            "mistakes": 1,
+            "right": 0.95
+          },
+          {
+            "id": "218340561973093408",
+            "user_id": "218340561973093408",
+            "place": 33,
+            "name": "Dina",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 22,
+            "mistakes": 1,
+            "right": 0.95
+          },
+          {
+            "id": "218340561973125084",
+            "user_id": "218340561973125084",
+            "place": 34,
+            "name": "Hiro",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 22,
+            "mistakes": 1,
+            "right": 0.95
+          },
+          {
+            "id": "218340561973109246",
+            "user_id": "218340561973109246",
+            "place": 35,
+            "name": "Freya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 21,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973148841",
+            "user_id": "218340561973148841",
+            "place": 36,
+            "name": "Kira",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 18,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973133003",
+            "user_id": "218340561973133003",
+            "place": 37,
+            "name": "Isla",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 17,
+            "mistakes": 1,
+            "right": 0.94
+          },
+          {
+            "id": "218340561973101327",
+            "user_id": "218340561973101327",
+            "place": 38,
+            "name": "Emeka",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 16,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973117165",
+            "user_id": "218340561973117165",
+            "place": 39,
+            "name": "Gus",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 16,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973172598",
+            "user_id": "218340561973172598",
+            "place": 40,
+            "name": "Nate",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 14,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973212193",
+            "user_id": "218340561973212193",
+            "place": 41,
+            "name": "Soren",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 14,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973156760",
+            "user_id": "218340561973156760",
+            "place": 42,
+            "name": "Luca",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 13,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973196355",
+            "user_id": "218340561973196355",
+            "place": 43,
+            "name": "Quinn",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 12,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973235950",
+            "user_id": "218340561973235950",
+            "place": 44,
+            "name": "Vera",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 12,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973299302",
+            "user_id": "218340561973299302",
+            "place": 45,
+            "name": "Dev",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 11,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973140922",
+            "user_id": "218340561973140922",
+            "place": 46,
+            "name": "Jonas",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 11,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973180517",
+            "user_id": "218340561973180517",
+            "place": 47,
+            "name": "Orla",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 10,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973259707",
+            "user_id": "218340561973259707",
+            "place": 48,
+            "name": "Yara",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 10,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973220112",
+            "user_id": "218340561973220112",
+            "place": 49,
+            "name": "Tess",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 9,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973283464",
+            "user_id": "218340561973283464",
+            "place": 50,
+            "name": "Bruno",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 8,
+            "mistakes": 0,
+            "right": 1
+          }
+        ],
+        "total": 60
+      }
+    },
+    {
+      "name": "counting_people",
+      "args": {
+        "limit": 25,
+        "order": "mistakes",
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972847919",
+            "user_id": "218340561972847919",
+            "place": 1,
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 475,
+            "mistakes": 19,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972855838",
+            "user_id": "218340561972855838",
+            "place": 2,
+            "name": "Ada Lin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 424,
+            "mistakes": 15,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972863757",
+            "user_id": "218340561972863757",
+            "place": 3,
+            "name": "Noor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 389,
+            "mistakes": 12,
+            "right": 0.97
+          },
+          {
+            "id": "218340561972871676",
+            "user_id": "218340561972871676",
+            "place": 4,
+            "name": "Kai",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 347,
+            "mistakes": 9,
+            "right": 0.97
+          },
+          {
+            "id": "218340561972903352",
+            "user_id": "218340561972903352",
+            "place": 5,
+            "name": "Lena",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 225,
+            "mistakes": 9,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972911271",
+            "user_id": "218340561972911271",
+            "place": 6,
+            "name": "Sam",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 209,
+            "mistakes": 7,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972879595",
+            "user_id": "218340561972879595",
+            "place": 7,
+            "name": "Jun Park",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 309,
+            "mistakes": 6,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972919190",
+            "user_id": "218340561972919190",
+            "place": 8,
+            "name": "Yuki",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 185,
+            "mistakes": 6,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972958785",
+            "user_id": "218340561972958785",
+            "place": 9,
+            "name": "Hana",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 113,
+            "mistakes": 5,
+            "right": 0.95
+          },
+          {
+            "id": "218340561972840000",
+            "user_id": "218340561972840000",
+            "place": 10,
+            "name": "Mika",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 520,
+            "mistakes": 5,
+            "right": 0.99
+          },
+          {
+            "id": "218340561972927109",
+            "user_id": "218340561972927109",
+            "place": 11,
+            "name": "Ezra",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 163,
+            "mistakes": 4,
+            "right": 0.97
+          },
+          {
+            "id": "218340561972887514",
+            "user_id": "218340561972887514",
+            "place": 12,
+            "name": "Priya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 285,
+            "mistakes": 4,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972966704",
+            "user_id": "218340561972966704",
+            "place": 13,
+            "name": "Felix",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 98,
+            "mistakes": 3,
+            "right": 0.97
+          },
+          {
+            "id": "218340561972935028",
+            "user_id": "218340561972935028",
+            "place": 14,
+            "name": "Mateo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 154,
+            "mistakes": 3,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972895433",
+            "user_id": "218340561972895433",
+            "place": 15,
+            "name": "Theo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 254,
+            "mistakes": 3,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972974623",
+            "user_id": "218340561972974623",
+            "place": 16,
+            "name": "Zoë",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 96,
+            "mistakes": 3,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972942947",
+            "user_id": "218340561972942947",
+            "place": 17,
+            "name": "Inès",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 135,
+            "mistakes": 2,
+            "right": 0.98
+          },
+          {
+            "id": "218340561973022137",
+            "user_id": "218340561973022137",
+            "place": 18,
+            "name": "Iris",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 53,
+            "mistakes": 2,
+            "right": 0.96
+          },
+          {
+            "id": "218340561973014218",
+            "user_id": "218340561973014218",
+            "place": 19,
+            "name": "Leo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 51,
+            "mistakes": 2,
+            "right": 0.96
+          },
+          {
+            "id": "218340561972982542",
+            "user_id": "218340561972982542",
+            "place": 20,
+            "name": "Ravi",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 83,
+            "mistakes": 2,
+            "right": 0.97
+          },
+          {
+            "id": "218340561973037975",
+            "user_id": "218340561973037975",
+            "place": 21,
+            "name": "Amara",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 47,
+            "mistakes": 1,
+            "right": 0.97
+          },
+          {
+            "id": "218340561973006299",
+            "user_id": "218340561973006299",
+            "place": 22,
+            "name": "Bea",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 61,
+            "mistakes": 1,
+            "right": 0.98
+          },
+          {
+            "id": "218340561973077570",
+            "user_id": "218340561973077570",
+            "place": 23,
+            "name": "Bianca",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 23,
+            "mistakes": 1,
+            "right": 0.95
+          },
+          {
+            "id": "218340561973085489",
+            "user_id": "218340561973085489",
+            "place": 24,
+            "name": "Cole",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 28,
+            "mistakes": 1,
+            "right": 0.96
+          },
+          {
+            "id": "218340561973093408",
+            "user_id": "218340561973093408",
+            "place": 25,
+            "name": "Dina",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 22,
+            "mistakes": 1,
+            "right": 0.95
+          }
+        ],
+        "total": 60
+      }
+    },
+    {
+      "name": "counting_people",
+      "args": {
+        "limit": 25,
+        "order": "mistakes",
+        "page": 2
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561973069651",
+            "user_id": "218340561973069651",
+            "place": 26,
+            "name": "Elif",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 29,
+            "mistakes": 1,
+            "right": 0.96
+          },
+          {
+            "id": "218340561973045894",
+            "user_id": "218340561973045894",
+            "place": 27,
+            "name": "Finn",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 40,
+            "mistakes": 1,
+            "right": 0.97
+          },
+          {
+            "id": "218340561973125084",
+            "user_id": "218340561973125084",
+            "place": 28,
+            "name": "Hiro",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 22,
+            "mistakes": 1,
+            "right": 0.95
+          },
+          {
+            "id": "218340561973133003",
+            "user_id": "218340561973133003",
+            "place": 29,
+            "name": "Isla",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 17,
+            "mistakes": 1,
+            "right": 0.94
+          },
+          {
+            "id": "218340561972990461",
+            "user_id": "218340561972990461",
+            "place": 30,
+            "name": "Nia",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 71,
+            "mistakes": 1,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972998380",
+            "user_id": "218340561972998380",
+            "place": 31,
+            "name": "Ola",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 71,
+            "mistakes": 1,
+            "right": 0.98
+          },
+          {
+            "id": "218340561972950866",
+            "user_id": "218340561972950866",
+            "place": 32,
+            "name": "Oskar",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 129,
+            "mistakes": 1,
+            "right": 0.99
+          },
+          {
+            "id": "218340561973030056",
+            "user_id": "218340561973030056",
+            "place": 33,
+            "name": "Tomás",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 44,
+            "mistakes": 1,
+            "right": 0.97
+          },
+          {
+            "id": "218340561973275545",
+            "user_id": "218340561973275545",
+            "place": 34,
+            "name": "Alma",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 3,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973283464",
+            "user_id": "218340561973283464",
+            "place": 35,
+            "name": "Bruno",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 8,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973291383",
+            "user_id": "218340561973291383",
+            "place": 36,
+            "name": "Cleo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 4,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973061732",
+            "user_id": "218340561973061732",
+            "place": 37,
+            "name": "Dax",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 36,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973299302",
+            "user_id": "218340561973299302",
+            "place": 38,
+            "name": "Dev",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 11,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973307221",
+            "user_id": "218340561973307221",
+            "place": 39,
+            "name": "Eden",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 7,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973101327",
+            "user_id": "218340561973101327",
+            "place": 40,
+            "name": "Emeka",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 16,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973109246",
+            "user_id": "218340561973109246",
+            "place": 41,
+            "name": "Freya",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 21,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973117165",
+            "user_id": "218340561973117165",
+            "place": 42,
+            "name": "Gus",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 16,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973140922",
+            "user_id": "218340561973140922",
+            "place": 43,
+            "name": "Jonas",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 11,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973148841",
+            "user_id": "218340561973148841",
+            "place": 44,
+            "name": "Kira",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 18,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973156760",
+            "user_id": "218340561973156760",
+            "place": 45,
+            "name": "Luca",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 13,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973164679",
+            "user_id": "218340561973164679",
+            "place": 46,
+            "name": "Mina",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 8,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973172598",
+            "user_id": "218340561973172598",
+            "place": 47,
+            "name": "Nate",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 14,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973180517",
+            "user_id": "218340561973180517",
+            "place": 48,
+            "name": "Orla",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 10,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973188436",
+            "user_id": "218340561973188436",
+            "place": 49,
+            "name": "Pia",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 5,
+            "mistakes": 0,
+            "right": 1
+          },
+          {
+            "id": "218340561973196355",
+            "user_id": "218340561973196355",
+            "place": 50,
+            "name": "Quinn",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 12,
+            "mistakes": 0,
+            "right": 1
+          }
+        ],
+        "total": 60
+      }
+    },
+    {
+      "name": "counting_people",
+      "args": {
+        "limit": 25,
+        "order": "counts",
+        "page": 1,
+        "q": "mika"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "218340561972840000",
+            "user_id": "218340561972840000",
+            "place": 1,
+            "name": "Mika",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "counts": 520,
+            "mistakes": 5,
+            "right": 0.99
+          }
+        ],
+        "total": 1
+      }
+    },
+    {
+      "name": "counting_people",
+      "args": {
+        "limit": 25,
+        "order": "counts",
+        "page": 1,
+        "q": "zzzz"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    }
+  ],
+  "done": [
+    {
+      "method": "counting_rule",
+      "args": {
+        "on": true,
+        "rule": "react"
+      },
+      "done": "Reactions to right numbers are on."
+    }
+  ]
+}

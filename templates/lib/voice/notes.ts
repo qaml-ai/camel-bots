@@ -131,13 +131,11 @@ export async function notesTimer(timer: Timer, ctx: Ctx, core: VoiceCore): Promi
     throw error;
   }
   if (!summary || summary.posted) return;
-  await ctx.sql.exec("update voice_summaries set posted = 1 where guild_id = ? and started = ?", guild, started);
   const sent = await core.post({ guild, channel: settings.notesChannel, purpose: "notes" }, notesCard(summary, started, false));
-  // Discord or camel said wait: try again in a minute.
-  if (!sent.ok && sent.problem === "busy") {
-    await ctx.sql.exec("update voice_summaries set posted = 0 where guild_id = ? and started = ?", guild, started);
-    await again(60_000);
-  }
+  // Marked posted only once it is: a post Discord refused was never seen, so the page doesn't show it (the notes
+  // command still does). Discord or camel said wait: try again in a minute.
+  if (sent.ok) await ctx.sql.exec("update voice_summaries set posted = 1 where guild_id = ? and started = ?", guild, started);
+  else if (sent.problem === "busy") await again(60_000);
 }
 
 /** `voice notes`: the latest call's notes, for someone who spoke in it. */

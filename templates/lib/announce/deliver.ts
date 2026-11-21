@@ -51,7 +51,7 @@ export async function sendPost(ctx: Ctx, core: AnnounceCore, post: PostRow, at: 
   const settings = await core.settings(post.guild_id);
   const bell = post.ping_list === 1 && settings.pingList;
   const message = postMessage({
-    title: post.title, body: post.body, picture: post.picture, variant: post.variant, zone: post.zone, style: settings.postStyle, bell,
+    title: post.title, body: post.body, picture: post.picture, variant: post.variant, zone: post.zone, style: settings.postStyle, color: settings.postColor, bell,
     role: post.ping_role ? pingRoleOf(settings) : null,
   }, at, post.posts + 1);
   const to = { guild: post.guild_id, channel: post.channel_id, purpose: `post-${post.id}` };

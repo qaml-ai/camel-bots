@@ -26,6 +26,7 @@ beforeEach(() => { fake.requests.length = 0; });
 
 const directory = new MemoryBotDirectory();
 await directory.upsertBot({ id: "news1", name: "news" });
+await directory.recordChoice("news1", ANA, Date.now());
 await directory.bind("news1", GUILD, [BOUND, OTHER]);
 
 const messageEvent = (fields: Partial<MessageEvent> = {}): MessageEvent => ({

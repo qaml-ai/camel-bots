@@ -2,6 +2,7 @@
 // manifest asks; bound to the channel, or the message is theirs; never a bot's or the app's own reaction), their
 // inbox keys (the same on a resumed session's replay), and the intents each gateway asks for.
 import { test } from "node:test";
+import { choseForDm } from "../src/discord/camel-app-rules.ts";
 import assert from "node:assert/strict";
 import type { BotEvent, BotManifest } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
@@ -40,7 +41,7 @@ const reaction = (fields: Partial<RawReaction> = {}): RawReaction => ({
 });
 const member = (fields: Partial<RawMemberEvent> = {}): RawMemberEvent => ({ guild_id: GUILD, user: { id: ANA, username: "ana", global_name: "Ana" }, joined_at: "2026-10-10T12:00:00.000Z", ...fields });
 
-test("a reaction reaches the bots that ask for reactions in its channel (a thread's too), and the bot whose message it is", async () => {
+test("a reaction reaches the bots that ask for reactions in its channel (a thread's too), and the bot whose message it is", async t => {
   const events = await routeReaction(directory, APP_USER, "add", reaction(), threads);
   assert.deepEqual(events.map(e => [e.bot, e.action, e.emoji, e.user.name, e.channel, e.message.id]), [["ticket1", "add", "✅", "Ana", BOUND, "900000000000000001"]]);
   assert.deepEqual((await routeReaction(directory, APP_USER, "add", reaction({ channel_id: THREAD }), threads)).map(e => e.bot), ["ticket1"]);
@@ -48,15 +49,31 @@ test("a reaction reaches the bots that ask for reactions in its channel (a threa
   await directory.recordSent("rex1", "200000000000000099", "900000000000000002");
   const own = reaction({ channel_id: "200000000000000099", message_id: "900000000000000002", message_author_id: APP_USER });
   assert.deepEqual((await routeReaction(directory, APP_USER, "add", own, threads)).map(e => e.bot), ["rex1"]);
+  assert.deepEqual(events.filter(choseForDm), []);
+  assert.deepEqual((await routeReaction(directory, APP_USER, "add", own, threads)).filter(choseForDm).map(e => e.bot), ["rex1"]);
+  // Even when every listening bot is bound here the ledger identifies whose post it is.
+  const all = new MemoryBotDirectory();
+  for (const id of ["alpha", "bravo"]) {
+    await all.upsertBot({ id, name: id });
+    await all.setManifest(id, { reactions: true });
+    await all.bind(id, GUILD, [BOUND]);
+  }
+  const bound = reaction();
+  await all.recordSent("bravo", BOUND, bound.message_id);
+  assert.deepEqual((await routeReaction(all, APP_USER, "add", bound)).filter(choseForDm).map(e => e.bot), ["bravo"]);
+  assert.deepEqual((await routeReaction(all, APP_USER, "remove", bound)).filter(choseForDm), []);
   // A removal doesn't say who by name or who wrote the message: the ledger does.
   const removed = await routeReaction(directory, APP_USER, "remove", { ...own, member: undefined, message_author_id: undefined }, threads);
   assert.deepEqual(removed.map(e => [e.bot, e.action, e.user]), [["rex1", "remove", { id: ANA, name: "" }]]);
-  // rex's persona's message (personas.ts): its author is the app's webhook, and the ledger says it's rex's.
-  await directory.recordSent("rex1", "200000000000000099", "900000000000000003");
+  // A supplied non-app author, including a persona webhook, routes by channel without a message lookup.
+  const reads = t.mock.method(directory, "sentBy");
+  await directory.recordSent("rex1", own.channel_id, "900000000000000003");
   const persona = { ...own, message_id: "900000000000000003", message_author_id: "500000000000000077" };
-  assert.deepEqual((await routeReaction(directory, APP_USER, "add", persona, threads)).map(e => e.bot), ["rex1"]);
-  // Someone else's message there: nobody's (the ledger has only bots' messages).
-  assert.deepEqual(await routeReaction(directory, APP_USER, "add", { ...own, message_id: "900000000000000004", message_author_id: ANA }, threads), []);
+  assert.deepEqual(await routeReaction(directory, APP_USER, "add", persona, threads), []);
+  const other = await routeReaction(directory, APP_USER, "add", reaction({ message_author_id: ANA }), threads);
+  assert.deepEqual(other.map(e => e.bot), ["ticket1"]);
+  assert.deepEqual(other.filter(choseForDm), []);
+  assert.equal(reads.mock.callCount(), 0);
 });
 
 test("reactions by the app (a bot's own react) or by other bots, in DMs, or where no bot asks, reach nobody", async () => {

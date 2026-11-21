@@ -3,10 +3,10 @@
 // the host's lookups taking room before they go out. Discord faked at its HTTP boundary; on Postgres.
 import { test, after, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import type { MessageEvent } from "../src/types.ts";
+import type { BotEvent, MessageEvent, ScheduleEvent } from "../src/types.ts";
 import { DiscordApiError, DiscordHeldError, DiscordRest, RateLimitedError } from "../src/discord/rest.ts";
 import {
-  ADDRESS_INVALID_MAX, BOT_INVALID_MAX, DISCORD_INVALID_WINDOW_MIN, NODE_INVALID_MAX, NODE_INVALID_SOFT, OFFENDER_MIN, addressInvalid, noteDiscordResponse,
+  ADDRESS_INVALID_MAX, BOT_INVALID_MAX, DISCORD_INVALID_WINDOW_MIN, NODE_INVALID_MAX, NODE_INVALID_SOFT, OFFENDER_MIN, MEMBER_INVALID_MAX, REPEAT_FIRST_MS, ROUTE_INVALID_MAX, ROUTE_PER_MEMBER, addressInvalid, noteDiscordResponse,
   resetDiscordGuard, setDiscordPeers, takeDiscordResponses,
 } from "../src/discord/invalid-requests.ts";
 import { Outbound } from "../src/app/outbound.ts";
@@ -48,7 +48,7 @@ test("401, 403 and 429s count, by route; a shared 429 and every other answer don
   for (const id of [5, 6, 7]) await assert.rejects(rest.post(`/channels/${id}/messages`, { body: {} }), RateLimitedError);
   assert.deepEqual(takeDiscordResponses(), {
     responses: 7, invalid: 4, unauthorized: 1, forbidden: 1, limited: 2, sharedLimited: 1,
-    routes: { "GET /channels/:id": 1, "POST /channels/:id/messages": 3 }, held: 0, botHeld: 0,
+    routes: { "GET /channels/:id": 1, "POST /channels/:id/messages": 3 }, held: 0, botHeld: 0, repeated: 0,
   });
   assert.equal(takeDiscordResponses().responses, 0);
 });
@@ -111,14 +111,16 @@ for (const bot of ["mochi1", "rex1"]) {
   await directory.upsertBot({ id: bot, name: bot });
   await directory.bind(bot, GUILD, [BOUND]);
 }
-const event = (bot: string): MessageEvent => ({
-  kind: "message", bot, guild: GUILD, channel: "200000000000000002", user: { id: "300000000000000001", name: "Ana" }, at: Date.now(),
+const event = (bot: string, user = "300000000000000001"): MessageEvent => ({
+  kind: "message", bot, guild: GUILD, channel: "200000000000000002", user: { id: user, name: "Ana" }, at: Date.now(),
   message: { id: snowflake(), content: "hi", mentionsBot: true },
 });
 // Past Discord's 50 a second, so hundreds of lookups take no time here.
 const fast = new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0, globalPerSecond: 100_000 });
-const host = (bot: string, limiter = new SendLimiter({ limit: 10_000 })) =>
-  new DiscordBotHost({ rest: fast, applicationId: APP, directory, limiter, event: event(bot), threads: new ThreadMap(), capabilities: { channels: true } });
+const host = (bot: string, limiter = new SendLimiter({ limit: 10_000 }), on: BotEvent = event(bot)) =>
+  new DiscordBotHost({ rest: fast, applicationId: APP, directory, limiter, event: on, threads: new ThreadMap(), capabilities: { channels: true } });
+// A schedule in no server: no one's count (MEMBER_INVALID_MAX) stops it first. `guild`: one in a server, counted as its.
+const tick = (bot: string, guild: string | null = null): ScheduleEvent => ({ kind: "schedule", bot, name: "tick", guild, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() });
 const hidden = () => ({ status: 403, body: { code: 50001, message: "Missing Access" } });
 const looked = () => fake.requests.filter(req => req.method === "GET").length;
 
@@ -126,7 +128,7 @@ test("a handler sending to channels it can't see is cut off before Discord: at i
   fake.handler = hidden;
   // Each id is asked about once (the thread check), its refusal remembered for the not-added words; each 403 keeps an action.
   const said: string[] = [];
-  const one = host("mochi1");
+  const one = host("mochi1", undefined, tick("mochi1"));
   for (let i = 0; i < 300; i++) await one.send(snowflake(), "hi").catch((error: Error) => said.push(error.message));
   assert.equal(looked(), 200);
   assert.equal(said.length, 300);
@@ -135,16 +137,16 @@ test("a handler sending to channels it can't see is cut off before Discord: at i
   assert.ok(said.slice(200).every(message => /at most 200 Discord actions per event/.test(message)));
   // All at once: lookups out count against the event's actions while they are.
   fake.requests.length = 0;
-  const many = host("rex1");
+  const many = host("rex1", undefined, tick("rex1"));
   const results = await Promise.allSettled(Array.from({ length: 300 }, () => many.send(snowflake(), "hi")));
   assert.equal(looked(), 200);
   assert.ok(results.every(result => result.status === "rejected"));
   // Across events: the 403s keep their slots in the bot's window (200 a 10 s), so its next event asks Discord nothing.
   fake.requests.length = 0;
   const limiter = new SendLimiter();
-  await Promise.allSettled(Array.from({ length: 250 }, () => host("mochi1", limiter).send(snowflake(), "hi")));
+  await Promise.allSettled(Array.from({ length: 250 }, () => host("mochi1", limiter, tick("mochi1")).send(snowflake(), "hi")));
   assert.equal(looked(), 200);
-  await assert.rejects(host("mochi1", limiter).send(snowflake(), "hi"), /slow down: a bot can make 200 Discord actions per 10 s/);
+  await assert.rejects(host("mochi1", limiter, tick("mochi1")).send(snowflake(), "hi"), /slow down: a bot can make 200 Discord actions per 10 s/);
   assert.equal(looked(), 200);
 });
 
@@ -195,6 +197,118 @@ test("a bot past 1,000 refused requests in 10 minutes is held, with no request a
   t.mock.timers.tick(DISCORD_INVALID_WINDOW_MIN * 60_000 + 10_000);
   await host("mochi1").send(BOUND, "again");
   assert.equal(fake.requests.length, 2);
+});
+
+test("a member looping a send Discord refuses can't carry the bot toward its ceiling: the same send fails at once, asked again after 30 s, then 1, 2 and 3 minutes", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+  fake.handler = req => req.method === "POST" ? { status: 403, body: { code: 50013, message: "Missing Permissions" } } : undefined;
+  const limiter = new SendLimiter({ limit: 100_000 });
+  const said = new Set<string>();
+  // Ten minutes of a member's command every 300 ms, each event's handler posting to the bot's channel.
+  for (let i = 0; i < 2_000; i++) {
+    await host("mochi1", limiter).send(BOUND, `gave ${i} coins`).catch((error: Error) => said.add(error.message));
+    t.mock.timers.tick(300);
+  }
+  assert.equal(fake.requests.length, 6, "at 0 s, 30 s, 1:30, 3:30, 6:30 and 9:30");
+  assert.equal(said.size, 1, "each told Discord's refusal, the same");
+  const counted = takeDiscordResponses();
+  assert.deepEqual([counted.forbidden, counted.repeated], [6, 1_994]);
+  // Its owner fixes the permission: once the last refusal's wait is over, the next send goes, and works.
+  fake.handler = () => undefined;
+  t.mock.timers.tick(3 * 60_000);
+  await host("mochi1", limiter).send(BOUND, "fixed");
+  assert.equal(fake.requests.length, 7);
+  // Refused once after a quiet spell, it is asked again 30 s later: an owner who fixes it at once isn't kept waiting.
+  fake.handler = req => req.method === "POST" ? { status: 403, body: { code: 50013, message: "Missing Permissions" } } : undefined;
+  t.mock.timers.tick(10 * 60_000);
+  await assert.rejects(host("mochi1", limiter).send(BOUND, "refused once"));
+  fake.handler = () => undefined;
+  t.mock.timers.tick(REPEAT_FIRST_MS);
+  await host("mochi1", limiter).send(BOUND, "fixed at once");
+  assert.equal(fake.requests.length, 9);
+});
+
+test("a refusal is remembered for its request's shape and for access or permissions only: a file refused holds no text, AutoMod's holds nothing", async () => {
+  const answers = [
+    { status: 403, body: { code: 50013, message: "Missing Permissions" } }, undefined,
+    { status: 403, body: { code: 200000, message: "Message was blocked by automatic moderation" } }, undefined,
+  ];
+  fake.handler = () => answers.shift();
+  const h = host("mochi1");
+  const file = { name: "cat.png", data: new Uint8Array([137, 80, 78, 71]) };
+  await assert.rejects(h.send(BOUND, { content: "look", files: [file] }));
+  await h.send(BOUND, "plain words go");
+  await assert.rejects(h.send(BOUND, { content: "again", files: [file] }));
+  assert.equal(fake.requests.length, 2, "the file's again isn't sent");
+  await assert.rejects(h.send(BOUND, "a word AutoMod blocks"));
+  await h.send(BOUND, "the next message");
+  assert.equal(fake.requests.length, 4);
+});
+
+test(`one person can't carry a bot past a tenth of its ceiling: past ${MEMBER_INVALID_MAX} refused for their events, in any channels or threads, the bot does no more for them, and goes on for others`, async () => {
+  // Threads of the bot's channel, each new to it: one person's sends in them, refused.
+  fake.handler = req => req.method === "GET" ? { body: { id: req.path.split("/")[2], type: 11, parent_id: BOUND } } : { status: 403, body: { code: 50013, message: "Missing Permissions" } };
+  const posts = () => fake.requests.filter(req => req.method === "POST").length;
+  // One event after another, as a member's are (at once, Discord's 50 a second keeps those out at a time few).
+  const theirs: PromiseSettledResult<unknown>[] = [];
+  for (let i = 0; i < 150; i++) theirs.push(...await Promise.allSettled([host("mochi1", undefined, event("mochi1", "300000000000000007")).send(snowflake(), "hi")]));
+  assert.equal(posts(), MEMBER_INVALID_MAX);
+  // Past it, not even the thread's lookup goes out.
+  assert.equal(fake.requests.length, 2 * MEMBER_INVALID_MAX);
+  const held = theirs.filter(result => result.status === "rejected" && result.reason instanceof DiscordHeldError && result.reason.scope === "member");
+  assert.equal(held.length, 50);
+  assert.match(String((held[0] as PromiseRejectedResult).reason), /refused 100 of this bot's requests for what this person did .* it goes on for everyone else/);
+  // Someone else's event still goes, and the bot is far from its 1,000.
+  await assert.rejects(host("mochi1", undefined, event("mochi1", "300000000000000008")).send(snowflake(), "hi"), /Missing Permissions|permission/);
+  assert.equal(posts(), MEMBER_INVALID_MAX + 1);
+  assert.equal(takeDiscordResponses().forbidden, MEMBER_INVALID_MAX + 1);
+});
+
+test("an event no one is named for counts as its server's: a server's schedules and deletions stop at 100 together", async () => {
+  fake.handler = req => req.method === "GET" ? { body: { id: req.path.split("/")[2], type: 11, parent_id: BOUND } } : { status: 403, body: { code: 50013, message: "Missing Permissions" } };
+  const said: unknown[] = [];
+  for (let i = 0; i < 150; i++) await host("mochi1", undefined, tick("mochi1", GUILD)).send(snowflake(), "hi").catch(error => said.push(error));
+  assert.equal(fake.requests.filter(req => req.method === "POST").length, MEMBER_INVALID_MAX);
+  assert.ok(said.slice(MEMBER_INVALID_MAX).every(error => error instanceof DiscordHeldError && error.scope === "member"));
+  // A person's event in that server still goes.
+  await assert.rejects(host("mochi1").send(snowflake(), "hi"), /Missing Permissions|permission/);
+  assert.equal(fake.requests.filter(req => req.method === "POST").length, MEMBER_INVALID_MAX + 1);
+});
+
+test(`one person counts for at most ${ROUTE_PER_MEMBER} of a route's refusals: holding a route everyone uses (a server's timeouts) takes ten`, async () => {
+  fake.handler = () => ({ status: 403, body: { code: 50013, message: "Missing Permissions" } });
+  const timeout = (actor: string, i: number) => fast.patch(`/guilds/${GUILD}/members/${snowflake()}`, { body: { communication_disabled_until: new Date(1_800_000_000_000 + i).toISOString() }, who: () => "mochi1", actor: () => actor });
+  for (let i = 0; i < 150; i++) await timeout("a0", i).catch(() => {});
+  assert.equal(fake.requests.length, MEMBER_INVALID_MAX, "the person's own count stops them");
+  await assert.rejects(timeout("b0", 0), DiscordApiError);
+  // Ten people's ten each (the first's already in) hold it.
+  for (let n = 1; n < ROUTE_INVALID_MAX / ROUTE_PER_MEMBER; n++) for (let i = 0; i < ROUTE_PER_MEMBER; i++) await timeout(`a${n}`, i).catch(() => {});
+  await assert.rejects(timeout("b1", 0), (error: unknown) => error instanceof DiscordHeldError && error.scope === "route");
+});
+
+test("refusals of content (AutoMod's) count for the person and the bot, not the route: they hold no channel for everyone", async () => {
+  fake.handler = () => ({ status: 403, body: { code: 200000, message: "Message was blocked by automatic moderation" } });
+  for (let i = 0; i < ROUTE_INVALID_MAX + 50; i++) {
+    await assert.rejects(host("mochi1", undefined, event("mochi1", `3000000000000${String(i).padStart(5, "0")}`)).send(BOUND, "a word AutoMod blocks"));
+  }
+  fake.handler = () => undefined;
+  await host("mochi1", undefined, event("mochi1", "300000000000099999")).send(BOUND, "an ordinary message");
+  assert.equal(fake.requests.length, ROUTE_INVALID_MAX + 51);
+});
+
+test(`one route can't carry a bot past a tenth of its ceiling: past ${ROUTE_INVALID_MAX} refused, its requests on it fail at once, however the targets vary`, async () => {
+  fake.handler = () => ({ status: 403, body: { code: 50013, message: "Missing Permissions" } });
+  const react = (channel: string, who?: string) => fast.put(`/channels/${channel}/messages/${snowflake()}/reactions/%F0%9F%91%8D/@me`, who ? { who: () => who } : {});
+  const results = await Promise.allSettled(Array.from({ length: 150 }, () => react(BOUND, "mochi1")));
+  assert.equal(fake.requests.length, ROUTE_INVALID_MAX);
+  const held = results.filter(result => result.status === "rejected" && result.reason instanceof DiscordHeldError && result.reason.scope === "route");
+  assert.equal(held.length, 50);
+  assert.match(String((held[0] as PromiseRejectedResult).reason), /refused 100 of this bot's requests like it/);
+  // Another channel's route, another bot, and the platform's own requests on it still go.
+  await assert.rejects(react("200000000000000009", "mochi1"), DiscordApiError);
+  await assert.rejects(react(BOUND, "rex1"), DiscordApiError);
+  await assert.rejects(react(BOUND), DiscordApiError);
+  assert.equal(fake.requests.length, ROUTE_INVALID_MAX + 3);
 });
 
 test("a node's own ceiling: at 1,500 every request but an interaction's and the gateway's fails at once, and all go again as the count falls", async t => {

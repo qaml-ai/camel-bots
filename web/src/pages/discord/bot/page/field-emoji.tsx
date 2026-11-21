@@ -146,6 +146,16 @@ function ServerMark({ server }: { server: { name: string; iconUrl?: string | nul
 }
 
 /** A unicode emoji's `:name:`, once the list is in (else nothing: the emoji says enough). */
+/**
+ * Kit 5, round 3: the words a closed emoji field shows after the emoji, its `:name:` (a server emoji's, or a unicode
+ * one's once the list is in), so a FieldList can size its cell to them (field-list.tsx).
+ */
+export function emojiWords(value: unknown): string {
+  if (typeof value !== "string" || !value) return "";
+  const custom = readCustom(value);
+  return custom ? `:${custom.name}:` : nameOf(value);
+}
+
 function nameOf(value: string): string {
   for (const group of unicodeNow ?? []) for (const emoji of group.emojis) if (emoji.char === value) return `:${emoji.code}:`;
   return "";

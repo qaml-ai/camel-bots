@@ -63,6 +63,17 @@ describe("a page's data after too many updates", () => {
     await expect(answer).resolves.toBe(7);
   });
 
+  it("a busy bot (page_calls_queued, its share used up) is asked again once its share has room, as the server says, not in a second", async () => {
+    const busy: PageDataResult[] = [{ ok: false, error: { status: 429, code: "page_calls_queued", message: "Couldn't load this. Try again.", retryAfterMs: 7000 } }];
+    botPageData.mockResolvedValueOnce(busy).mockResolvedValueOnce(value(["case 1"]));
+    const answer = ask(client);
+    await vi.advanceTimersByTimeAsync(6999);
+    expect(botPageData).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(botPageData).toHaveBeenCalledTimes(2);
+    await expect(answer).resolves.toEqual(["case 1"]);
+  });
+
   it("429 twice: the error, after two calls and no third", async () => {
     botPageData.mockResolvedValue(tooMany(1000));
     const settled = ask(client).then(() => null, (error: unknown) => error);

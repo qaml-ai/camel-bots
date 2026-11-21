@@ -158,6 +158,17 @@ test("custom ids: the namespace counts toward Discord's 100 characters", () => {
   assert.throws(() => namespaceCustomId("mochi1", ""), /non-empty/);
 });
 
+test("component customIds reserve a leading slash for commands and say how to fix it", () => {
+  for (const component of [button("/x"), button("/x", { modal: "ticket" }), button("/x", { dm: true }),
+    { type: "select", customId: "/x", options: [{ label: "X", value: "x" }] },
+    { type: "userSelect", customId: "/x" }]) {
+    for (const message of [{ components: [row(component)] }, { layout: [row(component)] }]) {
+      bad(message, /customId can't start with \/\. Commands use that\. Choose another id\./);
+    }
+  }
+  assert.doesNotThrow(() => loose({ components: [row(button("approve"), button("path/x"))] }));
+});
+
 test("custom ids round-trip, and a bot can't put itself in another bot's namespace", () => {
   assert.deepEqual(parseCustomId(namespaceCustomId("mochi1", "inc")), { bot: "mochi1", id: "inc" });
   // A bot that tries to claim rex's namespace only nests it inside its own.

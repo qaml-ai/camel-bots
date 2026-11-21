@@ -4,10 +4,10 @@ import type { Ctx, InteractionEvent, Message } from "camel-bots";
 import { card, fillTemplate, fitText, idParts, isBusy, privately, userMention } from "../core/index.ts";
 import { ADDRESSED_ONLY, COPY, LIMITS, STARTER_NOTES } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { closeSameWording, getNote, readState, refreshCounts, unlessBusy, type Question, type State } from "./store.ts";
+import { askedPrivately, closeSameWording, getNote, readState, refreshCounts, unlessBusy, type Question, type State } from "./store.ts";
 import { indexNote } from "./words.ts";
 import { named, notesCard, noteView } from "./views.ts";
-import { armWeekly, quoted } from "./staff.ts";
+import { armWeekly, refuse, type Actor, type Result } from "./staff.ts";
 import { parseFile } from "./importer.ts";
 
 export interface NoteInput {
@@ -97,22 +97,47 @@ export async function tipFor(ctx: Ctx, core: HelpdeskCore, guild: string): Promi
 
 const reply = (ctx: Ctx, text: string) => ctx.reply(privately(text));
 
+/** Add staff notes in order, stopping at the cap. */
+export async function addNotes(ctx: Ctx, core: HelpdeskCore, guild: string, actor: Actor, notes: Array<{ title: string; body: string; also: string }>): Promise<Result<{ saved: number; titles: string[]; full: boolean }>> {
+  await ensureState(ctx, core, guild);
+  const titles: string[] = [];
+  let full = false;
+  for (const note of notes) {
+    if ((await saveNote(ctx, guild, { ...note, source: "staff", author: actor })) === null) { full = true; break; }
+    titles.push(clean(note).title);
+  }
+  if (!titles.length && full) return refuse("cap", named(core, COPY.noteCap));
+  return { ok: true, text: titles.length ? fillTemplate(COPY.noteSaved, { title: titles[0]! }) : "", saved: titles.length, titles, full };
+}
+
+/** Replace a note; an imported note stops following its message. */
+export async function editNote(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, note: { title: string; body: string; also: string }): Promise<Result<{ title: string }>> {
+  await ensureState(ctx, core, guild);
+  const old = await getNote(ctx, guild, id);
+  if (!old) return refuse("gone", COPY.noteGone);
+  await changeNote(ctx, guild, old.id, note, old.source === "import");
+  const title = clean(note).title;
+  return { ok: true, text: fillTemplate(COPY.noteSaved, { title }), title };
+}
+
+/** Remove a note and its word index. */
+export async function deleteNote(ctx: Ctx, guild: string, id: number): Promise<Result<{ title: string }>> {
+  const note = await getNote(ctx, guild, id);
+  if (!note) return refuse("gone", COPY.noteGone);
+  await removeNotes(ctx, guild, [note.id]);
+  return { ok: true, text: fillTemplate(COPY.removed, { title: note.title }), title: note.title };
+}
+
 /** `faq note`'s form, sent (its customId is the command's name), or Replace's (`helpdesk:replace:<id>`). */
 export async function noteFormSent(event: InteractionEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   const guild = event.guild!;
   const note = { title: event.fields?.title ?? "", body: event.fields?.body ?? "", also: event.fields?.also ?? "" };
   if (!note.title.trim() || !note.body.trim()) return;
-  await ensureState(ctx, core, guild);
   const [action, id] = idParts(event.customId);
-  if (action === "replace") {
-    const old = await getNote(ctx, guild, Number(id));
-    if (!old) return void (await reply(ctx, COPY.noteGone));
-    await changeNote(ctx, guild, old.id, note, old.source === "import");
-  } else if ((await saveNote(ctx, guild, { ...note, source: "staff", author: event.user })) === null) {
-    return void (await reply(ctx, named(core, COPY.noteCap)));
-  }
+  const result = action === "replace" ? await editNote(ctx, core, guild, Number(id), note) : await addNotes(ctx, core, guild, event.user, [note]);
+  if (!result.ok) return void (await reply(ctx, result.text));
   const tip = await tipFor(ctx, core, guild);
-  await reply(ctx, `${fillTemplate(COPY.noteSaved, { title: clean(note).title })}${tip ? `\n${tip}` : ""}`);
+  await reply(ctx, `${result.text}${tip ? `\n${tip}` : ""}`);
 }
 
 /** `faq notes`, then its pages (`helpdesk:notes:<page>`), a note picked, Remove and its confirm, Keep it. */
@@ -126,6 +151,11 @@ export async function notesClick(event: InteractionEvent, ctx: Ctx, core: Helpde
   const [action = "", value] = idParts(event.customId);
   const edit = async (message: Message) => { if (event.message) await ctx.discord.edit(event.message.id, message); };
   if (action === "notes") return edit(await notesCard(ctx, core, guild, Number(value) || 0, ""));
+  if (action === "remove-yes") {
+    const result = await deleteNote(ctx, guild, Number(value));
+    if (!result.ok) return void (await reply(ctx, result.text));
+    return edit(card({ text: result.text }));
+  }
   const note = await getNote(ctx, guild, Number(action === "pick" ? event.values?.[0] : value));
   if (!note) return void (await reply(ctx, COPY.noteGone));
   if (action === "pick") return void (await ctx.reply({ ...noteView(note), ephemeral: true }));
@@ -136,31 +166,40 @@ export async function notesClick(event: InteractionEvent, ctx: Ctx, core: Helpde
       { type: "button", customId: `helpdesk:keep:${note.id}`, label: COPY.keepIt, style: "secondary" },
     ] }] }));
   }
-  if (action !== "remove-yes") return;
-  await removeNotes(ctx, guild, [note.id]);
-  await edit(card({ text: fillTemplate(COPY.removed, { title: note.title }) }));
 }
 
 /**
- * Teach me the answer (the form on an unanswered question): a note from the staff's answer (the question's words as
- * its other ways people ask), the same questions marked answered, and, ticked and within 7 days, the person told in
- * the question's channel. True when it saved the note.
+ * Teach an answer: optionally save a note, close the same questions and, within 7 days, tell the person in their channel.
+ * A question asked privately is never told, and its words never go in a note: its note is saved only under a title the
+ * staff wrote (the card's form for it asks for one; the page's switch starts off), else nothing is done.
  */
-export async function teach(event: InteractionEvent, ctx: Ctx, core: HelpdeskCore, row: Question): Promise<boolean> {
-  const guild = event.guild!;
-  const answer = (event.fields?.answer ?? "").trim();
-  if (!answer) return false;
-  const title = clean({ title: event.fields?.title?.trim() || row.text, body: "" }).title;
+export async function teachQuestion(
+  ctx: Ctx, core: HelpdeskCore, guild: string, actor: Actor, row: Question,
+  work: { answer: string; title?: string; tell?: boolean; save?: boolean },
+): Promise<Result<{ saved: boolean; told: boolean; title: string; same: number }>> {
+  const answer = work.answer.trim();
+  if (!answer) return refuse("nothing", "");
+  const secret = askedPrivately(row);
+  if (secret && work.save === false) return refuse("unsaved", COPY.privateUnsaved);
+  const title = clean({ title: work.title ?? "", body: "" }).title;
+  if (secret && !title) return refuse("untitled", COPY.privateUntitled);
+  const saved = work.save !== false;
+  if (saved && !title) return refuse("noteNeedsTitle", COPY.noteNeedsTitle);
   await ensureState(ctx, core, guild);
-  if ((await saveNote(ctx, guild, { title, body: answer, also: row.text, source: "staff", author: event.user })) === null) {
-    await reply(ctx, named(core, COPY.noteCap));
-    return false;
+  if (saved && (await saveNote(ctx, guild, { title, body: answer, also: secret ? "" : row.text, source: "staff", author: actor })) === null) {
+    return refuse("cap", named(core, COPY.noteCap));
   }
-  await closeSameWording(ctx, guild, row.norm, "answered");
-  if (event.checked?.tell !== false && Date.now() - row.asked_at < LIMITS.tellMs && row.mode !== "private" && row.channel_id && row.user_id) {
-    const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
-    await ctx.discord.send(row.channel_id, fitText(text, 2_000)).catch(unlessBusy(`couldn't tell ${row.user_id}`));
+  const same = await closeSameWording(ctx, core, guild, row, "answered", (await core.settings(guild)).helpChannels);
+  let told = false;
+  if (work.tell !== false && Date.now() - row.asked_at < LIMITS.tellMs && !secret && row.channel_id && row.user_id) {
+    const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${answer}`;
+    told = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
+      unlessBusy(`couldn't tell ${row.user_id}`)(error);
+      return false;
+    });
   }
-  await reply(ctx, fillTemplate(COPY.noteSaved, { title }));
-  return true;
+  return { ok: true, text: saved ? fillTemplate(COPY.noteSaved, { title }) : "", saved, told, title, same };
 }
+
+/** Teach's "Save it as a note": only the private question's form asks (unticked to start); the other always saves. */
+export const saveTicked = (event: InteractionEvent) => (event.modal === "helpdesk-teach-private" ? event.checked?.save === true : true);

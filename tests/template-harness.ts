@@ -10,8 +10,11 @@
 import { mkdtempSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { lintDraft } from "../src/api/draft-lint.ts";
+import { pagePickerFields, type PagePickerField } from "../src/api/page-fields.ts";
 import { compilePages } from "../src/api/pages.ts";
+import { CONFIG_CHANNEL_KINDS } from "../src/shared/bot-config.ts";
 import { pageEvent } from "../src/app/page-calls.ts";
 import { RecordingDiscordHost, type PreviewAction } from "../src/app/preview.ts";
 import { PAGE_LIMITS, uiWarnings, type PageRights } from "../src/shared/bot-ui.ts";
@@ -19,9 +22,9 @@ import type { PageTree } from "../src/shared/pages/tree.ts";
 import { commandCharacters, commandPath, COMMAND_LIMITS, COMMAND_PERMISSION_BITS, deniedCommand, findCommand } from "../src/discord/commands.ts";
 import { interactionPermissions } from "../src/discord/manage.ts";
 import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } from "../src/runtime/index.ts";
-import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
+import { BUNDLE_LIMITS, codeOf } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
-import { assembleTemplate } from "../src/templates/assemble.ts";
+import { assembleTemplate, TEMPLATES } from "../src/templates/assemble.ts";
 import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, Feeds, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue, TwitchHost } from "../src/types.ts";
 
 export const BOT = "btemplatetest0001";
@@ -53,9 +56,6 @@ export const IDS = {
 export const OWNER = IDS.ada;
 const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.cy]: "Cy" };
 const permissionBits = (permissions: CommandPermission[]) => permissions.reduce((all, permission) => all | COMMAND_PERMISSION_BITS[permission], 0n);
-/** A bot's code as check bundles and typechecks it (src/api/bots.ts, codeOf): not its notes, and not its pages. */
-const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
-
 /**
  * Who a module's page data and methods are tried as (`rig.pageAs`). `rights` is what camel says of them, `holds` what
  * Discord says they hold in `guild` (null: not in that server; "all": the server's owner). The two differ on purpose:
@@ -83,18 +83,23 @@ export type PageAs = { user?: Person; rights?: PageRights; guild?: string; guild
 const GUILD_NAMES: Record<string, string> = { [IDS.guildA]: "Guild A", [IDS.guildB]: "Guild B" };
 
 /**
- * What a bot's bundled script may weigh (src/runtime/build.ts's 4 MB, unminified), and each module's share. A bundle is
- * compiled once per version and reused by every event, so a bigger script costs memory while the version runs and a few
- * tens of milliseconds at publish, not per event: these budgets are about the bot being readable, not about a runtime wall.
+ * What a bot's bundled script may weigh (src/runtime/build.ts's 4 MB, whitespace stripped), and each module's share. A
+ * bundle is compiled once per version and reused by every event, so a bigger script costs memory while the version runs
+ * and a few tens of milliseconds at publish, not per event: these budgets are about the bot being readable, not about a
+ * runtime wall.
  *
- * Core whole (every helper kept) is 200 KB at most. A module's own code (measured with every core helper kept on both
- * sides) aims for its tier in docs/templates/seams.md, which follows how common its kind is (tier 1 200 KB, tier 2
- * 160 KB, tier 3 120 KB): `target`. Every must-have is built, so a module's ceiling is 300 KB, and moderation, the
- * flagship, has 400 KB (`module`); trivia's question bank is data on top. What binds is the commonest all-in-one
+ * Core whole (every helper kept) is 160 KB at most. A module's own code (measured with every core helper kept on both
+ * sides) aims for its tier in docs/templates/seams.md, which follows how common its kind is (tier 1 160 KB, tier 2
+ * 128 KB, tier 3 96 KB): `target`. Every must-have is built, so a module's ceiling is 240 KB, and moderation, the
+ * flagship, has 320 KB (`module`); trivia's question bank is data on top. What binds is the commonest all-in-one
  * (ALL_IN_ONE), which must leave 512 KB of the limit for the bot's own code (`ownCode`).
+ *
+ * Bundles are whitespace-stripped since 2026-11-18 (Builds.bundleMapped), about a fifth smaller, so these are 0.8 of the
+ * budgets before (core 200 KB; tiers 200/160/120 KB; ceiling 300 KB; moderation 400 KB): a module holds the same code,
+ * and the room stripping frees goes to the all-in-one. The question bank is data, which stripping barely shrinks.
  */
 const KB = 1024;
-const TIER = { 1: 200 * KB, 2: 160 * KB, 3: 120 * KB } as const;
+const TIER = { 1: 160 * KB, 2: 128 * KB, 3: 96 * KB } as const;
 const TIERS: Record<string, keyof typeof TIER> = {
   moderation: 1, welcome: 1, leveling: 1, tickets: 1, character: 1, roblox: 1, helpdesk: 1, applications: 1,
   verification: 2, economy: 2, trivia: 2, voice: 2, announce: 2, events: 2,
@@ -103,11 +108,11 @@ const TIERS: Record<string, keyof typeof TIER> = {
 const DATA: Record<string, number> = { trivia: 200 * KB };
 /** The flagship: moderation, a quarter of all published bots, built to the fullest spec (2026-10-29). */
 // Moderation keeps the extra room its fullest spec needs; the others are at the default, which now covers them.
-const FLAGSHIP: Record<string, number> = { moderation: 400 * KB };
+const FLAGSHIP: Record<string, number> = { moderation: 320 * KB };
 export const BUNDLE_BUDGET = {
-  limit: BUNDLE_LIMITS.scriptBytes, core: 200 * KB, ownCode: 512 * KB,
+  limit: BUNDLE_LIMITS.scriptBytes, core: 160 * KB, ownCode: 512 * KB,
   /** The most a module's own code may weigh: every must-have is built. */
-  module: (id: string) => (FLAGSHIP[id] ?? 300 * KB) + (DATA[id] ?? 0),
+  module: (id: string) => (FLAGSHIP[id] ?? 240 * KB) + (DATA[id] ?? 0),
   /** What it aims for: its tier, which critics hold it to when they look for code that's overbuilt. */
   target: (id: string) => FLAGSHIP[id] ?? TIER[TIERS[id] ?? 3],
 } as const;
@@ -236,6 +241,188 @@ export async function checkBot(files: Record<string, string>, options: { pool: C
 }
 
 /**
+ * Member methods (a page method with `needs: []`, which anyone in the server may call), acknowledged one by one: by
+ * module id and the method's own name, the test that proves it touches only the caller's rows and this server's
+ * ("tests/templates-events-page.test.ts: signup answers only for the caller"). The catalog check accepts uiWarnings'
+ * member-method warning for exactly these and no other.
+ */
+// Each batch adds its module's entries.
+export const MEMBER_METHODS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  economy: { item: "tests/templates-economy-page-who.test.ts: economy_item touches only the caller's rows: a member's buy and use change their own wallet, items, log and request, never anyone else's, it takes no one else's id, and another server's item ids act on nothing" },
+  giveaways: { entry: "tests/templates-giveaways-page-who.test.ts: giveaways_entry acts only for the person pressing: Join, Leave and Claim change only their own rows, and another server's numbers act on nothing" },
+  trivia: { notify: "tests/templates-trivia-page-who.test.ts: trivia_notify, the one method members may call, changes only the presser's own notify flag in this server" },
+  events: { signup: "tests/templates-events-page-who.test.ts: signup takes no member, user or guild, so it answers only for the caller, and changes nothing in a channel they can't see" },
+};
+
+/** uiWarnings' own warning for a member method, by the name compose gives it (`<module>_<method>`). */
+export const memberMethodWarning = (module: string, method: string): string =>
+  uiWarnings({ methods: { [`${module.replace(/-/g, "_")}_${method}`]: { access: "member" } } } as unknown as Parameters<typeof uiWarnings>[0])[0]!;
+
+/** A check's warnings, less the member-method warning of each method `acknowledged` lists (MEMBER_METHODS). */
+export function unacknowledged(warnings: readonly string[], acknowledged: Readonly<Record<string, Readonly<Record<string, string>>>> = MEMBER_METHODS): string[] {
+  const allowed = new Set(Object.entries(acknowledged).flatMap(([module, methods]) => Object.keys(methods).map(method => memberMethodWarning(module, method))));
+  return warnings.filter(warning => !allowed.has(warning));
+}
+
+/**
+ * Channel and role picker Fields on module pages (`<Field type="channel">` or `type="role"`), acknowledged one by one:
+ * by module id and the Field's name (a FieldList's cell as `rows[].channel`), the setting it saves. That is one of the
+ * module's own setting keys, "core.staffRoles" (the server's staff roles, saved with core.setGeneral), or null when the
+ * value isn't saved as a setting (a channel to post in once). A Field offers no more than its setting takes, so the
+ * picker never lists what the save would refuse. The method still saves every id with core.checkSettingIn: the page
+ * API checks a picker Field's value (pagePickerProblem in src/api/page-fields.ts) only for a method one of the bot's
+ * pages offers, and a bot can have a module's methods without its page. The catalog check holds every module's page
+ * to this list (pickerFieldProblems).
+ */
+// Each batch adds its module's entries. Moderation's page has no channel or role Field.
+export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {
+  economy: {
+    economy_logChannel: "logChannel", economy_requestChannel: "requestChannel", economy_noCoinChannels: "noCoinChannels",
+    economy_casinoChannels: "casinoChannels", economy_role: null, economy_only_for: null,
+  },
+  giveaways: {
+    giveaways_channel: "channel", giveaways_log_channel: "logChannel", giveaways_blocked_roles: "blockedRoles",
+    giveaways_bonus_roles: "bonusRoles", giveaways_post_channel: null, giveaways_only_role: null,
+  },
+  leveling: {
+    leveling_channel: "channel", leveling_ignoredChannels: "ignoredChannels", leveling_bonusRoles: "bonusRoles",
+    leveling_ignoredRoles: "ignoredRoles", leveling_role: null,
+  },
+  trivia: { trivia_channels: "channels", trivia_dailyChannel: "dailyChannel" },
+  tickets: {
+    tickets_staffRoles: "staffRoles", tickets_logChannel: "logChannel", tickets_transcriptChannel: "transcriptChannel",
+    tickets_team: null, tickets_channel: null, tickets_category: "category", tickets_blockedRole: "blockedRole",
+    tickets_pingRole: "pingRole", tickets_faqChannel: "faqChannel",
+  },
+  applications: {
+    applications_panelChannel: null, applications_reviewChannel: "reviewChannel", applications_reviewerRoles: "reviewerRoles",
+    applications_pingRole: "pingRole", applications_blockedRoles: "blockedRoles", applications_announceChannel: "announceChannel",
+    applications_gives: null, applications_takes: null, applications_needs: null, applications_reviewers: null, applications_reviewIn: null,
+  },
+  logs: {
+    logs_logChannel: "logChannel", logs_messagesChannel: "messagesChannel", logs_logSkip: "logSkip",
+    logs_joinsChannel: "joinsChannel", logs_rolesChannel: "rolesChannel", logs_serverChannel: "serverChannel",
+  },
+  verification: {
+    verification_rulesChannel: "rulesChannel", verification_staffChannel: "staffChannel", verification_logChannel: "logChannel",
+    verification_verifiedRole: "verifiedRole", verification_alsoGive: "alsoGive", verification_unverifiedRole: "unverifiedRole",
+    verification_sendTo: "sendTo", verification_staffRoles: "core.staffRoles",
+  },
+  helpdesk: {
+    helpdesk_channel: null, helpdesk_helpChannels: "helpChannels", helpdesk_staffChannel: "staffChannel", helpdesk_pingRole: "pingRole",
+    helpdesk_staffRoles: "core.staffRoles",
+  },
+  character: { character_chatChannels: "chatChannels", character_quietChannels: "quietChannels" },
+  roblox: {
+    roblox_linkedRole: "linkedRole", roblox_logChannel: "logChannel", roblox_rankLog: "rankLog",
+    roblox_gameChannel: "gameChannel", roblox_rankRoles: "rankRoles",
+  },
+  // streams_where and streams_ping pick one followed channel's own channel and role (a row, not a setting).
+  streams: {
+    streams_channel: "channel", streams_ping_role: "pingRole", streams_member_channel: "memberChannel",
+    streams_where: null, streams_ping: null,
+  },
+  welcome: {
+    welcome_channel: "channel", welcome_goodbye_channel: "goodbyeChannel", welcome_log_channel: "logChannel",
+    welcome_roles: "autoRoles", welcome_bot_roles: "botRoles", welcome_agree_role: "agreeRole",
+    "welcome_guide[].channel": "guide", welcome_post_channel: null,
+  },
+  announce: { announce_post_channel: "postChannel", announce_alert_channel: "alertChannel", announce_reminder_channel: "reminderChannel", announce_channel: null },
+  counting: { counting_channel: "channel" },
+  events: { events_event_channel: "eventChannel", events_alert_channel: "alertChannel", events_channel: null },
+  voice: { voice_notes_channel: "notesChannel" },
+};
+
+/** A setting as pickerFieldProblems compares it: templates/lib/core/module.ts's Setting, its kinds as plain strings. */
+export type PickerSetting = { kind: string; channelTypes?: readonly string[]; max?: number };
+/** What a module declares that its picker Fields are held to: its settings, and `staff` (the server's staff roles). */
+export type PickerModule = { settings?: Readonly<Record<string, PickerSetting>>; staff?: boolean };
+/** The server's staff roles, core's General setting for a module with `staff: true` (templates/lib/core/compose.ts). */
+const STAFF_ROLES: PickerSetting = { kind: "roles" };
+
+/** A catalog module's settings and staff, from its default export, as src/templates/assemble.ts's moduleFacts reads it. */
+export async function pickerModule(id: string): Promise<PickerModule> {
+  return (await import(pathToFileURL(join(TEMPLATES, "lib", id, "index.ts")).href)).default as PickerModule;
+}
+
+/**
+ * Every channel and role picker Field on a module's page (ui/<id>.tsx), each as the page API checks it for its method,
+ * and each FieldList (type "list", its `max` the most rows), which pickerFieldProblems reads for its cells.
+ */
+export function pickerFieldsOf(pages: readonly PageTree[], module: string): PagePickerField[] {
+  const page = pages.filter(tree => tree.id === module);
+  return [...new Set(page.flatMap(tree => tree.methods))].flatMap(method => pagePickerFields(page, method))
+    .filter(field => field.type === "channel" || field.type === "role" || field.type === "list");
+}
+
+/**
+ * What is wrong between a module's picker Fields (pickerFieldsOf) and `listed` (PICKER_FIELDS): a Field it doesn't list,
+ * an entry whose Field is gone, and for an entry with a setting a Field that takes another kind of setting, one id where
+ * the setting takes a list or the other way, a bigger `max`, or a channel kind the setting doesn't take. A Field with no
+ * channelTypes offers every kind but threads; a setting with none takes every kind. A FieldList's cell ("list[].key") is
+ * one id a row, so it isn't `multiple`, its setting takes a list, and the FieldList's own `max` (its rows) is held to
+ * the setting's. Each problem is one sentence.
+ */
+export function pickerFieldProblems(module: string, fields: readonly PagePickerField[], declared: PickerModule, listed: Readonly<Record<string, Readonly<Record<string, string | null>>>> = PICKER_FIELDS): string[] {
+  const entries = listed[module] ?? {};
+  const settings: Record<string, PickerSetting> = { ...declared.settings, ...(declared.staff ? { "core.staffRoles": STAFF_ROLES } : {}) };
+  const problems = new Set<string>();
+  const quoted = (kinds: readonly string[]) => `[${kinds.map(kind => `"${kind}"`).join(", ")}]`;
+  const words = (kinds: readonly string[]) => kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} or ${kinds.at(-1)}` : kinds[0];
+  const lists = new Map(fields.filter(field => field.type === "list").map(field => [field.name, field]));
+  for (const field of fields) {
+    if (field.type === "list") continue;
+    const what = `${module}'s ${field.type} Field "${field.name}"`;
+    if (!Object.hasOwn(entries, field.name)) {
+      problems.add(`List ${what} in PICKER_FIELDS (tests/template-harness.ts) with the setting it saves, or null if it saves none.`);
+      continue;
+    }
+    const key = entries[field.name];
+    if (key === null || key === undefined) continue;
+    const setting = Object.hasOwn(settings, key) ? settings[key] : undefined;
+    if (!setting) {
+      problems.add(`Match ${what} to one of ${module}'s settings in PICKER_FIELDS, since ${key === "core.staffRoles" ? `"core.staffRoles" is only there with staff: true` : `${module} has no setting "${key}"`}.`);
+      continue;
+    }
+    const channels = setting.kind === "channel" || setting.kind === "channels", roles = setting.kind === "role" || setting.kind === "roles";
+    if (field.type === "channel" ? !channels : !roles) {
+      problems.add(`Match ${what} to a ${field.type} setting, since "${key}" takes ${channels ? "channels" : roles ? "roles" : `a ${setting.kind}`}.`);
+      continue;
+    }
+    const many = setting.kind === "channels" || setting.kind === "roles";
+    const most = Math.min(setting.max ?? 25, 25);
+    if (field.list !== undefined) {
+      if (field.multiple) {
+        problems.add(`Take multiple off ${what}, since a FieldList's cell is one ${field.type} a row.`);
+        continue;
+      }
+      if (!many) {
+        problems.add(`Match ${what} to a ${field.type} list setting, since a FieldList's cells save a list and "${key}" takes one.`);
+        continue;
+      }
+      const rows = lists.get(field.list)?.max ?? 25;
+      if (rows > most) problems.add(`Give ${module}'s FieldList "${field.list}" max={${most}} or less, since "${key}" takes ${most} at most.`);
+    } else if (field.multiple !== many) {
+      problems.add(many ? `Give ${what} multiple, since "${key}" takes a list.` : `Take multiple off ${what}, since "${key}" takes one.`);
+      continue;
+    } else if (many && field.max > most) problems.add(`Give ${what} max={${most}} or less, since "${key}" takes ${most} at most.`);
+    if (!channels) continue;
+    const offers: readonly string[] = field.channelTypes ?? CONFIG_CHANNEL_KINDS;
+    const takes = setting.channelTypes?.length ? setting.channelTypes : null;
+    const extra = takes ? offers.filter(kind => !takes.includes(kind)) : [];
+    if (takes && extra.length) {
+      const keep = offers.filter(kind => takes.includes(kind));
+      problems.add(`Write channelTypes={${quoted(keep.length ? keep : takes)}} or fewer on ${what}, since "${key}" doesn't take ${words(extra)}.`);
+    }
+  }
+  const found = new Set(fields.filter(field => field.type !== "list").map(field => field.name));
+  for (const name of Object.keys(entries)) {
+    if (!found.has(name)) problems.add(`Take "${name}" out of ${module}'s PICKER_FIELDS, since its page has no channel or role Field of that name.`);
+  }
+  return [...problems];
+}
+
+/**
  * The typecheck wall time a template must stay under, in a warm worker, at most: the real check stops at 15 s, on 2
  * workers a node shares. Both budgets keep close to 2x headroom under that stop: on a shared CI runner the same
  * template measured 4.2 s and 4.5 s in two runs against the old 4 s limit (2026-11-01), which is the runner, not the
@@ -292,6 +479,8 @@ export class TemplateRig {
   readonly refuseRoles = new Map<string, string>();
   /** Discord actions an event may make, as on the live host. Only a test that raises a module's own limit past it lifts this. */
   discordActionCap = 200;
+  /** ctx.othersServer for the next events and page calls: someone else's server (reached by the public link, or a stranger's on an own app). False without a server, as live. */
+  othersServer = false;
   /**
    * Errors any ctx.discord call throws, by method ("kick", "ban", "timeout", "deleteMessage", "addRole", "dm",
    * "createThread"…), or by method and one of its ids ("kick:<user>", "send:<channel>", "addRole:<role>"); and
@@ -350,15 +539,15 @@ export class TemplateRig {
   static async start(from: string[] | Record<string, string>, pool: V8Exec): Promise<TemplateRig> {
     const files = Array.isArray(from) ? (await assembleTemplate(from)).files : from;
     const code = codeOf(files);
-    const { script, manifest } = await bundleBot(code, "bot.ts", { pool });
-    return new TemplateRig({ bot: BOT, version: 1, script, manifest, createdAt: 0 }, pool);
+    const { script, sourceMap, manifest } = await bundleBot(code, "bot.ts", { pool });
+    return new TemplateRig({ bot: BOT, version: 1, script, sourceMap, manifest, createdAt: 0 }, pool);
   }
 
   /** Run new code against the same database (a new version of the bot, released). */
   async update(files: Record<string, string>): Promise<void> {
     const code = codeOf(files);
-    const { script, manifest } = await bundleBot(code, "bot.ts", { pool: this.pool });
-    this.version = { ...this.version, version: this.version.version + 1, script, manifest };
+    const { script, sourceMap, manifest } = await bundleBot(code, "bot.ts", { pool: this.pool });
+    this.version = { ...this.version, version: this.version.version + 1, script, sourceMap, manifest };
   }
 
   close() {
@@ -698,6 +887,7 @@ export class TemplateRig {
     const alarms = this.alarmsFor(event.guild);
     const host: BotHost = {
       commandPrefix: async () => this.commandPrefix,
+      othersServer: async () => this.othersServer && !!event.guild,
       discord: discord as unknown as BotHost["discord"],
       // A game server's status (ctx.games): offline, unless a module's tests stub it.
       games: { status: async () => ({ online: false, players: { online: 0, max: 0 }, latencyMs: 0 }) as never },

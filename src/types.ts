@@ -39,6 +39,8 @@ export interface EventBase {
 }
 
 export interface MessageEvent extends EventBase {
+  /** The router verified a user mention or an action on this bot's own message. */
+  dmChoice?: true;
   kind: "message";
   /** The thread's parent channel, only for messages in threads. */
   parent?: Snowflake;
@@ -120,8 +122,8 @@ export interface InteractionEvent extends EventBase {
    */
   permissions?: CommandPermission[];
   /**
-   * The bot's own id, without the namespace the host adds: a modal's submit has its button's, or for a command's modal
-   * the command's name.
+   * The bot's own id (can't start with /), without the namespace the host adds: a modal's submit has its button's,
+   * a manifest command's form the command's name, or a page command's form "/" + the command's name (no message).
    */
   customId: string;
   /** A grouped command's form, submitted: the command's group (`customId` is its name). */
@@ -131,7 +133,7 @@ export interface InteractionEvent extends EventBase {
    * select opened: what was chosen there (ids unnamed).
    */
   values?: string[];
-  /** A modal's submit: the manifest modal's name, when a button or select opened it. */
+  /** A form's name on submits opened by a button or select, a page command, or any command using a stored form; absent for manifest commands using manifest forms. */
   modal?: string;
   /** A modal's text inputs by field id, and its radio groups' choices (absent when none was chosen). */
   fields?: Record<string, string>;
@@ -211,6 +213,8 @@ export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "gui
  * sent). `user.name` is "" for a removal (Discord doesn't say it).
  */
 export interface ReactionEvent extends EventBase {
+  /** The reaction was added to this bot's own message. */
+  dmChoice?: true;
   kind: "reaction";
   action: "add" | "remove";
   /** A Unicode emoji ("👍"), or a custom one as `<:name:id>` (`<a:name:id>` animated): what ctx.discord.react takes. */
@@ -701,6 +705,12 @@ export interface BotHost {
   config?(): Promise<ConfigValues>;
   /** The bot's current command prefix: its name on the shared app, or "" on its own app. */
   commandPrefix?(): Promise<string>;
+  /**
+   * ctx.othersServer: whether the event's server was reached through the bot's public link (a bot_public_servers row),
+   * or, on its own app, is owned on Discord by neither the bot's owner nor an editor (guild-access.ts's strangerSql).
+   * Omitted, false: previews, replays and events with no server.
+   */
+  othersServer?(): Promise<boolean>;
   webhooks?: WebhookHost;
   discord: {
     reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }>;
@@ -752,13 +762,15 @@ export interface BotHost {
     listRoles(guild: Snowflake): Promise<GuildRole[]>;
     botRole(guild?: Snowflake): Promise<{ id: Snowflake; name: string; position: number } | null>;
     /** No capability needed. Undefined guild uses the event's server (or the bot's only one); null if the role is absent. */
-    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean } | null>;
+    getRole(guild: Snowflake | undefined, role: Snowflake): Promise<{ id: Snowflake; name: string; mentionable: boolean; managed: boolean } | null>;
     /** With no capability: Discord needs no permission or intent to read one member. */
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
     /**
      * A member's permissions by name, in the server or (`channel`) in one of its channels, its overwrites applied: all of
      * them for its owner or an Administrator, none in a channel they can't view, only `view` and `history` while they are
-     * timed out (as Discord leaves a timed-out member). null when they aren't in the server. With `moderation` or `roles`.
+     * timed out (as Discord leaves a timed-out member). null when they aren't in the server. With `moderation` or `roles`,
+     * or with neither in a page call for its own caller in its own server (pageCaller): in another channel than the
+     * call's own (pageCallChannel), a public link's server must still have allowed one of them.
      */
     memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[] | null>;
     /**
@@ -794,6 +806,9 @@ export interface BotHost {
      * camel app never leaves). `left` false when it wasn't in it.
      */
     leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
+    /** Replace the calling dashboard manager's server's commands or forms; only in ui.methods. */
+    setServerCommands(commands: ServerCommand[]): Promise<string[]>;
+    setServerForms(forms: Record<string, BotModal>): Promise<void>;
     /**
      * Move a member in voice to another voice channel of the server, or (null) disconnect them (the manifest's
      * `moveMembers`: Move Members): rate-limited and counted by the moderation breaker as moderation is.
@@ -1510,6 +1525,14 @@ export interface BotToolSpec {
   working?: string;
 }
 
+/** A server's page command. No options or groups; its event has the name and empty options. */
+export interface ServerCommand {
+  name: string;
+  description: string;
+  form?: string;
+  ephemeral?: boolean;
+}
+
 /** A form: 1-5 fields (text included). */
 export interface BotModal {
   /** 1-45 characters. */
@@ -1548,6 +1571,12 @@ export interface BotVersion {
    * event loads it. Its sources, when recorded, are a pinned snapshot of its camelRun project (bot_versions.snapshot).
    */
   script: string;
+  /**
+   * The script's source map (`bundleBot`, bot_versions.source_map): how an error's place in the script reads as the
+   * bot's file and line (src/runtime/source-map.ts). Ours: never given to bot code. Absent on versions made before maps
+   * were kept, whose errors keep the script's own lines.
+   */
+  sourceMap?: string;
   manifest: BotManifest;
   /** Compiled pages; absent on versions released before pages were stored. */
   pages?: import("./shared/pages/tree.ts").PageTree[];
@@ -1581,6 +1610,11 @@ export interface EventOutcome {
   platform?: true;
   /** A page method's call id seen before: `result` (or `error`) is what that call returned, and nothing ran now. */
   replayed?: true;
+  /**
+   * A page call told the bot is busy (reason "page_calls_queued") for its share of the bot's Discord actions: when it
+   * has room again (ms, 1,000 to 10,000), its answer's Retry-After. Unset for a full page queue: a second.
+   */
+  retryAfterMs?: number;
   logs: Array<{ level: "info" | "warn" | "error"; message: string; at: number }>;
 }
 

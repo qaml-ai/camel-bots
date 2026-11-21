@@ -162,6 +162,8 @@ async function hostFixture(guild = GUILD, maxActionsPerEvent = 200) {
     if (req.method === "GET") return { body: [] };
     return undefined;
   };
+  directory.owners.set("mochi", OWNER);
+  await directory.recordChoice("mochi", PERSON, Date.now());
   const make = (server = guild, options: Partial<ConstructorParameters<typeof DiscordBotHost>[0]> = {}) => new DiscordBotHost({ directory, rest: new DiscordRest({ token: "test", baseUrl: fake.url, maxRetries: 0 }), applicationId: APP,
     limiter: new SendLimiter({ limit: 10000 }), capabilities: all, publicConsent: consent, maxActionsPerEvent, ...options,
     event: { kind: "message", bot: "mochi", guild: server, channel: server === GUILD ? CHANNEL : server === ELSEWHERE ? ELSE_CHANNEL : "200000000000000003", at: Date.now(), user: { id: OWNER, name: "Ana" }, message: { id: snowflake(), content: "hi", mentionsBot: true } } });

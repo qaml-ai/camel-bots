@@ -171,6 +171,8 @@ export async function repostEvent(ctx: Ctx, core: EventsCore, event: EventRow, q
     if (sent.problem === "busy") {
       if (queued) throw new Error(`slow down: ${sent.text}`);
       await core.queue.add(event.guild_id, "repost", [{ id: event.id }], "send");
+      // This event's own wait: the page refuses a second press for it (and for no other card) while the repost is queued.
+      await core.cooldown(event.guild_id, String(event.id), "repost", 60_000);
       return TEXT.busyLater;
     }
     return `⚠️ ${sent.text}`;

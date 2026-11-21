@@ -80,11 +80,16 @@ handler's `needs`, never take one away, so that loosening who may ban is never a
 loses or narrows a released handler or takes a permission away from one, and when the record is behind the tree. The
 script refuses to record any of those, `--force` or not (`--force` replaces `released.json`'s history only).
 
-**A bot from before pages updates first.** A module's page needs a `lib/core` that can hold one (version 4,
-`PAGES_CORE` in `src/templates/assemble.ts`), and adding a module never writes over the `lib/core` a bot has. So
+**A bot from before pages updates first.** A module's page needs a `lib/core` that can hold one (version 6, with
+`checkSetting`, `checkSettingIn`, `problems` and no flag for `needs`: `PAGES_CORE` in `src/templates/assemble.ts`),
+and adding a module never writes over the `lib/core` a bot has. So
 `use_template` refuses to add a module with a page to a bot whose `lib/core` is older, writes nothing, and tells
 camel-builder to update the bot's template parts first (`template_updates`, then `update_templates` with the owner's
 yes) and then add the module. It refuses in that case only: a module without a page is added to any bot as before.
+So a catalog module calls no core API newer than those cores have: `CORE_API_SINCE` (same file) says which core first
+had each call, and `tests/templates-pages-copy.test.ts` scans every module's code against `PAGES_CORE` for a module
+with a page and release 19's core (3) for one without. The first module with a page to call `checkIdsIn` (core 7)
+raises `PAGES_CORE` to 7.
 
 Bots' copies are recorded in `bot_template_files`: each copied file's original hash and templates version.
 Source lives in camelRun, so a table keeps the record outside the files the builder can see and edit.
@@ -94,14 +99,31 @@ Source lives in camelRun, so a table keeps the record outside the files the buil
 `src/templates/update.ts` plans from the live version's pinned sources. It changes only current template paths in
 core and installed catalog modules, including unoffered modules. A recorded original hash must match; without a
 record, the exact content must match a released hash. One edited or deleted file in the move blocks the whole move.
-The target is the current tree. `bot.ts`, `NOTES.md`, and files outside that tree stay as released.
+The target is the current tree. `bot.ts` (but for a page's two lines, below), `NOTES.md`, and files outside that tree
+stay as released.
 
 A module's page (`ui/<id>.tsx`) has rules of its own, because it is the owner's to change and only calls its module by
 add-only names. It never blocks a move. The copy the bot was given, untouched (its recorded hash, or a released one),
 moves with the module's code, and goes if the templates removed it. A page the owner changed, wrote themselves or
-deleted stays exactly as it is, and the module's code still updates. A page the bot never had is not added: bot.ts
-would need the `ui` export, and bot.ts is not an update's to change. A fix that changes only a page is pending only
+deleted stays exactly as it is, and the module's code still updates. A fix that changes only a page is pending only
 for a bot whose copy of the page moves. `ui/<id>.tsx` of a module the bot doesn't have is the bot's own page.
+
+A page the bot never had (no file, and no record of one) is added on the owner's request only, in the same release,
+decision and undo as the move; every plan's `pages` says what a request would add. bot.ts is never made again, since
+it holds the bot's storage mode: it gets `UI_EXPORT` by one anchored edit (`uiExportEdit`: `Ui` in its one camel-bots
+type import, the export after its tools line), or already has it, or the page is not added and camel-builder gets the
+lines to add by hand. A page is not added either when it was taken out after it was added (a record and no file; a
+rollback to a version from before its record takes the record too, as an undo does, so the page is offered again), lib/core after the
+move is older than `PAGES_CORE`, any of the module's or lib/core's code differs from the template's (compose.ts checks
+every page call), the bot would lose the Settings
+page it has with no page of its own (`manifest.config`), or the modules' page handlers (32 data and 32 methods) or the
+bot's pages (10) would pass a bot's limits. If the release's check refuses a page, the fixes go again without the
+pages and bot.ts's line, in the same lock, and the decision's `detail.pagesDropped` says why. An update that wouldn't
+fit (src/templates/fit.ts) with its pages is sized again as its fixes alone: when those fit, they go without the pages
+(each left out as `too_big`, `detail.pagesTooBig`) and nothing is held; only when the fixes alone don't fit does it
+wait whole, held as `too_big`. The owner's no to a
+page is never no to the fixes: `update_templates`' `pages` lists the module ids they said yes to (`PlanInput.asked`),
+and only those go in. Left out or `[]`, it applies every fix without any page.
 Once a module has a page, `released.json` must list it: the service refuses to start a plan when the tree and the
 newest release differ, for every bot.
 
@@ -127,7 +149,7 @@ again if a later publish brings the old files back, and a check that stopped on 
 normal rollback and also refuses a dirty draft. It restores the old original hashes for future template versions.
 
 Checks share the normal release's bundle and typecheck. They also check all files against `BUNDLE_LIMITS`: 200 files,
-256 KB each, 2 MB of sources, and a 4 MB bundle. Lint warnings do not prevent a release. A per-bot advisory lock
+256 KB each, 2.5 MiB of sources, and a 4 MB bundle. Lint warnings do not prevent a release. A per-bot advisory lock
 serializes updates and undo; the publisher also compares the live version before replacing it.
 
 Two existing APIs limit the guarantees. camelRun's restore has no expected-sequence condition, so an edit between
@@ -205,7 +227,9 @@ row. These need changes to the restore and publish APIs before atomicity across 
     `output`'s shape, given only while the module's tables don't exist. At most 4 data and 5 methods (`PAGE_BUDGET`:
     a bot has 32 of each, and the commonest all-in-one keeps to 24 so the bot's own pages have 8); moderation, the
     flagship, has 5 and 7 (`PAGE_FLAGSHIP` in `tests/template-harness.ts`). Handlers without a
-    `page.tsx` reach no bot, since only a bot with a module page exports `ui`. Once released, the names are add-only
+    page reach no one: the page API runs a read or an action only when one of the bot's pages fetches or calls it, and
+    takes only the argument names a page sends, so a new optional argument reaches the handler only from a page that
+    sends it (docs/design/pages.md, "A method runs only as a page offers it"). Once released, the names are add-only
     and `needs` only grows ("Fixes to templates"). Test it as each of `PAGE_PEOPLE` (below).
 
 ## Testing a module
@@ -260,6 +284,48 @@ try {
   page (`pagedBot`, and `pagedTemplates` for a templates folder of its own).
 - **Size**: `bundleSize(ids, pool)` and `BUNDLE_BUDGET`; `checkBot(files, { pool })` is camel-builder's check, timed,
   with the bot's pages through the page compiler.
+
+### Pictures of a module's page
+
+The web mock shows a module's dashboard page answered by its real handlers, recorded on a seeded server:
+`?mockPages=replay-<module>` puts it on bot_mochi (`replay` puts every recorded page there). Nothing in it is written
+by hand (web/src/api/mock/pages-replay.ts reads web/src/api/mock/replay/<name>.json). A module may have more recordings
+than its first: a seed file's other exports, each its own line in tests/page-replay-seeds/index.ts and its own file
+`<module>-<variant>.json` (`?mockPages=replay-<module>-<variant>`; `replay` shows only each module's own).
+tests/page-replay-seeds/moderation.ts has `empty`: a new server's page, nothing written yet.
+
+- **The seed**: tests/page-replay-seeds/<module>.ts, one default export (`ReplaySeed`, tests/page-replay.ts), and its
+  line in tests/page-replay-seeds/index.ts. It makes a busy server on the rig, with events where they are cheap and
+  `rig.exec` for bulk: about a page and a half of each list keeps the file to a few hundred KB. It can return `extra`
+  fetches (a search word), `search` words (each searchable list is recorded with that `q`, and the pictures type each into its search box, so a no-match word gets a picture) and `press`es, run after every read, whose `{ done }` words the mock answers with (any other
+  press says "Done."; nothing changes after one). tests/page-replay-seeds/moderation.ts is one.
+- **Record it** on the pool (it needs v8-exec), and bring the file back:
+
+  ```sh
+  scripts/sprite-test --dirty --artifacts=web/src/api/mock/replay --output=/tmp/replay HEAD npm run replay:record -- <module> && cp /tmp/replay/shard-1/<module>.json web/src/api/mock/replay/
+  ```
+
+  A module id records every recording of it (variants too), `<module>-<variant>` one; the `cp` takes them all.
+
+  It asks every fetch the page makes of the module's handlers, as camel calls them for the bot's owner: the page as it
+  opens, each filter's choices at pages one and two, and each Window's fetches for every row of every list that opens
+  it. Names the server adds (`format="user"`, mentions) come from the rig's people and the test server's roles, and
+  the seed's `names`. The recording also keeps the server's own lists (`server`: channels with their kinds, roles with
+  their colours, people, emojis, from `names`: `channels`, `kinds`, `roles`, `members`, `emojis`), which the mock's channel,
+  role, member and emoji pickers answer with while a recording is on, so a Form's recorded default id shows its name.
+- **The pictures**: every Tab, each list's first-row Window, the confirm window of each Button the first rows and
+  the Windows show and of each Button the Tab has outside its lists' rows, the searched words, at 1920, 1440, 1100 and 390 wide, in English, French and Japanese, into
+  web/replay-shots/<module>/ (gitignored, and not in Playwright's `test-results`, which every run wipes; or `SHOTS_DIR`) with an INDEX.md. Times read in New York's. A page whose Tabs are hidden is pictured as one "page" picture. `REPLAY_AS=member` (or `admin`) pictures it as that viewer sees it, `-as-<who>` in the names. Several recordings go in one run, comma-separated:
+
+  ```sh
+  scripts/sprite-test --dirty --artifacts=web/replay-shots --output=/tmp/shots HEAD bash -lc 'cd web && npm ci && npx playwright install chromium && SHOTS=1 REPLAY=<module>,<module>-<variant> npx playwright test --project=screenshots e2e/replay-screenshots.spec.ts'
+  ```
+
+  They come back in /tmp/shots/shard-1/<module>/.
+- **When it goes stale**: tests/page-replay.test.ts fails, saying the record command, when the page's compiled tree
+  changed, an answer no longer fits its handler's `output` or its args the `input` (a press likewise), who may call a
+  handler or an `empty` answer changed, or a fetch the page makes as it opens (or a Window's, for a recorded row) has
+  no answer. After changing the page or a handler, record it again.
 
 ## What a composed bot costs
 

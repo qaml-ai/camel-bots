@@ -123,14 +123,12 @@ test("legacy workers keep their definition and tools while new work goes to mana
   assert.deepEqual(camelRun.agent(diceWorker)!.body.context, { builder: "worker", bot: dice });
 });
 
-test("a legacy worker blocks draft checks while the builder remains read-only", async () => {
+test("direct tools remain callable alongside a legacy worker", async () => {
   await setBusy(diceWorker, true);
   assert.equal((await tool("open_bot", { bot: "dice" })).error, false);
-  assert.equal(camelRun.agent(asAna.agent)!.mounts.find(m => m.path === "/bot")!.mode, "ro");
-  for (const [name, args] of [["check", { bot: "dice" }], ["preview", { bot: "dice", kind: "message", content: "hi" }]] as const) {
-    assert.match((await tool(name, args)).value, /A worker is working on dice/);
-  }
-  assert.match((await tool("save", {})).value, /manager agent writes its code/);
+  assert.equal(camelRun.agent(asAna.agent)!.mounts.find(m => m.path === "/bot")!.mode, "rw");
+  assert.equal((await tool("check", { bot: "dice" })).error, false);
+  assert.equal((await tool("save", {})).error, false);
   await setBusy(diceWorker, false);
 });
 

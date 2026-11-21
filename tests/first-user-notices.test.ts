@@ -5,6 +5,8 @@
 // small model call or without), one a day per owner, names as words in DMs, their buttons, and "Tips for getting my
 // bots used" (Stop these, the account menu, an email's link). A real node on Postgres, with Discord and camelRun faked
 // at their boundaries.
+import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
+import { resumeDmStop } from "./discord/dm-stops.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -301,6 +303,17 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   assert.deepEqual([await rows(used3), await rows(posted), await rows(copied), await rows(control), await rows(young)], [[], [], [], [], []]);
   assert.deepEqual(await rows(late), [{ kind: "follow_up", via: "dm", result: "missed", idea: null, answer: null }]);
   assert.equal(tipsTo(USERS.ev.id).length + tipsTo(USERS.bo.id).length, 0);
+
+  // A stop uses the one attempt and leaves the person reachable. Only a recipient refusal uses the email fallback.
+  const stoppedBot = await goLive("di", "cloud", 3.05);
+  await assert.rejects(new AppDmStops(node.db, "camel").stop(340002), AppDmsStopped);
+  const opens = discord.find("POST", "/users/@me/channels").length;
+  await run();
+  await resumeDmStop(node.db);
+  await run();
+  assert.deepEqual(await rows(stoppedBot), [{ kind: "follow_up", via: "dm", result: "failed", idea: null, answer: null }]);
+  assert.equal(discord.find("POST", "/users/@me/channels").length, opens);
+  await nextDay("di");
 
   // A DM Discord won't deliver: by email, whose Post it opens camel-builder with the hello asked for, and whose link
   // stops these tips (it asks first: a mail scanner opening it changes nothing).

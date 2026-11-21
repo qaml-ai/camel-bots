@@ -1,7 +1,10 @@
+import { AppDmStops, activeDmStops } from "../discord/dm-stops.ts";
+import { dmPauseInput, dmResumeInput } from "./dm-commands.ts";
+import { createRewardCode } from "./reward-codes.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { publicLinksReport, type PublicLinks } from "../api/public-links.ts";
 import { creatorsReport } from "./creators-report.ts";
-import { creatorAction, creatorCodeTaken, lockCreditCodes, type Creators } from "../app/creators.ts";
+import { creatorAction, lockCreditCodes, type Creators } from "../app/creators.ts";
 import { dailyAllowanceSql } from "../app/creator-sql.ts";
 import { OpsCreator } from "../api/schemas.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -13,17 +16,21 @@ import { TEST_SERVER_KINDS } from "../app/test-server-counts.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import { ApiError } from "../api/http.ts";
 import { readBotCode, type BotFiles } from "./bot-code.ts";
-import { clip, opsEvent } from "./events.ts";
+import { clip, opsEvent, scrub } from "./events.ts";
 import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import type { TemplateUpdates } from "../templates/update.ts";
+import { pageCounts } from "./template-updates-report.ts";
 import { rewardsReport } from "./rewards-report.ts";
-import { REWARDS, type RewardsSettings } from "../shared/rewards.ts";
+import { type RewardsSettings } from "../shared/rewards.ts";
 import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
 import type { Triage } from "./triage.ts";
+import type { Bans } from "../app/bans.ts";
+import { givenSteps, type MigrationRepair } from "../app/migration-repair.ts";
+import { PICTURE_ID, type PagePictures } from "../api/page-pictures.ts";
 
 /**
  * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Every request carries
@@ -34,10 +41,19 @@ import type { Triage } from "./triage.ts";
  * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
  * and `POST /ops/budget`, which sets a person's own daily AI budget for their bots (users.ai_daily_usd); and `POST
  * /ops/definitions`, which deletes the camelRun definitions nothing uses (GET lists them); referral voids and
- * reward block/unblock, code new/disable and creator decisions are operator-only credit controls. Public links can be
- * turned off with POST /ops/public-links/:bot/off, optionally removing and blocking their other servers.
+ * reward block/unblock, code disable and creator decisions are operator-only credit controls. Code creation also
+ * has a separately allowlisted MCP tool, sharing the audited transaction (src/ops/reward-codes.ts). Public links can be
+ * turned off with POST /ops/public-links/:bot/off, optionally removing and blocking their other servers. `POST /ops/ban`
+ * and `POST /ops/unban` ban and unban an account or a bot (src/app/bans.ts, docs/operations/bans.md), recorded in `bans`
+ * as "operator" via "ops-api"; GET /ops/bans lists what is banned now and the latest bans and unbans.
+ * `POST /ops/repair/migrations` puts back the database steps a bot's live version dropped, as a new version
+ * (src/app/migration-repair.ts), or with `steps` sets the exact lists an operator gives; with dryRun it changes nothing,
+ * and with no bot lists the bots failing on their database steps in the last 24 hours.
+ * POST /ops/dms/pause and /ops/dms/resume change DM stops and record the operator in ops_events.
+ * GET /ops/pictures reads rows only; POST /ops/picture/remove deletes the object and records its removal on the row.
  */
 export interface OpsApiConfig {
+  pictures?: PagePictures;
   publicLinks?: PublicLinks;
   db: Db;
   token?: string;
@@ -68,6 +84,10 @@ export interface OpsApiConfig {
   code?: BotFiles;
   /** For `prompt_categories`: the category graph of what people ask for (src/ops/prompt-categories.ts). */
   categories?: (days: number) => Promise<unknown>;
+  /** For `ban`, `unban` and `bans`: the team's bans (src/app/bans.ts). Without it they answer 503. */
+  bans?: Bans;
+  /** For `repair/migrations`: the team's repair of dropped database steps (src/app/migration-repair.ts). Without it, 503. */
+  migrationRepair?: MigrationRepair;
 }
 
 /** The most a person's own daily bots pool may be: a guard against a typo ($200 for $20), not a policy. */
@@ -91,6 +111,33 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (!config.token) return null;
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
     const [, , command, ...rest] = url.pathname.split("/");
+    // Operator token only. These are not exposed through the dashboard or the read-only MCP tools.
+    if (command === "pictures") {
+      if (request.method !== "GET") return json({ error: "GET /ops/pictures?target=<bot|server|user>" }, 405);
+      const target = url.searchParams.get("target")?.trim();
+      if (!target) return json({ error: "Choose a bot, server or user" }, 400);
+      const bots = await Q.findBots(db, target);
+      const { rows } = await db.query(`select p.* from page_pictures p
+        where p.bot_id = any($1::text[]) or p.bot_id = $2 or p.guild_id = $2 or p.uploader = $2
+          or p.uploader in (select id from users where lower(name) = lower($2))
+        order by p.created_at desc, p.id desc`, [bots, target]);
+      return json({ pictures: rows });
+    }
+    if (command === "picture") {
+      if (rest.length !== 1 || rest[0] !== "remove") return json({ error: "unknown picture command" }, 404);
+      if (request.method !== "POST") return json({ error: "POST /ops/picture/remove" }, 405);
+      if (!config.pictures) return json({ error: "pictures unavailable" }, 503);
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body.id !== "string" || !PICTURE_ID.test(body.id)
+        || body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000)
+        || body.author !== undefined && (typeof body.author !== "string" || !body.author.trim() || body.author.length > 100)) {
+        return json({ error: "A picture id, optional reason and operator name are required" }, 400);
+      }
+      try {
+        await config.pictures.removeById(body.id, body.author?.trim() || "operator", body.reason || null);
+        return json({ id: body.id, removed: true });
+      } catch (error) { return json({ error: clip(error) }, error instanceof ApiError ? error.status : 500); }
+    }
     if (command === "public-links") {
       if (!config.publicLinks) return json({ error: "public_links_off" }, 404);
       try {
@@ -117,6 +164,22 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       try { return json(await creatorAction(config.creators, person.id, parsed.data, body.author.slice(0, 100))); }
       catch (error) { return json({ error: clip(error), ...(error instanceof ApiError ? { code: error.code } : {}) }, error instanceof ApiError ? error.status : 500); }
     }
+    if (command === "dms" && rest.length) {
+      const [action] = rest;
+      if (rest.length !== 1 || (action !== "pause" && action !== "resume")) return json({ error: "unknown DMs command" }, 404);
+      if (request.method !== "POST") return json({ error: `POST /ops/dms/${action}` }, 405);
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object") return json({ error: "a JSON object is required" }, 400);
+      const { author, ...args } = body;
+      if (author !== undefined && (typeof author !== "string" || !author.trim() || author.length > 100)) return json({ error: "invalid author" }, 400);
+      const operator = { by: author ? scrub(author.trim(), 100) : "operator", via: "ops-api" as const, node: config.node };
+      const parsed = (action === "pause" ? dmPauseInput : dmResumeInput).safeParse(args);
+      if (!parsed.success) return json({ error: parsed.error.issues[0]?.message }, 400);
+      const stops = new AppDmStops(db, parsed.data.app);
+      try {
+        return json("reason" in parsed.data ? await stops.pause(parsed.data.reason, operator) : await stops.resume(parsed.data.note, operator));
+      } catch (error) { return json({ error: scrub(error) }, 500); }
+    }
     if (command === "reply") return request.method === "POST" ? await reply(request) : json({ error: "POST /ops/reply" }, 405);
     if (command === "referral" && rest[0] === "void" && request.method === "POST") {
       if (!config.referrals) return json({ error: "referrals unavailable" }, 503);
@@ -135,21 +198,18 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         const body = await request.json().catch(() => null);
         if (!body || typeof body.code !== "string" || !body.code.trim()) return json({ error: "code required" }, 400);
         const code = body.code.trim().toUpperCase();
-        const credits = body.credits ?? REWARDS.code.credits, uses = body.uses ?? REWARDS.code.uses, days = body.days ?? REWARDS.code.days;
-        if (rest[1] === "new" && (![credits, uses, days].every(n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647)
-          || !Number.isFinite(new Date(Date.now() + days * 86_400_000).getTime())
-          || (body.note !== undefined && typeof body.note !== "string"))) return json({ error: "positive integer credits, uses and days, and optional note required" }, 400);
+        if (rest[1] === "new") {
+          try { return json(await createRewardCode(db, body, { by: "operator", via: "operator", node: config.node })); }
+          catch (error) {
+            if (error instanceof ApiError) return json({ error: error.message }, error.status);
+            throw error;
+          }
+        }
         return transaction(db, async sql => {
           await lockCreditCodes(sql);
-          if (rest[1] === "new" && await creatorCodeTaken(sql, code)) return json({ error: "code already exists" }, 409);
-          const result = rest[1] === "new"
-            ? await sql.query(`insert into reward_codes(code,credits,max_uses,expires_at,note) values($1,$2,$3,$4,$5)
-                on conflict do nothing returning *`, [code, credits, uses, new Date(Date.now() + days * 86_400_000), body.note ?? null])
-            : await sql.query("update reward_codes set disabled_at=coalesce(disabled_at,now()) where code=$1 returning *", [code]);
-          if (!result.rowCount) return json({ error: rest[1] === "new" ? "code already exists" : "code not found" }, rest[1] === "new" ? 409 : 404);
-          await sql.query("insert into ops_events(kind,subject,detail,node) values($1,$2,$3,$4)",
-            [rest[1] === "new" ? "reward_code_created" : "reward_code_disabled", code,
-              rest[1] === "new" ? { credits, uses, days, note: body.note ?? null } : {}, config.node ?? null]);
+          const result = await sql.query("update reward_codes set disabled_at=coalesce(disabled_at,now()) where code=$1 returning *", [code]);
+          if (!result.rowCount) return json({ error: "code not found" }, 404);
+          await sql.query("insert into ops_events(kind,subject,detail,node) values('reward_code_disabled',$1,$2,$3)", [code, {}, config.node ?? null]);
           return json(result.rows[0]);
         });
       }
@@ -166,9 +226,11 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       await opsEvent(db, blocked ? "reward_blocked" : "reward_unblocked", person.id, { reason: (body.reason as string | undefined)?.slice(0, 1000) ?? "" }, config.node ?? null);
       return json({ user: person.id, rewards_blocked_at: changed.rows[0].rewards_blocked_at });
     }
+    if (command === "ban" || command === "unban" || command === "bans") return await bans(command, request, url.searchParams);
+    if (command === "repair") return await repair(rest, request);
     if (command === "budget" && request.method === "POST") return await setBudget(request);
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/dms/pause, /ops/dms/resume and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -252,7 +314,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "dms": {
           // UTC days, today's included: 30 by default (as the connector's), up to a year.
           const days = Math.min(Math.max(Math.trunc(Number(query.get("days"))) || 30, 1), 365);
-          return json({ days, kinds: DM_KINDS, ...await Q.dms(db, days) });
+          return json({ stops: await activeDmStops(db), days, kinds: DM_KINDS, ...await Q.dms(db, days) });
         }
         case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30), undefined, query.get("include_waiting") === "true") });
         case "builder": return await builder(arg, query);
@@ -275,14 +337,15 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           if (!Number.isInteger(limit) || limit < 1) return json({ error: "limit must be a positive integer" }, 400);
           const { bots, next } = await config.templateUpdates.dryRun({ assumeEnabled: true, limit: Math.min(limit, 200),
             ...(query.has("bot") ? { bot: query.get("bot")! } : {}), ...(query.has("after") ? { after: query.get("after")! } : {}) });
-          const totals = { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {} as Record<string, number> };
+          const totals = { byWouldDo: { apply: 0, notice: 0, nothing: 0 }, byReason: {} as Record<string, number>, byPages: {} as Record<string, number> };
           for (const bot of bots) {
             totals.byWouldDo[bot.wouldDo]++;
             totals.byReason[bot.reasonCode] = (totals.byReason[bot.reasonCode] ?? 0) + 1;
+            for (const key of pageCounts(bot.pages)) totals.byPages[key] = (totals.byPages[key] ?? 0) + 1;
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST repair/migrations", "POST dms/pause", "POST dms/resume", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -290,6 +353,84 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       return json({ error: clip(error) }, 500);
     }
   };
+
+  /**
+   * POST /ops/ban and /ops/unban {kind: "user" | "bot", id, reason?}: ban or unban an account (its id: a Discord id
+   * with no account yet is banned as it is; or its name) or a bot (its id or name). GET /ops/bans: who and what is
+   * banned now, and the latest bans and unbans (`limit`, 50 by default, 500 at most). Recorded in `bans` (by
+   * "operator", via "ops-api").
+   */
+  async function bans(command: "ban" | "unban" | "bans", request: Request, query: URLSearchParams): Promise<Response> {
+    if (!config.bans) return json({ error: "bans unavailable" }, 503);
+    if (command === "bans") {
+      if (request.method !== "GET") return json({ error: "GET /ops/bans" }, 405);
+      const limit = Number(query.get("limit") ?? 50);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) return json({ error: "limit must be an integer from 1 to 500" }, 400);
+      return json(await config.bans.list(limit));
+    }
+    if (request.method !== "POST") return json({ error: `POST /ops/${command}` }, 405);
+    const body = await request.json().catch(() => null) as { kind?: unknown; id?: unknown; reason?: unknown } | null;
+    if (!body || (body.kind !== "user" && body.kind !== "bot") || typeof body.id !== "string" || !body.id.trim()
+      || (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000))) {
+      return json({ error: "a JSON body: {\"kind\": \"user\" or \"bot\", \"id\": \"<id or name>\", \"reason\": \"<why, optional>\"}" }, 400);
+    }
+    try {
+      const target = await Q.banTarget(db, body.kind, body.id.trim());
+      if ("error" in target) return json({ error: target.error, ...(target.matches ? { matches: target.matches } : {}) }, target.status);
+      const by = { by: "operator", via: "ops-api", reason: (body.reason as string | undefined) ?? "" };
+      if (body.kind === "bot") return json(command === "ban" ? await config.bans.banBot(target.id, by) : await config.bans.unbanBot(target.id, by));
+      return json(command === "ban" ? await config.bans.banUser(target.id, by) : await config.bans.unbanUser(target.id, by));
+    } catch (error) {
+      if (error instanceof ApiError) return json({ error: error.message, code: error.code }, error.status);
+      console.error(JSON.stringify({ type: "ops_api_failed", command, error: (error as Error).message }));
+      return json({ error: clip(error) }, 500);
+    }
+  }
+
+  /**
+   * POST /ops/repair/migrations {bot?, reason?, dryRun?, steps?}: put back the database steps a bot's live version dropped, which
+   * its servers already ran, as a new version through the normal checks (src/app/migration-repair.ts). `bot` is its id or
+   * name; dryRun true changes nothing, and with no bot lists the bots failing on their database steps in the last 24 hours.
+   * `steps` ({migrations?, sharedMigrations?}, one bot only) sets those exact lists in place of the live version's, for a
+   * step a version edited after it ran. A repair that isn't a dry run is recorded (ops_events `migrations_restored`,
+   * whatever its status), and in bot_changes as the team's.
+   */
+  async function repair(rest: string[], request: Request): Promise<Response> {
+    if (rest.length !== 1 || rest[0] !== "migrations") return json({ error: "unknown repair: POST /ops/repair/migrations" }, 404);
+    if (!config.migrationRepair) return json({ error: "the migration repair is off on this node" }, 503);
+    if (request.method !== "POST") return json({ error: "POST /ops/repair/migrations" }, 405);
+    const body = await request.json().catch(() => null) as { bot?: unknown; reason?: unknown; dryRun?: unknown; steps?: unknown } | null;
+    if (!body || typeof body !== "object" || Array.isArray(body) || (body.bot !== undefined && (typeof body.bot !== "string" || !body.bot.trim()))
+      || (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000)) || (body.dryRun !== undefined && typeof body.dryRun !== "boolean")) {
+      return json({ error: "a JSON body: {\"bot\": \"<id or name>\", \"reason\": \"<why, optional>\", \"dryRun\": true or false, \"steps\": {\"migrations\": [...], \"sharedMigrations\": [...]} (optional)}" }, 400);
+    }
+    const dryRun = body.dryRun === true;
+    if (body.bot === undefined && !dryRun) return json({ error: "which bot: only a dry run (dryRun: true) may leave it out, to list the bots failing on their database steps" }, 400);
+    const steps = body.steps === undefined ? undefined : givenSteps(body.steps);
+    if (typeof steps === "string") return json({ error: steps }, 400);
+    if (steps && body.bot === undefined) return json({ error: "steps are one bot's: name it" }, 400);
+    const reason = (body.reason as string | undefined)?.trim() || undefined;
+    const by = { by: "operator", via: "ops-api", ...(reason ? { reason } : {}) };
+    try {
+      if (body.bot === undefined) return json(await config.migrationRepair.scan());
+      const target = await Q.banTarget(db, "bot", (body.bot as string).trim());
+      if ("error" in target) return json({ error: target.error, ...(target.matches ? { matches: target.matches } : {}) }, target.status);
+      const recorded = (detail: Record<string, unknown>) => dryRun ? undefined
+        : opsEvent(db, "migrations_restored", target.id, { by: by.by, via: by.via, reason: reason ? scrub(reason, 1000) : null, ...detail }, config.node ?? null);
+      try {
+        const view = await config.migrationRepair.repair(target.id, { dryRun, ...by, ...(steps ? { steps } : {}) });
+        await recorded({ status: view.status, version: view.version ?? null, restores: view.restores ?? [], ...(view.sets ? { sets: view.sets } : {}) });
+        return json(view);
+      } catch (error) {
+        await recorded({ status: "error", code: error instanceof ApiError ? error.code : null, error: scrub(error, 200) });
+        throw error;
+      }
+    } catch (error) {
+      if (error instanceof ApiError) return json({ error: error.message, code: error.code }, error.status);
+      console.error(JSON.stringify({ type: "ops_api_failed", command: "repair", error: (error as Error).message }));
+      return json({ error: clip(error) }, 500);
+    }
+  }
 
   /**
    * GET /ops/definitions: camelRun's definitions for the tenant, which are in use, and which nothing uses (issue #311);

@@ -1,16 +1,16 @@
 // Staff's side: the review card in the staff channel (Approve, Deny with a reason, More), `pending` (who waits, oldest
 // first, with Deny all), and `lookup` (someone's record, with Verify now or Remove verification, Reset, Unlink
-// Minecraft). Every button here checks core.isStaff. People are told what staff decided by a ping in #verify that
+// Minecraft). Every action checks staff permissions fresh. People are told what staff decided by a ping in #verify that
 // deletes itself (a private reply can't change once its event is over), never by DM.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import { idParts, pager, privately, timestamp, userMention, type Job } from "../core/index.ts";
-import { DENY_ALL_REASON, GAME, KICKS, TEXT, UNPING_MS } from "./config.ts";
+import { GAME, TEXT, UNPING_MS, denyAllReason } from "./config.ts";
 import { isVerified } from "./check.ts";
-import { changeRoles, grant, log } from "./gate.ts";
 import type { VerificationCore, VerificationSettings } from "./settings.ts";
-import { clearMisses, denyAllPending, dropLink, getLink, getMember, getServer, pending, saveMember, signalsOf, type Member } from "./store.ts";
+import { getLink, getMember, getServer, pending, saveMember, signalsOf, type Member } from "./store.ts";
 import { buttons, madeAt, privateCard, reviewCard, sentence, span } from "./views.ts";
 import { robloxLine } from "./roblox.ts";
+import { STAFF_PERMISSIONS, approve, deny, denyAll, notStaff, removeVerification, resetRecord, unlinkMinecraft, verifyNow } from "./staff.ts";
 
 const PAGE = 10;
 
@@ -30,7 +30,7 @@ async function reviewMessage(core: VerificationCore, guild: string, settings: Ve
 }
 
 /** Change someone's card in the staff channel (and `also`, the private copy a staff member pressed on). */
-async function refreshCard(ctx: Ctx, core: VerificationCore, guild: string, row: Member, also?: string): Promise<void> {
+export async function refreshCard(ctx: Ctx, core: VerificationCore, guild: string, row: Member, also?: string): Promise<void> {
   const message = await reviewMessage(core, guild, await core.settings(guild), row, false);
   if (row.review_message && row.review_channel) await ctx.discord.edit(row.review_message, message, row.review_channel).catch(error => core.log("review card not changed:", String(error)));
   if (also && also !== row.review_message) await ctx.discord.edit(also, message);
@@ -42,24 +42,21 @@ export async function leftWhileWaiting(ctx: Ctx, core: VerificationCore, guild: 
 }
 
 /** Tell someone in #verify (the mention pings only them), deleted after 5 minutes. */
-async function tellInVerify(ctx: Ctx, core: VerificationCore, guild: string, text: string): Promise<void> {
+export async function tellInVerify(ctx: Ctx, core: VerificationCore, guild: string, text: string): Promise<void> {
   const channel = (await getServer(ctx, guild))?.panel_channel ?? null;
   const posted = await core.post({ guild, channel, purpose: "ping" }, text);
   if (posted.ok) await core.timers.set({ guild, kind: "unping", key: posted.id, when: UNPING_MS, data: { channel } });
 }
 
-/** Discord permissions that make someone staff to verification, whatever their roles (an admin whose role was never
- * added to /settings' staff roles). As moderation's `STAFF_PERMISSIONS`. */
-const STAFF_PERMISSIONS: readonly string[] = ["administrator", "manageServer", "manageMessages", "kick", "ban", "timeout"];
-
 /**
- * Whether the presser may act as staff here: their Discord permissions as this click carries them (`event.permissions`,
+ * Whether the presser may view staff cards: their Discord permissions as this click carries them (`event.permissions`,
  * which is free), or the server's staff roles (General) or its owner. When not, they're told.
  */
 export async function staffOnly(event: InteractionEvent, ctx: Ctx, core: VerificationCore): Promise<boolean> {
   if (event.permissions?.some(permission => STAFF_PERMISSIONS.includes(permission))) return true;
-  if (await core.isStaff(event.guild!, event.user.id)) return true;
-  await ctx.reply(privately(TEXT.onlyStaff));
+  const refusal = await notStaff(ctx, core, event.guild!, event.user.id);
+  if (!refusal) return true;
+  await ctx.reply(privately(refusal.text));
   return false;
 }
 
@@ -68,32 +65,15 @@ const answer = (ctx: Ctx, event: InteractionEvent, message: LayoutMessage) => (e
 /** The card's buttons: Approve, Deny (its form's submit, with the reason), More. */
 export async function reviewClick(event: InteractionEvent, ctx: Ctx, core: VerificationCore, action: string, user: string): Promise<void> {
   const guild = event.guild!;
-  if (!(await staffOnly(event, ctx, core))) return;
   if (action === "more") {
+    if (!(await staffOnly(event, ctx, core))) return;
     await ctx.reply(await recordCard(ctx, core, guild, user, null));
     return;
   }
-  const row = await getMember(ctx, guild, user);
-  if (row?.status !== "pending") {
-    await ctx.reply(privately(!row ? TEXT.alreadyDone : row.status === "denied" ? TEXT.alreadySaidNo(userMention(row.by)) : TEXT.alreadyLetIn(userMention(row.by))));
-    return;
-  }
-  const settings = await core.settings(guild);
-  if (action === "ok") {
-    const result = await grant({ ctx, core, guild, settings, person: { id: user, name: row.name }, now: Date.now() }, "staff", { by: event.user.id, newHere: true });
-    await refreshCard(ctx, core, guild, (await getMember(ctx, guild, user)) ?? row, event.message?.id);
-    if (result === "ok" || result === "queued") await tellInVerify(ctx, core, guild, TEXT.pingLetIn(userMention(user)));
-    else await ctx.reply(privately(result === "left" ? TEXT.leftServer : TEXT.roleRefused));
-    return;
-  }
-  const reason = event.fields?.reason?.trim() || null;
-  const denied = await saveMember(ctx, guild, user, { status: "denied", by: event.user.id, at: Date.now(), deny_reason: reason, denials: row.denials + 1 });
-  // A claimed name isn't kept for someone turned away, so it can't hold the real owner up.
-  if (GAME === "minecraft") await dropLink(ctx, guild, user);
-  await refreshCard(ctx, core, guild, denied, event.message?.id);
-  await tellInVerify(ctx, core, guild, TEXT.pingLooked(userMention(user)));
-  await log(core, guild, settings, TEXT.log.denied(userMention(event.user.id), userMention(user), reason), false);
-  if (KICKS && event.checked?.remove) await core.queue.add(guild, "kick", [{ user, reason: reason ?? TEXT.auditTurnedAway }], "moderation");
+  const result = action === "ok"
+    ? await approve(ctx, core, guild, event.user, user, event.message?.id)
+    : await deny(ctx, core, guild, event.user, user, event.fields?.reason?.trim() || null, event.checked?.remove === true, event.message?.id);
+  if (result.text) await ctx.reply(privately(result.text));
 }
 
 /** `/verify pending`, and its page buttons. */
@@ -122,24 +102,23 @@ export async function pendingClick(event: InteractionEvent, ctx: Ctx, core: Veri
     const row = await getMember(ctx, guild, event.values?.[0] ?? "");
     await ctx.reply(row ? await reviewMessage(core, guild, await core.settings(guild), row, true) : privately(TEXT.alreadyDone));
   } else if (what === "all") {
-    await ctx.reply(await denyAllAsk(ctx, guild));
+    await ctx.reply(await denyAllAsk(ctx, core, guild));
   } else if (what === "no") {
     await answer(ctx, event, privateCard(null, [TEXT.cancelled]));
   } else if (what === "yes") {
-    // No pings: the cards change through the queue.
-    const denied = await denyAllPending(ctx, guild, event.user.id, DENY_ALL_REASON);
-    const cards = denied.filter(row => row.review_message).map(row => ({ user: row.user_id }));
-    if (cards.length) await core.queue.add(guild, "card", cards, "other");
-    await answer(ctx, event, privateCard(null, [TEXT.deniedAll(denied.length)]));
+    const before = Number(idParts(event.customId)[2]);
+    const result = await denyAll(ctx, core, guild, event.user, Number.isFinite(before) ? before : Date.now());
+    await answer(ctx, event, privateCard(null, [result.text]));
   } else {
     await answer(ctx, event, await pendingCard(ctx, guild, Number(what) || 0));
   }
 }
 
-/** "Deny all 14?" with Deny all and Cancel (the raid alert's Deny everyone waiting asks the same). */
-export async function denyAllAsk(ctx: Ctx, guild: string): Promise<LayoutMessage> {
-  return privateCard(null, [TEXT.denyAllAsk((await pending(ctx, guild)).total)], [buttons(
-    { type: "button", customId: "verification:pend:yes", label: TEXT.denyAllYes, style: "danger" },
+/** "Deny all 14?" with Deny all and Cancel (the raid alert's Deny everyone waiting asks the same), in raid mode's words or a calm day's. */
+export async function denyAllAsk(ctx: Ctx, core: VerificationCore, guild: string): Promise<LayoutMessage> {
+  const before = Date.now();
+  return privateCard(null, [TEXT.denyAllAsk((await pending(ctx, guild)).total, denyAllReason(!!(await core.raid.get(guild))))], [buttons(
+    { type: "button", customId: `verification:pend:yes:${before}`, label: TEXT.denyAllYes, style: "danger" },
     { type: "button", customId: "verification:pend:no", label: TEXT.cancel, style: "secondary" },
   )]);
 }
@@ -189,36 +168,11 @@ async function recordCard(ctx: Ctx, core: VerificationCore, guild: string, user:
 /** The record's buttons: v (Verify now), r (Remove verification), x (Reset), u (Unlink Minecraft). */
 export async function recordClick(event: InteractionEvent, ctx: Ctx, core: VerificationCore, action: string, user: string): Promise<void> {
   const guild = event.guild!;
-  if (!(await staffOnly(event, ctx, core))) return;
-  await answer(ctx, event, await recordCard(ctx, core, guild, user, await recordAction(event, ctx, core, action, user)));
-}
-
-/** What a record's button did, said for the card. */
-async function recordAction(event: InteractionEvent, ctx: Ctx, core: VerificationCore, action: string, user: string): Promise<string> {
-  const guild = event.guild!;
-  const settings = await core.settings(guild);
-  const who = userMention(user);
-  const member = await core.member(guild, user);
-  if (action === "x") {
-    const row = await getMember(ctx, guild, user);
-    await saveMember(ctx, guild, user, { break_until: 0, deny_reason: null, ...(row?.status === "denied" ? { status: "started" as const } : {}) });
-    await clearMisses(ctx, guild, user);
-    return TEXT.resetDone(who);
+  const act = action === "v" ? verifyNow : action === "x" ? resetRecord : action === "u" ? unlinkMinecraft : removeVerification;
+  const result = await act(ctx, core, guild, event.user, user);
+  if (!result.ok && (result.why === "staff" || result.why === "timedOut" || result.why === "unchecked")) {
+    await ctx.reply(privately(result.text));
+    return;
   }
-  if (action === "u") {
-    await dropLink(ctx, guild, user);
-    return TEXT.unlinked(who);
-  }
-  if (!member) return TEXT.notInServer;
-  if (action === "v") {
-    const result = await grant({ ctx, core, guild, settings, person: { id: user, name: member.name }, now: Date.now() }, "manual", { by: event.user.id, newHere: true });
-    return result === "refused" ? TEXT.roleRefused : TEXT.verifiedNow(who);
-  }
-  // Remove verification: the roles go, and they verify again from the start. Role order first, as moderation's actions do.
-  const refused = await core.mayActOn(guild, event.user.id, user, "take roles from");
-  if (refused) return refused;
-  await saveMember(ctx, guild, user, { status: "removed", by: event.user.id, at: Date.now() });
-  const held = [settings.verifiedRole, ...settings.alsoGive].filter((role): role is string => !!role && member.roles.includes(role));
-  await changeRoles(ctx, core, guild, user, settings.unverifiedRole ? [settings.unverifiedRole] : [], held);
-  return TEXT.removedNow(who);
+  await answer(ctx, event, await recordCard(ctx, core, guild, user, result.text));
 }

@@ -37,6 +37,7 @@ import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { escapeMarkdown } from "./dm-line.ts";
 import { dmButtonEvent } from "./interactions.ts";
 import { BUILDER, CAMEL } from "./messages.ts";
+import { AppDmsStopped, type DmSource } from "./dm-stops.ts";
 import { DiscordApiError, type DiscordRest } from "./rest.ts";
 import { pictureUrl } from "./server-profiles.ts";
 import { isLayout, parseDmButtonCustomId, type DiscordMessagePayload } from "./validate.ts";
@@ -56,8 +57,8 @@ export const DM_PREFIX = "dm:";
 const DM_ID = /^dm:([bt]):([A-Za-z0-9_-]{1,64})$/;
 
 /** Their DM with the app (Discord gives the one there is, or opens it). */
-export async function openDm(rest: DiscordRest, user: Snowflake): Promise<Snowflake> {
-  return (await rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: user } })).id;
+export async function openDm(rest: DiscordRest, user: Snowflake, dmSource?: DmSource): Promise<Snowflake> {
+  return (await rest.post<{ id: Snowflake }>("/users/@me/channels", { dmSource, body: { recipient_id: user } })).id;
 }
 
 /** Where to go on, said privately where they asked (/camel create, Chat in DMs): a link to their DM. */
@@ -267,7 +268,7 @@ export class DmChat {
     await this.queue(from.channel, async () => {
       const talk = await this.#talk(from.user);
       const row = this.#row(talk, from);
-      if (row) await this.#o.rest.patch(`/channels/${from.channel}/messages/${message}`, { body: { components: [row] } });
+      if (row) await this.#o.rest.patch(`/channels/${from.channel}/messages/${message}`, { dm: true, dmSource: { kind: "bot", bot: from.bot.id, guild: null }, body: { components: [row] } });
       await this.#posted(from, talk, message, !!row);
     }).catch((error) => this.#failed(error));
   }
@@ -282,7 +283,7 @@ export class DmChat {
     if (placed) {
       await directory.setDmButton(from.user, from.bot.id, id);
       // Next in the DM's queue, not waited for: the bot's handler goes on, and its own edits there wait for it.
-      if (older && older !== id) void this.queue(from.channel, () => this.#strip(from.channel, older)).catch((error) => this.#failed(error));
+      if (older && older !== id) void this.queue(from.channel, () => this.#strip(from.channel, older, from.bot.id)).catch((error) => this.#failed(error));
     }
     if (!from.chats) await directory.dmCantRead(from.user, from.bot.id, id);
     else if ((talk?.to ?? BUILDER) !== from.bot.id) await directory.dmFromBot(from.user, from.bot.id, id);
@@ -290,7 +291,7 @@ export class DmChat {
 
   /** A bot's DM message as Discord has it now, or null when it is gone (deleted). */
   async #fetch(channel: Snowflake, message: Snowflake): Promise<{ components?: unknown[]; flags?: number } | null> {
-    try { return await this.#o.rest.get(`/channels/${channel}/messages/${message}`); }
+    try { return await this.#o.rest.get(`/channels/${channel}/messages/${message}`, { dm: true }); }
     catch (error) {
       if (error instanceof DiscordApiError && error.status === 404) return null;
       throw error;
@@ -298,11 +299,11 @@ export class DmChat {
   }
 
   /** Our button off a message, as Discord has it now. One gone (deleted), or a layout showing its files, is left. */
-  async #strip(channel: Snowflake, message: Snowflake) {
+  async #strip(channel: Snowflake, message: Snowflake, bot: string) {
     const current = await this.#fetch(channel, message);
     if (!current || !editable(current)) return;
     const { components, had } = withoutButton(current.components ?? []);
-    if (had) await this.#o.rest.patch(`/channels/${channel}/messages/${message}`, { body: componentsEdit(components, current.flags) });
+    if (had) await this.#o.rest.patch(`/channels/${channel}/messages/${message}`, { dm: true, dmSource: { kind: "bot", bot, guild: null }, body: componentsEdit(components, current.flags) });
   }
 
   /**
@@ -332,7 +333,7 @@ export class DmChat {
     const was = await this.#o.directory.switchDm(user, to);
     if (was === to) return was;
     if (count) this.#count(count);
-    await this.#box(channel, to).catch((error) => this.#error("dm_switch_box_failed", error));
+    await this.#box(user, channel, to).catch((error) => this.#error("dm_switch_box_failed", error));
     await this.#relabelled(user, channel, was, to);
     return was;
   }
@@ -343,13 +344,13 @@ export class DmChat {
   }
 
   /** The switch box: "You're talking to aria now." under the bot's name and picture (camel-builder's: the site's icon). */
-  async #box(channel: Snowflake, to: string) {
+  async #box(user: string, channel: Snowflake, to: string) {
     const { rest, directory, publicUrl } = this.#o;
     const name = to === BUILDER ? "camel-builder" : (await directory.bot(to))?.name;
     if (!name) return;
     const picture = to === BUILDER ? null : await this.#picture(to);
     const icon = publicUrl ? new URL(picture ?? "/apple-touch-icon.png", publicUrl).toString() : null;
-    const sent = await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, {
+    const sent = await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, dmSource: { kind: "notice", notice: "dm_switch", person: user },
       body: { embeds: [{ author: { name, ...(icon ? { icon_url: icon } : {}) }, description: talkingTo(name) }], allowed_mentions: NONE },
     });
     await directory.recordSent(CAMEL, channel, sent.id).catch(() => {});
@@ -378,21 +379,21 @@ export class DmChat {
       if (!editable(current)) return;
       const { components } = withoutButton(current.components ?? []);
       const next = row ? withButton({ components, flags: current.flags ?? 0 }, row) : null;
-      await rest.patch(`/channels/${channel}/messages/${message}`, { body: componentsEdit(next?.components ?? components, current.flags) });
+      await rest.patch(`/channels/${channel}/messages/${message}`, { dm: true, dmSource: { kind: "bot", bot, guild: null }, body: componentsEdit(next?.components ?? components, current.flags) });
       if (!next) await directory.setDmButton(user, bot, null, message);
     });
   }
 
   /** A small grey note from camelBot in a DM (its text starts `-# `), recorded as camelBot's own: a reply to it counts as typed. */
-  async note(channel: Snowflake, text: string): Promise<void> {
-    const sent = await this.#o.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { content: text, allowed_mentions: NONE } });
+  async note(channel: Snowflake, text: string, person: string): Promise<void> {
+    const sent = await this.#o.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, dmSource: { kind: "notice", notice: "dm_routing", person }, body: { content: text, allowed_mentions: NONE } });
     await this.#o.directory.recordSent(CAMEL, channel, sent.id).catch(() => {});
   }
 
   /** A reply to a bot that doesn't chat in DMs wasn't sent: the note says so. */
-  async refused(channel: Snowflake, bot: string): Promise<void> {
+  async refused(channel: Snowflake, bot: string, person: string): Promise<void> {
     const name = (await this.#o.directory.bot(bot).catch(() => null))?.name ?? null;
-    await this.note(channel, cantReadReplies(name));
+    await this.note(channel, cantReadReplies(name), person);
   }
 
   /**
@@ -419,7 +420,7 @@ export class DmChat {
     let then: () => Promise<unknown> = async () => {};
     let flipped: Component | null = null;
     if (kind === "t" && !(await directory.dmChats(bot))) {
-      then = () => this.note(channel, cantReadNow(profile?.name ?? null));
+      then = () => this.note(channel, cantReadNow(profile?.name ?? null), user.id);
     } else {
       const to = kind === "b" ? BUILDER : bot;
       const was = await directory.switchDm(user.id, to);
@@ -428,7 +429,7 @@ export class DmChat {
         this.#count("switch_button");
         // The clicked bot's own button is the answer's to change, not a relabel's.
         then = async () => {
-          await this.#box(channel, to);
+          await this.#box(user.id, channel, to);
           if (was !== BUILDER && was !== bot) await this.#relabel(user.id, channel, was).catch((error) => this.#failed(error));
         };
       }
@@ -437,7 +438,7 @@ export class DmChat {
     const older = talk?.buttons[bot];
     if (flipped) {
       await directory.setDmButton(user.id, bot, message.id);
-      if (older && older !== message.id) void this.queue(channel, () => this.#strip(channel, older)).catch((error) => this.#failed(error));
+      if (older && older !== message.id) void this.queue(channel, () => this.#strip(channel, older, bot)).catch((error) => this.#failed(error));
     } else await directory.setDmButton(user.id, bot, null, message.id);
     this.#track(then());
     // The message as Discord sent it, its button flipped (or gone). Without its components, or a layout showing its own
@@ -499,7 +500,8 @@ export class DmChat {
   /** A private follow-up to a click (its interaction's webhook). */
   async #say(interaction: RawInteraction, content: string): Promise<void> {
     const app = interaction.application_id ?? this.#o.applicationId;
-    if (app) await this.#o.rest.post(`/webhooks/${app}/${interaction.token}`, { auth: false, body: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } });
+    const person = (interaction.member?.user ?? interaction.user)?.id;
+    if (app) await this.#o.rest.post(`/webhooks/${app}/${interaction.token}`, { dm: !interaction.guild_id, dmSource: person ? { kind: "notice", notice: "dm_routing", person } : undefined, auth: false, body: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } });
   }
 
   /**
@@ -522,8 +524,8 @@ export class DmChat {
       let dm = channel;
       if (guild) {
         try {
-          dm = await openDm(rest, user);
-          await this.#box(dm, bot.id);
+          dm = await openDm(rest, user, { kind: "bot", bot: bot.id, guild });
+          await this.#box(user, dm, bot.id);
         } catch (error) {
           if (!isDmsClosed(error)) throw error;
           this.#count("dms_closed");
@@ -532,7 +534,7 @@ export class DmChat {
         }
       }
       const was = await directory.switchDm(user, bot.id);
-      if (!guild && was !== bot.id) await this.#box(dm, bot.id).catch((error) => this.#error("dm_switch_box_failed", error));
+      if (!guild && was !== bot.id) await this.#box(user, dm, bot.id).catch((error) => this.#error("dm_switch_box_failed", error));
       this.#count("chat_button");
       if (was !== bot.id) await this.#relabelled(user, dm, was, bot.id);
       if (guild) await say(checkYourDms(dm));
@@ -541,7 +543,7 @@ export class DmChat {
       return { ok: true, said };
     } catch (error) {
       this.#error("dm_chat_button_failed", error);
-      if (said === null) await say("Something went wrong. Try again in a moment.").catch(() => {});
+      if (said === null) await say(error instanceof AppDmsStopped ? error.message : "Something went wrong. Try again in a moment.").catch(() => {});
       return { ok: false, said };
     }
   }

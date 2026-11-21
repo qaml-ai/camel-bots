@@ -27,6 +27,21 @@ export const TITLE_CHECK = true;
 
 /** Server channels and members' channels a server, and links one Add channels form takes. */
 export const LIMITS = { server: 25, members: 25, perForm: 10 } as const;
+/**
+ * The servers the bot's owner doesn't run (`ctx.othersServer`: a public link's, or a stranger's on the owner's own
+ * app), all together, may use at most half of what camel lets the bot follow: 20 YouTube feeds a bot (a channel is
+ * 1, or 2 with Shorts) and 100 Twitch channels a bot (README, "Keys, requests and limits"). The owner's own servers
+ * always keep the other half.
+ */
+export const OTHERS_SHARE = { feeds: 10, twitch: 50 } as const;
+/**
+ * Add channels' outside lookups a minute (a Twitch name, a YouTube channel's feed read, an @name): they spend the bot's
+ * Twitch reads and the owner's feed reads, shared by every server. Each of the owner's servers has its own; servers the
+ * owner doesn't run share one, all together, so more of them don't add up to more.
+ */
+export const LOOKUPS = { perMinute: 20, others: 5 } as const;
+/** YouTube @name lookups a day (the owner's YOUTUBE_KEY quota, 10,000 a day): each of the owner's servers, and all others' together. */
+export const HANDLES = { perDay: 100, others: 20 } as const;
 /** Twitch stream types that post: add "rerun" or "premiere" to post those too. */
 export const TWITCH_TYPES: readonly string[] = ["live"];
 export const COLORS = { twitch: 0x9146ff, youtube: 0xff0033, ended: 0x4f545c } as const;

@@ -28,6 +28,7 @@ async function fixture(t: TestContext, legacy = false) {
   }
   await pg.exec(migration);
   await pg.exec(readFileSync(new URL("../migrations/202611091807_bot_changes.sql", import.meta.url), "utf8"));
+  await pg.exec(readFileSync(new URL("../migrations/202611171744_bans.sql", import.meta.url), "utf8"));
   let inTransaction = false;
   const query = async (sql: string, params?: unknown[]) => {
     const result = params ? await pg.query(sql, params) : (await pg.exec(sql)).at(-1)!;

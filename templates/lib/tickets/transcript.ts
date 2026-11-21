@@ -121,7 +121,7 @@ export async function transcriptJob(job: Job, ctx: Ctx, core: TicketsCore): Prom
   const s = await core.settings(t.guild_id), channel = s.transcriptChannel;
   if (channel) {
     const posted = await core.post({ guild: t.guild_id, channel, purpose: "transcript" }, { ...logCard(t), files: [made.file(true)] });
-    if (posted.ok) await save(ctx, t, { transcript_message_id: posted.id });
+    if (posted.ok) await save(ctx, t, { transcript_message_id: posted.id, extra: { ...t.extra, transcriptChannel: channel } });
     else if (posted.problem === "busy") throw later(posted.text);
   } else if (t.staff_message_id) {
     // The file goes onto the staff card as that card is edited: a busy Discord, or this event's files used up, throws (the job

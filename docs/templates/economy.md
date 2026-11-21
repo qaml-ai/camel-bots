@@ -104,8 +104,11 @@ roles, chat money, a custom currency name and symbol, and logs.
 6. **Fair odds, said out loud.** Every game says what it pays and what the house keeps, and that is exact at every bet
    (payouts that aren't whole coins round up or down by chance). The Odds button shows what this server's casino
    actually paid back over the last 30 days.
-7. **Discord-native and cheap.** No dashboard: one card for each thing, with buttons. Most messages cost one query and
-   no AI, and nothing posts by itself except what a member or staff started.
+7. **Discord-native and cheap.** One card for each thing, with buttons. The dashboard page mirrors the cards on the
+   web through the same functions and checks: members see their wallet, the shop and the boards and buy or use their
+   own items; staff run members, the shop, requests, earning and settings. Daily, work, giving and the casino stay in
+   Discord, so coins are earned in the server. Most messages cost one query and no AI, and nothing posts by itself
+   except what a member or staff started.
 
 ## 4. Out of the box
 
@@ -364,9 +367,9 @@ Under 🪙 1,000 and under half their balance, it just goes:
 > 💸 Bo sent **🪙 500** to @Ana. "for the raffle"
 
 Otherwise a private confirm first: `Send 🪙 5,000 to Ana? You'll have 🪙 1,200 left.` [Send 🪙 5,000] [Cancel]. The
-confirm works once; after it the public line is posted in the channel and the confirm then says `Sent.` Ana is pinged
-(a user mention), so she knows. A line that can't be posted undoes the gift: the coins stay with the sender, and the
-confirm still asks.
+confirm works once; after it the public line is the click's own reply (it needs no permission in the channel) and the
+confirm then says `Sent.` Ana is pinged (a user mention), so she knows. If even that reply can't go, the gift stands and
+the confirm says Ana wasn't told; it is used either way, so a refused line is never asked again.
 
 Refusals (private), checked in this order:
 - `You can't send coins to yourself.` · `Bots don't have coins.` · `Send at least 🪙 1.`
@@ -691,6 +694,9 @@ no call.
   outage), a word list decides.
 - `ctx.ai` writes a job's lines once, when staff leave them empty: a few hundred tokens, well under $0.001 a job (an
   estimate; the bot model's price isn't in our docs).
+- Both together are capped at 30 a server a day, card and dashboard alike, so a script saving again and again (a
+  manager of a server that added the bot through its public link, say) can't spend the owner's AI. Past it, the word
+  list and the plain line, as when the budget is out, and staff are told so.
 - No agent, and no AI on messages, games or balances: those must be exact, instant and free. camel-builder is the AI
   that personalises the economy (names, items, jobs, lines) when it builds the bot.
 

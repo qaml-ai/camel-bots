@@ -63,6 +63,20 @@ describe("a change in words", () => {
   it("a person without a display name by their @username", () => {
     expect(words("paused", {}, { by: { ...sam, name: null } })).toBe("*@sam_rolls* paused it");
   });
+  it("says the camelBots team banned it or lifted the ban, naming nobody and never the reason", () => {
+    const team = { by: null, via: null };
+    expect(words("banned", { byTeam: true }, team)).toBe("Banned by the camelBots team");
+    expect(words("unbanned", { byTeam: true }, team)).toBe("The camelBots team lifted its ban");
+    expect(words("banned", { byTeam: true, reason: "spam" }, team)).not.toContain("spam");
+    expect(changeWords(change("banned", { byTeam: true, reason: "spam" }, team)).note).toBeNull();
+  });
+  it("says the camelBots team published a version to fix its database, naming nobody and never the reason", () => {
+    const team = { by: null, via: null };
+    expect(words("migrations_restored", { version: 7, byTeam: true }, team)).toBe("The camelBots team published version [7] to fix its database");
+    expect(words("migrations_restored", { byTeam: true }, team)).toBe("The camelBots team published version [?] to fix its database");
+    expect(words("migrations_restored", { version: 7, byTeam: true, reason: "dropped steps" }, team)).not.toContain("dropped steps");
+    expect(changeWords(change("migrations_restored", { version: 7, byTeam: true }, team)).note).toBeNull();
+  });
 });
 
 describe("rows and days", () => {
@@ -97,6 +111,8 @@ describe("rows and days", () => {
   it("how each was made", () => {
     expect([viaText("web"), viaText("camel-builder"), viaText("manager"), viaText("discord"), viaText("mcp"), viaText(null, sam), viaText(null)])
       .toEqual(["on the website", "with camel-builder", "with camel-builder", "in Discord", "with an AI app", null, "automatically"]);
+    // The camelBots team's ban isn't automatic: its sentence says who.
+    expect(viaText(null, null, true)).toBeNull();
   });
   it("fills placeholders it has and leaves the text between them", () => {
     expect(fill("{who} met {other} at {place}", { who: { text: "A", person: true }, other: { text: "B" } })).toEqual([{ text: "A", strong: true, person: true }, " met ", { text: "B", strong: true }, " at {place}"]);

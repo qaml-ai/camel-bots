@@ -7,7 +7,57 @@ import { MAX_AMOUNT, resetEveryone, resetMember, setFrozen, staffChange } from "
 import { box, button, buttons, DAY, log, money, safe, type Here } from "./format.ts";
 import { addPending, takePending, wallet } from "./store.ts";
 
-type Undo = { user: string; name: string; change: number };
+/** A change Undo can take back: whose, their name, and by how much. Kept as the presser's one-use confirm. */
+export type Undo = { user: string; name: string; change: number };
+/** What /coins change does to one member. */
+export type Change = "give" | "take" | "set" | "reset" | "freeze" | "unfreeze";
+
+/**
+ * What a change did, or why not: a bot, the role order (`text` is core.mayActOn's sentence), an amount out of range
+ * (`least` is its smallest), or their own coins.
+ */
+export type Changed =
+  | { ok: false; why: "bot" | "self" } | { ok: false; why: "order"; text: string } | { ok: false; why: "amount"; least: number }
+  | { ok: true; action: Change; had: number; balance: number; change: number; undo: number };
+
+/**
+ * Change `target`'s coins as staff (`actor`): give, take, set, reset, freeze or unfreeze. `/coins change` and the
+ * page's member window both go through this, after Discord said the actor has Manage Server. Never a bot; never the
+ * owner, and only members below the actor (core.mayActOn); their own coins only with the setting or as the owner. A
+ * change that moves coins gets a one-use Undo for the actor (`undo`, its confirm's id; 0 when none).
+ */
+export async function changeCoins(h: Here, actor: { id: string; name: string }, target: { id: string; name: string; bot?: boolean }, action: Change, amount: number | undefined, reason: string): Promise<Changed> {
+  const moves = action === "give" || action === "take" || action === "set";
+  if (target.bot) return { ok: false, why: "bot" };
+  // Coins are a staff action on a member, so it follows the same rule as moderation's: never the owner, and only
+  // members whose highest role is below the actor's (core.mayActOn, which reads the roles for the manifest's `roles`).
+  if (target.id !== actor.id) {
+    const cannot = await h.core.mayActOn(h.guild, actor.id, target.id, "change");
+    if (cannot) return { ok: false, why: "order", text: cannot };
+  }
+  const least = action === "set" ? 0 : 1;
+  if (moves && !(Number.isInteger(amount) && (amount as number) >= least && (amount as number) <= MAX_AMOUNT)) return { ok: false, why: "amount", least };
+  if (target.id === actor.id && !h.s.staffSelfEdit && (await h.ctx.discord.getServer(h.guild)).owner !== actor.id) return { ok: false, why: "self" };
+  const user = target.id, name = target.name, who = safe(name), staff = safe(actor.name);
+  let logged: string, had = 0, balance = 0, change = 0;
+  if (moves) {
+    const n = amount as number;
+    const delta = action === "give" ? n : action === "take" ? -n : n - (await wallet(h.ctx, h.guild, user)).balance;
+    ({ had, balance, change } = await staffChange(h, user, name, `staff_${action}`, delta, actor.id, reason));
+    if (action === "give") logged = `🧾 ${staff} gave ${who} ${money(h, change)}.`;
+    else if (action === "take") logged = `🧾 ${staff} took ${money(h, -change)} from ${who}.`;
+    else logged = `🧾 ${staff} set ${who}'s coins to ${money(h, balance)}. They had ${money(h, had)}.`;
+  } else if (action === "reset") {
+    had = await resetMember(h, user, actor.id);
+    logged = `🧾 ${staff} reset ${who}'s coins. They had ${money(h, had)}.`;
+  } else {
+    await setFrozen(h, user, name, action === "freeze", actor.id, reason);
+    logged = `🧾 ${staff} ${action === "freeze" ? "froze" : "unfroze"} ${who}'s coins.`;
+  }
+  await log(h, `${logged}${reason ? ` They said "${safe(reason)}".` : ""}`);
+  const undo = change ? await addPending(h.ctx, h.guild, actor.id, "undo", { user, name, change } satisfies Undo) : 0;
+  return { ok: true, action, had, balance, change, undo };
+}
 
 export async function changeCommand(h: Here, event: CommandEvent): Promise<Message> {
   const { action = "", member: user, amount, reason: typedReason } = event.options as Record<string, string | number | undefined>;
@@ -16,52 +66,42 @@ export async function changeCommand(h: Here, event: CommandEvent): Promise<Messa
   const moves = action === "give" || action === "take" || action === "set";
   if (typeof user !== "string" || (moves && typeof amount !== "number")) return privately("Pick a member and an amount.");
   const target = event.resolved?.users?.[user];
-  if (target?.bot) return privately("Bots don't have coins.");
-  // Coins are a staff action on a member, so it follows the same rule as moderation's: never the owner, and only
-  // members whose highest role is below the actor's (core.mayActOn, which reads the roles for the manifest's `roles`).
-  if (user !== event.user.id) {
-    const cannot = await h.core.mayActOn(h.guild, event.user.id, user, "change");
-    if (cannot) return privately(cannot);
-  }
-  const least = action === "set" ? 0 : 1;
-  if (moves && !(Number.isInteger(amount) && (amount as number) >= least && (amount as number) <= MAX_AMOUNT)) return privately(`The amount is a whole number from ${least} to 1,000,000,000.`);
-  if (user === event.user.id && !h.s.staffSelfEdit && (await h.ctx.discord.getServer(h.guild)).owner !== user) {
+  const name = target?.name ?? "That member", who = safe(name);
+  const done = await changeCoins(h, event.user, { id: user, name, bot: target?.bot }, action as Change, amount as number | undefined, reason);
+  if (!done.ok) {
+    if (done.why === "bot") return privately("Bots don't have coins.");
+    if (done.why === "order") return privately(done.text);
+    if (done.why === "amount") return privately(`The amount is a whole number from ${done.least} to 1,000,000,000.`);
     return privately("You can't change your own coins. The server owner can, or a setting in /settings allows it.");
   }
-  const name = target?.name ?? "That member", who = safe(name), staff = safe(event.user.name);
-  let text: string, logged: string, undo = 0;
-  if (moves) {
-    const n = amount as number;
-    const delta = action === "give" ? n : action === "take" ? -n : n - (await wallet(h.ctx, h.guild, user)).balance;
-    const done = await staffChange(h, user, name, `staff_${action}`, delta, event.user.id, reason);
-    undo = done.change;
-    const now = `${who} now has ${money(h, done.balance)}.`;
-    if (action === "give") [text, logged] = [`${now} That's ${money(h, done.change)} more.`, `🧾 ${staff} gave ${who} ${money(h, done.change)}.`];
-    else if (action === "take") [text, logged] = [`${now} That's ${money(h, -done.change)} less.${-done.change < n ? ` They only had ${money(h, done.had)}.` : ""}`, `🧾 ${staff} took ${money(h, -done.change)} from ${who}.`];
-    else [text, logged] = [`${now} They had ${money(h, done.had)}.`, `🧾 ${staff} set ${who}'s coins to ${money(h, done.balance)}. They had ${money(h, done.had)}.`];
-  } else if (action === "reset") {
-    const had = await resetMember(h, user, event.user.id);
-    [text, logged] = [`${who}'s coins, items, streak and history are reset. Roles from the shop stay.`, `🧾 ${staff} reset ${who}'s coins. They had ${money(h, had)}.`];
-  } else {
-    const frozen = action === "freeze";
-    await setFrozen(h, user, name, frozen, event.user.id, reason);
-    text = frozen ? `Staff froze ${who}'s coins. They still earn, but can't send, bet or buy.` : `${who}'s coins work again.`;
-    logged = `🧾 ${staff} ${frozen ? "froze" : "unfroze"} ${who}'s coins.`;
-  }
-  await log(h, `${logged}${reason ? ` They said "${safe(reason)}".` : ""}`);
-  if (!undo) return privately(text);
-  const id = await addPending(h.ctx, h.guild, event.user.id, "undo", { user, name, change: undo } satisfies Undo);
-  return { content: text, ephemeral: true, components: [buttons(button(`undo:${id}`, "Undo"))] };
+  const now = `${who} now has ${money(h, done.balance)}.`;
+  const text = action === "give" ? `${now} That's ${money(h, done.change)} more.`
+    : action === "take" ? `${now} That's ${money(h, -done.change)} less.${-done.change < (amount as number) ? ` They only had ${money(h, done.had)}.` : ""}`
+      : action === "set" ? `${now} They had ${money(h, done.had)}.`
+        : action === "reset" ? `${who}'s coins, items, streak and history are reset. Roles from the shop stay.`
+          : action === "freeze" ? `Staff froze ${who}'s coins. They still earn, but can't send, bet or buy.` : `${who}'s coins work again.`;
+  if (!done.undo) return privately(text);
+  return { content: text, ephemeral: true, components: [buttons(button(`undo:${done.undo}`, "Undo"))] };
 }
 
-/** Undo: once, for 15 minutes, exactly that change (a take-back takes what's there, and says so). */
-export async function undoClick(h: Here, event: InteractionEvent, id: number): Promise<string> {
-  const pending = await takePending<Undo>(h.ctx, h.guild, id, event.user.id);
-  if (pending?.kind !== "undo") return "That change was undone already, or it's too old to undo.";
+/** What an Undo did: the member's name, their coins before it and now, and whether it took back the whole change. */
+export type Undone = { ok: false } | { ok: true; name: string; had: number; balance: number; whole: boolean };
+
+/** Undo `actor`'s change `id`: once, for 15 minutes, exactly that change (a take-back takes what's there). */
+export async function undoChange(h: Here, actor: { id: string; name: string }, id: number): Promise<Undone> {
+  const pending = await takePending<Undo>(h.ctx, h.guild, id, actor.id);
+  if (pending?.kind !== "undo") return { ok: false };
   const { user, name, change } = pending.data;
-  const done = await staffChange(h, user, name, "undo", -change, event.user.id);
-  await log(h, `🧾 ${safe(event.user.name)} undid a change to ${safe(name)}'s coins.`);
-  return done.change === -change ? `Undone. ${safe(name)} has ${money(h, done.balance)} again.` : `Undone as far as it goes. ${safe(name)} had only ${money(h, done.had)}, so I took that.`;
+  const done = await staffChange(h, user, name, "undo", -change, actor.id);
+  await log(h, `🧾 ${safe(actor.name)} undid a change to ${safe(name)}'s coins.`);
+  return { ok: true, name, had: done.had, balance: done.balance, whole: done.change === -change };
+}
+
+/** Undo: undoChange, in the card's words. */
+export async function undoClick(h: Here, event: InteractionEvent, id: number): Promise<string> {
+  const done = await undoChange(h, event.user, id);
+  if (!done.ok) return "That change was undone already, or it's too old to undo.";
+  return done.whole ? `Undone. ${safe(done.name)} has ${money(h, done.balance)} again.` : `Undone as far as it goes. ${safe(done.name)} had only ${money(h, done.had)}, so I took that.`;
 }
 
 /** Reset everyone's coins? */
@@ -70,7 +110,11 @@ export const resetConfirm = (): LayoutMessage => box([
   buttons(button("export:1", "Export first"), button("reset:all", "Reset coins and items", "danger"), button("reset:roles", "Reset and take back shop roles", "danger")),
 ]);
 
-/** Reset everyone; with `roles`, the shop roles the bot gave are taken back through the queue (the moderation lane's 100 a minute). */
+/**
+ * Reset everyone; with `roles`, the shop roles the bot gave are taken back through the queue (the moderation lane's
+ * 100 a minute). Each is asked for once, and a role Discord refuses to take is marked, so its other take-backs ask
+ * nothing (shop.ts's takeBack).
+ */
 export async function resetAll(h: Here, event: InteractionEvent, roles: boolean): Promise<string> {
   const given = roles ? await h.ctx.sql.query<{ user_id: string; role_id: string }>("select user_id, role_id from economy_roles where guild_id = ? limit 10000", h.guild) : [];
   const count = await resetEveryone(h, event.user.id);

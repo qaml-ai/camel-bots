@@ -1,3 +1,4 @@
+import { refreshClient, type DiscordSigninClient } from "./discord-signin.ts";
 import { CREATOR_STATUS_SQL } from "../app/creator-sql.ts";
 import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
 import type { CreatorStatus } from "../shared/creators.ts";
@@ -19,6 +20,7 @@ import { COMMUNITY_CLOSED_SQL, communityCardOf, FIRST_LIVE_SQL, recordCommunityC
 import { ANNOUNCEMENT_SQL, announcementsOf, recordAnnouncement } from "./announcements.ts";
 import type { Announcement, AnnouncementAction } from "../shared/announcements.ts";
 import { countryOf, discordLocale, managesGuild, recordSignupContext, type ListedGuild } from "./signup-context.ts";
+import { ACCOUNT_BANNED, accountBanned, assertAccountNotBanned } from "../app/bans.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -43,6 +45,8 @@ export interface AuthConfig {
   publicUrl: string;
   clientId: string;
   clientSecret: string;
+  /** Refresh existing sessions issued by the former shared-app sign-in client. */
+  legacyClient?: DiscordSigninClient;
   sessionSecret: string;
   /** Discord's site (the authorize page) and API; tests point both at fakes. */
   oauthBase?: string;
@@ -56,7 +60,7 @@ export interface AuthConfig {
 
 export interface User { id: string; name: string; avatarUrl: string | null }
 export interface Session { id: string; user: User }
-type Tokens = { access: string; refresh: string | null; expiresAt: number };
+type Tokens = { access: string; refresh: string | null; expiresAt: number; clientId?: string };
 
 export const SESSION_COOKIE = "camel_session";
 const SESSION_MS = 30 * 24 * 3600_000;
@@ -305,11 +309,11 @@ export class Auth {
     return cookies(request)[HOLD_COOKIE] === undefined ? null : `${HOLD_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
   }
 
-  private async token(params: Record<string, string>): Promise<Tokens> {
+  private async token(params: Record<string, string>, client: DiscordSigninClient = this.config): Promise<Tokens> {
     const response = await fetch(`${this.apiBase}/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: this.config.clientId, client_secret: this.config.clientSecret, ...params }),
+      body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, ...params }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) {
@@ -320,7 +324,7 @@ export class Auth {
         { status: response.status, error: typeof answer?.error === "string" ? answer.error : null });
     }
     const token = await response.json() as { access_token: string; refresh_token?: string; expires_in?: number };
-    return { access: token.access_token, refresh: token.refresh_token ?? null, expiresAt: Date.now() + (token.expires_in ?? 3600) * 1000 };
+    return { clientId: client.clientId, access: token.access_token, refresh: token.refresh_token ?? null, expiresAt: Date.now() + (token.expires_in ?? 3600) * 1000 };
   }
 
   /**
@@ -356,6 +360,8 @@ export class Auth {
       stage = "me";
       const me = await this.discord<DiscordMe>(tokens.access, "/users/@me");
       stage = "save";
+      // A banned Discord id (src/app/bans.ts), with an account or not yet: no account, session or held sign-in.
+      await assertAccountNotBanned(this.config.db, me.id);
       if (!path.sameBrowser) {
         const here = await this.session(request);
         if (here?.user.id !== me.id) return { held: true, ...await this.hold(me, tokens, begun, path, here?.user ?? null) };
@@ -409,6 +415,8 @@ export class Auth {
       ref = begun.idea_ref ?? null;
       to = path.to;
       stage = "save";
+      // Banned while it was held.
+      await assertAccountNotBanned(this.config.db, me.id);
       return await this.save(me, tokens, begun, { ...path, confirmed: true }, countryOf(request));
     } catch (error) {
       throw SigninError.of(error, stage, ref, to);
@@ -587,6 +595,7 @@ export class Auth {
   async passwordSession(ip: string, email: unknown, password: unknown): Promise<{ cookie: string; user: string } | { error: string; limited?: boolean }> {
     const checked = await checkPassword(this.config.db, ip, email, password);
     if ("error" in checked) return checked;
+    if (await accountBanned(this.config.db, checked.user)) return { error: ACCOUNT_BANNED };
     const id = base64url(randomBytes(32));
     await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, null, now() + make_interval(secs => $3))", [id, checked.user, SESSION_MS / 1000]);
     return { cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user: checked.user };
@@ -596,7 +605,10 @@ export class Auth {
     return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
   }
 
-  /** The signed-in session, or null. */
+  /**
+   * The signed-in session, or null. Read from the database each time, so a session deleted (a sign-out, a ban) stops at
+   * once; a banned account's never counts, even one made while the ban was under way.
+   */
   async session(request: Request): Promise<Session | null> {
     const id = this.unseal(cookies(request)[SESSION_COOKIE]);
     if (!id) return null;
@@ -604,7 +616,7 @@ export class Auth {
     // day's first request (lastSeenDue). Each time, that write's UTC day is one of their active days (user_days),
     // written after, never waited for.
     const { rows } = await this.config.db.query(`
-      with signed as (select u.id, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now()),
+      with signed as (select u.id, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now() and u.banned_at is null),
       seen as (
         update users set last_seen_at = now() where id = (select id from signed) and ${lastSeenDue("last_seen_at", "now()")}
         returning to_char((last_seen_at at time zone 'utc')::date, 'YYYY-MM-DD') as day
@@ -686,7 +698,9 @@ export class Auth {
     let tokens = this.decrypt(rows[0].discord_tokens);
     if (tokens.expiresAt - Date.now() < 60_000) {
       if (!tokens.refresh) throw new ApiError(401, "unauthenticated", "Sign in again");
-      tokens = await this.token({ grant_type: "refresh_token", refresh_token: tokens.refresh });
+      const client = refreshClient(this.config, this.config.legacyClient, tokens.clientId);
+      if (!client) throw new ApiError(401, "unauthenticated", "Sign in again");
+      tokens = await this.token({ grant_type: "refresh_token", refresh_token: tokens.refresh }, client);
       await this.config.db.query("update sessions set discord_tokens = $2 where id = $1", [session.id, this.encrypt(tokens)]);
     }
     return tokens.access;

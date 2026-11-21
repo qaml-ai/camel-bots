@@ -88,7 +88,7 @@ person from the staff steps in.
    `ctx.decide` still sees every note's title, so a question in other words or another language finds its note.
    Answers that helped teach the index the words people actually use.
 4. **It never holds the bot up.** The only AI in a message's turn is one 0.3 s `ctx.decide`. Writing happens in an
-   agent turn, in camelRun, after the handler returns. Past 4 turns at once, questions wait in line.
+   agent turn, in camelRun, after the handler returns. When all the bot's turns are busy, public questions wait in line.
 5. **It keeps working when the AI can't.** At the server's daily cap of written answers, when the bot's AI allowance
    is used up, or when the AI is unavailable, it answers with the note as the staff wrote it, at no cost.
 6. **A person is one press away whenever the server has a way to reach one.** "Ask the staff" opens a ticket when
@@ -230,9 +230,17 @@ staff can help you." and has **Ask the staff**. With neither, it ends "Please as
 - A person's daily limit (once a day per person, then silent): "You've asked a lot of questions today. Ask again
   tomorrow." With a way to reach the staff, also "Or press the button for the staff." [Ask the staff]
 
-**Following up.** A reply to the bot's answer is a follow-up: it continues the same conversation (the agent remembers
-it), and the bot searches the notes again with both the first question and the new message. A plain new message by
-the same person within 30 minutes carries the earlier question as context for the check.
+**Following up.** Each new question gets a fresh conversation. The help desk can look up one earlier question from
+the same person in the same server and channel or thread, from the last 30 minutes. A reply to a particular answer
+selects that question first. The check and the written answer can use its wording. Public questions use earlier public
+questions. Private `/faq ask` questions can use earlier private asks in that channel. A reply thanking the bot or
+rating an answer acts on the answer it replies to, even after 30 minutes.
+
+That helped, thanks, Ask the staff and a staff reply update the original question. A queued question reads its source
+again when it gets a turn. If the source is edited or deleted before delivery, the bot discards the result. It
+tries the intact follow-up once more in a fresh conversation, using its own words and the same placeholder.
+Editing the follow-up itself changes its placeholder to “You changed your message, so ask again and I'll look.”
+Deleting the follow-up removes its placeholder.
 
 **Languages.** It answers in the language of the question, even when the notes are in another. Buttons and the fixed
 replies above are in `COPY`'s language (English by default; camel-builder translates `COPY` when the owner wants
@@ -415,7 +423,7 @@ Per server, in /settings (Help desk page), in this order:
 | `staffChannel` | channel (text) | Help requests channel | none | Where "Ask the staff", questions I couldn't answer and the weekly summary go. Keep it staff-only. Anyone who can see it can read the questions, and only staff can press its buttons. | Only staff know which channel is staff-only. |
 | `topic` | text (200) | What this server is about | "" | One line, like "A Minecraft survival server." It helps me tell on-topic questions from the rest. | Empty: the server's name is used. |
 | `confidence` | choice | How sure before answering | `balanced` | `careful` Answer only when the notes clearly cover it · `balanced` Answer when the notes most likely cover it · `eager` Answer when the notes may cover it | Lines at 0.85 / 0.70 / 0.55, to tune in the eval. |
-| `whenUnknown` | choice | When I don't know, in help channels | `quiet` | `quiet` Stay quiet. The staff still see the question. · `say` Say so and offer the staff | People answer in help channels too, and "I don't know" under every question there is noise. Asked directly, it always says so. |
+| `whenUnknown` | choice | When I don't know, in help channels | `quiet` | `quiet` Stay quiet, and save it for the staff · `say` Say so, and offer the staff | People answer in help channels too, and "I don't know" under every question there is noise. Asked directly, it always says so. |
 | `unknownToStaff` | choice | Tell staff about questions I couldn't answer | `weekly` | `each` Each one, as it comes · `weekly` Once a week · `never` Never | One summary a week isn't noise. |
 | `dailyAnswers` | number (0-2,000) | Written answers a day | 300 | After this many, I answer with the notes as the staff wrote them, which costs nothing. | Caps writing near $0.35 a server a day ($0.65 at peak prices, section 8). A typical server writes under 50. |
 | `perPerson` | number (1-100) | Questions a person a day | 15 | How many of one person's questions I answer each day. | Stops one person spending the day's answers. |
@@ -506,16 +514,24 @@ for checks that made no question row.
 (the day a person was told their limit), `helpdesk:checks:<guild>:<user>` (above), `helpdesk:sync:<guild>:<channel>`
 (the ids of staff who imported that channel, so their posts there count).
 
-**Timers** (`core.timers`): `forget` per person (reset their conversation after 30 minutes idle), `late` per question
-(2 minutes after it started writing), `drain` (bot-wide, the waiting line), `weekly` per server, `sweep` (bot-wide, daily).
+**Timers.** Each question that may have allocated a conversation key gets its own `forget` timer. The `late` timer allows 2 minutes
+for a written answer. The `drain` timer serves the waiting line in the current database. Each server gets a weekly
+summary, and the daily sweep clears old questions.
 
-**What is kept, and for how long:**
-- Notes: until staff remove them (or their message is deleted, for synced channels). They are staff-written, not
-  members' messages.
-- Questions hold members' messages: deleted 30 days after they were asked by the daily `sweep`, answered or not. A
-  deleted question message deletes its row (and the bot's answer) at once.
-- Daily counts: 180 days. Search words learned from questions are single word stems, kept with their note.
-- The agent's conversations: reset 30 minutes after a person's last question (camelRun deletes their history).
+**What is kept, and for how long**
+
+- Staff notes stay until staff remove them or their synced source is deleted. Daily counts stay for 180 days. Search
+  words learned from questions are single word stems kept with their note.
+- The daily sweep removes questions after 30 days. An edit or deletion immediately clears the question's stored
+  words, search wording and AI answer. An edit keeps a link to the message. A deletion removes the bot's reply and
+  keeps a row only while staff still have a mark or an open help request to follow up.
+- Each question's conversation is due for reset 30 minutes after its last turn, or as soon as the question is
+  answered, marked Done, dismissed or erased. A turn that ends quietly, refuses or gives no answer is due for
+  reset immediately. So is an accepted turn whose database changes rolled back. The timer retries a refused reset.
+  Erased words may stay in camelRun until the reset. The bot discards results that used those words, including a
+  result waiting for Discord to accept it.
+  If a queued follow-up rolls back after the AI accepts its turn, the asker may see their own words posted back
+  to them in the channel where they asked.
 
 **Making notes from text** (imports and files):
 - A message with headings (`#`, `##`, a whole **bold** line) makes a note per heading; one with a numbered list
@@ -664,19 +680,30 @@ the last line is instead: `How to end: on a last line of its own, write "-# From
 notes you used, separated by " · ".`
 
 **Keys and limits.**
-- One conversation per person per server: `ctx.agent("hd-<guild>-<user>", "helpdesk")`, so a follow-up has the
-  history. `send(text, { data: { q: "<question id>", guild }, user: { id, name } })` (no `stream`, so code posts the
-  answer; `user` is given because a turn sent by the `drain` timer has no event user), with `images` when the question
-  has pictures (4 at most).
-- 30 minutes after a person's last question, the `forget` timer calls `reset()`. That keeps conversations short (the
-  original author saw agent bots in production at $0.016-0.019 an event, mostly from long histories) and keys well
-  under the bot's 1,000.
-- Past 4 turns running (`send` throws "4 agent turns running"), the question waits (`status = 'waiting'`, the waiting
-  placeholder). Each `agent` event, and the `drain` timer every 60 s while any wait, sends the oldest waiting question
-  across all servers. More than 50 waiting: the question is answered with the note as written, or "I don't know".
 
-**When the turn ends** (the module's `agent` handler; events without `data.q` are another module's turn and are
-ignored):
+- A public turn uses `hd-message-<guild>-<message id>`. A private ask uses `hd-interaction-<guild>-<interaction id>`.
+  These Discord ids survive a database rollback. When a turn ends, the row must still be answering under that key.
+  An intact follow-up retried after its source was erased uses `hd-retry-<guild>-<message id>` and starts with empty history.
+- The live host allows **16 simultaneous turns per bot**. The help desk line holds **50 questions per database**.
+  In one busy server, 16 running and 50 waiting can account for **66 keys** before cleanup. A refused send can
+  allocate a key. The drain tries up to four waiting questions each minute, or 120 in half an hour. Each turn ending
+  can start one more. The same queued attempt keeps its key.
+- Moderation, tickets, welcome, leveling, verification and giveaways use **0** conversation keys. Character keeps
+  up to **900 per database**, one per channel or DM. Voice adds **1 per server** that has used a call. Voice text
+  chat uses **0** extra keys alongside character or help desk. On its own it can use one key per text channel.
+- A bot combining help desk, character and voice in one server can use **967 keys** in that example
+  (66 + 900 + 1), leaving **33 of 1,000**. With 901 character and voice keys, 99 help desk keys fill the pool.
+  Completed answers, quiet turns, refusals and turns that give no answer are all due for cleanup when they finish.
+  A turn awaiting delivery can keep its key for up to 30 minutes idle. Old attempts awaiting reset, slow cleanup,
+  other servers and the deployment smoke check can also occupy keys. The daily limit counts written answers
+  (300 by default, up to 2,000 per server). The worst case is **all 1,000 keys occupied**.
+- At the key cap, a question with a confident match to a note the check read in full gets that note as written.
+  Otherwise the member sees “I'm answering a lot of questions right now. Ask me again in a minute.” Both outcomes
+  apply to public questions, private asks and questions reaching the front of the line.
+
+**When the turn ends** the help desk discards a result without a matching answering row and schedules a reset if
+the key starts with `hd-`. For a matching row it checks the earlier question used, then handles the answer.
+
 1. Strip the `Notes:` line; keep the numbers. The notes it used are those numbers, or every note the turn was given
    when it wrote none or numbers it wasn't given.
 2. Unless the source is general or web: **the after-check**, one `ctx.decide` with `{ question, notes (the ones used,
@@ -690,13 +717,15 @@ ignored):
    counts it, and with no note quoted the question stays on the unanswered list as "the bot wasn't sure".
 3. Clean the text: mentions (`<@…>`, `<@&…>`, `@everyone`, `@here`) are escaped; links that are in no note are
    replaced by "(link removed)"; cut to 1,800 characters.
-4. Edit the placeholder into the answer, with its sources line and buttons. Count uses, the day's `written`, and set
-   the `forget` timer.
-5. `phase: "error"` or `stopped`: the note as written when one fits strongly, else "I couldn't write an answer this
-   time." and the staff ending. Code `budget`: also the AI pause (below).
+4. Edit the placeholder into the answer, with its sources line and buttons. Count uses and the day's `written`.
+   Each question's `forget` timer is due 30 minutes after its last turn. It is due immediately when the question
+   closes or a turn posts nothing a follow-up could use.
+5. If the turn errors, stops or returns no text, show the note as written when one fits strongly, or show “I
+   couldn't write an answer this time.” with the staff ending. A daily budget error also pauses AI (below).
 
-The `late` timer, 2 minutes after a question started writing, turns a placeholder still waiting into "I couldn't
-write an answer this time." in case the turn never ends.
+The `late` timer gives the turn and any `recheck` retries 2 minutes from the send. If the earlier question was
+erased, `late` puts an intact follow-up back in line for one retry with a fresh `hd-retry-` key. For other
+timeouts it stops the turn and shows a strong note as written or “I couldn't write an answer this time.”
 
 **Is the after-check worth it?** It costs about $0.00006, a twentieth of the answer it checks, and 0.3 s in the
 `agent` event, off the message path. It catches the failure admins complain about most: a confident answer the notes
@@ -812,7 +841,8 @@ code `budget`): the bot writes `helpdesk:ai-off` = today, and until midnight UTC
 - **A help requests channel members can see**: they can read the questions, but its buttons check `core.isStaff`, so
   they can't answer people or save notes. The setting's help says to keep it staff-only.
 - **A synced channel deleted**: its notes stay, no longer synced; the next import says "I can't read #x yet".
-- **A question deleted**: its row and the bot's answer go. **The bot's answer deleted by staff**: the question is
+- **A question deleted** has its words erased and its bot reply removed. A mark or an open help request keeps
+  the row for staff. **The bot's answer deleted by staff**: the question is
   marked `removed` and counts as a 👎 for the notes it used, so a bad note shows in `faq notes`.
 - **Raids and floods**: the skip rules, core's raid state (help channels pause), the 15 s cooldown, 15 answers and 40
   checks a day per person, 3,000 checks and the daily cap per server, and the 50-long waiting line bound the cost
@@ -833,7 +863,8 @@ code `budget`): the bot writes `helpdesk:ai-off` = today, and until midnight UTC
 - **Private information in a note**: the note form warns that everyone can get the answer.
 - **Members' DMs closed**: nothing is sent by DM. **Role order**: it gives no roles.
 - **Agent turns hanging**: the `late` timer tidies the placeholder after 2 minutes.
-- **The bot's 1,000 agent keys**: per-person keys reset after 30 minutes; with more than 300 open, the oldest are reset first.
+- **The bot's 1,000 agent keys** are shared across its modules and servers. A question releases its key on close, on an end without an answer,
+  or after 30 minutes idle.
 - **Teach me the answer, long after**: "Tell the person who asked" only mentions them for questions from the last 7
   days; older ones get the note without a post.
 
@@ -849,8 +880,8 @@ code `budget`): the bot writes `helpdesk:ai-off` = today, and until midnight UTC
 | `ctx.discord.send` can't reply to a given message | A staff answer is posted with a mention and the question quoted |
 | The bot can't post in a channel it isn't added to, where it was only mentioned | It adds the staff's answer to its own earlier reply there, and tells the staff |
 | A bot can't read what's left of its AI day | It uses `error.limit: "day"` (words on older platforms), pauses AI for the UTC day in kv, and counts its own written answers per server |
-| 4 agent turns at once per bot, shared with other AI modules | A waiting line, sent on each `agent` event and by a timer |
-| 1,000 agent keys per bot | One per person per server, reset after 30 minutes idle |
+| 16 live agent turns at once per bot, shared with other AI modules | A waiting line, served when a help desk turn ends and by a timer |
+| 1,000 agent keys per bot | Reset on close, on an end without an answer, or after 30 minutes idle |
 | Agent tools don't reach the model in previews (open issue) | The help desk's own agent has no tools; `search_notes` and `ask_staff` (other modules' agents) are tested live |
 | A private `/faq ask` answer can't be edited after it streams | No rating buttons or after-check there; the AI writes the sources line |
 | Bots can't ping roles | The help requests channel, and staff who pressed **Ping me** |
@@ -921,7 +952,7 @@ Core v2's harness supplies the raid state and the registry.
 1. **Answers in a help channel, from a note, with its source.** Given a note "Opening hours" ("We're open 9 to 5 UTC,
    Monday to Friday."), #help a help channel, and decide says asks 0.95, answered 0.9, best n1. When Alex writes "when
    are you open?" in #help, then decide's state has that note's whole text, the bot replies "-# 🔎 Looking through the
-   notes…", sends one agent turn with key `hd-<guild>-<alex>`, and the turn's text contains "[1] Opening hours". When
+   notes…", sends one agent turn with key `hd-message-<guild>-<message id>`, and the turn's text contains "[1] Opening hours". When
    the turn ends with "We're open 9 to 5 UTC on weekdays.\nNotes: 1" and the after-check says supported 0.9, then the
    reply is edited to that text plus "-# From the notes. Opening hours" and the three buttons, and the note's `uses` is 1.
 2. **No AI for chat.** Given #help, when Alex writes "lol", "ok" or "@Sam thanks!", then there's no `ctx.decide`, no
@@ -988,7 +1019,7 @@ Core v2's harness supplies the raid state and the registry.
 23. **The waiting line.** Given `send` throws "This bot has 4 agent turns running…", then the placeholder says "A few
     questions are ahead of yours" and the question is `waiting`. When `agentEnd` runs for another question, then the
     waiting one's turn is sent, with `user` set to Alex.
-24. **Follow-ups.** Given an answer to Alex, when Alex replies to it "and on weekends?", then the turn goes to the same
+24. **Follow-ups.** Given an answer to Alex, when Alex replies to it "and on weekends?", then the turn gets a fresh
     key, and decide's state has `earlier`. When Alex replies "thanks!" and decide says thanks 0.9, then the bot reacts
     ✅ and the question is rated 1, with no agent turn.
 25. **Private answers.** When Alex runs `faq ask question:"when are you open?"` and decide says answered 0.9, then the
@@ -1014,7 +1045,7 @@ the after-check stops (target under 5%). The same with 200 notes, to see the tit
 - Whole-FAQ checks up to 24,000 characters; the word index for bigger FAQs with every title in `best`; learned words
   from 👍.
 - Answering in help channels (as replies) and when addressed, `/faq ask` privately; the skip rules, stepping back when
-  others reply, the raid pause; follow-ups by reply and by the person's conversation; languages.
+  others reply, the raid pause; follow-ups by reply and by the person's earlier question in the channel; languages.
 - The before-check and the after-check (falling back to the note as written), sources under every answer, links and
   mentions cleaned.
 - The agent (no tools), the waiting line, the forget, late, drain, weekly and sweep timers.

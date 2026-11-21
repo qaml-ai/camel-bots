@@ -42,7 +42,7 @@ async function fakeCamelRun() {
   return { runs, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise(resolve => server.close(resolve)) };
 }
 
-test("the counter bot end to end on two nodes, surviving its owner's death", { skip, timeout: 120_000 }, async () => {
+test("the counter bot end to end on two nodes, surviving its owner's death", { skip, timeout: 120_000 }, async t => {
   const rest = await new FakeRest().start();
   const gateway = await new FakeGateway().start();
   const camelRun = await fakeCamelRun();
@@ -142,6 +142,8 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   await events(1);
 
   // The button, sent to node B: node A owns the bot, so B forwards the event to it.
+  const ingressChoice = t.mock.method(b.directory, "recordChoice");
+  const forwardedChoice = t.mock.method(a.directory, "recordChoice");
   const click = {
     id: snowflake(), application_id: APP, type: 3, token: `token-${snowflake()}`, guild_id: GUILD, channel_id: CHANNEL, member: { user: USER },
     message: { id: snowflake() }, data: { custom_id: "b:counter:add-one", component_type: 2 },
@@ -157,6 +159,9 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   await until(() => edits(click.token).length === 1, 15_000);
   assert.equal(edits(click.token)[0].body.content, "The count is **3**.");
   assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-a"]);
+
+  assert.equal(ingressChoice.mock.callCount(), 1);
+  assert.equal(forwardedChoice.mock.callCount(), 0);
 
   // A mention, through node A's gateway shard: the reply is ctx.ai's.
   // To its session wherever it is: on a busy runner a heartbeat ack can come late (they are 50 ms apart here), and the
@@ -202,6 +207,13 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.ok(forwardedPreview.outcome.ok, JSON.stringify(forwardedPreview));
   const previewData = await b.dispatcher.previewQuery({ store, sql: "select * from counter" });
   assert.deepEqual(previewData.rows, [[1, 4]], "both previews incremented the same test database");
+  // A forwarded preview carries its script's source map: the owner node's error names the bot's file and line.
+  const failing = await bundleBot({
+    "bot.ts": `import { add } from "./lib/add.ts";\nexport const manifest = {};\nexport default { async command() { add(); } };\n`,
+    "lib/add.ts": `export function add() {\n  throw new Error("cannot add");\n}\n`,
+  }, "bot.ts", { pool: v8 });
+  const failed = await b.dispatcher.preview({ ...previewRequest, script: failing.script, sourceMap: failing.sourceMap });
+  assert.match(failed.outcome.error ?? "", /^Error: cannot add\n {4}at add \(lib\/add\.ts:2\)\n {4}at Object\.command \(bot\.ts:3\)/, JSON.stringify(failed.outcome));
   const owned = async () => (await a.db.query("select node from bot_owners where bot = $1", [store])).rows.map(row => row.node);
   assert.deepEqual(await owned(), ["node-a"]);
   assert.ok(existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));

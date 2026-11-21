@@ -9,6 +9,10 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
+import { CAMEL_APP_RULES, camelRuleMessage } from "../src/discord/camel-app-rules.ts";
+import { kickBanLimit } from "../templates/lib/core/guard.ts";
+import { TEXT } from "../templates/lib/verification/config.ts";
+import { kickLimitWords } from "../templates/lib/verification/kicks.ts";
 import type { ChannelInfo, DecisionItem, GuildMember } from "../src/types.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
 
@@ -307,23 +311,50 @@ test("3, 5, 32: a role-order problem shows on step 1 and stays ⬜; I've done it
     const adminCard = replyId(admin);
     assert.match(answer(admin), /Staff roles \(who may let people in\) are set in \/settings > General\. Until then, only the server's owner can\./);
     assert.match(answer(await rig.click(`verification:setup:here:${IDS.cy}`, { messageId: adminCard, user: bo })), /This setup card is someone else's\. Run setup to get your own\./);
-    const theirs = await rig.click(`verification:setup:here:${IDS.cy}`, { messageId: adminCard, user: cy });
+    const theirs = await rig.click(`verification:setup:here:${IDS.cy}`, { messageId: adminCard, user: cy, permissions: ["manageServer"] });
     ok(theirs);
     assert.match(answer(theirs), /Posted the Verify button here\./);
 
     // 5. I've done it: step 2 is ✅ and started_at is that moment.
-    const step2 = await rig.click(`verification:setup:how:${IDS.cy}`, { messageId: adminCard, channel: VERIFY, user: cy });
+    const step2 = await rig.click(`verification:setup:how:${IDS.cy}`, { messageId: adminCard, channel: VERIFY, user: cy, permissions: ["manageServer"] });
     ok(step2);
     assert.match(answer(step2), /### Hide the rest of the server/);
-    const heads = await rig.click(`verification:setup:heads:${IDS.cy}`, { messageId: shown(rig, step2), channel: VERIFY, user: cy });
+    const heads = await rig.click(`verification:setup:heads:${IDS.cy}`, { messageId: shown(rig, step2), channel: VERIFY, user: cy, permissions: ["manageServer"] });
     ok(heads);
     assert.match(answer(heads), /We've added verification to keep out spam accounts\. If the server looks empty, open #verify and press Verify\./);
     const before = Date.now();
-    const done = await rig.click(`verification:setup:done:${IDS.cy}`, { messageId: shown(rig, step2), channel: VERIFY, user: cy });
+    const done = await rig.click(`verification:setup:done:${IDS.cy}`, { messageId: shown(rig, step2), channel: VERIFY, user: cy, permissions: ["manageServer"] });
     ok(done);
     assert.match(answer(done), /✅ \*\*2\. Hide the rest\.\*\*/);
     assert.ok(server(rig)!.step2_at! >= before);
     assert.ok(server(rig)!.started_at >= before);
+  } finally { rig.close(); }
+});
+
+test("a demoted manager's own setup card checks their permissions again on every press", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    const asked = await rig.command("verify setup", {}, { user: cy, permissions: ["manageServer"] });
+    ok(asked);
+    const messageId = replyId(asked);
+    const saved = () => rig.query("select * from core_settings where guild = ? order by module", IDS.guildA);
+    const before = saved();
+    for (const step of ["here", "staff"]) {
+      const demoted = await rig.click(`verification:setup:${step}:${cy.id}`, {
+        messageId, user: cy, permissions: ["manageMessages"], ...(step === "staff" ? { values: [STAFF] } : {}),
+      });
+      ok(demoted);
+      assert.equal(answer(demoted), TEXT.setupNeedsManager);
+      assert.deepEqual(calls(demoted, "createRole"), []);
+      assert.deepEqual(sends(demoted), []);
+      assert.deepEqual(rig.query("select * from verification_servers"), []);
+      assert.deepEqual(saved(), before);
+    }
+    const restored = await rig.click(`verification:setup:here:${cy.id}`, { messageId, user: cy, permissions: ["administrator"] });
+    ok(restored);
+    assert.ok(verifiedRole(rig));
+    assert.match(answer(restored), /Posted the Verify button here\./);
+    assert.ok(server(rig)!.panel_message);
   } finally { rig.close(); }
 });
 
@@ -529,13 +560,18 @@ test("26-31: staff cards approve and deny, a non-staff press is refused, Deny al
     assert.match(textOf(red!.message), /🛑 <@300000000000000001> said no <t:\d+:R>\. They were told “Please read the rules first”\./);
     assert.match(answer(await press(rig, denied.user)), /Staff couldn't let you in\. They said “Please read the rules first”\./);
 
-    // 29. They leave before Approve: staff are told; when they come back their next press is one step.
+    // 29. They leave before Approve: Approve refuses (security ruling 27), and they're still waiting for staff.
     const left = await waiting("Lee");
     JOINED.set(left.user.id, null);
     ok(await rig.member("leave", { user: left.user }));
-    assert.match(answer(await rig.click(`verification:ok:${left.user.id}`, { messageId: left.review.id, channel: STAFF, user: ada })), /They left the server\. If they come back, they'll get in with one tap\./);
+    const away = await rig.click(`verification:ok:${left.user.id}`, { messageId: left.review.id, channel: STAFF, user: ada });
+    assert.equal(answer(away), "They aren't in the server.");
+    assert.deepEqual(away.calls.filter(call => call.method === "addRole" || call.method === "send"), []);
+    assert.equal(rig.query<{ status: string }>("select status from verification_members where guild_id = ? and user_id = ?", IDS.guildA, left.user.id)[0]?.status, "pending");
+    // Deny still records a decision for someone who left.
+    ok(await rig.click(`verification:no:${left.user.id}`, { messageId: left.review.id, channel: STAFF, user: ada, modal: "verification-deny", fields: { reason: "Press Verify again when you're back." } }));
+    assert.equal(rig.query<{ status: string }>("select status from verification_members where guild_id = ? and user_id = ?", IDS.guildA, left.user.id)[0]?.status, "denied");
     joinedNow(left.user);
-    assert.match(answer(await press(rig, left.user)), /Welcome back! You're in\./);
 
     // 30. Fourteen waiting: Deny all 14 asks first, turns them all away, updates their cards, and pings nobody.
     const first = await waiting("Pat");
@@ -548,15 +584,17 @@ test("26-31: staff cards approve and deny, a non-staff press is refused, Deny al
     assert.match(answer(list), /### Waiting for staff \(14\)/);
     assert.equal(privateAnswer(list), true);
     const all = await rig.click("verification:pend:all", { messageId: replyId(list), user: ada });
-    assert.match(answer(all), /Deny all 14\? They'll be told “Too many new accounts at once\. Please try again later\.”/);
-    const yes = await rig.click("verification:pend:yes", { messageId: shown(rig, all), user: ada });
+    assert.match(answer(all), /Deny all 14\? They'll be told “Staff turned away everyone who was waiting\.”/);
+    const yesId = String(components(lastMessage(all)).find(found => String(found.customId).startsWith("verification:pend:yes:"))?.customId);
+    assert.match(yesId, /^verification:pend:yes:\d+$/);
+    const yes = await rig.click(yesId, { messageId: shown(rig, all), user: ada });
     assert.match(answer(yes), /Turned away 14\./);
     assert.equal(sends(yes).length, 0, "no pings for Deny all");
     assert.equal(rig.query<{ n: number }>("select count(*) as n from verification_members where guild_id = ? and status = 'pending'", IDS.guildA)[0]!.n, 0);
     const cardUpdates = (await drain(rig)).flatMap(run => edits(run));
     const changed = cardUpdates.find(edit => edit.messageId === first.review.id);
     assert.ok(changed, "the card is updated");
-    assert.match(textOf(changed!.message), /🛑 <@300000000000000001> said no <t:\d+:R>\. They were told “Too many new accounts at once\. Please try again later\.”/);
+    assert.match(textOf(changed!.message), /🛑 <@300000000000000001> said no <t:\d+:R>\. They were told “Staff turned away everyone who was waiting\.”/);
     assert.deepEqual(components(changed!.message), []);
 
     // 31. lookup: Remove verification takes their roles; a non-staff press of that button is refused; the next press is the full check.
@@ -734,6 +772,45 @@ test("47-48: with KICKS a member who never verified is kicked after the wait and
   } finally { rig.close(); }
 });
 
+test("kickLimitWords: verification's own reading of camel's kick limit sees what core's kickBanLimit sees, with camel's numbers whatever they are", () => {
+  const words = (numbers: string) => `This bot has used its kicks and bans for now.${numbers} Staff can kick them by hand, or move the bot to its own app.`;
+  const refused = camelRuleMessage.camel_app_kick_ban;
+  const other = refused.replace(`${CAMEL_APP_RULES.kickBanPerHour} people an hour and ${CAMEL_APP_RULES.kickBanPerDay} a day`, "7 people an hour and 31 a day");
+  assert.notEqual(other, refused);
+  assert.equal(kickLimitWords(new Error(refused)), words(` Bots on Camel's app can do ${CAMEL_APP_RULES.kickBanPerHour} an hour and ${CAMEL_APP_RULES.kickBanPerDay} a day.`));
+  assert.equal(kickLimitWords(new Error(other)), words(" Bots on Camel's app can do 7 an hour and 31 a day."));
+  const vague = "Not done: bots on Camel's app can kick or ban a few people now and then.";
+  assert.equal(kickLimitWords(new Error(vague)), words(""), "numbers it can't read are left out, never made up");
+  // The copy is held to core's: the same refusals are the limit, and nothing else is.
+  for (const said of [refused, other, vague, camelRuleMessage.camel_app_dm_count, "Missing Permissions (50013)", `Discord refused to kick Bo. ${refused}`, refused.toLowerCase()]) {
+    assert.equal(kickLimitWords(new Error(said)) === null, kickBanLimit(new Error(said)) === null, said);
+  }
+  assert.equal(kickLimitWords(new Error("Missing Permissions (50013)")), null);
+});
+
+test("KICKS past Camel's app's limit on kicks and bans: the member stays, the log says so and what staff can do instead, and the kick isn't tried again", { skip, timeout: 120_000 }, async () => {
+  const rig = await start({ config: KICKS_ON });
+  try {
+    await setUp(rig);
+    configure(rig, { logChannel: LOGS, removeAfter: DAY });
+    decisions(rig);
+    const never = account(3 * 365, "Never");
+    ok(await join(rig, never));
+    // camel's own refusal, as the host throws it for a bot on Camel's app (src/discord/camel-app-rules.ts).
+    rig.refusals.set("kick", camelRuleMessage.camel_app_kick_ban);
+    rig.exec("update core_timers set due = ? where module = 'verification' and kind = 'remove'", Date.now() + 1_000);
+    rig.alarms.set("core:timer", Date.now() + 1_000);
+    ok((await rig.alarm())!);
+    const runs = await drain(rig);
+    assert.deepEqual(runs.flatMap(run => calls(run, "kick")).map(call => call.args[1]), [never.id], "asked once");
+    const { kickBanPerHour: hour, kickBanPerDay: day } = CAMEL_APP_RULES;
+    assert.match(allPosts(rig, LOGS), new RegExp(`⚠️ <@${never.id}> wasn't removed from the server\\. This bot has used its kicks and bans for now\\. Bots on Camel's app can do ${hour} an hour and ${day} a day\\. Staff can kick them by hand, or move the bot to its own app\\.`));
+    assert.doesNotMatch(allPosts(rig, LOGS), /was removed from the server|Try again later/, "nothing tries again");
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from core_queue where module = 'verification'")[0]!.n, 0, "not queued again");
+    assert.deepEqual(rig.query("select what from core_failures where module = 'verification'"), [], "no failure counted");
+  } finally { rig.close(); }
+});
+
 test("KICKS off: no moderation permission, no removal timer on joining or pressing, and nobody is kicked", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
@@ -785,7 +862,9 @@ test("23-24: a refused Verified role is told with the fix and /settings shows th
     rig.refuseRoles.set(role!, "Missing Permissions (50013)");
     joinedNow(bo);
     assert.match(answer(await tap(rig, bo, await press(rig, bo))), /You passed, but I couldn't give you your role\. Staff have been told\./);
-    assert.match(await settingsPage(rig), /verified-role[\s\S]*I couldn't give <@&\d+>\. In Server Settings > Roles, drag the bot's role above/);
+    const settings = await settingsPage(rig);
+    assert.match(settings, /verified-role/);
+    assert.ok(settings.includes(TEXT.roleProblem(`<@&${role}>`)), settings);
     rig.refuseRoles.clear();
     rig.exec("delete from verification_members where user_id = ?", bo.id);
     assert.match(answer(await tap(rig, bo, await press(rig, bo))), /You're in! 🎉/);
@@ -1258,5 +1337,43 @@ test("KICKS: at most 20 kicks in 10 minutes, and the rest wait on the module's o
     await drain(rig);
     assert.equal(rig.runs.flatMap(run => calls(run, "kick")).length, 20, "camel's 20 in 10 minutes");
     assert.equal(rig.query<{ n: number }>("select count(*) as n from core_timers where module = 'verification' and kind = 'kick'")[0]!.n, 5, "the rest wait on their timer");
+  } finally { rig.close(); }
+});
+
+test("Ruling 59: step 1's checklist failing to redraw after the role and panel are made keeps them, says so, and pressing again makes no second role or panel", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    const asked = await rig.command("verify setup");
+    ok(asked);
+    rig.refusals.set("edit", "Unknown Message (10008)");
+    const first = await rig.click(`verification:setup:here:${IDS.ada}`, { messageId: replyId(asked) });
+    rig.refusals.delete("edit");
+    ok(first);
+    assert.deepEqual([calls(first, "createRole").length, sends(first, VERIFY).length], [1, 1]);
+    assert.equal(answer(first), TEXT.setupSaved);
+    const again = await rig.click(`verification:setup:here:${IDS.ada}`, { messageId: replyId(asked) });
+    ok(again);
+    assert.deepEqual([calls(again, "createRole").length, sends(again, VERIFY).length], [0, 0]);
+    assert.match(answer(again), /The Verify button is already here\./);
+  } finally { rig.close(); }
+});
+
+test("Ruling 62: I've done it while Discord is busy ticks nothing and says so; pressed again, the @everyone warning shows", { skip, timeout: 60_000 }, async () => {
+  const rig = await start();
+  try {
+    const asked = await rig.command("verify setup");
+    ok(await rig.click(`verification:setup:here:${IDS.ada}`, { messageId: replyId(asked) }));
+    const how = await rig.click(`verification:setup:how:${IDS.ada}`, { messageId: replyId(asked) });
+    ok(how);
+    const two = shown(rig, how);
+    rig.refusals.set("listRoles", "slow down: a bot can make 200 Discord actions per 10 s");
+    const busy = await rig.click(`verification:setup:done:${IDS.ada}`, { messageId: two });
+    rig.refusals.delete("listRoles");
+    ok(busy);
+    assert.deepEqual([server(rig)?.step2_at ?? null, answer(busy)], [null, TEXT.cantCheckNow]);
+    const again = await rig.click(`verification:setup:done:${IDS.ada}`, { messageId: two });
+    ok(again);
+    assert.ok(server(rig)!.step2_at);
+    assert.match(answer(again), /@everyone still has View Channels on/);
   } finally { rig.close(); }
 });

@@ -387,7 +387,7 @@ export class FakeApps {
   }
 }
 
-/** An entitlement as Discord keeps it (type 1: a purchase; 4: Application Test Mode; 8: a user subscription's). */
+/** An entitlement as Discord keeps it (type 1: a purchase, including current subscriptions; 4: Application Test Mode; 8: a legacy subscription). */
 export interface FakeEntitlement {
   id: string; sku_id: string; application_id: string; user_id: string; type: number; deleted: boolean; consumed: boolean;
   starts_at: string | null; ends_at: string | null;
@@ -427,7 +427,7 @@ export class FakeStore {
 
   /** Someone subscribes to a plan SKU for the period from `start` to `end`: its subscription and entitlement. */
   subscribe(sku: string, user: string, start: Date, end: Date, fields: Partial<FakeEntitlement> = {}): { subscription: FakeSubscription; entitlement: FakeEntitlement } {
-    const entitlement = this.buy(sku, user, { type: 8, starts_at: start.toISOString(), ...fields });
+    const entitlement = this.buy(sku, user, { type: 1, starts_at: start.toISOString(), ...fields });
     const subscription: FakeSubscription = {
       id: snowflake(), user_id: user, sku_ids: [sku], entitlement_ids: [entitlement.id], renewal_sku_ids: null,
       current_period_start: start.toISOString(), current_period_end: end.toISOString(), status: 0, canceled_at: null,

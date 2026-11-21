@@ -3,16 +3,11 @@
 // owns the server. #general is the help channel, #levels the help requests channel, #spam the rules channel.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo } from "../src/types.ts";
 import { components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
-
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
-test.after(() => pool.close());
+import { cardPress, pool, skip } from "./templates-helpdesk-page-rig.ts";
 
 const bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };
 const HELP = IDS.general, STAFF = IDS.levels;
@@ -78,7 +73,8 @@ for (const first of ["dismiss", "teach"] as const) {
       const card = sends(asked, STAFF).find(action => /couldn't answer/.test(text(action))) as { id: string };
       const q = questions(rig).at(-1)!;
       if (first === "dismiss") ok(await rig.click(`helpdesk:card:dismiss:${q.id}`, { user: cy, channel: STAFF, messageId: card.id }));
-      else ok(await rig.click(`helpdesk:card:teach:${q.id}`, { user: cy, channel: STAFF, messageId: card.id, modal: "helpdesk-teach", fields: { answer: "Dogs on leads are fine." } }));
+      else ok(await cardPress(rig, `helpdesk:card:teach:${q.id}`, card.id, cy, { modal: "helpdesk-teach",
+        fields: { answer: "Dogs on leads are fine.", title: "Dogs at the meetup" }, checked: { tell: false } }));
       const answerId = rig.query<{ answer_id: string }>("select answer_id from helpdesk_questions where id = ?", q.id)[0]!.answer_id;
       const pressed = await rig.click(`helpdesk:staff:${q.id}`, { user: bo, messageId: answerId });
       assert.match(text(replies(pressed)[0]), /Someone will answer you here/);
@@ -278,13 +274,17 @@ test("nice. a staff answer Discord is too busy to post leaves the card as it was
 
 const UNDER_HELP = "200000000000000091", UNDER_OTHER = "200000000000000092";
 
-test("order. thread parents arrive on the event: a help thread uses the question path, and neither needs a channels flag or a REST lookup", { skip, timeout: 60_000 }, async () => {
+test("order. thread parents arrive on the event: a help thread uses the question path only when the bot is addressed, and neither needs a channels flag or a REST lookup", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     assert.equal(rig.version.manifest.channels, undefined);
     const other = await rig.message("ok thanks", { user: bo, channel: UNDER_OTHER, parent: STAFF });
     assert.deepEqual(other.actions, [], "another channel's thread");
-    const run = await rig.message("how can i join the server?", { user: cy, channel: UNDER_HELP, parent: HELP });
+    // The event doesn't say whether a thread is private: quiet talk in one stays out of the help desk (security ruling 24).
+    const quiet = await rig.message("how can i join the server?", { user: cy, channel: UNDER_HELP, parent: HELP });
+    ok(quiet);
+    assert.ok(!quiet.sql.some(sql => sql.includes("helpdesk_state")), "no help-channel path for a quiet thread message");
+    const run = await rig.message("mochi, how can i join the server?", { user: cy, channel: UNDER_HELP, parent: HELP, mentionsBot: true });
     ok(run);
     assert.ok(run.sql.some(sql => sql.includes("helpdesk_state")), "the help-channel path ran");
     assert.equal(run.calls.filter(call => call.method === "getChannel").length, 0);

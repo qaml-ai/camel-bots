@@ -357,7 +357,8 @@ test("args over 32 KiB are refused before any visibility or picker work, while 5
   await assert.rejects(call({tags:"é".repeat(PAGE_ARGS_BYTES / 2)}), invalid(undefined, "That's too much to save at once."));
   assert.equal(loaded, 0);
   assert.deepEqual(state.events, []); assert.deepEqual(state.lists, []);
-  state.pages = [tree(form(field("words", "text", {multiple:{lit:true},max:{lit:500}})))];
+  // `padding` is a plain text Field's, so only its size is checked: a name the page doesn't send is refused first.
+  state.pages = [tree(form(field("words", "text", {multiple:{lit:true},max:{lit:500}}), field("padding", "text")))];
   const args = {words:Array.from({length:500}, (_,i) => `word${i}`.padEnd(20, "x"))};
   assert.deepEqual((await call(args)).result, args);
   const schema = {type:"object",properties:{words:{type:"array",items:{type:"string"},maxItems:500}}} as JsonSchema;

@@ -79,7 +79,7 @@ export const THRESHOLDS = {
  */
 export const LIMITS = {
   notes: 250, noteChars: 1_500, wholeFaq: 24_000, searchNotes: 12, checksPerPerson: 40, checksPerServer: 3_000, waiting: 50,
-  turnChars: 16_000, answerChars: 1_800, importMessages: 300, fileBytes: 1_000_000, pings: 5, learnedPerNote: 100,
+  turnChars: 16_000, answerChars: 1_800, importMessages: 300, fileBytes: 1_000_000, pings: 5, markedQuestions: 200, learnedPerNote: 100,
   termsPerNote: 60, queryTerms: 20, cooldownMs: 15_000, followUpMs: 30 * 60_000, stepBackMs: 10 * 60_000, lateMs: 2 * 60_000,
   drainMs: 60_000, handoffMs: 15 * 60_000, tellMs: 7 * 86_400_000, keepMs: 30 * 86_400_000, daysKept: 180,
 } as const;
@@ -98,6 +98,7 @@ export const COPY = {
   // A posted answer.
   looking: "-# 🔎 Looking through the notes…",
   lookingQueued: "-# 🔎 Looking through the notes… A few questions are ahead of yours.",
+  changedWhileAnswering: "You changed your message, so ask again and I'll look.",
   sources: "-# From the notes. {titles}",
   general: "-# Not from this server's notes. I answered from what I know, so double-check it.",
   quoted: "-# This is the note as the staff wrote it.",
@@ -142,9 +143,18 @@ export const COPY = {
   noHelpRequests: "The staff haven't set up help requests yet. Please ask a staff member directly.",
   alreadyPassed: "Your question is with the staff already.",
   gone: "That question isn't here any more.",
+  /** A stale list, card or page pressed after someone else acted (staff.ts workQuestion). */
+  handledAlready: "Someone answered or dismissed this question already.",
+  noteNeedsTitle: "Write a note title before saving it.",
+  answeredWithoutTitle: "Answered. No note was saved, because it had no title.",
+  editedMessage: "They edited their message.",
+  deletedMessage: "They deleted their message.",
+  doneAlready: "This request is done already.",
+  claimedAlready: "{staff} is on it already.",
 
   // Cards in the help requests channel.
   onlyStaffCan: "Only staff can do this.",
+  timedOut: "You're timed out in this server, so you can't do that until it ends.",
   pingOn: "I'll ping you for new help requests here. Press Ping me again to stop.",
   pingOff: "Okay, I won't ping you for these any more.",
   requestTitle: "🙋 {name} needs help",
@@ -177,12 +187,15 @@ export const COPY = {
   weeklyTitle: "Help desk this week",
   weeklyAnswered: "I answered **{a}** questions. **{h}** people said it helped, and **{u}** said it didn't.",
   weeklyUnknown: "**{k}** questions I couldn't answer. The ones asked most are below.",
-  weeklyLine: "• “{question}” ({times})",
+  weeklyLine: "• {question} ({times})",
   seeUnanswered: "See unanswered questions",
 
   // Notes.
   noteSaved: "Saved **{title}**. I'll answer from it from now on.",
   noteCap: `This server has ${LIMITS.notes} notes, the most I keep. Remove some with \`{notes}\` first.`,
+  /** Teach on a question asked privately: not saved as a note (they can't be told), or no title written (their words never go in one). */
+  privateUnsaved: "They asked privately, so I can't tell them. Tick Save it as a note, or press Dismiss.",
+  privateUntitled: "They asked privately, so I won't use their words. Give the note a title of your own, or press Dismiss.",
   notesTitle: "Notes · {n}",
   noNotesYet: "No notes yet.",
   noteLine: "**{number}. {title}** · {source}",
@@ -233,7 +246,7 @@ export const COPY = {
   // The unanswered list.
   unansweredHeading: "Questions I couldn't answer",
   unansweredSub: "-# {n} in the last 30 days. Newest first.",
-  unansweredItem: "**“{question}”**\n-# {name} · {time} · asked {times}",
+  unansweredItem: "**{question}**\n-# {name} · {time} · asked {times}",
   unansweredEmpty: "Nothing waiting. I answered everything in the last 30 days, or nobody asked.",
 
   // First-use tips on staff commands' private replies, the first that applies.
@@ -259,4 +272,188 @@ export const COPY = {
   toolNothing: "Nothing in the notes matches. Say you don't know.",
   toolPassed: "I've passed it to the staff.",
   toolNoStaff: "The staff haven't set up help requests yet.",
+} as const;
+
+/** "#rules" for a channel's name, or "that channel" when it isn't known (the page shows no channel mention). */
+const hash = (name: string) => (name ? `#${name}` : "that channel");
+
+/**
+ * The dashboard page's words (page.tsx shows its fixed labels; these come from dashboard.ts). Plain sentences for the
+ * web: no mentions, no markdown, except `files` and the setup steps (markdown with the commands as pills). English, like COPY.
+ */
+export const PAGE = {
+  // The tiles and the notices above the tabs.
+  askedOf: (count: number) => `Of ${count} asked`,
+  /** Couldn't answer's tile: how many questions are behind its wordings (short: a phone's tile cuts at about 22). */
+  unansweredTimes: (count: number) => (count ? `${times(count)} in 30 days` : "In the last 30 days"),
+  /** Said it helped's tile: the week it counts, and the ones who said it didn't (as short). */
+  helpedHint: (unhelped: number) => (unhelped ? `${unhelped} didn't, this week` : "This week"),
+  writtenOff: "AI answers are off, so I reply with the closest note, word for word.",
+  /** Under the AI answers bar while some are left today. */
+  written: "After this, I reply with the closest note, word for word.",
+  /** The same bar while the bot's AI allowance is used up (its warning tone): `until` in the server's time. */
+  paused: (until: string) => `Paused until ${until}, because the bot's AI allowance for today is used. Until then I reply with the closest note, word for word.`,
+  /** When a pause ends (midnight UTC) in the server's time zone: "midnight, London time", "7:00 PM, New York time". */
+  pausedUntil: (time: string, zone: string) => {
+    const at = time === "12:00 AM" ? "midnight" : time;
+    return zone === "UTC" || zone === "Etc/UTC" ? `${at} UTC` : `${at}, ${(zone.split("/").pop() ?? zone).replace(/_/g, " ")} time`;
+  },
+  down: "I can't post in the help requests channel, so my answers don't offer Ask the staff.",
+  /** The same, when no problem says why. */
+  downUnknown: "I can't post in the help requests channel, so my answers don't offer Ask the staff. Check that I'm added there and can send messages, then press Check again.",
+  problem: "Something stopped my posts in the help requests channel.",
+  answerProblem: "Something stopped my answers in a channel.",
+  /** A problem's line by its kind (core.problems), with its fix: the help desk's own words, never Discord's. The channel shows beside it. */
+  problemWhy: (kind: string, purpose: string) => {
+    switch (kind) {
+      case "not_added": return "I'm not added to the channel. Run /camel add there, then press Check again.";
+      case "no_permission": return "My role can't send messages in the channel. Give it Send Messages there, in Edit Channel, then Permissions.";
+      case "no_access": return "My role can't see the channel. Give it View Channel there, in Edit Channel, then Permissions.";
+      case "gone": return purpose === "answer" ? "The channel was deleted." : "The channel was deleted. Pick another help requests channel in Settings.";
+      default: return `${purpose === "answer" ? "Discord turned down one of my answers in the channel." : "Discord turned down my post in the channel."} Check my role's permissions there, in Edit Channel, then Permissions.`;
+    }
+  },
+  /** The setup notice: its first line, then the steps not done yet as a numbered markdown list. */
+  setupNone: "I have no notes yet, so I can't answer anything.",
+  setupLeft: "A few things are left to set up.",
+  setupNotes: "Add notes in the Notes tab, or import a channel like #rules there.",
+  /** Markdown: `/camel add` as Discord's command pill. */
+  setupHelp: "Pick help channels in Settings, then run </camel add> in each one so I can hear it.",
+  setupRequests: "Pick a help requests channel in Settings, so members can reach the staff from my answers.",
+  tickets: "Ask the staff opens a ticket here, so most requests are in your tickets. This list has the ones posted in the help requests channel.",
+
+  // The Notes tab.
+  notesUnit: (most: number) => `of ${most}`,
+  /** Used this week's unit. */
+  usedUnit: (notes: number) => `of ${n(notes, "note")}`,
+  /** A markdown line: the commands as pills (`</faq import-notes>`). */
+  files: (importNotes: string, exportNotes: string) => `To import a .txt or .md file, or download every note, use </${importNotes}> or </${exportNotes}> in Discord.`,
+  /** The same, before the bot has run here (a new server's page can't name the commands, which depend on the bot). */
+  filesUnnamed: "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
+  syncedNotes: (count: number) => n(count, "note"),
+  source: { staff: "Added by staff", import: "From a channel", file: "From a file", setup: "From setup", tickets: "From tickets" } as Readonly<Record<string, string>>,
+  sourceLine: {
+    staff: (name: string) => `Added by ${name || "staff"}.`,
+    import: "From a channel. It follows its message there.",
+    file: (file: string) => `From the file ${file}.`,
+    setup: "From the bot's setup.",
+    tickets: "From the tickets FAQ.",
+  },
+  /** The Notes table's mark on a note whose 👎 outnumber its 👍 by 3 or more (`faq notes` shows ⚠️). */
+  flagged: "Rated down",
+  uses: (uses: number, recent: number, helpful: number, unhelpful: number) =>
+    `Used ${times(uses)}, ${recent} in the last 30 days. ${helpful} said it helped and ${unhelpful} said it didn't.`,
+  detach: "It came from a synced channel. Saving it here stops it following that message.",
+  comesBack: "It came from a synced channel, so it comes back if that message is edited or the channel is imported again.",
+  cantUndo: "You can't undo this.",
+
+  // Questions.
+  someone: "Someone",
+  someoneInVoice: "Someone in a voice call",
+  them: "them",
+  tag: {
+    answered: "AI answered", quoted: "Note word for word", unknown: "Didn't know", unsure: "Not sure", handed: "Passed to staff",
+    staffAnswered: "Staff answered", staff: "Only staff can do it", limited: "Over the daily limit", dismissed: "Dismissed",
+    removed: "Answer deleted", answering: "Answering",
+  } as Readonly<Record<string, string>>,
+  rating: { helped: "Helped", unhelped: "Didn't help" },
+  timesLine: (count: number) => `Asked ${times(count)} in 30 days.`,
+  privately: (ask: string) => `Asked privately with ${ask}.`,
+  inVoice: "Asked in a voice call.",
+  /** What it said, when it posted nothing: a help channel's question it didn't know stays quiet. */
+  quiet: "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
+  nobody: "Nobody has taken it yet.",
+  onIt: (staff: string) => `${staff} is on it.`,
+  /**
+   * Teach's window: who asked this one (none in a voice call) and, when the wording was asked more than once, how often.
+   * Its Tell switch tells this one's asker only, as a card's Teach tells its own question's (the switch's hint says so).
+   */
+  teachLine: (count: number, name: string) => count > 1
+    ? `Asked ${times(count)} like this.${name ? ` This one is ${name}'s, and your` : " Your"} answer covers all ${count}.`
+    : name ? `${name} asked this.` : "",
+  /** Dismiss's window, when the wording was asked more than once (its confirm says the rest). */
+  dismissLine: (count: number) => `The ${count - 1} other ${count - 1 === 1 ? "question" : "questions"} worded like this ${count - 1 === 1 ? "leaves" : "leave"} it too.`,
+  tellOld: "It's over 7 days old, so I won't tell them.",
+  tellPrivate: "They asked privately, so I can't tell them, and I keep their words out of the note.",
+  tellNowhere: "They asked in a voice call, so there's nowhere to tell them.",
+  answerPrivate: (ask: string) => `They asked privately with ${ask}, so I can't answer where they asked. Reach them in a ticket or by DM.`,
+  answerVoice: "They asked in a voice call, so there's nowhere to post an answer.",
+  staffAnsweredAlready: "Staff answered it already. Follow up with them in Discord, then clear the mark.",
+
+  // What a press did.
+  done: {
+    take: "You're on it.",
+    done: "Marked done.",
+    doneMarked: "Done. It stays in Waiting while it's marked.",
+    check: "Marked. It's in Waiting now.",
+    uncheck: "Mark cleared. It's out of Waiting.",
+    uncheckRequest: "Mark cleared. It's still waiting as a help request.",
+    markCleared: "The mark is cleared.",
+    posted: (name: string) => `I posted your answer where ${name} asked, and mentioned them.`,
+    postedInReply: "I couldn't post where they asked, so I added your answer to my reply there.",
+    notPosted: (name: string) => `I couldn't post your answer where they asked, or add it to my reply. Send it to ${name} yourself.`,
+    savedToo: "It's saved as a note too.",
+    taught: (title: string) => `Saved ${title}. I'll answer from it from now on.`,
+    told: (name: string) => `I told ${name} in their channel.`,
+    answeredOnly: "Marked answered.",
+    noNote: "No note was saved.",
+    notTold: (name: string) => `I couldn't post where ${name} asked, so they weren't told.`,
+    dismissed: (count: number) => (count > 1 ? `Dismissed the ${count} questions worded like this.` : "Dismissed."),
+    pingOn: "I'll ping you for new help requests.",
+    pingOff: "I won't ping you for new help requests any more.",
+    noteSaved: (title: string) => `Saved ${title}.`,
+    removed: (title: string) => `Removed ${title}. I'll stop answering from it.`,
+    added: (count: number, title: string) => (count === 1 ? `Saved ${title}. I'll answer from it from now on.` : `Saved ${count} notes. I'll answer from them from now on.`),
+    addedSome: (count: number, left: number) => `Saved ${n(count, "note")}. The server is at its most now, so the other ${left} weren't saved.`,
+    saved: "Saved.",
+    unchanged: "Nothing changed.",
+    unsynced: "I stopped following that channel. Its notes stay.",
+    rechecked: "I'll try the channel again next time.",
+    imported: (notes: number, messages: number, name: string) => `Made ${n(notes, "note")} from ${n(messages, "message")} in ${hash(name)}. When those messages change, the notes change too.`,
+    reimported: (updated: number, added: number, removed: number, name: string) => `Updated ${updated}, added ${added} and removed ${removed} notes from ${hash(name)}.`,
+    nothingUsable: (name: string) => `I found nothing to make notes from in ${hash(name)}.`,
+    skipped: (count: number) => `I skipped ${n(count, "message")} by other people.`,
+    pictures: (count: number) => `${count === 1 ? "1 message was" : `${count} messages were`} only pictures.`,
+    hidden: "Only some people can see that channel, but everyone can get these answers.",
+    more: "I'm still reading. The rest will be there in a minute or two.",
+    full: (most: number) => `This server has ${most} notes, the most I keep.`,
+  },
+
+  // Saying no: what to do next, in at most 200 characters.
+  refusal: {
+    gone: "That question isn't here any more. Reload the page.",
+    checksFull: "Too many questions are marked already. Clear some first.",
+    answering: "The AI is still answering it. Try again in a moment.",
+    checkOld: "It's older than 30 days, so it can't be marked.",
+    answeredAlready: "This question was answered already.",
+    leftWaiting: "It isn't in Waiting any more.",
+    noteGone: "That note isn't here any more. Reload the page.",
+    reload: "This page changed. Reload it and try again.",
+    staff: "Only staff can do this.",
+    timedOut: COPY.timedOut,
+    claimed: (name: string) => `${name} is on it already.`,
+    doneAlready: "This request is done already.",
+    handled: "Someone answered or dismissed this question already.",
+    writeAnswer: "Write your answer first.",
+    nothingToDo: "Tick Save it as a note, or tell the person who asked. To drop the question, press Dismiss.",
+    privateUnsaved: "They asked privately, so I can't tell them. Turn on Save it as a note, or press Dismiss.",
+    privateUntitled: "They asked privately, so I won't use their words. Give the note a title of your own, or press Dismiss.",
+    cantSeeChannel: "You can't read that channel in Discord, so I won't read it for you.",
+    cantCheckChannel: "I couldn't check that you can read that channel. Make sure I'm added there with /camel add, then try again.",
+    cap: (most: number) => `This server has ${most} notes, the most I keep. Remove some in the Notes tab first.`,
+    writeNote: "Give each note a question or topic and an answer.",
+    noNotes: "Add a note first.",
+    alsoTooLong: "Other ways people ask can be 300 characters in all. Remove a few.",
+    staffChannel: "I can't make notes from the help requests channel. The staff talk there, and everyone can get the answers I make from notes.",
+    cantRead: (name: string) => `I can't read ${hash(name)} yet. Run /camel add there to add me, then try again.`,
+    notSynced: "That channel isn't synced any more. Reload the page.",
+    busy: COPY.busy,
+    number: (label: string) => `Write a number for ${label}.`,
+    zone: "I don't know that time zone. Write one like Europe/London or America/New_York.",
+    roles: "Those staff roles didn't save. Pick them again, then save.",
+    /** Verification's Verified role picked as a staff role (verification's page refuses it in the same words). */
+    verifiedStaff: "Staff roles can't include the Verified role, or everyone who verifies would count as staff. Pick staff roles of their own. Nothing was saved.",
+    /** A help channel the person can't read in Discord: the help desk would show them what people ask there. */
+    cantSeeHelpChannel: "You can't read one of those channels in Discord, so you can't make it a help channel. Ask someone who can read it.",
+  },
 } as const;

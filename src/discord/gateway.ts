@@ -695,7 +695,7 @@ export function gatewayHandler(options: {
     await typed();
     if (dm.via === "refused") {
       options.dms?.add("reply_refused");
-      return void await options.dmChat!.refused(message.channel_id, dm.bot).catch(onError);
+      return void await options.dmChat!.refused(message.channel_id, dm.bot, message.author.id).catch(onError);
     }
     if (dm.via === "fallback") {
       options.dms?.add("fallback");

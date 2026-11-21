@@ -72,6 +72,9 @@ set -euo pipefail
 org=${SPRITE_ORG:-camelai}; pool=${SPRITE_POOL:-$sprite_pool}; stale_s=${SPRITE_LEASE_STALE:-300}; coordinator=${SPRITE_COORDINATOR:-rt-coordinator}
 max_age=$(awk -v hours="${SPRITE_RUN_HOURS:-2}" 'BEGIN { print int(hours * 3600 + 600) }')
 wait_s=$(( ${SPRITE_WAIT_MINUTES:-30} * 60 )); lost_s=$(( ${SPRITE_LOST_MINUTES:-10} * 60 ))
+# At most this many sprites per invocation (a --warm pass included), so one run cannot hold the whole pool: a --warm of
+# all 42 at once held every sprite on 2026-11-14 and starved the lease renewals of its own workers.
+max_leases=${SPRITE_MAX_LEASES:-8}
 pg_port=55432
 cd "$(git rev-parse --show-toplevel)"
 
@@ -86,14 +89,15 @@ scripts/sprite-test [options] [ref] [command...]: run tests at <ref> (default HE
                             credentials files, .netrc, .npmrc: those changes never leave the laptop (it lists them)
   --shards=N                one command per lease, on N sprites
   --artifacts=DIR --output=LOCAL   collect DIR (relative, in the checkout) from each sprite into LOCAL/shard-N
-  --warm [ref]              prepare every free sprite not yet at <ref>
+  --warm [ref]              prepare free sprites not yet at <ref>, SPRITE_MAX_LEASES at a time (run it again for more)
   --status | --stats        the leases and each sprite's commit | the pool at a glance
   --grow N                  create and warm N more pool sprites
   --reap [days]             sprites nothing has used in that many days (default 14); deletes nothing
   --fetch SPRITE PATH [TO]  bring a result back with rsync (PATH relative to the sprite's home: ~/runs/<id>.log)
   --check-core              the core's version and features, against what this repo requires
 Settings: SPRITE_SHARDS, SPRITE_NAME (pin sprites), SPRITE_POOL (default $sprite_pool), SPRITE_ORG, SPRITE_COORDINATOR,
-SPRITE_LEASE_STALE, SPRITE_WAIT_MINUTES (30), SPRITE_RUN_HOURS (2), SPRITE_LOST_MINUTES (10), SPRITE_RETRIES (1).
+SPRITE_LEASE_STALE, SPRITE_WAIT_MINUTES (30), SPRITE_RUN_HOURS (2), SPRITE_LOST_MINUTES (10), SPRITE_RETRIES (1),
+SPRITE_MAX_LEASES (8: sprites one invocation may hold; --warm takes that many per pass).
 Core: $sprite_core (version $SPRITE_CORE_VERSION).
 USAGE
 }
@@ -304,7 +308,7 @@ setup() (
 )
 
 # Docker, set up once per sprite. A sprite has no systemd, so dockerd is a sprite-env service (it starts at boot and
-# restarts on a crash), with overlay2 on the sprite's own /var/lib/docker volume and the classic image store, the default
+# restarts on a crash), with overlay2 on the sprite's local disk (docker_root below) and the classic image store, the default
 # bridge kept, and the socket in this user's group (no sudo). A sprite's root has no CAP_SYS_PTRACE and its kernel no
 # xt_socket; measured 2026-11-06 (kernel 6.12.115-fly, Docker 29.1.3), with plain, bridge and `--network container:<id>`
 # containers and `docker exec` as root and as uid 1000:
@@ -319,11 +323,28 @@ setup() (
 # (probe readiness over TCP), and starting a bridge container whose image starts as non-root (`USER`, `-u`). The
 # daemon's configuration and the wrapper are the marker: a sprite whose /etc/docker/daemon.json or wrapper differs (none
 # yet, or older ones) is set up again.
+# Docker's data-root is the sprite's local disk (/dev/vdb, mounted at /tmp), not /var/lib/docker: that is a network block
+# device (nbd0) whose write latency grows with use. Measured 2026-11-14 over the rt-pool sprites: a 4 KiB O_DSYNC write
+# took 525 ms on nbd0 against 3.9 ms on vdb on the same sprite (rt-pool-4), a warm `docker run --rm <image> true` took
+# 22 to 27 s there against under 1 s on a fresh sprite, and the mean write latency per sprite (26 to 270 ms) tracked its
+# computer tests' cold start (r = 0.79), whose tail failed them. The local disk is 20 GB and may be wiped: the data-root
+# is only a cache (images rebuild, a run's containers are its own), recreated when missing. Each run first removes what
+# runs leak (containers, workerd's snapshot images, dangling images, unused volumes) and then needs docker_min_free_kb
+# free on that disk, after a full prune if need be: a full disk fails the run here, not halfway through a test.
+docker_root=/tmp/sprite-docker; docker_min_free_kb=$(( 6 * 1024 * 1024 ))
+docker_free_kb() { df -Pk "$(dirname "$docker_root")" | awk 'NR == 2 { print $4 }'; }
+docker_prune() {
+  ids=$(docker ps -aq); [ -z "$ids" ] || timeout -k 2 60 docker rm -f $ids >/dev/null 2>&1 || true
+  snaps=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep '^workerd-container-snap-' || true)
+  [ -z "$snaps" ] || printf '%s\n' "$snaps" | xargs -r -n 50 timeout -k 2 120 docker rmi -f >/dev/null 2>&1 || true
+  timeout -k 2 120 docker image prune -f >/dev/null 2>&1 || true
+  timeout -k 2 120 docker volume prune -f >/dev/null 2>&1 || true
+}
 docker_up() {
   # An older camel-bots sprite-test marked its setup with a file ~/.docker, where the docker CLI keeps its config directory.
   [ ! -f ~/.docker ] || rm -f ~/.docker
   dir=/usr/local/lib/sprite-docker; runc=$dir/runc-1.1.15
-  want=$(printf '{\n  "group": "%s",\n  "features": { "containerd-snapshotter": false },\n  "storage-driver": "overlay2",\n  "runtimes": { "runc-1.1": { "path": "%s" } },\n  "default-runtime": "runc-1.1",\n  "live-restore": true,\n  "log-driver": "local",\n  "log-opts": { "max-size": "10m", "max-file": "3" }\n}' "$(id -gn)" "$dir/runc")
+  want=$(printf '{\n  "group": "%s",\n  "features": { "containerd-snapshotter": false },\n  "storage-driver": "overlay2",\n  "data-root": "%s",\n  "runtimes": { "runc-1.1": { "path": "%s" } },\n  "default-runtime": "runc-1.1",\n  "live-restore": true,\n  "log-driver": "local",\n  "log-opts": { "max-size": "10m", "max-file": "3" }\n}' "$(id -gn)" "$docker_root" "$dir/runc")
   wrapper=$(cat <<'WRAPPER'
 #!/bin/sh
 # Docker's runtime on a sprite (scripts/sprite-test-core.sh): runc 1.1.15, whose `start` returns once the
@@ -373,11 +394,25 @@ WRAPPER
       || $api services create docker --cmd /usr/bin/sudo --args /usr/bin/dockerd --no-stream >/dev/null 2>&1
     $api services start docker >/dev/null 2>&1
   fi
+  # A wiped local disk takes the data-root with it: start the daemon again so it recreates it.
+  if [ ! -d "$docker_root/overlay2" ] && timeout -k 2 10 docker info >/dev/null 2>&1; then
+    echo "== $docker_root is gone (the local disk was wiped); restarting Docker to recreate it"
+    $api services stop docker >/dev/null 2>&1; sudo pkill -x dockerd 2>/dev/null; sleep 1; $api services start docker >/dev/null 2>&1
+  fi
   for i in $(seq 60); do timeout -k 2 10 docker info >/dev/null 2>&1 && break; [ "$i" != 10 ] || $api services start docker >/dev/null 2>&1; sleep 1; done
   timeout -k 2 10 docker info >/dev/null 2>&1 \
     || { echo '== Docker is not running (sprite-env services list; /.sprite/logs/services/docker.log)'; return 1; }
-  # The lease owns the sprite: any container still here is an earlier run's.
-  ids=$(docker ps -aq); [ -z "$ids" ] || timeout -k 2 60 docker rm -f $ids >/dev/null 2>&1 || true
+  [ "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)" = "$docker_root" ] \
+    || { echo "== Docker's data-root is not $docker_root (sprite-env services list; /.sprite/logs/services/docker.log)"; return 1; }
+  # The lease owns the sprite: any container still here is an earlier run's, and what runs leak goes with it.
+  docker_prune
+  if [ "$(docker_free_kb)" -lt "$docker_min_free_kb" ]; then
+    echo "== $(( $(docker_free_kb) / 1024 )) MiB free on $(dirname "$docker_root"); pruning every image and the build cache"
+    timeout -k 2 600 docker system prune -af --volumes >/dev/null 2>&1 || true
+    timeout -k 2 300 docker builder prune -af >/dev/null 2>&1 || true
+  fi
+  [ "$(docker_free_kb)" -ge "$docker_min_free_kb" ] \
+    || { echo "== only $(( $(docker_free_kb) / 1024 )) MiB free on $(dirname "$docker_root") after a full prune (need $(( docker_min_free_kb / 1024 )) MiB): clear it before running here"; return 1; }
 }
 
 # One fresh Postgres per run, as CI runs it (.github/actions/test-postgres): postgres:16-alpine, a tmpfs data directory
@@ -403,17 +438,35 @@ prepare() {
   sed -i "s/^bind '/[[ \$- == *i* ]] \&\& bind '/" ~/.bashrc
   docker_up || return 1
   pg_up || return 1
-  # npm ci again when package-lock.json or Node changed.
-  mark="$lock $(node -v)"
-  [ "$(cat ~/.lock 2>/dev/null)" = "$mark" ] || { echo '== npm ci (package-lock.json or Node changed)'; npm ci --silent --no-audit --no-fund && sync && echo "$mark" > ~/.lock; } || return 1
+  # npm ci in every directory that has its own package-lock.json (the root and each workspace with its own, e.g.
+  # backends/workers), whenever that lockfile or Node changed: a stale workspace node_modules otherwise survives a
+  # lockfile change there (the root lockfile alone said nothing about it). One mark per directory.
+  local lockfile dir key mark
+  while IFS= read -r lockfile; do
+    dir=$(dirname "$lockfile"); key=$(printf '%s' "$dir" | tr -c 'A-Za-z0-9' '_')
+    mark="$(sha256sum "$lockfile" | cut -d' ' -f1) $(node -v)"
+    [ "$(cat ~/.lock-"$key" 2>/dev/null)" = "$mark" ] && continue
+    echo "== npm ci in $dir ($lockfile or Node changed)"
+    (cd "$dir" && npm ci --silent --no-audit --no-fund) && sync && echo "$mark" > ~/.lock-"$key" || return 1
+  done < <(find . -name package-lock.json -not -path '*/node_modules/*' | sort)
   # In a subshell, so a cd or a variable there does not leak into the command.
   ( repo_prepare ) || { echo "== the repo's prepare step failed"; return 1; }
 }
 prepare || { echo '== preparing the sprite failed'; finish 1; }
 cd "$checkout"; echo "== $*"
 # timeout runs the command in a process group of its own, so a stop reaches it through the trap above.
+log_start=$(stat -c %s ~/runs/$id.log)
 timeout "${hours}h" "$@" & cmd=$!
-wait "$cmd"; finish $?
+wait "$cmd"; code=$?
+# A test run that ran nothing is not green: when the command's output has node:test summaries (TAP "# pass N", spec
+# "ℹ pass N") and they add up to no passed and no failed test, the run fails. A command without them is left alone.
+if [ "$code" = 0 ]; then
+  ran=$(tail -c +$(( log_start + 1 )) ~/runs/$id.log | awk '
+    /^(\[[0-9]+\/[0-9]+\] )?(# |ℹ )(pass|fail) [0-9]+[[:space:]]*$/ { seen = 1; n += $NF }
+    END { print seen ? n : "-" }')
+  [ "$ran" != 0 ] || { echo "== the command reported test summaries with 0 tests passed or failed: nothing ran, so this run fails"; code=1; }
+fi
+finish $code
 EOF
 
 # limit <seconds> <command...>: the command, ended by SIGALRM after <seconds>.
@@ -423,7 +476,9 @@ remote() { local name=$1 secs=$2; shift 2; limit "$secs" sprite exec -o "$org" -
 ssh_cmd="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o ProxyCommand=\"sprite proxy -o $org -s %h --ssh\""
 candidates=(${SPRITE_NAME:-$(for i in $(seq "$pool"); do echo "$sprite_prefix$i"; done)})
 prefix=$sprite_prefix
-rsync_keep=(); for k in ${sprite_keep:-node_modules/}; do rsync_keep+=("--exclude=$k"); done
+# Perishable (-p): a kept path does not stop rsync --delete from removing a directory the tree no longer has ("cannot
+# delete non-empty directory: backends/image-streaming", a node_modules kept inside a removed workspace).
+rsync_keep=(); for k in ${sprite_keep:-node_modules/}; do rsync_keep+=("--filter=-p $k"); done
 
 case ${1:-} in
 -h|--help) usage; exit 0 ;;
@@ -538,17 +593,20 @@ else
   sha=$(git rev-parse --verify "$ref^{commit}")
 fi
 short=$(git rev-parse --short "$sha")
-lock=$(git rev-parse "$sha:package-lock.json")
+# Every lockfile in the tree, so a sprite is "at" a commit only with all of its workspaces installed.
+lock=$(git ls-tree -r --name-only "$sha" | grep -E '(^|/)package-lock\.json$' | while read -r f; do git rev-parse "$sha:$f"; done | sha1sum | cut -c1-40)
 build=-; [[ -z ${sprite_build_path:-} ]] || build=$(git rev-parse "$sha:$sprite_build_path")
 fp=$sha:$lock:$build
 run=$(date +%Y%m%d-%H%M%S)-$$; owner=$(whoami)@$(hostname -s)/$run
 # One command per slot. The full pass (no command) runs as SPRITE_SHARDS shards at once, each on its own sprite, its
 # output prefixed [i/N] as it comes. --warm takes every free sprite the coordinator does not record at the commit.
 shards=${SPRITE_SHARDS:-$sprite_shards}; [[ $shards =~ ^[0-9]+$ ]] || { echo "SPRITE_SHARDS must be a number" >&2; exit 2; }
-if (( warm )); then slots=${#candidates[@]}
+[[ $max_leases =~ ^[1-9][0-9]*$ ]] || { echo "SPRITE_MAX_LEASES must be a positive number" >&2; exit 2; }
+if (( warm )); then slots=$(( ${#candidates[@]} < max_leases ? ${#candidates[@]} : max_leases ))
 elif [[ -n $command_shards ]]; then slots=$command_shards
 elif [[ $# -eq 0 && $shards -gt 1 ]]; then slots=$shards
 else slots=1; fi
+(( slots <= max_leases )) || { echo "== $slots sprites is more than one invocation may hold (SPRITE_MAX_LEASES=$max_leases)" >&2; exit 2; }
 args=("$@")
 job_for() { # <slot> <lease> <id>: the job script, base64
   local cmd arg expanded=()
@@ -790,5 +848,5 @@ for k in "${!names[@]}"; do
   if (( code == 0 )); then ready=$(( ready + 1 )); elif (( status == 0 || status == 69 )); then status=$code; fi
 done
 sleep 0.2  # the prefixing seds
-if (( warm )); then echo "== $ready of ${#names[@]} sprites ready at $short$( (( ! current )) || echo ", $current were already") (busy ones were left alone)"; exit 0; fi
+if (( warm )); then echo "== $ready of ${#names[@]} sprites ready at $short$( (( ! current )) || echo ", $current were already") (busy ones were left alone; at most $max_leases per pass: run --warm again for the rest)"; exit 0; fi
 exit "$status"

@@ -5,13 +5,16 @@
  * requests (invalid-requests.ts) may refuse it: DiscordHeldError.
  */
 
+import { AppDmsStopped, type AppDmStops, type DmSource } from "./dm-stops.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_API_BASE } from "./api.ts";
-import { discordRoom, noteDiscordResponse } from "./invalid-requests.ts";
+import { createHash } from "node:crypto";
+import { discordRoom, forgetDiscordRefusal, noteBotRefusal, noteDiscordResponse, rememberDiscordRefusal, repeatedRefusal, type RefusalKeys } from "./invalid-requests.ts";
 
 export { DiscordHeldError } from "./invalid-requests.ts";
 
 export interface RestOptions {
+  dmStops?: AppDmStops;
   token: string;
   baseUrl?: string;
   /** Per attempt. */
@@ -36,6 +39,10 @@ export interface RestOptions {
 }
 
 export interface RequestOptions {
+  /** The caller knows this send or edit goes into a DM. */
+  dm?: boolean;
+  dmSource?: DmSource;
+  dmStops?: AppDmStops;
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined>;
   /** Send `Authorization: Bot …`. Interaction webhooks don't need it. */
@@ -73,9 +80,17 @@ export interface RequestOptions {
   observe?: (call: { route: string; ms: number; sentMs: number }) => void;
   /**
    * Whose request it is, for the guard on Discord's invalid requests (invalid-requests.ts): a bot's (host.ts), whose
-   * refused requests are counted apart, and held back past BOT_INVALID_MAX. Asked at each try.
+   * refused requests are counted apart, and held back past BOT_INVALID_MAX; a refusal of access or a permission is
+   * remembered for the same request (REPEAT_FIRST_MS), and a route's past ROUTE_INVALID_MAX. Asked at each try.
    */
   who?: () => string | undefined;
+  /** False: a refusal isn't remembered for the same request here, as its caller keeps its own (channel-lookups.ts). */
+  remember?: boolean;
+  /**
+   * The person whose doing it is (the event's user, with `who`): their events' refused requests are counted apart for
+   * the bot, and held past MEMBER_INVALID_MAX (invalid-requests.ts). Asked once a request.
+   */
+  actor?: () => string | undefined;
   /**
    * Sent even when the address is at the guard's ADDRESS_INVALID_MAX: what keeps the node connected (GET /gateway/bot).
    * An interaction's responses always are.
@@ -86,7 +101,7 @@ export interface RequestOptions {
 /** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
 const UPLOAD_TIME = 3;
 /** The wait bounds and observer a view supplies for each request (RequestOptions). */
-type Patience = Pick<RequestOptions, "maxWaitMs" | "waitBy" | "sendBy" | "observe" | "who">;
+type Patience = Pick<RequestOptions, "dm" | "dmSource" | "dmStops" | "maxWaitMs" | "waitBy" | "sendBy" | "observe" | "who" | "actor">;
 /** How often a wait with `maxWaitMs` asks it again. */
 const PATIENCE_TICK_MS = 250;
 const timeOf = (at: number | (() => number) | undefined) => typeof at === "function" ? at() : at;
@@ -141,6 +156,16 @@ export class DiscordApiError extends Error {
     this.body = body;
     this.attempts = attempts;
   }
+}
+
+export const finalDmRefusal = (error: unknown) => error instanceof DiscordApiError && (error.code === 50007 || error.code === 50278);
+
+/** A stream or interactive turn gets no immediate fallback or lease retry for either refusal. */
+export const dmDeliveryRefused = (error: unknown) => finalDmRefusal(error) || error instanceof AppDmsStopped ||
+  (error instanceof DiscordApiError && dmStopCode(error.code));
+
+function dmStopCode(code: number | undefined): code is number {
+  return code === 20026 || code === 340002 || code === 40004;
 }
 
 /** Discord doesn't know an interaction's webhook (404, 10015): its token expired, or its ack never reached Discord. */
@@ -220,6 +245,7 @@ export function routeOf(method: string, path: string): { route: string; major: s
 
 export class DiscordRest {
   readonly baseUrl: string;
+  readonly #dmStops: AppDmStops | undefined;
   readonly #token: string;
   readonly #timeoutMs: number;
   readonly #deadlineMs: number;
@@ -242,6 +268,7 @@ export class DiscordRest {
   readonly #locks = new Map<string, Promise<unknown>>();
 
   constructor(options: RestOptions) {
+    this.#dmStops = options.dmStops;
     this.#token = options.token;
     this.baseUrl = (options.baseUrl ?? DEFAULT_API_BASE).replace(/\/$/, "");
     this.#timeoutMs = options.timeoutMs ?? 10_000;
@@ -253,6 +280,8 @@ export class DiscordRest {
     this.#userAgent = options.userAgent ?? "DiscordBot (https://github.com/qaml-ai/camel-bots, 0.1)";
     this.#onUnauthorized = options.onUnauthorized;
   }
+
+  async checkDm() { await this.#dmStops?.check(); }
 
   /** This process's part of the token's global limit, a second. */
   get globalPerSecond(): number {
@@ -301,6 +330,9 @@ export class DiscordRest {
     return new Proxy(this, {
       get: (target, key) => {
         if (key === "request") return request;
+        if (key === "within") return (more: Patience) => target.within({ ...patience, ...more });
+        if (key === "patient") return (maxWaitMs: () => number) => target.within({ ...patience, maxWaitMs });
+        if (key === "checkDm" && patience.dmStops) return () => patience.dmStops!.check();
         if (typeof key === "string" && verbs[key]) return (path: string, options?: RequestOptions) => request(verbs[key]!, path, options);
         const value = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
@@ -398,21 +430,35 @@ export class DiscordRest {
 
     // An interaction's own responses; a persona's webhook (ownWebhook) is a bot's message like any other.
     const essential = (interaction && !options.ownWebhook) || options.essential === true;
+    const dm = options.dm || (method === "POST" && path === "/users/@me/channels");
+    const stops = dm ? options.dmStops ?? this.#dmStops : undefined;
+    if (stops) await stops.check();
+    const keys = options.who && !essential ? refusalKeys(method, path, options) : undefined;
+    // A refusal, remembered for the bot when it says the same request would be refused again (invalid-requests.ts).
+    const refused = (error: DiscordApiError) => {
+      const who = options.who?.();
+      if (who && keys && error.status === 403 && options.remember !== false) rememberDiscordRefusal(who, keys, error.code, { method, route, status: error.status, body: error.body });
+      return error;
+    };
     for (let attempt = 0; ; attempt++) {
+      // The same request Discord refused just before is told the same, and not sent.
+      const again = options.remember === false ? undefined : repeatedRefusal(options.who?.(), keys);
+      if (again) throw new DiscordApiError(again.method, again.route, again.status, again.body);
       // Held ones fail before they wait their turn.
-      discordRoom(route, options.who?.(), essential);
+      discordRoom(route, options.who?.(), essential, keys);
       // Interaction webhooks aren't bound by the bot's global limit.
       if (!interaction) await this.#waitGlobal(deadline, route, options);
       const bucket = this.#buckets.get(this.#bucketKey(route, major));
       if (bucket && bucket.remaining <= 0) await this.#waitUntil(bucket.resetAt, deadline, route, false, options);
       if (bucket && bucket.remaining > 0) bucket.remaining--;
 
+      if (stops) await stops.check();
       const sendBy = options.sendBy?.() ?? Infinity;
       if (sendBy <= Date.now()) throw new RateLimitedError(route, 0, false, "late");
       const timeout = Math.min(this.#timeoutMs * (upload ? UPLOAD_TIME : 1), deadline - Date.now(), sendBy - Date.now());
       if (timeout <= 0) throw new RateLimitedError(route, 0);
       // Again once its waits are over: requests queued at once all passed the first while the count was low.
-      discordRoom(route, options.who?.(), essential);
+      discordRoom(route, options.who?.(), essential, keys);
       let response: Response;
       let text: string;
       const sent = performance.now();
@@ -447,6 +493,16 @@ export class DiscordRest {
         }
       }
 
+      const code = (body as { code?: number } | null)?.code;
+      if (keys && response.status === 403) { const who = options.who?.(); if (who) noteBotRefusal(who, keys, typeof code === "number" ? code : undefined); }
+      if (dm && (method === "POST" || method === "PATCH") && !path.endsWith("/typing") && !response.ok && dmStopCode(code)) {
+        if (stops) {
+          const message = (body as { message?: unknown })?.message;
+          await stops.stop(code, typeof message === "string" ? message : "", options.dmSource);
+        }
+        throw refused(new DiscordApiError(method, route, response.status, body, answered));
+      }
+      if (dm && !response.ok && (code === 50007 || code === 50278)) throw refused(new DiscordApiError(method, route, response.status, body, answered));
       if (response.status === 429) {
         const retryAfterMs = retryAfter(response.headers, body);
         const global = response.headers.get("x-ratelimit-global") === "true" || (body as { global?: unknown } | null)?.global === true;
@@ -472,7 +528,8 @@ export class DiscordRest {
         continue;
       }
       if (response.status === 401 && options.auth !== false) this.#onUnauthorized?.();
-      if (!response.ok) throw new DiscordApiError(method, route, response.status, body, answered);
+      if (!response.ok) throw refused(new DiscordApiError(method, route, response.status, body, answered));
+      if (keys) { const who = options.who?.(); if (who) forgetDiscordRefusal(who, keys); }
       return body as T;
     }
   }
@@ -493,6 +550,31 @@ export class DiscordRest {
     const now = Date.now();
     for (const [key, bucket] of this.#buckets) if (bucket.resetAt <= now) this.#buckets.delete(key);
   }
+}
+
+/**
+ * A bot's request's keys for the guard's memory of refusals (invalid-requests.ts): its target and its route.
+ * - The target: the method and path, and the body. A message's (sent or edited) by its fields only, so a member's
+ *   command posting in a channel the bot can't post in is the same request whatever it says, while a file (Attach
+ *   Files) or a reply (Read Message History) is another. Anything else by its whole body: one person's DM, a channel
+ *   made in one category, a member moved to one voice channel, each its own.
+ * - The route: the path with the ids a member can vary (members, users, messages, bans, reactions) as :id, its
+ *   channel, server and roles kept, and the body's fields: so a role above the bot's own is held, not every role.
+ */
+function refusalKeys(method: string, path: string, options: RequestOptions): RefusalKeys {
+  const actor = options.actor?.();
+  // A webhook's thread (a persona's) is its own target, though it goes as a query.
+  const base = path.split("?")[0]!, thread = options.query?.thread_id, body = options.body;
+  const at = thread === undefined ? base : `${base}?thread_id=${thread}`;
+  const fields = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body).sort().join(",") : Array.isArray(body) ? "[]" : "";
+  const shape = `${fields}${options.files?.length ? "+files" : ""}${options.form ? "+form" : ""}`;
+  const message = /^\/channels\/\d+\/messages(?:\/\d+)?$/.test(base) || /^\/webhooks\/\d+\/[^/]+(?:\/messages\/[^/]+)?$/.test(base);
+  const whole = message || body === undefined ? shape : `${shape} ${createHash("sha256").update(JSON.stringify(body)).digest("base64url").slice(0, 22)}`;
+  return {
+    target: `${method} ${at} ${whole}`,
+    route: `${method} ${at.replace(/\/(members|users|messages|bans|reactions)\/[^/]+/g, "/$1/:id")} ${shape}`,
+    ...(actor ? { actor } : {}),
+  };
 }
 
 function multipart(body: unknown, files: NonNullable<RequestOptions["files"]>): FormData {

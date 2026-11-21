@@ -16,7 +16,8 @@ import type { Ownership } from "../src/storage/index.ts";
 const pgLite = new PGlite();
 await pgLite.exec(`
   create table users(id text primary key, name text, avatar_url text, signup_ref text, locale text, updated_at timestamptz,
-    created_at timestamptz not null default now(), ai_daily_usd numeric);
+    created_at timestamptz not null default now(), ai_daily_usd numeric, banned_at timestamptz);
+  create table bans(id bigserial primary key, kind text, target text, action text);
   create table creators(user_id text primary key references users(id) on delete cascade, status text, active_until timestamptz,
     limits_on boolean default false, limits_dirty boolean default false);
   create table creator_videos(creator text, approved_at timestamptz, rejected_at timestamptz, added_at timestamptz);

@@ -26,6 +26,8 @@ const COPY: Record<string, (message: string) => string> = {
   // Discord refused or didn't answer: the server's message says what happened (a move that stands: "The bot moved…").
   discord: (message) => message,
   discord_error: (message) => message,
+  // A banned bot: everything that would turn it back on, publish, share or add it (docs/operations/bans.md).
+  bot_banned: () => translate("This bot is banned by the camelBots team, so it stays off."),
   discord_unavailable: () => translate("Discord didn't answer. Try again in a moment."),
   rate_limited: (message) => translate("Discord asked us to slow down. Try again in {time}.", { time: message.replace(/^Discord is rate limiting this; try again in\s*/, "") }),
   // A code that couldn't be emailed, or a server that sends no email: its own words, though it's a 5xx.
@@ -61,5 +63,6 @@ export function picksHere(error: unknown): boolean {
 /** What a failed Discord sign-in (`/?signinError=<code>`, the server's error code: src/api/api.ts) means. */
 export function signinErrorText(code: string): string {
   if (code === "signin_cancelled") return translate("You cancelled on Discord. Sign in whenever you're ready.");
+  if (code === "account_banned") return translate("This account can't use camelBots.");
   return translate("Signing in with Discord didn't finish. Try again.");
 }

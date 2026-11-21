@@ -5,6 +5,7 @@
  */
 
 import type { EndUser, EndUserLedgerEntry, VoiceSessionInput as SdkVoiceSessionInput, VoiceRealtime as SdkVoiceRealtime } from "@camelai/run";
+import { BUILDER_V2_RUNTIME, type BuilderV2 } from "./builder-v2.ts";
 
 /**
  * Part of an end user's balance by when it expires (camelRun's `lots` on GET /v1/end-users/:id, in the order paid spend
@@ -23,7 +24,13 @@ export const lotsOf = (user: EndUser): EndUserLot[] => {
   return Array.isArray(lots) ? lots as EndUserLot[] : [];
 };
 
-export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch }
+export interface CamelRunConfig {
+  url: string;
+  apiKey: string;
+  fetch?: typeof globalThis.fetch;
+  builderV2?: (agent: string) => Promise<BuilderV2 | undefined>;
+  voiceV2?: { url?: string; apiKey: string };
+}
 
 /** A camelRun answer that was not 2xx: its status, its code and message when it gave them, and its Retry-After. */
 /** A track of audio a voice session plays (camelRun's POST …/audio), and its queue. */
@@ -182,17 +189,24 @@ export class CamelRun {
     return body as T;
   }
 
+  /** Scan redrawn image bytes with this node's tenant. The picture policy validates the response. */
+  moderateImage(bytes: Uint8Array, contentType: "image/jpeg" | "image/png", signal: AbortSignal): Promise<unknown> {
+    return this.call<unknown>("POST", "/v1/moderations/images", { bytes, headers: { "content-type": contentType }, signal });
+  }
+
   /**
    * Start a run (202 at once). `requestId` makes it idempotent: sending the same one again returns the same request.
    * `files` by URL are fetched by camelRun into the agent's workspace (audio among them transcribed for the model);
    * bytes go with the message, as base64 (4 MiB across its files).
    */
-  prompt(agentId: string, input: {
+  async prompt(agentId: string, input: {
     text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string>;
     /** The bucket of the agent's subject's end-user credit (src/app/credits.ts) this run spends from, instead of the agent's. */
     bucket?: string;
     files?: Array<{ url: string; name?: string; contentType?: string } | { data: Uint8Array; name?: string; contentType?: string }>;
   }, signal?: AbortSignal) {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) return builder.prompt(input, signal);
     const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
     return this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, { body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}) }) as Promise<RequestRecord>;
   }
@@ -276,7 +290,9 @@ export class CamelRun {
   }
 
   /** A request's record, waiting up to `wait` seconds (at most 25) for a running one to settle. */
-  request(agentId: string, requestId: string, wait = 0, signal?: AbortSignal) {
+  async request(agentId: string, requestId: string, wait = 0, signal?: AbortSignal) {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) return builder.request(requestId, wait, signal);
     return this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}${wait ? `?wait=${wait}` : ""}`, {
       ...(signal ? { signal } : {}),
     }) as Promise<RequestRecord>;
@@ -284,6 +300,14 @@ export class CamelRun {
 
   /** A request's record now, or null when camelRun has none of that id (a run that was never queued). */
   async requestOrNull(agentId: string, requestId: string, signal?: AbortSignal): Promise<RequestRecord | null> {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) {
+      try { return await builder.request(requestId, 0, signal); }
+      catch (error) {
+        if (error instanceof CamelRunError && error.status === 404 && error.code === "run_not_found") return null;
+        throw error;
+      }
+    }
     return this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}`, { ok404: true, ...(signal ? { signal } : {}) });
   }
 
@@ -292,6 +316,8 @@ export class CamelRun {
    * with `subagents`, its sub-agents' too (subagent_start, subagent_end, ...).
    */
   async events(agentId: string, cursor: string | null, wait: number, signal?: AbortSignal, options: { subagents?: boolean } = {}): Promise<{ cursor: string | null; events: EventFrame[] }> {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) return builder.events(cursor, wait, signal);
     const answer = await this.call<{ cursor?: string | number | null; events?: Array<{ id?: string | number; data: unknown }> }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/events?poll=1&wait=${wait}${options.subagents ? "&subagents=1" : ""}`, {
       headers: cursor ? { "last-event-id": cursor } : {},
       ...(signal ? { signal } : {}),
@@ -324,6 +350,8 @@ export class CamelRun {
    * segment, is asked for (AGENT_FILE_PATH, as Builder.agentFile takes them). At most `maxBytes`, or it throws.
    */
   async download(agentId: string, file: { url?: string; path: string }, maxBytes: number): Promise<Uint8Array> {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) return (await builder.read(file.path, maxBytes)).data;
     const doFetch = this.config.fetch ?? fetch;
     const agent = `/v1/agents/${encodeURIComponent(agentId)}`;
     const signFor = agentFilePath(file.path);
@@ -394,11 +422,15 @@ export class CamelRun {
 
   /** Stop the agent's running turn and the ones queued behind it. */
   async abort(agentId: string) {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) { await builder.abort(); return; }
     await this.call("POST", `/v1/agents/${encodeURIComponent(agentId)}/abort`, { body: {}, ok404: true });
   }
 
   /** Delete the agent, its history and its files (an agent already gone is fine). */
   async deleteAgent(agentId: string) {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) { await builder.delete(); return; }
     await this.call("DELETE", `/v1/agents/${encodeURIComponent(agentId)}`, { ok404: true });
   }
 
@@ -464,25 +496,70 @@ export class CamelRun {
   }
 
   /** Start listening with the voice credentials Discord gave the bot's gateway: the session and the notice to post. */
-  async createVoiceSession(body: VoiceSessionInput, signal?: AbortSignal): Promise<VoiceSessionCreated> {
-    return (await this.call<VoiceSessionCreated>("POST", "/v1/voice/sessions", { body, ...(signal ? { signal } : {}) }))!;
+  async createVoiceSession(body: VoiceSessionInput, signal?: AbortSignal, headers?: Record<string, string>): Promise<VoiceSessionCreated> {
+    return (await this.call<VoiceSessionCreated>("POST", "/v1/voice/sessions", { body, ...(headers ? { headers } : {}), ...(signal ? { signal } : {}) }))!;
+  }
+
+  private async callVoiceV2<T>(
+    method: string,
+    path: string,
+    options: { body?: unknown; signal?: AbortSignal; ok404?: boolean } = {},
+  ): Promise<T | null> {
+    const v2 = this.config.voiceV2!;
+    const base = (v2.url ?? BUILDER_V2_RUNTIME).replace(/\/+$/, "");
+    const response = await (this.config.fetch ?? fetch)(`${base}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${v2.apiKey}`,
+        ...(options.body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      signal: options.signal ?? AbortSignal.timeout(40_000),
+    });
+    if (response.status === 404 && options.ok404) return null;
+    const text = await response.text();
+    let body: any = null;
+    try { body = text ? JSON.parse(text) : null; } catch {}
+    if (!response.ok) {
+      const errObj = body?.error && typeof body.error === "object" ? body.error : null;
+      const msg = String(errObj?.message ?? body?.error ?? body?.message ?? `camelRun answered ${response.status}`).slice(0, 500);
+      const code = typeof errObj?.code === "string" ? errObj.code : typeof body?.code === "string" ? body.code : undefined;
+      throw new CamelRunError(response.status, msg, code, retryAfter(response.headers.get("retry-after")));
+    }
+    return body as T;
   }
 
   async createVoiceCall(body: VoiceCallInput) {
+    if (this.config.voiceV2 && body.agent.startsWith("agt_")) {
+      return (await this.callVoiceV2<{ id: string; connect: { sdpAnswer: string } | { signedUrl: string; conversationId: string } }>(
+        "POST", "/voice/calls", { body, signal: AbortSignal.timeout(12_000) }))!;
+    }
     return (await this.call<{ id: string; connect: { sdpAnswer: string } | { signedUrl: string; conversationId: string } }>(
       "POST", "/v1/voice/sessions", { body, signal: AbortSignal.timeout(12_000) }))!;
   }
 
   async voiceTranscript(id: string, body: { speaker: string; text: string; seconds?: number; startedAt?: number; endedAt?: number }): Promise<{ seq: number }> {
+    if (this.config.voiceV2 && id.startsWith("vc_")) {
+      return (await this.callVoiceV2<{ seq: number }>("POST", `/voice/calls/${encodeURIComponent(id)}/transcript`,
+        { body, signal: AbortSignal.timeout(12_000) }))!;
+    }
     return (await this.call<{ seq: number }>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/transcript`,
       { body, signal: AbortSignal.timeout(12_000) }))!;
   }
 
   async endVoiceCall(id: string, reason: string): Promise<void> {
+    if (this.config.voiceV2 && id.startsWith("vc_")) {
+      await this.callVoiceV2("POST", `/voice/calls/${encodeURIComponent(id)}/end`, { body: { reason }, ok404: true, signal: AbortSignal.timeout(12_000) });
+      return;
+    }
     await this.call("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/end`, { body: { reason }, ok404: true, signal: AbortSignal.timeout(12_000) });
   }
 
   async updateVoiceCall(id: string, body: { speakers?: Record<string, string>; metadata?: Record<string, unknown> }): Promise<void> {
+    if (this.config.voiceV2 && id.startsWith("vc_")) {
+      await this.callVoiceV2("PATCH", `/voice/calls/${encodeURIComponent(id)}`, { body, signal: AbortSignal.timeout(12_000) });
+      return;
+    }
     await this.call("PATCH", `/v1/voice/sessions/${encodeURIComponent(id)}`, { body, signal: AbortSignal.timeout(12_000) });
   }
 
@@ -532,8 +609,8 @@ export class CamelRun {
    * A voice session a browser joins as the call (camelRun's provider "browser": its socket carries the person's
    * microphone in and the bot's speech out, and mirrors each utterance): for testing a voice bot without Discord.
    */
-  async createBrowserVoiceSession(body: BrowserVoiceSessionInput): Promise<BrowserVoiceSession> {
-    return (await this.call<BrowserVoiceSession>("POST", "/v1/voice/sessions", { body: { provider: "browser", ...body }, signal: AbortSignal.timeout(15_000) }))!;
+  async createBrowserVoiceSession(body: BrowserVoiceSessionInput, headers?: Record<string, string>): Promise<BrowserVoiceSession> {
+    return (await this.call<BrowserVoiceSession>("POST", "/v1/voice/sessions", { body: { provider: "browser", ...body }, ...(headers ? { headers } : {}), signal: AbortSignal.timeout(15_000) }))!;
   }
 }
 
@@ -550,7 +627,7 @@ export interface CamelRunRecording {
  * POST /v1/speech's body, as camel-bots sends it (camelRun's docs/guides/voice.md, "Speech on its own"): no `speech`
  * (providers and their voices), so OpenAI's text to speech says it, in `voice`.
  */
-export type VoiceCallInput = ({ provider: "openai"; sdp: string } | { provider: "elevenlabs"; sdp?: never }) & {
+export type VoiceCallInput = ({ provider: "openai"; sdp: string; interruptResponse?: boolean } | { provider: "elevenlabs"; sdp?: never }) & {
   agent: string; subject: string; bucket?: string;
   context?: Record<string, unknown>; metadata?: Record<string, unknown>; speakers?: Record<string, string>;
   maxMinutes?: number; instructions?: string; language?: string; voice?: string; model?: string;

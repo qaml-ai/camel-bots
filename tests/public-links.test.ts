@@ -1,4 +1,5 @@
 import { test, after } from "node:test";
+import { camelRuleMessage } from "../src/discord/camel-app-rules.ts";
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
@@ -602,9 +603,14 @@ test("public server consent and default safety limits follow the target server",
   consent.servers.set(GUILD, MODERATION_PERMISSIONS);
   directory.otherServers.set("mochi", new Set([GUILD]));
   directory.safetyLimits = async () => ({ moderationPerMinute: 300, queue: false, breaker: { members: 100, channels: 25, roles: 25, expressions: 50, events: 25, messages: 2500, joins: 250, voice: 300, ranks: 300, erlc: 100 } });
-  // Twenty-one actions in the other server trip the default breaker despite the owner's larger allowance.
-  for (let n = 0; n < 19; n++) await make().ban(GUILD, BO.id, {});
-  await assert.rejects(make().ban(GUILD, BO.id, {}), /paused|stopped|20/i);
+  // Two bans already went through, one in each server. Both count toward the shared-app limit.
+  for (let n = 2; n < 10; n++) await make().ban(GUILD, BO.id, {});
+  await assert.rejects(make().ban(GUILD, BO.id, {}), { message: camelRuleMessage.camel_app_kick_ban });
+  assert.equal(await directory.breaker("mochi", GUILD), null);
+  // The public members breaker includes timeouts. Nine bans here plus eleven timeouts use its twenty.
+  for (let n = 0; n < 11; n++) await make().timeout(GUILD, BO.id, 60, {});
+  await assert.rejects(make().timeout(GUILD, BO.id, 60, {}), /paused|stopped/i);
+  assert.equal((await directory.breaker("mochi", GUILD))?.max, 20);
   await directory.upsertBot({ id: "rates", name: "rates" });
   await directory.bind("rates", GUILD, [GENERAL]); await directory.bind("rates", OWN, [OTHER_CHANNEL]);
   const rate = new SendLimiter({ limit: 300, windowMs: 60_000, what: "moderation and role actions" });

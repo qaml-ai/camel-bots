@@ -44,6 +44,8 @@ export type OpsEventKind =
   | "agent_definition_limit"
   // The definitions sweep deleted what nothing used (POST /ops/definitions): how many.
   | "definitions_swept"
+  // The team's repair of a bot's dropped database steps (POST /ops/repair/migrations, not a dry run): who, why, how it went.
+  | "migrations_restored"
   // The category graph's round (src/ops/prompt-categories.ts): prompts put in a node, and what that cost.
   | "prompt_categories_run"
   // camelRun refused a run for the tenant's busy agents at once (429 BUSY_AGENT_LIMIT): where (bot turn, preview, the
@@ -198,8 +200,13 @@ export async function flushLimitHits(db: Db, node: string | null = null): Promis
   if (hits.length) await opsEvent(db, "limit_hits", null, { hits }, node);
 }
 
+// An old node can renew a one-hour row without updating stopped_at. Its newest stop event is the current one.
+export const currentCamelPauseEvent = `select e.id from app_dm_stops s join ops_events e on e.subject = s.app and e.at >= s.stopped_at
+  where s.app = 'camel' and e.kind = 'app_dms_stopped' order by e.id desc limit 1`;
+
 export async function pruneOpsEvents(db: Db): Promise<void> {
-  await db.query(`delete from ops_events where at < now() - interval '${OPS_EVENTS_RETENTION_DAYS} days'`);
+  await db.query(`delete from ops_events e where at < now() - interval '${OPS_EVENTS_RETENTION_DAYS} days'
+    and not (e.id in (${currentCamelPauseEvent}) and detail->>'alert' is distinct from 'sent')`);
 }
 
 /**
@@ -210,7 +217,7 @@ export async function pruneOpsEvents(db: Db): Promise<void> {
 export async function flushDiscordRequests(db: Db, node: string | null = null, az: string | null = null): Promise<void> {
   const counts = takeDiscordResponses();
   console.log(JSON.stringify({ type: "discord_invalid_requests", node, az, ...counts }));
-  if (counts.invalid || counts.held || counts.botHeld) await opsEvent(db, "discord_invalid_requests", null, { az, ...counts }, node);
+  if (counts.invalid || counts.held || counts.botHeld || counts.repeated) await opsEvent(db, "discord_invalid_requests", null, { az, ...counts }, node);
   if (!az || !node) return;
   try {
     const { rows } = await db.query<{ n: number }>(`
@@ -260,6 +267,7 @@ export async function forgetEventMembers(db: Db, options: { batch?: number; maxB
   const lookbackDays = options.lookbackDays ?? MEMBER_FORGET_LOOKBACK_DAYS;
   const { rows: [range] } = await db.query<{ cutoff: Date; from: Date }>(`
     select now() - interval '${MEMBER_RETENTION_DAYS} days' as cutoff, now() - make_interval(days => ${MEMBER_RETENTION_DAYS} + $1::int) as from`, [lookbackDays]);
+  await db.query("delete from bot_choosers where last_at < $1", [range.cutoff]);
   let from = range.from;
   let cleared = 0;
   for (let round = 0; round < maxBatches; round++) {

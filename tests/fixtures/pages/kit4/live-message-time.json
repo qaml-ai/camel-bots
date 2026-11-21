@@ -1,0 +1,127 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "live-message-time",
+  "title": {
+    "lit": "Preview time"
+  },
+  "access": "member",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "preview",
+      "args": {}
+    },
+    {
+      "name": "preview",
+      "args": {
+        "text": {
+          "lit": "Hello"
+        }
+      }
+    }
+  ],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Preview time"
+      },
+      "access": {
+        "lit": "member"
+      }
+    },
+    "c": [
+      {
+        "t": "Stat",
+        "p": {
+          "label": {
+            "lit": "Saved time"
+          },
+          "value": {
+            "data": 0,
+            "path": [
+              "at"
+            ]
+          }
+        }
+      },
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "text"
+              },
+              "label": {
+                "lit": "Text"
+              },
+              "type": {
+                "lit": "text"
+              },
+              "default": {
+                "lit": "Hello"
+              }
+            }
+          },
+          {
+            "t": "FieldList",
+            "p": {
+              "name": {
+                "lit": "rows"
+              },
+              "label": {
+                "lit": "Rows"
+              }
+            },
+            "c": [
+              {
+                "t": "Field",
+                "p": {
+                  "name": {
+                    "lit": "label"
+                  },
+                  "label": {
+                    "lit": "Label"
+                  },
+                  "type": {
+                    "lit": "text"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "t": "Message",
+            "p": {
+              "of": {
+                "data": 1,
+                "path": []
+              },
+              "live": {
+                "lit": true
+              },
+              "time": {
+                "data": 0,
+                "path": [
+                  "at"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

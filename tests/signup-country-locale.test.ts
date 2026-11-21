@@ -184,7 +184,7 @@ test("users says each account's country and locale; signups_daily counts each da
   const users = await rows("users");
   const one = users.find(row => row.id === "c1");
   assert.deepEqual([one.country, one.locale], ["BR", "pt-BR"]);
-  assert.deepEqual(Object.keys(one).slice(-2), ["country", "locale"]);
+  assert.deepEqual(Object.keys(one).slice(-3), ["country", "locale", "banned_at"]);
   assert.deepEqual([users.find(row => row.id === "c4").country, users.find(row => row.id === "c4").locale], [null, null]);
   // Said in the tools' descriptions, where they come from and what null means.
   assert.match(tools.users!.description, /country \(the country they signed in from, as an ISO 3166-1 alpha-2 code/);

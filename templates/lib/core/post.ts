@@ -5,7 +5,7 @@
 // (core.problem) show there too.
 import type { Embed, LayoutComponent, LayoutMessage, Message } from "camel-bots";
 import type { Scope } from "./scope.ts";
-import type { PostProblem, PostResult, PostTarget } from "./module.ts";
+import type { ModuleProblem, PostProblem, PostResult, PostTarget } from "./module.ts";
 import { LIMITS, channelMention, errorText, fitText } from "./text.ts";
 
 /** Refusals in a row to one channel before post() stops trying there. */
@@ -63,8 +63,8 @@ function refusalText(problem: PostProblem, channel: string, said: string): strin
   const where = channelMention(channel);
   switch (problem) {
     case "not_added": return `The bot isn't added to ${where}. Add it there, or pick another channel.`;
-    case "no_permission": return `The bot can't post in ${where}: its role needs Send Messages (and Embed Links) there.`;
-    case "no_access": return `The bot can't see ${where}: its role needs View Channel there.`;
+    case "no_permission": return `The bot can't post in ${where}. Its role needs Send Messages and Embed Links there.`;
+    case "no_access": return `The bot can't see ${where}. Its role needs View Channel there.`;
     case "gone": return `${where} was deleted. Pick another channel.`;
     case "invalid": return `Discord refused the message as the bot wrote it, a bug in the bot's code: ${fitText(said, 200)}`;
     default: return `Discord refused it in ${where}: ${fitText(said, 200)}`;
@@ -95,6 +95,60 @@ export async function listProblems(scope: Scope, guild: string, module?: string)
   if (!scope.serverStorage || scope.guild === null) return rows;
   const shared = await read(scope.ctx.shared.sql);
   return [...rows, ...shared].sort((a, b) => b.at - a.at).slice(0, module === undefined ? 50 : 10);
+}
+
+/**
+ * A channel a problem's text names: `<#id>`, or the host's "channel <id>" (with its name, when it gave one). The name is
+ * read up to the host's own words after it (src/discord/manage.ts, notAddedMessage), as far as they allow, so a name
+ * that holds ")" (a thread's "ops (staff) log") leaves none of itself behind; without those words, up to the first ")".
+ */
+const CHANNEL = /<#(\d{15,21})>|\bchannel (\d{15,21})(?: \(#(?:.{1,100}\)(?=: it can only use)|[^)]{1,100}\)))?/gi;
+
+/**
+ * A module's problems in a server for a web page (core.problems): listProblems' rows, newest first, one per purpose,
+ * their text in plain words. A channel is "the channel" in the text, and `channel` is its id (the post's channel, else
+ * the first the text names), for the page to show by its own rules (format="channel": a name only to a viewer who may
+ * see it). No Discord call.
+ */
+export async function plainProblems(scope: Scope, guild: string, module: string): Promise<ModuleProblem[]> {
+  const purposes = new Set<string>();
+  const problems: ModuleProblem[] = [];
+  for (const row of await listProblems(scope, guild, module)) {
+    if (purposes.has(row.purpose)) continue;
+    purposes.add(row.purpose);
+    const [, mention, id] = new RegExp(CHANNEL.source, "i").exec(row.detail) ?? [];
+    const channel = row.channel_id || mention || id;
+    problems.push({ purpose: row.purpose, kind: row.kind, text: plainText(row.detail), at: Number(row.at), ...(channel ? { channel } : {}) });
+  }
+  return problems;
+}
+
+/**
+ * A problem's words for a web page, with no Discord markup: a channel "the channel" (never its name, which the
+ * host's words may carry), a role "the role", a person "someone", a command "/name", a time in UTC; no bare ids, bold,
+ * code or spoiler marks, escapes, control or direction characters, or line breaks.
+ */
+export function plainText(text: string): string {
+  const time = (seconds: string) => {
+    const at = new Date(Number(seconds) * 1000);
+    return Number.isFinite(at.getTime()) ? `${at.toISOString().slice(0, 16).replace("T", " ")} UTC` : "a time";
+  };
+  return text
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ")
+    .replace(CHANNEL, "the channel")
+    .replace(/<@&\d{15,21}>/g, "the role")
+    .replace(/<@!?\d{15,21}>/g, "someone")
+    .replace(/<\/([\w-]{1,32}(?: [\w-]{1,32}){0,2}):\d{15,21}>/g, "/$1")
+    .replace(/<t:(-?\d{1,13})(?::[tTdDfFR])?>/g, (_, seconds: string) => time(seconds))
+    .replace(/<a?:(\w{2,32}):\d{15,21}>/g, ":$1:")
+    .replace(/\b\d{15,21}\b/g, "")
+    .replace(/(?<!\\)(\*\*|__|~~|\|\||`)/g, "")
+    .replace(/\\([^\w\s])/g, "$1")
+    .replace(/\(\s*\)/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/ ([.,:;!?])(?=\s|$)/g, "$1")
+    .replace(/(^|[.!?] )(the channel|the role|someone)\b/g, (_, lead: string, word: string) => lead + word[0]!.toUpperCase() + word.slice(1))
+    .trim();
 }
 
 /**

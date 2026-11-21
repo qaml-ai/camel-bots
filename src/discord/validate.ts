@@ -77,6 +77,11 @@ export function formCustomId(bot: string, modal: string, id: string): string {
   return namespaced;
 }
 
+/** Only the opened form carries a revision. Buttons keep their name so they can open the latest form. */
+export function revisionFormCustomId(bot: string, modal: string, revision: number, id: string): string {
+  return formCustomId(bot, modal, `${revision}:${id}`);
+}
+
 /**
  * A bot's **Chat in DMs** button (`dm: true`, the shared app's bots only): `dm:c:<bot>:<id>`, in camelBot's own `dm:`
  * namespace, so the node answers its click (dm-chat.ts: it opens the DM talking to the bot) before the bot gets it as
@@ -104,9 +109,12 @@ export function parseDmButtonCustomId(customId: string): { bot: string; id: stri
 }
 
 /** The bot, the modal and the button's own id from a form's custom id, or null when it isn't one. */
-export function parseFormCustomId(customId: string): { bot: string; modal: string; id: string } | null {
+export function parseFormCustomId(customId: string, submitted = false): { bot: string; modal: string; id: string; revision?: number } | null {
   const m = /^f:([A-Za-z0-9_-]{1,64}):([-_\p{Ll}\p{N}]{1,32}):(.+)$/su.exec(customId);
-  return m ? { bot: m[1]!, modal: m[2]!, id: m[3]! } : null;
+  if (!m) return null;
+  const revision = submitted && /^(0|[1-9][0-9]*):(.+)$/s.exec(m[3]!);
+  // Zero escapes a manifest button id that itself starts with a number and colon; stored revisions start at one.
+  return { bot: m[1]!, modal: m[2]!, id: revision ? revision[2]! : m[3]!, ...(revision && revision[1] !== "0" ? { revision: Number(revision[1]) } : {}) };
 }
 
 /** The bot and its own id from a namespaced custom id, or null when it isn't one of ours. */
@@ -145,7 +153,7 @@ export const ALLOWED_MENTIONS = { parse: ["users"], replied_user: true };
  * shortened (and `warn` says so), a layout past it refused. `ownApp`: the bot is on its own app, where a Chat in DMs
  * button (`dm: true`) is a plain one, and `warn` says so.
  */
-type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string>; warn?: (message: string) => void; line?: string; edit?: boolean; ownApp?: boolean };
+type Context = { bot: string; allowEphemeral: boolean; modals?: ReadonlySet<string>; serverModals?: ReadonlySet<string>; warn?: (message: string) => void; line?: string; edit?: boolean; ownApp?: boolean };
 
 /** Why a DM message's limit is lower than Discord's, said where one is over it. */
 const lineRoom = (line: string) => `in a DM, as the bot's messages there start with a line with its name ("${line}")`;
@@ -267,6 +275,7 @@ function customIds(ctx: Context): CustomIds {
   const seen = new Set<string>();
   return (raw, field, modal, dm) => {
     const own = str(raw, field, Limits.customId);
+    if (own.startsWith("/")) throw new ValidationError(`${field} can't start with /. Commands use that. Choose another id.`);
     const id = dm ? dmButtonCustomId(ctx.bot, own) : modal === undefined ? namespaceCustomId(ctx.bot, own) : formCustomId(ctx.bot, modal, own);
     if (seen.has(id)) throw new ValidationError(`${field} "${raw as string}" is used twice in this message`);
     seen.add(id);
@@ -278,7 +287,7 @@ function customIds(ctx: Context): CustomIds {
 function modalName(value: unknown, at: string, ctx: Context): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || !MODAL_NAME.test(value)) throw new ValidationError(`${at} must name one of the manifest's modals (lowercase letters, digits, - or _)`);
-  if (ctx.modals && !ctx.modals.has(value)) {
+  if (ctx.modals && !ctx.modals.has(value) && !ctx.serverModals?.has(value)) {
     throw new ValidationError(`${at}: the manifest has no modal "${value}" (${ctx.modals.size ? `its modals: ${[...ctx.modals].join(", ")}` : "add it to manifest.modals"})`);
   }
   return value;

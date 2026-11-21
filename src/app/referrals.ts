@@ -37,7 +37,7 @@ export interface ReferralsOptions {
    * The referrer's reward notice: a DM from camelBot only. Never an email: the address is Discord's (OAuth), and
    * Discord's Developer Policy bars contacting people off Discord with it for this (2026-10-30).
    */
-  notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void> };
+  notices?: { publicUrl: string; dm: (user: string, text: string, kind?: string) => Promise<void> };
   now?: () => Date; onReward?: (event: ReferralReward) => void;
   /** The node's existing lease helper. Tests may call round directly without it. */
   ownership?: Ownership;
@@ -50,24 +50,30 @@ interface Row {
   friend_refunded_at: Date | null; referrer_refunded_at: Date | null;
   friend_refund_amount: string | null; referrer_refund_amount: string | null;
   friend_name: string; referrer_name: string; qualified_by: string | null;
+  friend_banned: boolean; referrer_banned: boolean;
 }
 const MESSAGED_SQL = (owner: string) => `(exists(select 1 from builder_daily d where d.owner=${owner} and d.messages > 0)
   or exists(select 1 from builder_sends s where s.owner=${owner} and s.source <> 'heal'))`;
 const QUALIFIED_BY_SQL = (owner: string) => `case when ${MESSAGED_SQL(owner)} then 'message'
   when exists(select 1 from app_bots b join bot_versions v using(bot) where b.owner=${owner}) then 'publish' end`;
+/** Whether account `user` (SQL) isn't banned (src/app/bans.ts): a banned friend's claim doesn't qualify. */
+const NOT_BANNED_SQL = (user: string) => `not exists(select 1 from users b where b.id=${user} and b.banned_at is not null)`;
 const DAY = 86_400_000;
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const monthOf = (date: Date) => date.toISOString().slice(0, 7) + "-01";
-const rowsSql = `select r.*, r.friend_month::text as friend_month, r.referrer_month::text as referrer_month, f.name as friend_name, u.name as referrer_name from referrals r
+const rowsSql = `select r.*, r.friend_month::text as friend_month, r.referrer_month::text as referrer_month, f.name as friend_name, u.name as referrer_name,
+  f.banned_at is not null as friend_banned, u.banned_at is not null as referrer_banned from referrals r
   join users f on f.id = r.friend join users u on u.id = r.referrer`;
 /**
  * Whether a side of referral `r` is due to be reserved (budget and cap aside): the friend's until reserved, whatever
  * came of the referrer's (capped too), but void; the referrer's while `qualified` (not yet reserved, capped or void).
- * The round, a claim's place in the queue (reserve) and reserve itself read this one rule.
+ * Never a banned account's side (src/app/bans.ts). The round, a claim's place in the queue (reserve) and reserve itself
+ * read this one rule.
  */
 export const DUE_SQL = (side: string) => `(r.state not in ('void','pending') and case ${side}
   when 'friend' then r.friend_month is null
-  else r.state = 'qualified' and r.referrer_month is null end)`;
+  else r.state = 'qualified' and r.referrer_month is null end
+  and not exists(select 1 from users b where b.id = case ${side} when 'friend' then r.friend else r.referrer end and b.banned_at is not null))`;
 
 /** Plus tags for every domain; Gmail's dots and googlemail alias as well. */
 export function referralEmail(value: string | null | undefined): string | null {
@@ -92,7 +98,7 @@ export class Referrals {
     return this.options.mode === "on" || this.options.mode === "team" && (referrer.startsWith("pw_") || this.options.team.includes(referrer));
   }
   async eligible(user: string): Promise<boolean> {
-    const { rows } = await this.options.db.query(`select ${FIRST_LIVE_SQL} from users where id = $1`, [user]);
+    const { rows } = await this.options.db.query(`select ${FIRST_LIVE_SQL} from users where id = $1 and banned_at is null`, [user]);
     return !!rows[0]?.first_live;
   }
   async codeFor(user: string): Promise<string | null> {
@@ -114,7 +120,7 @@ export class Referrals {
   private async codeOwner(code: string, sql: Db | Sql = this.options.db) {
     const { rows: [row] } = await sql.query<{ id: string; name: string; email: string | null; contact_email: string | null; creator: boolean }>(`select u.id,u.name,u.email,u.contact_email,c.creator
       from (select user_id,false as creator from referral_codes where code=$1 and disabled_at is null
-        union all select user_id,true from creators where code=$1 and status='approved') c join users u on u.id=c.user_id`, [code.trim().toUpperCase()]);
+        union all select user_id,true from creators where code=$1 and status='approved') c join users u on u.id=c.user_id and u.banned_at is null`, [code.trim().toUpperCase()]);
     return row;
   }
   async isCreatorCode(code: string): Promise<boolean> { return (await this.codeOwner(code))?.creator === true; }
@@ -182,7 +188,8 @@ export class Referrals {
     };
     const { rows: [user] } = await db.query(`select signup_ref, created_at,
       (select count(*) from sessions where user_id = users.id) as sessions,
-      exists(select 1 from referrals where friend = users.id) as claimed from users where id = $1`, [input.friend]);
+      exists(select 1 from referrals where friend = users.id) as claimed, banned_at is not null as banned from users where id = $1`, [input.friend]);
+    if (user?.banned) return refuse("banned");
     if (!user || user.claimed || !input.isNew &&
       (!([DISCORD_DM_REF, CAMEL_CREATE_REF].includes(user.signup_ref)) || this.now().getTime() - user.created_at.getTime() >= DAY || Number(user.sessions) > 1)) {
       return refuse("existing_account");
@@ -205,7 +212,7 @@ export class Referrals {
   /** Indexed no-op without a pending claim. A person's message or publication counts, never an automatic heal. */
   async qualify(friend: string): Promise<void> {
     const { rows } = await this.options.db.query(`update referrals r set state='qualified', qualified_by=${QUALIFIED_BY_SQL("r.friend")}, qualified_at=$2
-      where r.friend=$1 and r.state='pending' and (${QUALIFIED_BY_SQL("r.friend")}) is not null returning referrer`, [friend, this.now()]);
+      where r.friend=$1 and r.state='pending' and (${QUALIFIED_BY_SQL("r.friend")}) is not null and ${NOT_BANNED_SQL("r.friend")} returning referrer`, [friend, this.now()]);
     if (rows[0] && this.covered(rows[0].referrer)) await this.payClaim(friend, true);
   }
 
@@ -237,7 +244,8 @@ export class Referrals {
     await sql.query("select pg_advisory_xact_lock(731947215)");
     await sql.query("select friend from referrals where friend = $1 for update", [friend]);
     let row = await this.row(sql, friend);
-    if (!row || !this.covered(row.referrer) || row.state === "void" || row[`${side}_granted_at`]) return null;
+    // A banned account earns nothing (src/app/bans.ts), even a side reserved before its ban: it waits, as unpaid.
+    if (!row || !this.covered(row.referrer) || row.state === "void" || row[`${side}_granted_at`] || row[`${side}_banned`]) return null;
     let count = 0;
     // A prior reservation is a promise, even if the qualification window subsequently expired.
     if (!row[`${side}_month`]) {
@@ -293,7 +301,7 @@ export class Referrals {
   async round(): Promise<void> {
     const { db } = this.options;
     await db.query(`update referrals r set state='qualified', qualified_by=${QUALIFIED_BY_SQL("r.friend")}, qualified_at=$1
-      where r.state='pending' and (${QUALIFIED_BY_SQL("r.friend")}) is not null`, [this.now()]);
+      where r.state='pending' and (${QUALIFIED_BY_SQL("r.friend")}) is not null and ${NOT_BANNED_SQL("r.friend")}`, [this.now()]);
     const attempt = async (friend: string, side: Side) => {
       try { await this.pay(friend, side); }
       catch (error) { console.error(JSON.stringify({ type: "referral_grant_failed", friend, side, error: clip(error) })); }
@@ -319,7 +327,7 @@ export class Referrals {
       order by r.referrer_granted_at, r.claimed_at, r.friend`);
     for (const pending of rows) {
       if (!this.covered(pending.referrer)) continue;
-      // Claim before the DM. A failure is logged, never retried by this or another node.
+      // Claim before the DM, including when another node is running the same round.
       const { rows: [row] } = await db.query(`update referrals r set referrer_notified_at = now()
         from users u, users f where r.friend = $1 and r.referrer_notified_at is null
         and r.referrer_granted_at is not null and r.state <> 'void' and u.id = r.referrer and f.id = r.friend
@@ -335,7 +343,7 @@ export class Referrals {
       const late = row.qualified_at && monthOf(row.qualified_at) < monthOf(row.referrer_granted_at);
       const dm = (n === 10 ? copy.tenth(escapeMarkdown(row.friend_name), referralDate(next.toISOString().slice(0, 10)), row.credits)
         : copy.reward(escapeMarkdown(row.friend_name), n, row.credits)) + (late ? copy.late : "");
-      try { await notices.dm(row.referrer, dm); }
+      try { await notices.dm(row.referrer, dm, "referral_reward"); }
       catch (error) { console.error(JSON.stringify({ type: "referral_notice_failed", friend: row.friend, channel: "dm", error: clip(error) })); }
     }
   }

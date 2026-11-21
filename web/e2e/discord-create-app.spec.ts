@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const tab = (page: Page, name: string) => page.getByRole("tab", { name });
 const stage = (page: Page) => page.getByRole("img", { name: /, with / });
-const cards = (page: Page) => page.getByRole("radiogroup", { name: "How your bot appears in Discord" });
+const cards = (page: Page) => page.getByRole("radiogroup", { name: "Your bot's Discord app" });
 const scroller = (page: Page) => page.locator("main footer").locator("..");
 
 /** Seeded mode has mochi, quizzy and penny, so a trivia bot is "brainy", and its own app "Brainy". */
@@ -13,7 +13,7 @@ async function toStep2(page: Page, beforeContinue?: () => Promise<void>) {
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
   await beforeContinue?.();
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Choose your bot's Discord app" })).toBeVisible();
 }
 
 /**
@@ -45,9 +45,8 @@ test("the preview plays the four scenes once, rests on Commands, and a clicked t
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
   await expect(carousel).toHaveAttribute("data-mode", "tour");
   await expect(stage(page)).toHaveAccessibleName("Commands, with Camel's app");
-  // Four lines a card, who can add it last.
-  await expect(cards(page)).toContainText("Post its link and anyone can add it");
-  await expect(cards(page)).toContainText("Anyone with its link can add it");
+  await expect(cards(page)).toContainText("Ready now. Nothing to set up.");
+  await expect(cards(page)).toContainText("Fully yours, with no extra limits.");
 
   await page.clock.runFor(7000);
   await expect(tab(page, "Chatting")).toHaveAttribute("aria-selected", "true");
@@ -170,54 +169,78 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await expect(stage(page)).toHaveCount(1);
 });
 
-test("See every difference: the four that matter, then the rest, with sticky headers; choosing picks it", async ({ page }) => {
+test("Camel's card shows an amber safety box below its facts and the own-app card shows setup", async ({ page }) => {
+  await toStep2(page);
+  const card = (title: string) => cards(page).locator("label").filter({ has: page.getByText(title, { exact: true }) });
+  const camel = card("Camel's app");
+  const box = camel.locator("[data-slot=app-catch]");
+  await expect(box.getByText("Safety limits", { exact: true })).toBeVisible();
+  await expect(box.locator("svg")).toHaveClass(/\btext-warning\b/);
+  await expect(box.getByRole("listitem")).toHaveText([
+    "No welcome DMs. Only DMs you, server owners and people who use it.",
+    "Up to 10 kicks or bans an hour",
+  ]);
+  const lastFact = (await camel.getByText("Shows as camelBot in DMs").boundingBox())!;
+  expect((await box.boundingBox())!.y).toBeGreaterThanOrEqual(lastFact.y + lastFact.height);
+  const setup = card("Your own app").locator("[data-slot=app-catch]");
+  await expect(setup.getByText("About 5 minutes to set up")).toBeVisible();
+  await expect(setup.getByText("We walk you through it on Discord's site.")).toBeVisible();
+  await expect(setup.getByRole("list")).toHaveCount(0);
+});
+
+test("See every difference shows setup and safety first, keeps the headers in view and lets you pick an app", async ({ page }) => {
   await toStep2(page);
   const open = page.getByRole("button", { name: "See every difference" });
   await open.click();
   const dialog = page.getByRole("dialog", { name: "Camel's app or your own?" });
-  // It opens on its title.
   await expect(dialog.getByRole("heading", { name: "Camel's app or your own?" })).toBeFocused();
-  const rows = dialog.getByRole("heading", { level: 3 });
-  await expect(rows).toHaveText(["Who replies", "Its profile", "Letting others add it", "Setting it up"]);
-  // On Camel's app, its look in its servers; camelBot in DMs.
-  await expect(dialog.getByRole("region", { name: "Who replies" })).toContainText(
-    "In its servers, replies show its own name and picture. In a server with several Camel bots that have a look, the one added there first shows its look, even if it's another person's bot. In DMs, it's camelBot.",
-  );
-  const others = dialog.getByRole("region", { name: "Letting others add it" });
-  await expect(others).toContainText("Turn on its link in Settings, and anyone can add it to a server they manage.");
-  await expect(others).toContainText("Anyone with its link can add it to a server they manage");
-  // Each cell says which option it is, for screen readers too, under the column headers.
-  await expect(others).toContainText("Camel's app");
-  await expect(others).toContainText("Your own app");
-  // The token, once, in plain words.
-  await expect(dialog.getByRole("region", { name: "Setting it up" })).toContainText("paste its token here once. A token is the key Discord gives you for your app.");
-  // The made-with line goes on both apps' About me, so both cells say it.
-  await expect(dialog.getByRole("region", { name: "Its profile" }).getByText("Camel adds a short “Made with camelAI” line to its About me.")).toHaveCount(2);
+  const groups = dialog.getByRole("heading", { level: 3 });
+  const rows = dialog.getByRole("heading", { level: 4 });
+  const initialRows = ["Setting it up", "Who it can DM", "How many DMs", "Server invites in DMs", "Kicks and bans"];
+  await expect(groups).toHaveText(["Getting started", "Safety limits"]);
+  await expect(rows).toHaveText(initialRows);
+  const setup = dialog.getByRole("region", { name: "Getting started" }).getByRole("group", { name: "Setting it up" });
+  await expect(setup.locator("p")).toHaveText([
+    "Nothing to set up.", "You make it on Discord's site and copy one code back here. We walk you through it.",
+  ]);
+  const safety = dialog.getByRole("region", { name: "Safety limits" });
+  await expect(safety).toContainText("If Discord ever blocks camelBot's DMs, DMs pause for every Camel bot until we fix it.");
+  const cells = (name: string) => safety.getByRole("group", { name, exact: true }).locator("p");
+  await expect(cells("Who it can DM")).toHaveText([
+    "You, the server's owner, and people who used it in the last 7 days. No welcome DMs. Using it means a command, a button or form, an @mention, a reply, a reaction or a DM to it. Starting a message with its name doesn't count.",
+    "Anyone in its servers",
+  ]);
+  await expect(cells("How many DMs")).toHaveText([
+    "20 an hour, 100 a day. All your bots together: 40 an hour, 200 a day. All Camel bots together: 200 an hour. DMs to you, and replies in DMs people start, don't count.",
+    "No extra limit",
+  ]);
+  await expect(cells("Server invites in DMs")).toHaveText(["Only in DMs to you. Post them in a channel instead.", "Allowed"]);
+  await expect(cells("Kicks and bans")).toHaveText(["Up to 10 an hour and 30 a day, across all its servers", "No extra limit"]);
   await expect(dialog.getByRole("button", { name: "Use Camel's app" })).toHaveAttribute("aria-current", "true");
 
-  await dialog.getByRole("button", { name: "More differences (6)" }).click();
+  await dialog.getByRole("button", { name: "More differences (7)" }).click();
+  await expect(dialog.getByRole("heading", { level: 3, name: "How it shows up" })).toBeFocused();
+  await expect(groups).toHaveText(["Getting started", "Safety limits", "How it shows up", "How people use it"]);
   await expect(rows).toHaveText([
-    "Who replies",
-    "Its profile",
-    "Letting others add it",
-    "Setting it up",
-    "Slash commands",
-    "Talking to it",
-    "Direct messages",
-    "Adding it to a server",
-    "Sharing a server with other Camel bots",
-    "Voice calls",
+    ...initialRows, "Name and picture", "In DMs", "Adding it to a server",
+    "Commands", "Talking to it", "Voice calls", "Letting others add it",
   ]);
-  await expect(dialog.getByRole("heading", { name: "Slash commands" })).toBeFocused();
-  const commands = dialog.getByRole("region", { name: "Slash commands" });
-  await expect(commands).toContainText("/brainy trivia");
-  await expect(commands).toContainText("/trivia");
-  await expect(dialog.getByRole("region", { name: "Direct messages" })).toContainText(
-    "DMs show camelBot, with brainy's name on each message. Other DMs to camelBot go to camel-builder.",
+  const appearance = dialog.getByRole("region", { name: "How it shows up" });
+  await expect(appearance.getByRole("group", { name: "Name and picture" })).toContainText(
+    "Where another Camel bot with its own name and picture got there first, its profile and command replies show that bot's. Its messages still show its own.",
   );
-  await expect(dialog.getByRole("region", { name: "Sharing a server with other Camel bots" })).toContainText(
-    "In one server, all Camel bots show the same name and picture. If several have a look, the one added there first shows its look. Their commands keep their own names, like /brainy and /mochi.",
-  );
+  await expect(appearance.getByRole("group", { name: "In DMs" })).toContainText("DMs show camelBot, with your bot's name on each message.");
+  const usage = dialog.getByRole("region", { name: "How people use it" });
+  const commands = usage.getByRole("group", { name: "Commands" });
+  await expect(commands.getByText("/brainy trivia", { exact: true })).toBeVisible();
+  await expect(commands.getByText("/trivia", { exact: true })).toBeVisible();
+  const others = usage.getByRole("group", { name: "Letting others add it" });
+  await expect(others.locator("p")).toHaveText([
+    "Turn on its link in its Settings, then share it. It can't be listed in Discord's App Directory.",
+    "Share its link. You can also apply to list it in Discord's App Directory.",
+  ]);
+  await expect(others).toContainText("Camel's app");
+  await expect(others).toContainText("Your own app");
   const head = dialog.locator("[data-slot=compare-head]");
   const before = (await head.boundingBox())!;
   await head.evaluate((element) => element.parentElement!.scrollTo(0, 10_000));
@@ -236,7 +259,8 @@ test("See every difference: the four that matter, then the rest, with sticky hea
 
   await open.click();
   await expect(dialog.getByRole("button", { name: "Use your own app" })).toHaveAttribute("aria-current", "true");
-  await expect(rows).toHaveCount(4);
+  await expect(groups).toHaveText(["Getting started", "Safety limits"]);
+  await expect(rows).toHaveText(initialRows);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(open).toBeFocused();
@@ -249,6 +273,7 @@ test("See every difference: the four that matter, then the rest, with sticky hea
 });
 
 for (const [width, height] of [
+  [1920, 1080],
   [1440, 900],
   [1280, 720],
 ]) {
@@ -277,6 +302,10 @@ test("narrower than 1100 px: the cards first, then the preview, then Back and Co
   expect(compare.y).toBeGreaterThan(top.y + top.height);
   expect(compare.y).toBeLessThan(preview.y);
   await expect(page.locator("main footer")).toBeVisible();
+  // With Camel's app's limits on the cards it's a little taller than 900 px: Back and Continue stay docked while the
+  // preview scrolls under them, and at the end they're under it.
+  await scroller(page).evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  const end = (await stage(page).boundingBox())!;
   const next = (await page.getByRole("button", { name: "Continue" }).boundingBox())!;
-  expect(next.y).toBeGreaterThan(preview.y + preview.height);
+  expect(next.y).toBeGreaterThan(end.y + end.height);
 });

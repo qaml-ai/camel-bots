@@ -6,7 +6,7 @@ import type { Ctx, InteractionEvent, Questions } from "camel-bots";
 import { errorText, isBusy, isDayBudget, privately } from "../core/index.ts";
 import { CODE_MS, CODES_PER_HOUR, COOLDOWN, LIMITS, TITLE_CHECK, TWITCH } from "./config.ts";
 import type { StreamsCore, StreamsSettings } from "./settings.ts";
-import { counts, deleteRow, getRow, memberRow, newRow, saveRow, type Channel } from "./store.ts";
+import { counts, deleteRow, getRow, memberRow, newRow, OVER_SHARE, overShare, saveRow, spendLookup, type Channel } from "./store.ts";
 import { stopHearing, twitchTrouble, type LiveStream } from "./deliver.ts";
 import { namesOf, readRoles } from "./pings.ts";
 import { twitchLogin } from "./links.ts";
@@ -30,7 +30,8 @@ export async function holdBack(ctx: Ctx, core: StreamsCore, row: Channel, stream
     return "gone";
   }
   if (settings.memberRole && !member.roles.includes(settings.memberRole)) return "role";
-  if (stream.mature && !settings.memberMature) return "mature";
+  // Unknown (Twitch's read failed) is held too while 18+ streams are off: it fails closed.
+  if (stream.mature !== false && !settings.memberMature) return stream.mature ? "mature" : "unchecked";
   return TITLE_CHECK ? aiCheck(ctx, core, row, stream, settings.memberTopic.trim()) : null;
 }
 
@@ -109,6 +110,8 @@ export async function linkForm(event: InteractionEvent, ctx: Ctx, core: StreamsC
   }
   if (mine?.state === "blocked") return void await say(BLOCKED);
   if (mine?.state !== "on" && (await counts(ctx, guild)).members >= LIMITS.members) return void await say("The server's list of members' channels is full. Ask the staff.");
+  // A new channel counts against others' half, a change of theirs too (their old one may still be another server's).
+  if ((mine?.state !== "on" || mine.key !== login) && await overShare(ctx, guild, "twitch", login)) return void await say(OVER_SHARE);
   // 20 codes a server an hour: a raid can't flood Check's Twitch reads.
   const hour = Math.floor(Date.now() / 3_600_000);
   const started = (await ctx.shared.kv.get<{ hour: number; count: number }>(`streams:proofs:${guild}`)) ?? { hour, count: 0 };
@@ -130,6 +133,8 @@ export async function checkProof(event: InteractionEvent, ctx: Ctx, core: Stream
   const settings = await core.settings(guild);
   const { refusal, mine } = await gate(ctx, core, guild, user, settings);
   if (refusal || mine?.state === "blocked") return void await say(refusal ?? BLOCKED);
+  // In a server the owner doesn't run, the Twitch read counts in others' shared lookups (store.ts spendLookup).
+  if (ctx.othersServer === true && await spendLookup(ctx, guild)) return void await say("Lots of channels are being added right now. Try again in a minute.");
   let channel;
   try { channel = await ctx.twitch.channel(proof.login); } catch (error) { return void await say(twitchTrouble(error, false)); }
   if (!channel) return void await say(`Twitch has no channel called **${proof.login}**. Press Link my channel to try another name.`);
@@ -140,6 +145,8 @@ export async function checkProof(event: InteractionEvent, ctx: Ctx, core: Stream
   const taken = await getRow(ctx, guild, "twitch", proof.login);
   const conflict = taken && takenText(taken, user);
   if (conflict) return void await say(conflict);
+  // The share may have filled while they were editing their bio.
+  if ((mine?.state !== "on" || mine.key !== proof.login) && await overShare(ctx, guild, "twitch", proof.login)) return void await say(OVER_SHARE);
   try {
     await ctx.twitch.follow(proof.login);
   } catch (error) {

@@ -8,7 +8,7 @@ import { COPY } from "./copy.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
 import { deleteWritten, getApp, saveApp, type App, type Status } from "./store.ts";
 import { refreshCard } from "./send.ts";
-import { applicantApp, say, tell } from "./thread.ts";
+import { applicantApp, orBusy, say, tell } from "./thread.ts";
 import { button, row } from "./views.ts";
 
 /** The draft timer: a nudge a day before Time to finish runs out (when that is 2 days or more), then the end. */
@@ -90,7 +90,7 @@ export async function kept(event: InteractionEvent, ctx: Ctx, text: string): Pro
 
 /** The asking message, edited into the outcome. */
 async function answer(event: InteractionEvent, ctx: Ctx, text: string): Promise<void> {
-  if (event.message) await ctx.discord.edit(event.message.id, { content: text, components: [] });
+  if (event.message) await orBusy(ctx.discord.edit(event.message.id, { content: text, components: [] }));
   else await tell(ctx, text);
 }
 

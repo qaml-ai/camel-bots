@@ -1,3 +1,4 @@
+import { invalidateServerCommands, queueBotServerCommands, queueExistingServerCommands } from "../discord/server-commands.ts";
 import { createHmac, randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest } from "../types.ts";
@@ -6,6 +7,7 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import type { Bots } from "./bots.ts";
 import { recordChange } from "./bot-changes.ts";
+import { assertBotNotBanned } from "../app/bans.ts";
 import { KNOWN_NAMES, nameKey, OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { ownAboutMe } from "../shared/made-with.ts";
 import { needsChannel } from "../shared/next-steps.ts";
@@ -213,6 +215,8 @@ export class PublicLinks {
     if (!reset) this.check();
     await this.locked(bot, async sql => {
       const row = await this.bot(bot, sql), why = whyNot(row);
+      // A banned bot's link stays off, its code too, even once the team's block is lifted (src/app/bans.ts).
+      await assertBotNotBanned(sql, bot);
       if (row.blocked_at) throw new ApiError(403, "public_link_blocked", `The camelBots team turned off ${row.name}'s link. Ask in the camelAI server if you think that's wrong.`);
       if (reset && row.app) throw new ApiError(409, "link_fixed", `${row.name}'s own app gives this link to Discord, so it can't change.`);
       if (why && !reset) throw refusal(why, row.name);
@@ -251,14 +255,17 @@ export class PublicLinks {
       if (!remove) return guilds;
       if (block) await sql.query(`insert into bot_public_blocks (bot, guild, blocked_by) select bot, guild, $2 from bot_public_servers where bot = $1
         on conflict (bot, guild) do update set blocked_by = excluded.blocked_by, blocked_at = now()`, [bot, user]);
+      await sql.query("select 1 from discord_bindings where bot = $1 and guild = any($2::text[]) order by guild for update", [bot, guilds]);
+      for (const guild of guilds) await queueBotServerCommands(sql, bot, guild);
       await sql.query("delete from discord_bindings where bot = $1 and guild = any($2::text[])", [bot, guilds]);
       await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       await queueGuilds(sql, guilds);
       return guilds;
     });
+    if (remove) invalidateServerCommands(this.db, bot);
     // Start every leave even if one server's gateway is unavailable.
     await this.leaveVoice(bot, guilds);
-    for (const guild of guilds) this.syncLater(bot, guild);
+    await this.syncLater(bot, guilds);
     invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_link_off", { remove, ...(reason ? { reason } : {}) });
     return this.view(bot);
@@ -269,8 +276,18 @@ export class PublicLinks {
       if (result.status === "rejected") console.error(JSON.stringify({ type: "public_voice_leave_failed", bot, guild: guilds[i], error: String(result.reason) }));
     });
   }
-  private syncLater(bot: string, guild: string) {
-    void this.options.bots.syncServer(bot, guild).catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
+  private async syncLater(bot: string, guilds: string[]) {
+    let queued: Set<string>;
+    try { queued = new Set(await queueExistingServerCommands(this.db, null, guilds)); }
+    catch (error) {
+      console.error(JSON.stringify({ type: "public_command_sync_failed", bot, error: (error as Error).message }));
+      return;
+    }
+    for (const guild of guilds) {
+      if (queued.has(guild)) continue;
+      // syncServer takes the bulk lane before its per-server queue reads as well as its Discord writes.
+      void this.options.bots.syncServer(bot, guild, "bulk").catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
+    }
   }
   async unblock(bot: string, user = "team") {
     const guilds = await this.locked(bot, async sql => {
@@ -279,7 +296,8 @@ export class PublicLinks {
       await sql.query("delete from bot_public_blocks where bot = $1 and blocked_by = 'team'", [bot]);
       return (await sql.query("select guild from bot_public_servers where bot = $1", [bot])).rows.map(r => r.guild as string);
     });
-    for (const guild of guilds) this.syncLater(bot, guild);
+    await this.syncLater(bot, guilds);
+    invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_link_off", { unblocked: true });
     return this.view(bot);
   }
@@ -294,16 +312,19 @@ export class PublicLinks {
       if (block) await sql.query(`insert into bot_public_blocks (bot, guild, blocked_by) values ($1, $2, $3)
         on conflict (bot, guild) do update set blocked_by = excluded.blocked_by, blocked_at = now()`, [bot, guild, user]);
       await sql.query("delete from bot_public_adds where guild = $2 and code in (select code from bot_public_links where bot = $1)", [bot, guild]);
+      await sql.query("select 1 from discord_bindings where bot = $1 and guild = $2 for update", [bot, guild]);
+      await queueBotServerCommands(sql, bot, guild);
       await sql.query("delete from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
       await sql.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
       await queueGuilds(sql, [guild]);
       return row;
     });
     if (!removed) return;
+    invalidateServerCommands(this.db, bot, guild);
     await this.leaveVoice(bot, [guild]);
     invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_server_removed", { guild, ...(removed.name ? { server: removed.name } : {}), blocked: block });
-    this.syncLater(bot, guild);
+    await this.syncLater(bot, [guild]);
   }
   async publicBot(code: string, live?: LinkBot) {
     const row = live ?? await this.page(code);
@@ -320,6 +341,8 @@ export class PublicLinks {
   }
   async allowed(code: string, guild: string, sql: Pick<Sql, "query"> = this.db) {
     const row = await this.live(code, sql);
+    // Installs and binds through the link (installed, bind) check here: never a banned bot.
+    await assertBotNotBanned(sql, row.bot);
     if ((await sql.query("select 1 from bot_public_blocks where bot = $1 and guild = $2", [row.bot, guild])).rowCount) {
       throw new ApiError(403, "public_server_blocked", `${row.name}'s maker removed it from this server, so it can't be added here again.`);
     }
@@ -402,6 +425,7 @@ export class PublicLinks {
     await this.options.bots.bind(bot, guild, channel, { public: true, by: user, save: () => this.locked(bot, async sql => {
       this.check();
       const row = await this.bot(bot, sql), why = whyNot(row);
+      await assertBotNotBanned(sql, bot);
       if (why) throw refusal(why, row.name);
       if (row.blocked_at) throw new ApiError(403, "public_link_blocked", `The camelBots team turned off ${row.name}'s link. Ask in the camelAI server if you think that's wrong.`);
       if (!(await sql.query("select 1 from bot_public_servers p join discord_bindings b using (bot, guild) where p.bot = $1 and p.guild = $2", [bot, guild])).rowCount) throw notFound();

@@ -347,48 +347,76 @@ test("alarms: set, replaced and cancelled by name beside schedules, up to the mo
   assert.equal(await row("a4"), undefined);
 });
 
-test("scheduler: an alarm set on this node wakes it, to fire within its second; one missed while no scheduler ran fires late when one starts", async () => {
-  const { pool } = await testDatabase();
+test("scheduler: an alarm set on this node wakes it, to fire within its second; one missed while no scheduler ran fires late when one starts", async t => {
+  const start = Date.UTC(2026, 10, 17, 12);
+  const { pool } = await testDatabase({ now: new Date(start) });
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start });
   const db = pool();
-  await migrate(db);
-  const schedules = new Schedules(db);
-  // Each event as dispatched, with its take and done (deleting its alarm), which the scheduler does not wait for.
-  const fired: Array<ScheduleEvent & { seen: number; taken: Promise<boolean> }> = [];
-  const dispatch = async (event: ScheduleEvent) => {
-    const seen = Date.now(), taken = schedules.take(event).then(async ok => { if (ok) await schedules.done(event); return ok; });
-    fired.push({ ...event, seen, taken });
-    await taken;
+  await db.query(`create table scheduler_clock as select now() as at;
+    create or replace function now() returns timestamptz language sql stable as $$ select at from scheduler_clock $$`);
+  const advance = async (ms: number) => {
+    await db.query("update scheduler_clock set at = $1", [new Date(Date.now() + ms)]);
+    t.mock.timers.tick(ms);
   };
-  // A long tick: only the wake makes it on time.
-  const scheduler = new Scheduler(schedules, dispatch, 60_000);
-  scheduler.start();
-  try {
-    await new Promise(resolve => setTimeout(resolve, 100));
-    const set = Date.now();
-    await schedules.at("b", "soon", 1_200, { n: 1 });
-    await schedules.at("b", "sooner", new Date(set + 1_000).toISOString());
-    for (let i = 0; i < 300 && fired.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.deepEqual(fired.map(event => [event.name, event.data]), [["sooner", undefined], ["soon", { n: 1 }]]);
-    for (const event of fired) {
-      assert.ok(event.seen >= event.scheduledAt - 50, `${event.name} fired early`);
-      assert.ok(event.seen - event.scheduledAt < 500, `${event.name} fired ${event.seen - event.scheduledAt} ms late`);
-    }
-    assert.deepEqual(await Promise.all(fired.map(event => event.taken)), [true, true]);
-    assert.equal((await db.query("select count(*)::int as n from bot_schedules")).rows[0].n, 0);
-  } finally { scheduler.stop(); }
 
-  // Due while nothing ran (a deploy, an outage): the next scheduler to start fires it at once, late, saying when it was due.
-  await schedules.at("b", "missed", 1_000, { why: "outage" });
-  await new Promise(resolve => setTimeout(resolve, 1_500));
-  fired.length = 0;
-  const restarted = new Scheduler(new Schedules(db), dispatch, 60_000);
-  restarted.start();
+  const fired: ScheduleEvent[] = [];
+  const taken: Promise<void>[] = [];
+  const startNode = (schedules: Schedules) => {
+    const scheduler = new Scheduler(schedules, async event => {
+      fired.push(event);
+      const handle = schedules.take(event).then(async ok => {
+        assert.ok(ok);
+        await schedules.done(event);
+      });
+      taken.push(handle);
+      await handle;
+    }, 60_000);
+    const tick = t.mock.method(scheduler, "tick");
+    const due = t.mock.method(schedules, "nextDueMs");
+    scheduler.start();
+    return {
+      stop: () => scheduler.stop(),
+      // Hold both clocks at the deadline through the real Postgres claim and the read that arms the next timer.
+      async wakeIn(ms: number) {
+        const i = tick.mock.callCount();
+        await advance(ms);
+        assert.equal(tick.mock.callCount(), i + 1, `scheduler did not wake at ${Date.now()}`);
+        await tick.mock.calls[i]!.result;
+        await due.mock.calls[i]!.result;
+        await Promise.all(taken);
+      },
+      ticks: () => tick.mock.callCount(),
+    };
+  };
+
+  const schedules = new Schedules(db);
+  // Start asleep for a full minute, so only a local set can bring the first wake forward.
+  await schedules.at("b", "later", 120_000);
+  const node = startNode(schedules);
   try {
-    for (let i = 0; i < 100 && !fired.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.equal(fired.length, 1);
-    assert.equal(fired[0].name, "missed");
-    assert.deepEqual(fired[0].data, { why: "outage" });
-    assert.ok(fired[0].firedAt - fired[0].scheduledAt >= 400, "the event says it is late");
+    await node.wakeIn(0);
+    await schedules.cancel("b", "later");
+    await schedules.at("b", "soon", 1_200, { n: 1 });
+    await schedules.at("b", "sooner", new Date(start + 1_000).toISOString());
+    await advance(999);
+    assert.equal(node.ticks(), 1);
+    await node.wakeIn(1);
+    await advance(199);
+    assert.equal(node.ticks(), 2);
+    await node.wakeIn(1);
+    assert.deepEqual(fired.map(e => [e.name, e.data, e.scheduledAt - start, e.firedAt - start]), [
+      ["sooner", undefined, 1_000, 1_000], ["soon", { n: 1 }, 1_200, 1_200],
+    ]);
+    assert.equal((await db.query("select count(*)::int as n from bot_schedules")).rows[0].n, 0);
+  } finally { node.stop(); }
+
+  await schedules.at("b", "missed", 1_000, { why: "outage" });
+  await advance(1_500);
+  const restarted = startNode(new Schedules(db));
+  try {
+    await restarted.wakeIn(0);
+    assert.deepEqual(fired.slice(2).map(e => [e.name, e.data, e.scheduledAt - start, e.firedAt - start]),
+      [["missed", { why: "outage" }, 2_200, 2_700]]);
   } finally { restarted.stop(); }
 });
 

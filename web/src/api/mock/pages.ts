@@ -10,6 +10,8 @@ import { isKit3Data as isKit3PartsData, isKit3Method as isKit3PartsMethod, KIT3_
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 import { isKit4PartsData, isKit4PartsMethod, KIT4_PARTS_ACCESS, kit4PartsBook, kit4PartsCall, kit4PartsData, KIT4_PARTS_TREES, type Kit4PartsBook } from "./pages-kit4-parts";
 import { isKit4FormsData, isKit4FormsMethod, KIT4_FORMS_ACCESS, KIT4_FORMS_TREES, kit4FormsCall, kit4FormsData, resetKit4Forms } from "./pages-kit4-forms";
+import { isKit5Data, isKit5Method, KIT5_ACCESS, KIT5_PICTURE_HOST, KIT5_TREES, kit5Call, kit5Data, kit5PictureLinks, kit5PicturesOff, resetKit5 } from "./pages-kit5";
+import { isReplaySet, loadReplays, replayAccess, replayCall, replayData, replayTrees } from "./pages-replay";
 
 /**
  * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
@@ -25,8 +27,8 @@ import { isKit4FormsData, isKit4FormsMethod, KIT4_FORMS_ACCESS, KIT4_FORMS_TREES
  */
 
 const ITEM_ACCESS = {
-  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data, ...KIT3_ACCESS.data, ...KIT3_PARTS_ACCESS.data, ...KIT4_PARTS_ACCESS.data, ...KIT4_FORMS_ACCESS.data },
-  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods, ...KIT3_ACCESS.methods, ...KIT3_PARTS_ACCESS.methods, ...KIT4_PARTS_ACCESS.methods, ...KIT4_FORMS_ACCESS.methods },
+  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data, ...KIT3_ACCESS.data, ...KIT3_PARTS_ACCESS.data, ...KIT4_PARTS_ACCESS.data, ...KIT4_FORMS_ACCESS.data, ...KIT5_ACCESS.data },
+  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods, ...KIT3_ACCESS.methods, ...KIT3_PARTS_ACCESS.methods, ...KIT4_PARTS_ACCESS.methods, ...KIT4_FORMS_ACCESS.methods, ...KIT5_ACCESS.methods },
 } as const;
 
 /**
@@ -34,14 +36,15 @@ const ITEM_ACCESS = {
  * spec (1,240 cases, 300 people, a raid on, a ban that the bot refuses), `?mockPages=fixtures` every page of
  * tests/fixtures/pages/kit2 too, and the Follow-ups page (`FOLLOW_UPS`). `?mockPages=template` adds the moderation
  * template's own page instead (pages-template.ts: templates/lib/moderation/page.tsx, answered as its handlers answer;
- * `?mockMod=empty,noban,long` for a new server, a viewer without Ban Members and a record of two pages). Kept for the tab, so moving around the
- * app keeps them.
+ * `?mockMod=empty,noban,long` for a new server, a viewer without Ban Members and a record of two pages).
+ * `?mockPages=replay-<module>` (`replay` for all) adds a module's page with its real handlers' recorded answers
+ * (pages-replay.ts). Kept for the tab, so moving around the app keeps them.
  */
-type KitPages = "kit2" | "fixtures" | "kit3" | "kit4-parts" | "kit4-forms" | "template";
-const KIT_PAGES: readonly string[] = ["kit2", "fixtures", "kit3", "kit4-parts", "kit4-forms", "template"];
-function kitPages(): KitPages | null {
+type KitPages = "kit2" | "fixtures" | "kit3" | "kit4-parts" | "kit4-forms" | "template" | "kit5" | `replay${string}`;
+const KIT_PAGES: readonly string[] = ["kit2", "fixtures", "kit3", "kit4-parts", "kit4-forms", "template", "kit5"];
+export function kitPages(): KitPages | null {
   const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
-  const known = (kept: string | null) => (kept && KIT_PAGES.includes(kept) ? kept as KitPages : null);
+  const known = (kept: string | null) => (kept && (KIT_PAGES.includes(kept) || isReplaySet(kept)) ? kept as KitPages : null);
   try {
     if (asked) globalThis.sessionStorage?.setItem("mockPages", asked);
     return known(asked ?? globalThis.sessionStorage?.getItem("mockPages") ?? null);
@@ -49,6 +52,11 @@ function kitPages(): KitPages | null {
     return known(asked);
   }
 }
+/**
+ * Reads the recorded pages the current set shows (pages-replay.ts loadReplays), once: every async mock API function
+ * that reaches mockPages or mockPageFile awaits this first, since they look the recordings up synchronously.
+ */
+export const mockPagesReady = (): Promise<void> => loadReplays(kitPages());
 /** `?mockMod=`, as the mock loaded. */
 const TEMPLATE_MODE = templateMode();
 
@@ -167,7 +175,7 @@ function pagesOf(bot: string, preview = false): Array<{ id: string; title: strin
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   const kit = kitPages();
   const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : kit === "kit3" ? [GIVEAWAYS_TREE, ...KIT3_TREES]
-    : kit === "kit4-parts" ? [...KIT4_PARTS_TREES] : kit === "kit4-forms" ? [...KIT4_FORMS_TREES] : kit === "template" ? [TEMPLATE_MODERATION_TREE] : [];
+    : kit === "kit4-parts" ? [...KIT4_PARTS_TREES] : kit === "kit4-forms" ? [...KIT4_FORMS_TREES] : kit === "template" ? [TEMPLATE_MODERATION_TREE] : kit === "kit5" ? [...KIT5_TREES] : replayTrees(kit);
   const pages = [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
@@ -183,7 +191,8 @@ function pagesOf(bot: string, preview = false): Array<{ id: string; title: strin
  * The page file the mock camel-builder changes when it is asked about a bot's dashboard: the page `asked` names, else
  * the first one. Only a page the bot wrote itself has a file: the Settings page a bot is given has none (null).
  */
-export function mockPageFile(bot: string, asked = ""): string | null {
+export async function mockPageFile(bot: string, asked = ""): Promise<string | null> {
+  await mockPagesReady();
   const own = pagesOf(bot, true).filter(({ tree }) => tree !== SETTINGS_ONLY);
   const named = own.find(({ title }) => asked.toLowerCase().includes(title.toLowerCase())) ?? own[0];
   return named ? `/bot/ui/${named.id}.tsx` : null;
@@ -268,7 +277,7 @@ function checkVersion(scope: PageScope, version: number) {
 export const mockPages = {
   list(bot: string, viewer: PageViewer = "owner", preview = false): BotPageSummary[] {
     checkDraft(preview);
-    return pagesOf(bot, preview).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS))
+    return pagesOf(bot, preview).filter(({ tree }) => prunePage(tree, viewer, replayAccess(kitPages(), ITEM_ACCESS)))
       .map(({ id, title, tree }) => ({ id, title, access: tree.access, sourceHash: treeIn(tree, preview).sourceHash, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
   },
   /**
@@ -280,11 +289,13 @@ export const mockPages = {
     checkDraft(scope.preview);
     const found = pagesOf(bot, scope.preview).find(page => page.id === id);
     // As the server does: a page this person may not open answers as one that isn't there.
-    const pruned = found ? prunePage(treeIn(found.tree, scope.preview), viewer, ITEM_ACCESS) : null;
+    const pruned = found ? prunePage(treeIn(found.tree, scope.preview), viewer, replayAccess(kitPages(), ITEM_ACCESS)) : null;
     if (!found || !pruned) throw new ApiError(404, "not_found", "That page isn't here anymore.");
     const tree = !knowsKits && (pruned.kit ?? 1) > 1 ? { ...pruned, root: { ...pruned.root, c: [RELOAD_LINE, ...(pruned.root.c ?? [])] } } : pruned;
     return {
       tree: structuredClone(tree), version: versionOf(scope.preview), config: { weekStart: "mon" },
+      // Kit 5: where the server's pictures' signed links are; `?mockPictures=off`, uploads off (no bucket yet).
+      pictureHost: KIT5_PICTURE_HOST, ...(kit5PicturesOff() ? { pictures: false } : {}),
       // The checker's warning is about a page somebody wrote: the generated Settings page has none.
       ...(scope.preview && found.tree !== SETTINGS_ONLY ? { warnings: ['ui/index.tsx: "rank" isn\'t a field of bot.data("top") (fields: user_id, points)'] } : {}),
     };
@@ -295,6 +306,9 @@ export const mockPages = {
     const book = bookOf(request.preview);
     return request.fetches.map((fetch): PageDataResult => {
       try {
+        // A recorded page's handlers answer as recorded (pages-replay.ts); a member asking for a manager's gets 403.
+        const replayed = failing(fetch.name) ? undefined : replayData(kitPages(), fetch.name, fetch.args, viewer);
+        if (replayed) return { ok: true, ...replayed };
         if (viewer === "member" && !["top", "week"].includes(fetch.name) && !isKit2Data(fetch.name) && !isKit3Data(fetch.name) && !isKit3PartsData(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
         // Kit 4's parts: answers with the server's names for the ids in them (`mentions`).
         if (isKit4PartsData(fetch.name) && !failing(fetch.name)) {
@@ -312,6 +326,14 @@ export const mockPages = {
           const { value, mentions } = kit4FormsData(fetch.name, fetch.args);
           return { ok: true, value, ...(mentions ? { mentions } : {}) };
         }
+        // Kit 5's pages: second actions, windows over windows.
+        if (isKit5Data(fetch.name) && !failing(fetch.name)) {
+          if (viewer === "member") throw new ApiError(403, "forbidden", "You no longer have access");
+          const { value, mentions } = kit5Data(fetch.name, fetch.args);
+          // Kit 5: and the signed links for the server's pictures in it, as the server adds them.
+          const pictures = kit5PictureLinks(value, fetch.name);
+          return { ok: true, value: structuredClone(value), ...(mentions ? { mentions } : {}), ...(pictures ? { pictures } : {}) };
+        }
         return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args, viewer)) };
       } catch (error) {
         const e = error instanceof ApiError ? error : new ApiError(500, "handler_error", String(error));
@@ -328,6 +350,8 @@ export const mockPages = {
     countPageCall();
     checkDraft(request.preview);
     checkVersion(request, request.version);
+    const replayed = replayCall(kitPages(), request.method, request.args, viewer);
+    if (replayed) return { ok: true, result: replayed };
     if (viewer === "member" && !isKit2Method(request.method) && !isKit3Method(request.method) && !isKit3PartsMethod(request.method) && !isKit4FormsMethod(request.method)) throw new ApiError(403, "forbidden", "You no longer have access");
     const book = bookOf(request.preview);
     const done = book.calls.get(request.id);
@@ -343,6 +367,7 @@ export const mockPages = {
     else if (isKit4PartsMethod(request.method)) result = kit4PartsCall(book.kit4Parts, request.method, request.args, viewer);
     // Kit 4's forms: a cell that isn't right is 400 field_invalid with its path (`questions.1.label`), and the method never runs.
     else if (isKit4FormsMethod(request.method)) result = kit4FormsCall(request.method, request.args, viewer, request);
+    else if (isKit5Method(request.method)) result = kit5Call(request.method, request.args, viewer);
     else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
       book.scores = [];
       result = { ok: true };
@@ -382,5 +407,6 @@ export const mockPages = {
     books.live = fresh(false);
     books.preview = fresh(true);
     resetKit4Forms();
+    resetKit5();
   },
 };

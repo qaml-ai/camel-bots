@@ -1,5 +1,6 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { AppDmsStopped } from "../src/discord/dm-stops.ts";
 import { PGlite } from "@electric-sql/pglite";
 import type pg from "pg";
 import { OwnerNotices, freeAiNotice } from "../src/ops/owner-notices.ts";
@@ -57,6 +58,19 @@ test("two bots exhaust one pool; each channel is sent once per owner/day even if
   assert.equal(dms.length, 1);
   await query("update permission_notices set incident='yesterday'");
   assert.equal(await notices.deliverFreeAi(), 2);
+});
+
+test("a stopped free AI notice records a failed DM and sends its email once", async t => {
+  await query("insert into bot_ai_spend(bot,usd) values('a',1)");
+  const post = t.mock.method(options.rest, "post", async () => {
+    throw new AppDmsStopped("camel", 40004, null);
+  });
+  assert.equal(await notices.deliverFreeAi(), 1);
+  assert.equal(await notices.deliverFreeAi(), 0);
+  assert.equal(post.mock.callCount(), 1);
+  assert.equal(emails.length, 1);
+  assert.deepEqual((await query("select via, result from permission_notices order by via")).rows,
+    [{ via: "dm", result: "failed" }, { via: "email", result: "sent" }]);
 });
 
 test("decide is excluded; a refusal below the pool total does not prematurely announce exhaustion", async () => {

@@ -1,0 +1,1759 @@
+{
+  "module": "character",
+  "recordedAt": 1795050148467,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "character",
+    "title": {
+      "lit": "Character"
+    },
+    "order": 40,
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "character_overview",
+        "args": {}
+      },
+      {
+        "name": "character_people",
+        "args": {
+          "show": {
+            "lit": "notes"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "character_person",
+        "args": {
+          "member": {
+            "row": [
+              "id"
+            ]
+          }
+        }
+      }
+    ],
+    "methods": [
+      "character_set",
+      "character_forget"
+    ],
+    "configKeys": [],
+    "sourceHash": "45aea5ef84b2decc",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Character"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 40
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Person",
+              "p": {
+                "name": {
+                  "data": 0,
+                  "path": [
+                    "name"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "one_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Now"
+                },
+                "fact": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "state"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Tag",
+                  "p": {
+                    "text": {
+                      "data": 0,
+                      "path": [
+                        "state"
+                      ]
+                    },
+                    "tone": {
+                      "data": 0,
+                      "path": [
+                        "state_tone"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Back"
+                },
+                "fact": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "back_at"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "format": {
+                      "lit": "relative"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "back_at"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "state_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "state_line"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Progress",
+              "p": {
+                "label": {
+                  "lit": "Replies today"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "replies_today"
+                  ]
+                },
+                "max": {
+                  "data": 0,
+                  "path": [
+                    "replies_cap"
+                  ]
+                },
+                "tone": {
+                  "data": 0,
+                  "path": [
+                    "replies_tone"
+                  ]
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "replies_hint"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Talked with it this week"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "people_week"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "People it remembers"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "people_kept"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Notes kept"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "notes_kept"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "About"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "This is the same in every server. The bot's owner changes it by asking camel-builder."
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Who it is"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Section",
+                      "p": {
+                        "columns": {
+                          "lit": 1
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Section",
+                          "p": {
+                            "title": {
+                              "lit": "Personality"
+                            },
+                            "fact": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Text",
+                              "p": {},
+                              "c": [
+                                {
+                                  "data": 0,
+                                  "path": [
+                                    "personality"
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Section",
+                          "p": {
+                            "title": {
+                              "lit": "How it talks"
+                            },
+                            "fact": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Text",
+                              "p": {},
+                              "c": [
+                                {
+                                  "data": 0,
+                                  "path": [
+                                    "speech"
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Section",
+                          "p": {
+                            "title": {
+                              "lit": "Likes"
+                            },
+                            "fact": {
+                              "lit": true
+                            },
+                            "when": {
+                              "data": 0,
+                              "path": [
+                                "likes"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Text",
+                              "p": {},
+                              "c": [
+                                {
+                                  "data": 0,
+                                  "path": [
+                                    "likes"
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Section",
+                          "p": {
+                            "title": {
+                              "lit": "Dislikes"
+                            },
+                            "fact": {
+                              "lit": true
+                            },
+                            "when": {
+                              "data": 0,
+                              "path": [
+                                "dislikes"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Text",
+                              "p": {},
+                              "c": [
+                                {
+                                  "data": 0,
+                                  "path": [
+                                    "dislikes"
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Section",
+                          "p": {
+                            "title": {
+                              "lit": "What it's told about its past"
+                            },
+                            "fact": {
+                              "lit": true
+                            },
+                            "when": {
+                              "data": 0,
+                              "path": [
+                                "backstory"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Text",
+                              "p": {
+                                "quote": {
+                                  "lit": true
+                                }
+                              },
+                              "c": [
+                                {
+                                  "data": 0,
+                                  "path": [
+                                    "backstory"
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Section",
+                          "p": {
+                            "title": {
+                              "lit": "DM chat"
+                            },
+                            "fact": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Text",
+                              "p": {},
+                              "c": [
+                                {
+                                  "data": 0,
+                                  "path": [
+                                    "dm_line"
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "In this server"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {},
+                  "c": [
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Memory"
+                        },
+                        "name": {
+                          "lit": "memory"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "memory"
+                          ]
+                        },
+                        "action": {
+                          "lit": "character_set"
+                        },
+                        "hint": {
+                          "lit": "It remembers what people tell it about themselves. Each person can see and clear theirs."
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Pictures"
+                        },
+                        "name": {
+                          "lit": "pictures"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "pictures"
+                          ]
+                        },
+                        "action": {
+                          "lit": "character_set"
+                        },
+                        "hint": {
+                          "lit": "It makes a picture when someone asks for one. A few a day per person. Pictures follow the Content setting too."
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "pictures_shown"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Switch",
+                      "p": {
+                        "label": {
+                          "lit": "Starts conversations"
+                        },
+                        "name": {
+                          "lit": "starter"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "starter"
+                          ]
+                        },
+                        "action": {
+                          "lit": "character_set"
+                        },
+                        "hint": {
+                          "lit": "It starts a conversation in its first chat channel when that channel has been quiet for hours in the daytime and people are around. Once a day at most."
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "tone": {
+                      "lit": "warning"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "starter_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "starter_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "tone": {
+                      "lit": "warning"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "memory_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "memory_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Where it talks"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "character_set"
+                        },
+                        "submit": {
+                          "lit": "Save chat channels"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "character_chatChannels"
+                            },
+                            "label": {
+                              "lit": "Chat channels"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "multiple": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 10
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "thread",
+                                "voice"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "chat_channels"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "It answers every message in these. Pick a channel made for talking with it. New threads are added in Discord, with the bot's settings command."
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "character_set"
+                        },
+                        "submit": {
+                          "lit": "Save quiet channels"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "character_quietChannels"
+                            },
+                            "label": {
+                              "lit": "Quiet channels"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "multiple": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 25
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "announcement",
+                                "voice",
+                                "stage",
+                                "forum",
+                                "media",
+                                "category",
+                                "thread"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "quiet_channels"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "It never speaks in these, even when someone talks to it. New threads are added in Discord, with the bot's settings command."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "How it behaves"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "character_set"
+                        },
+                        "submit": {
+                          "lit": "Save how it behaves"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "joinIn"
+                            },
+                            "label": {
+                              "lit": "Joining in"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "choices": {
+                              "data": 0,
+                              "path": [
+                                "join_choices"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "join_in"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "How often it joins in without being asked, only in channels where someone talked to it today. Anyone can tell it to stop."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "content"
+                            },
+                            "label": {
+                              "lit": "Content"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "choices": {
+                              "data": 0,
+                              "path": [
+                                "content_choices"
+                              ]
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "content"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "What it may talk about and draw here. Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing and spooky stories, never anything sexual."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "dailyReplies"
+                            },
+                            "label": {
+                              "lit": "Replies a day"
+                            },
+                            "type": {
+                              "lit": "number"
+                            },
+                            "min": {
+                              "lit": 20
+                            },
+                            "max": {
+                              "lit": 20000
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "daily_replies"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "The most it answers in this server each day. After that it rests until its day starts over. The top of this page says when it's back. This saves the bot's AI budget."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "About this server"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "character_set"
+                        },
+                        "submit": {
+                          "lit": "Save what it knows"
+                        },
+                        "args": {
+                          "args": {
+                            "serverNotes": {
+                              "lit": ""
+                            }
+                          }
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "serverNotes"
+                            },
+                            "label": {
+                              "lit": "What it should know"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "multiline": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 1000
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "server_notes"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Facts about this server it can use, like its theme, inside jokes and events. Anyone may hear them."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Memory"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "memories_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "memories_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "tone": {
+                      "lit": "warning"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "memory_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "memory_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "character_forget"
+                    },
+                    "args": {
+                      "args": {
+                        "scope": {
+                          "lit": "person"
+                        }
+                      }
+                    },
+                    "label": {
+                      "lit": "Forget someone's notes"
+                    },
+                    "tone": {
+                      "lit": "danger"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "notes_kept"
+                      ]
+                    },
+                    "confirm": {
+                      "lit": "This can't be undone."
+                    },
+                    "submit": {
+                      "lit": "Forget their notes"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "title": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Forget someone's notes?"
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "lit": "Everything it noted about them in this server is deleted. Nobody is told."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "character_member"
+                        },
+                        "label": {
+                          "lit": "Who"
+                        },
+                        "type": {
+                          "lit": "member"
+                        },
+                        "required": {
+                          "lit": true
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "opens": {
+                      "lit": "person"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "People it remembers",
+                              "value": "notes"
+                            },
+                            {
+                              "label": "Memory off for them",
+                              "value": "off"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "member",
+                          "label": "Member",
+                          "format": "user"
+                        },
+                        {
+                          "key": "notes",
+                          "label": "Notes",
+                          "format": "number"
+                        },
+                        {
+                          "key": "days",
+                          "label": "Days talked",
+                          "format": "number"
+                        },
+                        {
+                          "key": "last_at",
+                          "label": "Last talked",
+                          "format": "relative"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "Nobody here yet. People show up once it remembers something they told it, or when they turn memory off for themselves."
+                    }
+                  }
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "tone": {
+                      "lit": "danger"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "notes_kept"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "lit": "Deletes every note it keeps about people in this server. Nobody is told."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "character_forget"
+                        },
+                        "args": {
+                          "args": {
+                            "scope": {
+                              "lit": "server"
+                            },
+                            "count": {
+                              "data": 0,
+                              "path": [
+                                "notes_kept"
+                              ]
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Forget everything in this server"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "confirm": {
+                          "lit": "This can't be undone."
+                        },
+                        "submit": {
+                          "lit": "Forget everything"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Forget everything in this server?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "data": 0,
+                              "path": [
+                                "forget_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Changes made on this page"
+            },
+            "fold": {
+              "lit": true
+            }
+          },
+          "c": [
+            {
+              "t": "Table",
+              "p": {
+                "of": {
+                  "data": 0,
+                  "path": [
+                    "changes"
+                  ]
+                },
+                "columns": {
+                  "lit": [
+                    {
+                      "key": "at",
+                      "label": "When",
+                      "format": "relative"
+                    },
+                    {
+                      "key": "by",
+                      "label": "By"
+                    },
+                    {
+                      "key": "what",
+                      "label": "What"
+                    },
+                    {
+                      "key": "member",
+                      "label": "Member",
+                      "format": "user"
+                    }
+                  ]
+                },
+                "empty": {
+                  "lit": "Nothing was changed on this page yet."
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "person"
+            },
+            "title": {
+              "lit": "Member"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Person",
+                "p": {
+                  "name": {
+                    "row": [
+                      "member"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Section",
+                    "p": {
+                      "title": {
+                        "lit": "Notes"
+                      },
+                      "fact": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "format": {
+                            "lit": "number"
+                          }
+                        },
+                        "c": [
+                          {
+                            "data": 2,
+                            "path": [
+                              "notes"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Section",
+                    "p": {
+                      "title": {
+                        "lit": "First talked"
+                      },
+                      "fact": {
+                        "lit": true
+                      },
+                      "when": {
+                        "data": 2,
+                        "path": [
+                          "first_at"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "format": {
+                            "lit": "date"
+                          }
+                        },
+                        "c": [
+                          {
+                            "data": 2,
+                            "path": [
+                              "first_at"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Section",
+                    "p": {
+                      "title": {
+                        "lit": "Last talked"
+                      },
+                      "fact": {
+                        "lit": true
+                      },
+                      "when": {
+                        "data": 2,
+                        "path": [
+                          "last_at"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "format": {
+                            "lit": "relative"
+                          }
+                        },
+                        "c": [
+                          {
+                            "data": 2,
+                            "path": [
+                              "last_at"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "data": 2,
+                    "path": [
+                      "off_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "data": 2,
+                    "path": [
+                      "off_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "data": 2,
+                    "path": [
+                      "none_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "data": 2,
+                    "path": [
+                      "none_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "character_forget"
+                  },
+                  "args": {
+                    "args": {
+                      "scope": {
+                        "lit": "person"
+                      },
+                      "member": {
+                        "row": [
+                          "id"
+                        ]
+                      },
+                      "count": {
+                        "data": 2,
+                        "path": [
+                          "notes"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Forget their notes"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "when": {
+                    "data": 2,
+                    "path": [
+                      "notes"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "This can't be undone."
+                  },
+                  "submit": {
+                    "lit": "Forget their notes"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Forget their notes?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Person",
+                    "p": {
+                      "name": {
+                        "row": [
+                          "member"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 2,
+                        "path": [
+                          "forget_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000002",
+        "name": "mochi-chat",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000003",
+        "name": "announcements",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000021",
+        "name": "lounge",
+        "kind": "voice",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      }
+    ],
+    "members": [
+      {
+        "id": "300000000000000001",
+        "name": "Ada",
+        "username": "ada",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000002",
+        "name": "Bo",
+        "username": "bo",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000004",
+        "name": "Dee",
+        "username": "dee",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000003",
+        "name": "Cy",
+        "username": "cy",
+        "avatar": null
+      }
+    ],
+    "emojis": []
+  },
+  "access": {
+    "data": {
+      "character_overview": "guildAdmin",
+      "character_people": "guildAdmin",
+      "character_person": "guildAdmin"
+    },
+    "methods": {
+      "character_forget": "guildAdmin",
+      "character_set": "guildAdmin"
+    }
+  },
+  "empty": {
+    "character_overview": {
+      "name": "Mochi",
+      "one_line": "A cheerful, curious cat who lives in this server and loves company.",
+      "personality": "Warm and playful, a little mischievous, never mean.\nCurious about people: remembers what they care about and asks about it later.\nEasily distracted by snacks and sunbeams, and admits it.",
+      "speech": "Short, bouncy messages. Lowercase is fine.\nCat words now and then (purr, pounce, nap), never in every message. One emoji at most, and often none.\nUsually one to three sentences.",
+      "likes": "Fish, naps, people's pets and cozy games.",
+      "dislikes": "Baths and being called a dog.",
+      "backstory": "You wandered into this server one rainy night and decided to stay. You nap in the busiest channel and claim to know everyone's business.",
+      "dm_chat": true,
+      "dm_line": "People can chat with it in DMs.",
+      "pictures_shown": true,
+      "memory": true,
+      "pictures": true,
+      "starter": true,
+      "starter_line": "It can't start conversations until you pick a chat channel in Where it talks.",
+      "chat_channels": [],
+      "quiet_channels": [],
+      "join_in": "rarely",
+      "content": "teen",
+      "daily_replies": 800,
+      "server_notes": "",
+      "join_choices": [
+        {
+          "label": "Never (only when someone talks to it)",
+          "value": "off"
+        },
+        {
+          "label": "Rarely (a few times a day)",
+          "value": "rarely"
+        },
+        {
+          "label": "Sometimes (up to 20 times a day)",
+          "value": "sometimes"
+        }
+      ],
+      "content_choices": [
+        {
+          "label": "Kid-friendly (for younger servers)",
+          "value": "kids"
+        },
+        {
+          "label": "Teen (mild swearing, spooky stories)",
+          "value": "teen"
+        }
+      ],
+      "replies_today": 0,
+      "replies_cap": 800,
+      "people_week": 0,
+      "people_kept": 0,
+      "notes_kept": 0,
+      "changes": []
+    },
+    "character_people": {
+      "rows": [],
+      "total": 0
+    },
+    "character_person": {
+      "notes": 0,
+      "memory_off": false,
+      "none_line": "It keeps no notes about them here."
+    }
+  },
+  "answers": [
+    {
+      "name": "character_overview",
+      "args": {},
+      "value": {
+        "name": "Mochi",
+        "one_line": "A cheerful, curious cat who lives in this server and loves company.",
+        "personality": "Warm and playful, a little mischievous, never mean.\nCurious about people: remembers what they care about and asks about it later.\nEasily distracted by snacks and sunbeams, and admits it.",
+        "speech": "Short, bouncy messages. Lowercase is fine.\nCat words now and then (purr, pounce, nap), never in every message. One emoji at most, and often none.\nUsually one to three sentences.",
+        "likes": "Fish, naps, people's pets and cozy games.",
+        "dislikes": "Baths and being called a dog.",
+        "backstory": "You wandered into this server one rainy night and decided to stay. You nap in the busiest channel and claim to know everyone's business.",
+        "dm_chat": true,
+        "dm_line": "People can chat with it in DMs.",
+        "pictures_shown": true,
+        "memory": true,
+        "pictures": true,
+        "starter": true,
+        "chat_channels": [],
+        "quiet_channels": [],
+        "join_in": "rarely",
+        "content": "teen",
+        "daily_replies": 800,
+        "server_notes": "",
+        "join_choices": [
+          {
+            "label": "Never (only when someone talks to it)",
+            "value": "off"
+          },
+          {
+            "label": "Rarely (a few times a day)",
+            "value": "rarely"
+          },
+          {
+            "label": "Sometimes (up to 20 times a day)",
+            "value": "sometimes"
+          }
+        ],
+        "content_choices": [
+          {
+            "label": "Kid-friendly (for younger servers)",
+            "value": "kids"
+          },
+          {
+            "label": "Teen (mild swearing, spooky stories)",
+            "value": "teen"
+          }
+        ],
+        "replies_today": 0,
+        "replies_cap": 800,
+        "people_week": 0,
+        "people_kept": 0,
+        "notes_kept": 0,
+        "changes": [],
+        "state": "Ready",
+        "state_tone": "success",
+        "starter_line": "It can't start conversations until you pick a chat channel in Where it talks.",
+        "memories_line": "You see who it remembers and how many notes it keeps, never what they say. Wrong note? Forget that person's notes here. They can also see and clear their own with /memories."
+      }
+    },
+    {
+      "name": "character_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "notes"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "character_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "off"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    }
+  ],
+  "done": []
+}

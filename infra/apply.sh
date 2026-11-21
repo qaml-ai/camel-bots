@@ -32,7 +32,7 @@ echo "==> Fetching prod.tfvars"
 aws s3 cp --only-show-errors "$TFVARS_S3" "$tfvars"
 cp "$tfvars" "$tfvars.orig"
 for setting in "$@"; do
-  [[ $setting =~ ^([a-z_]+)=(.*)$ ]] || { echo "Arguments are <variable>=<value>, not '$setting'." >&2; exit 2; }
+  [[ $setting =~ ^([a-z_][a-z0-9_]*)=(.*)$ ]] || { echo "Arguments are <variable>=<value>, not '$setting'." >&2; exit 2; }
   key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
   [[ $value =~ ^[0-9]+$|^true$|^false$|^\".*\"$ ]] || value="\"$value\""
   grep -Ev "^[[:space:]]*${key}[[:space:]]*=" "$tfvars" > "$tfvars.new" || true
@@ -86,6 +86,11 @@ fi
 if [[ "$(jq -r '.variables.inject_github_app.value' "$plan.json")" == true ]]; then
   for name in GITHUB_APP_ID GITHUB_APP_INSTALLATION_ID GITHUB_APP_PRIVATE_KEY; do
     "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_github_app=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }
+  done
+fi
+if [[ "$(jq -r '.variables.inject_discord_signin.value' "$plan.json")" == true ]]; then
+  for name in DISCORD_SIGNIN_CLIENT_ID DISCORD_SIGNIN_CLIENT_SECRET; do
+    "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_discord_signin=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }
   done
 fi
 if [[ "$(jq -r '.variables.inject_twitch.value' "$plan.json")" == true ]]; then

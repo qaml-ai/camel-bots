@@ -1,6 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
-// operator token and prints compact tables. Writes: reply, budget, referral void, reward block/unblock and code new/disable.
+// operator token and prints compact tables. Writes: reply, budget, referral void, reward block/unblock and code new/disable,
+// ban, unban, repair migrations, dms pause, dms resume and picture remove.
 // The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
@@ -35,10 +36,27 @@
 //   scripts/ops.ts reward code list                         uses, expiry and disabled codes
 //   scripts/ops.ts reward code disable <CODE>                stop redemptions (a write)
 //   scripts/ops.ts referral void <friend> [reason...]   remove referral credits, at most the available balance
+//   scripts/ops.ts ban user <id> [reason...]            ban an account and every bot it owns (a write; docs/operations/bans.md).
+//                                              A Discord id with no account yet is banned too. Again: retries failed steps
+//   scripts/ops.ts ban bot <id|name> [reason...]        ban one bot: paused, public link off, out of every server (a write)
+//   scripts/ops.ts unban user <id> [reason...]          lift an account's ban, and its bots' banned with it (a write)
+//   scripts/ops.ts unban bot <id|name> [reason...]      lift a bot's ban; it stays paused until its owner resumes it (a write)
+//   scripts/ops.ts pictures <bot|server|user>       picture rows only (no links or bytes)
+//   scripts/ops.ts picture remove <id> [reason...] [--as <name>]   remove a picture (a write)
+//   scripts/ops.ts bans [--limit 50]                    what is banned now, and the latest bans and unbans
+//   scripts/ops.ts repair migrations <bot> [reason...]  put back the database steps a bot's live version dropped, which its
+//                                              servers already ran, as a new version through the normal checks (a write)
+//   scripts/ops.ts repair migrations <bot> --dry-run    what it would put back, with the checks run on the edited code
+//   scripts/ops.ts repair migrations --dry-run          bots failing on their steps in 24 hours: what it would fix, and can't (reads only)
+//   scripts/ops.ts repair migrations <bot> --steps <file.json> [--dry-run] [reason...]   for a step a version edited after
+//                                              it ran: set the exact lists in the file ({"migrations": [...], "sharedMigrations":
+//                                              [...]}, either or both) in place of the live version's, the same way (a write)
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
-//   scripts/ops.ts dms [--days 30]             DMs with camelBot by UTC day: to camel-builder or to bots (and how), what
+//   scripts/ops.ts dms pause <app> <reason...> [--as <name>]   pause every DM from this app until resumed
+//   scripts/ops.ts dms resume <app> [note...] [--as <name>]    clear its DM stop
+//   scripts/ops.ts dms [--days 30]             active stops and DMs with camelBot by UTC day: to camel-builder or to bots (and how), what
 //                                              became of those sent to bots, and what bots sent there
 //   scripts/ops.ts test-servers [--days 30] [--team]  test channels that copy a real server, by UTC day: test runs on
 //                                              a copy or the made-up server, what they caught, camel-builder's question
@@ -102,9 +120,14 @@ const saved = flag("saved") !== undefined;
 const by = flag("by");
 const limit = flag("limit");
 const before = flag("before");
+const stepsFile = flag("steps");
 const removeAt = args.indexOf("--remove");
 const publicRemove = removeAt >= 0;
 if (publicRemove) args.splice(removeAt, 1);
+// Taken as --remove is, not with flag(), so `--dry-run <bot>` leaves the bot where it is. (--dry is heal's.)
+const dryRunAt = args.indexOf("--dry-run");
+const dryRun = dryRunAt >= 0;
+if (dryRun) args.splice(dryRunAt, 1);
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -179,6 +202,12 @@ const changeRow = (change: any) => ({
   at: `${String(change.at).slice(0, 16).replace("T", " ")} (${ago(change.at)})`, who: change.person ? `${change.personName ?? "?"} (${change.person})` : "(nobody: automatic)",
   via: change.via, change: change.kind, detail: change.summary,
 });
+/** The steps of a ban that failed: the ban holds, and banning again retries them. */
+function banProblems(problems: Array<{ step: string; target: string; error: string }>) {
+  if (!problems.length) return console.log("Problems: none.");
+  table(`${problems.length} steps FAILED (the ban holds; ban again to retry them)`, problems, 100);
+}
+const publicLinkText = (state: string) => state === "off" ? "off and blocked" : state === "failed" ? "FAILED to turn off" : "not changed (public links are off on this node)";
 
 const commands: Record<string, () => Promise<void> | void> = {
   login,
@@ -186,7 +215,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { users } = await get("users");
     if (asJson) return void console.log(JSON.stringify(users, null, 2));
     table(`${users.length} users (latest seen first)`, users.map((user: any) => ({
-      user: user.name, id: user.id, signup: ago(user.signedUpAt), source: user.source ?? user.ref, seen: ago(user.lastSeenAt), "builder msgs": user.builderMessages,
+      user: user.bannedAt ? `${user.name} (BANNED)` : user.name, id: user.id, signup: ago(user.signedUpAt), source: user.source ?? user.ref, seen: ago(user.lastSeenAt), "builder msgs": user.builderMessages,
       "live/draft": `${user.live}/${user.drafts}`, "used 24h": user.used24h, quietly: user.quiet24h, failed: user.failed24h, "heard 24h": user.heard24h,
       apps: user.apps.map((app: any) => `${app.name}:${app.status}${app.gateway && app.gateway !== "connected" ? `/${app.gateway}` : ""}`).join(", "),
     })), 40);
@@ -232,7 +261,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { bot } = await get(`bots/${encodeURIComponent(rest[0])}`);
     if (asJson) return void console.log(JSON.stringify(bot, null, 2));
     kv({
-      bot: `@${bot.name} (${bot.id})`, owner: bot.owner ? `${bot.owner.name} (${bot.owner.id})` : null, paused: bot.paused,
+      bot: `@${bot.name} (${bot.id})`, owner: bot.owner ? `${bot.owner.name} (${bot.owner.id})${bot.owner.bannedAt ? ", BANNED" : ""}` : null, paused: bot.paused,
+      ...(bot.bannedAt ? { banned: `${ago(bot.bannedAt)}${bot.banReason ? `: ${bot.banReason}` : ""} (scripts/ops.ts bans)` } : {}),
       released: bot.released ? `v${bot.released}, ${ago(bot.releasedAt)}` : "never", "served by": bot.servedBy, "last event": ago(bot.lastEventAt),
       public: bot.public ? `${bot.public.on ? "on" : "off"}, ${bot.public.servers} servers, ${bot.public.reports} reports` : null,
       "24h": `used ${bot.last24h.used} (quietly ${bot.last24h.quiet ?? "-"}), failed ${bot.last24h.failed}, heard ${bot.last24h.heard}`,
@@ -426,6 +456,107 @@ const commands: Record<string, () => Promise<void> | void> = {
     })));
     console.log("Credits granted and refunded, not what was spent. idle_friends: 5+ friends, most never messaged camel-builder.");
   },
+  async ban() {
+    const [kind, id, ...words] = rest;
+    if ((kind !== "user" && kind !== "bot") || !id) die("usage: scripts/ops.ts ban user <id> [reason...] | ban bot <id|name> [reason...]");
+    const result = await get("ban", { method: "POST", body: { kind, id, reason: words.join(" ") } }, 300_000);
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    if (kind === "bot") {
+      console.log(`${result.already ? "Was banned already; its later steps were tried again" : "Banned"}: bot ${result.bot} (owner ${result.owner}). It is paused.`);
+      kv({ "public link": publicLinkText(result.publicLink), "servers left": result.servers.length ? `${result.servers.length}: ${result.servers.join(", ")}` : "none" });
+      return banProblems(result.problems);
+    }
+    console.log(`${result.already ? "Was banned already; every step was tried again" : "Banned"}: account ${result.user}${result.exists ? "" : " (no account yet: it can never be made)"}.`);
+    const creator: Record<string, string> = { removed: "membership ended", none: "not a creator", failed: "FAILED to end the membership" };
+    kv({
+      sessions: `${result.sessions} removed`, "MCP grants": `${result.grants} revoked (their tokens with them)`, bots: `${result.bots.length} banned`,
+      "editor places": result.editorOf.length ? `${result.editorOf.length} removed: ${result.editorOf.join(", ")}` : "none", creator: creator[result.creator] ?? result.creator,
+      "paid credits": "not touched",
+    });
+    if (result.bots.length) table("bots banned with the account", result.bots.map((bot: any) => ({
+      bot: bot.bot, "banned before": bot.already ? "yes" : "", "public link": publicLinkText(bot.publicLink), "servers left": bot.servers.join(", ") || "none",
+    })), 100);
+    banProblems(result.problems);
+  },
+  async unban() {
+    const [kind, id, ...words] = rest;
+    if ((kind !== "user" && kind !== "bot") || !id) die("usage: scripts/ops.ts unban user <id> [reason...] | unban bot <id|name> [reason...]");
+    const result = await get("unban", { method: "POST", body: { kind, id, reason: words.join(" ") } });
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    if (kind === "bot") {
+      return void console.log(result.unbanned ? `Unbanned bot ${result.bot}. It stays paused, out of its servers and with its public link off: its owner resumes it.`
+        : `Bot ${result.bot} was not banned: nothing changed.`);
+    }
+    if (!result.unbanned) return void console.log(`Account ${result.user} was not banned: nothing changed.`);
+    console.log(`Unbanned account ${result.user}: it can sign in and build again.`);
+    console.log(result.bots.length ? `Bots unbanned with it (still paused: its owner resumes them): ${result.bots.join(", ")}.` : "No bots were unbanned with it.");
+    console.log("Its referral code and earned credits are back on if the ban turned them off. Its creator membership and editor places don't come back.");
+  },
+  async pictures() {
+    if (rest.length !== 1) die("usage: scripts/ops.ts pictures <bot|server|user>");
+    const body = await get(`pictures?target=${encodeURIComponent(rest[0]!)}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    table("pictures", body.pictures);
+  },
+  async picture() {
+    const [action, id, ...words] = rest;
+    if (action !== "remove" || !id) die("usage: scripts/ops.ts picture remove <id> [reason...]");
+    const body = await get("picture/remove", { method: "POST", body: { id, reason: words.join(" "), author: author() } });
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    console.log(`Removed picture ${body.id}.`);
+  },
+  async bans() {
+    const body = await get(`bans${limit ? `?limit=${encodeURIComponent(limit)}` : ""}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    table(`${body.users.length} banned accounts`, body.users.map((row: any) => ({
+      user: row.exists ? row.name : "(no account yet)", id: row.id, banned: ago(row.banned_at), by: row.banned_by, reason: row.ban_reason,
+    })), 80);
+    table(`${body.bots.length} banned bots`, body.bots.map((row: any) => ({
+      bot: row.name ? `@${row.name}` : "-", id: row.bot, owner: row.owner, paused: row.paused ? "yes" : "no", banned: ago(row.banned_at), by: row.banned_by, reason: row.ban_reason,
+    })), 80);
+    table(`latest ${body.history.length} bans and unbans (newest first; kept for good)`, body.history.map((row: any) => ({
+      at: ago(row.at), kind: row.kind, target: row.target, action: row.action, by: row.by, via: row.via, "with account": row.account ?? "",
+      reason: row.reason, did: row.detail ? JSON.stringify(row.detail) : "",
+    })), 80);
+  },
+  async repair() {
+    const [what, bot, ...words] = rest;
+    // `--dry` (heal's spelling) is a dry run too; any other flag left over is a typo, never a reason or a real repair.
+    const dryRunAsked = dryRun || dry;
+    if (what !== "migrations" || (!bot && !dryRunAsked) || (stepsFile !== undefined && (!stepsFile || !bot)) || [bot, ...words].some(word => word?.startsWith("--"))) {
+      die("usage: scripts/ops.ts repair migrations <bot> [--steps <file.json>] [--dry-run] [reason...], or repair migrations --dry-run (every failing bot)");
+    }
+    let steps: unknown;
+    if (stepsFile) {
+      try { steps = JSON.parse(readFileSync(stepsFile, "utf8")); }
+      catch (error) { die(`${stepsFile}: ${(error as Error).message}`); }
+      if (!steps || typeof steps !== "object" || Array.isArray(steps)) die(`${stepsFile}: a JSON object, {"migrations": [...], "sharedMigrations": [...]} (either or both)`);
+    }
+    const why = words.join(" ") || reason || "";
+    const result = await get("repair/migrations", { method: "POST", body: { ...(bot ? { bot } : {}), dryRun: dryRunAsked, ...(why ? { reason: why } : {}), ...(steps ? { steps } : {}) } }, 300_000);
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    const restores = (row: any) => [
+      ...(row.restores ?? []).map((entry: any) => `${entry.field} ${entry.live} -> ${entry.restored} (from v${entry.from})`),
+      ...(row.sets ?? []).map((entry: any) => `${entry.field} ${entry.live} -> ${entry.set} (given)`),
+    ].join("; ");
+    const servers = (row: any) => (row.failingServers ?? []).join(", ");
+    const live = (row: any) => row.live === null ? "never" : `v${row.live}`;
+    if (!bot) {
+      const fixable = result.bots.filter((row: any) => row.status === "restorable"), conflicts = result.bots.filter((row: any) => row.status === "conflict");
+      console.log(`A dry run: nothing changed. ${result.scanned} bots failed on their database steps in the last 24 hours: ${fixable.length} it would fix, ${conflicts.length} conflicts, ${result.unfixed.length} failing that it can't fix.`);
+      table("would fix (most failures first)", fixable.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), restores: restores(row), failures24h: row.failures24h, servers: servers(row) })), 80);
+      table("conflicts (a person decides)", conflicts.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures24h: row.failures24h, reason: row.reason })), 100);
+      table("failing with migration errors it can't fix", result.unfixed.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures24h: row.failures24h, servers: servers(row), reason: row.reason })), 80);
+      return;
+    }
+    kv({
+      bot: result.name ? `@${result.name} (${result.bot})` : result.bot, owner: result.owner, live: live(result),
+      status: result.status === "restorable" ? "restorable (a dry run: nothing changed)" : result.status, restores: restores(result) || null,
+      "failures 24h": `${result.failures24h}${servers(result) ? ` in ${servers(result)}` : ""}`, reason: result.reason,
+      ...(result.version ? { "new version": `v${result.version}` } : {}), ...(result.publishWarning ? { warning: result.publishWarning } : {}),
+    });
+    if (result.problems?.length) table("problems", result.problems.map((problem: string) => ({ problem })), 120);
+  },
   async referral() {
     const [action, friend, ...reason] = rest;
     if (action !== "void" || !friend) die("usage: scripts/ops.ts referral void <friend> [reason...]");
@@ -480,8 +611,20 @@ const commands: Record<string, () => Promise<void> | void> = {
     })));
   },
   async dms() {
+    if (rest.length) {
+      const [action, app, ...words] = rest;
+      const text = words.join(" ").trim();
+      if (!app || (action !== "resume" && action !== "pause") || (action === "pause" && !text))
+        die("usage: scripts/ops.ts dms pause <app> <reason...> | dms resume <app> [note...]");
+      const result = await get(`dms/${action}`, { method: "POST", body: { app, author: author(), ...(action === "pause" ? { reason: text } : { note: text }) } });
+      return asJson ? console.log(JSON.stringify(result, null, 2)) : kv(result);
+    }
     const body = await get(`dms${days ? `?days=${encodeURIComponent(days)}` : ""}`);
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    table("Apps with DMs stopped", body.stops.map((stop: any) => ({
+      app: stop.app, since: stop.stopped_at, by: stop.stopped_by ?? "Discord", code: stop.code,
+      until: stop.until ?? "until resumed", reason: stop.reason, trigger: stop.trigger && JSON.stringify(stop.trigger),
+    })), Infinity);
     // A column per kind, in DM_KINDS' order, then any this script doesn't know yet.
     const kinds = [...Object.keys(body.kinds), ...Object.keys(body.totals).filter(kind => !(kind in body.kinds))];
     const byDay = new Map<string, Record<string, unknown>>();
@@ -543,6 +686,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { apply = 0, notice = 0, nothing = 0 } = result.totals.byWouldDo;
     console.log(`Would apply: ${apply}; get a notice: ${notice}; nothing: ${nothing}.`);
     for (const [reason, count] of Object.entries(result.totals.byReason)) console.log(`  ${reason}: ${count}`);
+    const pages = Object.entries(result.totals.byPages);
+    if (pages.length) console.log(`Module pages an owner's request would add (bots): ${pages.map(([key, count]) => `${key} ${count}`).join(", ")}.`);
     for (const row of result.bots) {
       if (row.state === "current") continue;
       console.log(`@${row.name} ${row.bot}: ${row.wouldDo}; ${row.reasonCode}; fixes ${row.pending.map((fix: any) => fix.version).join(", ") || "none"}`);
