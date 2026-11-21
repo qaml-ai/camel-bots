@@ -19,7 +19,7 @@ import type { Job, Response } from "./typecheck-worker.ts";
 // size (SANDBOX_LIMITS.codeCharacters, bundle.ts's loadCharacters): template modules are checked against it, less an
 // event's room, before they are written (src/templates/fit.ts). With whitespace stripped (bundleMapped, 2026-11-18),
 // that all-in-one's load is 1,166,702 characters, about 285K under fit.ts's 1,452,000 (it was about 16K under unstripped).
-export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 256 * 1024, totalBytes: 2.5 * 1024 * 1024, scriptBytes: 4 * 1024 * 1024 });
+export const BUNDLE_LIMITS = Object.freeze({ files: 200, fileBytes: 512 * 1024, totalBytes: 2.5 * 1024 * 1024, scriptBytes: 4 * 1024 * 1024 });
 
 /** A bot's code, as its bundle and typecheck take it: its files but its notes (.md) and its pages (ui/, compiled apart). */
 export const codeOf = (files: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
