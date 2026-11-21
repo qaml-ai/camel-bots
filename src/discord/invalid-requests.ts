@@ -37,9 +37,10 @@
  *   the channels, threads or content: one member can't take the bot offline for everyone else.
  * - Traffic that isn't a bot's (guardedFetch, 2026-11-21): sign-ins, installs and the authorizations of bots' own apps
  *   call Discord with an app's client secret or a person's token, outside DiscordRest. Each path is a class of its own
- *   (`who`: web-signin, install, public-install, bot-authorizations, app-secrets, app-lookups, roblox-link), held at
- *   BOT_INVALID_MAX as a bot is, and per `actor` (the person, link or bot whose doing it is) at MEMBER_INVALID_MAX: a
- *   flood of dead codes or a wrong secret on one holds that class or that person, never the node's bots.
+ *   (`who`, GUARDED_CLASSES), held at CLASS_INVALID_MAX, and per `actor` (the person, network, link or bot whose doing
+ *   it is) at CLASS_ACTOR_MAX. Its requests still waiting on Discord's answer count as refused, so a burst sent at once
+ *   can't pass the counts before they come back. A flood of dead codes or wrong secrets on one holds that class or that
+ *   actor; all of them at their ceilings stay under NODE_INVALID_SOFT, so the node's bots go on.
  *
  * Essential: an interaction's responses (routeOf's `interaction`) and what keeps the gateway connected
  * (RequestOptions.essential).
@@ -77,6 +78,17 @@ export const MEMBER_INVALID_MAX = 100;
 export const ROUTE_PER_MEMBER = 10;
 /** Near a ceiling, a bot with this many of its own refused is held first. */
 export const OFFENDER_MIN = 50;
+/** The classes of traffic that aren't a bot's (guardedFetch's `who`), each counted and held apart. */
+export const GUARDED_CLASSES = ["web-signin", "web-refresh", "install", "public-install", "bot-authorizations", "app-secrets", "app-lookups", "roblox-link"] as const;
+export type GuardedClass = (typeof GUARDED_CLASSES)[number];
+/**
+ * One class of traffic that isn't a bot's (guardedFetch): its refusals in the window (with its requests waiting on an
+ * answer), past which it fails at once. Normal traffic has next to none. All GUARDED_CLASSES at it are 480: with the
+ * busiest node's own in the week to 2026-11-12 (about 330), under NODE_INVALID_SOFT.
+ */
+export const CLASS_INVALID_MAX = 60;
+/** The same for one actor of a class: a sixth of the class, so no one person, address, link or bot holds it alone. */
+export const CLASS_ACTOR_MAX = 10;
 /** The other nodes' count, unread for this long (the database out), is none: it can't hold every bot after the fact. */
 const PEERS_FRESH_MS = 3 * 60_000;
 
@@ -114,9 +126,11 @@ export interface RefusalKeys {
 
 /** A request the guard didn't send (above): `scope` says whose count held it, and `refused` is that count. */
 export class DiscordHeldError extends Error {
-  readonly scope: "address" | "bot" | "route" | "member";
-  constructor(route: string, scope: "address" | "bot" | "route" | "member", refused = 0) {
-    super(scope === "member"
+  readonly scope: "address" | "bot" | "route" | "member" | "class";
+  constructor(route: string, scope: "address" | "bot" | "route" | "member" | "class", refused = 0) {
+    super(scope === "class"
+      ? `Discord ${route} not sent: Discord refused or hasn't answered ${refused} requests like it from camelBots in the last ${DISCORD_INVALID_WINDOW_MIN} minutes (sign-ins, installs, apps' secrets), so these wait until those age out. Bots go on`
+      : scope === "member"
       ? `Discord ${route} not sent: Discord refused ${refused} of this bot's requests for what this person did in the last ${DISCORD_INVALID_WINDOW_MIN} minutes (channels it can't use, or what it was asked to post), so the bot does no more in Discord for them until those age out; it goes on for everyone else`
       : scope === "route"
       ? `Discord ${route} not sent: Discord refused ${refused} of this bot's requests like it in the last ${DISCORD_INVALID_WINDOW_MIN} minutes (permissions it lacks there, or people and roles above its own), so it stops asking until those age out: fix what the earlier errors said first`
@@ -162,6 +176,8 @@ let routeWindows = new Map<string, Window>();
 let memberWindows = new Map<string, Window>();
 /** A bot, a route and a person → what of theirs the route counted (ROUTE_PER_MEMBER). */
 let routeMemberWindows = new Map<string, Window>();
+/** guardedFetch's requests waiting on Discord's answer, by class and by class and actor. */
+let waiting = new Map<string, number>();
 /** Discord's refusal as remembered: what the same request is told again, a new error each time (rest.ts). */
 export interface RememberedRefusal {
   method: string;
@@ -310,10 +326,30 @@ export function takeDiscordResponses(): DiscordResponses {
  * rejects with DiscordHeldError before anything is sent, as a network failure rejects, so each caller's handling of
  * one is unchanged. `route` names the call without ids or tokens (`POST /oauth2/token`): it is counted and logged.
  */
-export async function guardedFetch(guard: { who: string; route: string; actor?: string | null }, url: string, init: RequestInit, send: typeof fetch = globalThis.fetch): Promise<Response> {
-  const { who, route } = guard, actor = guard.actor || undefined;
-  discordRoom(route, who, false, actor ? { target: route, route, actor } : undefined);
-  const response = await send(url, init);
+export async function guardedFetch(guard: { who: GuardedClass; route: string; actor?: string | null }, url: string, init: RequestInit, send: typeof fetch = globalThis.fetch): Promise<Response> {
+  const { who, route } = guard, actor = guard.actor || undefined, now = Date.now();
+  const theirs = actor ? `${who}\0${actor}` : undefined;
+  const mine = (bots.get(who)?.count(now) ?? 0) + (waiting.get(who) ?? 0);
+  const its = theirs ? (memberWindows.get(theirs)?.count(now) ?? 0) + (waiting.get(theirs) ?? 0) : 0;
+  if (mine >= CLASS_INVALID_MAX || its >= CLASS_ACTOR_MAX) {
+    counts.botHeld++;
+    limitHit("discord_class_refusals", who, null, mine >= CLASS_INVALID_MAX ? CLASS_INVALID_MAX : CLASS_ACTOR_MAX, now);
+    throw new DiscordHeldError(route, "class", mine >= CLASS_INVALID_MAX ? mine : its);
+  }
+  // The node's and the address's ceilings (and, near them, a class with OFFENDER_MIN of its own).
+  discordRoom(route, who, false, undefined, now);
+  const keys = theirs ? [who, theirs] : [who];
+  for (const key of keys) waiting.set(key, (waiting.get(key) ?? 0) + 1);
+  let response: Response;
+  try {
+    response = await send(url, init);
+  } finally {
+    for (const key of keys) {
+      const left = (waiting.get(key) ?? 1) - 1;
+      if (left > 0) waiting.set(key, left);
+      else waiting.delete(key);
+    }
+  }
   const scope = response.headers.get("x-ratelimit-scope");
   noteDiscordResponse(response.status, scope, route, who);
   if (actor && (response.status === 401 || response.status === 403 || (response.status === 429 && scope !== "shared"))) notePersonRefusal(who, actor);
@@ -328,5 +364,6 @@ export function resetDiscordGuard(): void {
   memberWindows = new Map();
   routeMemberWindows = new Map();
   repeats = new Map();
+  waiting = new Map();
   peers = { n: 0, at: 0 };
 }

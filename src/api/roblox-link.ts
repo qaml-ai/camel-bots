@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto
 import { HostError } from "../discord/index.ts";
 import { guardedFetch } from "../discord/invalid-requests.ts";
 import { cookies } from "./http.ts";
+import { clientNetwork } from "./client-limit.ts";
 import { browserOf } from "../ops/browser.ts";
 import { PAGE_STYLE, escape } from "./install-page.ts";
 import type { Roblox } from "../app/roblox.ts";
@@ -236,12 +237,12 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
 
   /**
    * Discord's code for the step with `nonce`, exchanged for its access token; null (logged) when Discord refused it.
-   * Discord's calls here count for the guard as `roblox-link` (invalid-requests.ts guardedFetch: nobody is known yet),
-   * apart from sign-ins and bots; held, a call fails as Discord not answering does.
+   * Discord's calls here count for the guard as `roblox-link` (invalid-requests.ts guardedFetch), by `network`, the
+   * client's (nobody is known yet), apart from sign-ins and bots; held, a call fails as Discord not answering does.
    */
-  async function discordToken(code: string, nonce: string): Promise<string | null> {
+  async function discordToken(code: string, nonce: string, network: string): Promise<string | null> {
     try {
-      const answer = await guardedFetch({ who: "roblox-link", route: "POST /oauth2/token" }, `${discordApi}/oauth2/token`, {
+      const answer = await guardedFetch({ who: "roblox-link", route: "POST /oauth2/token", actor: network }, `${discordApi}/oauth2/token`, {
         method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
         body: new URLSearchParams({ client_id: config.discord.clientId, client_secret: config.discord.clientSecret, grant_type: "authorization_code", code, redirect_uri: discordRedirect, code_verifier: discordVerifier(nonce) }),
       }, fetch);
@@ -267,7 +268,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     // Finished only in the browser it started in: a link to someone else's finished step never says who this one is.
     if (!startedHere(request, claim.n)) {
       // Its code is spent when it can be, unread (the token is dropped).
-      const spent = reason === null && !!code && await discordToken(code, claim.n) !== null;
+      const spent = reason === null && !!code && await discordToken(code, claim.n, clientNetwork(request)) !== null;
       log("discord_other_browser", { spent, ...browserOf(request.headers.get("user-agent")) });
       // A browser the page knows already (a reload after it finished, say) goes back to its own page.
       return who(request) ? fromCallback(LINK_PATH) : toNotice("again");
@@ -289,10 +290,10 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     }
     type Me = { id?: string; username?: string; global_name?: string | null };
     let me: Me | null = null;
-    const token = await discordToken(code, claim.n);
+    const token = await discordToken(code, claim.n, clientNetwork(request));
     if (token) {
       try {
-        const user = await guardedFetch({ who: "roblox-link", route: "GET /users/@me" }, `${discordApi}/users/@me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }, fetch);
+        const user = await guardedFetch({ who: "roblox-link", route: "GET /users/@me", actor: clientNetwork(request) }, `${discordApi}/users/@me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }, fetch);
         if (user.ok) me = await user.json() as Me;
         if (!me?.id) log("discord_me_failed", { status: user.status });
       } catch (error) {

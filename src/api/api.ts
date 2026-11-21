@@ -756,6 +756,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return await (added.needsChannel ? pickPage(pick) : publicBind(pick, ALL_CHANNELS));
     } catch (error) {
       if (error instanceof ApiError || error instanceof InstallExchangeError) return publicFailed(error.message, error instanceof ApiError ? error.status : 400);
+      // Held by the guard (Discord refused too many installs just now), as on an owner's install.
+      if (error instanceof DiscordHeldError) return publicFailed("Discord is busy right now. Try again in a few minutes.", 503);
       throw error;
     }
   };

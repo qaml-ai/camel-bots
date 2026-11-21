@@ -6,6 +6,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import type { Db } from "../db.ts";
 import { isSnowflake } from "../discord/api.ts";
 import { DiscordHeldError, discordRoom, guardedFetch, noteDiscordResponse, notePersonRefusal } from "../discord/invalid-requests.ts";
+import { clientNetwork } from "./client-limit.ts";
 import type { BotJourney } from "../journey/journey.ts";
 import { emailOf, type MeEmail } from "./contact-email.ts";
 import { ApiError, cookies } from "./http.ts";
@@ -315,12 +316,13 @@ export class Auth {
   }
 
   /**
-   * POST /oauth2/token: a sign-in's code exchanged, or a session's tokens refreshed (`actor`: whose they are). Through
-   * the guard as `web-signin`: a flood of refusals holds sign-ins at 1,000 in ten minutes (one person's refreshes at
-   * 100), before the node's 1,500 would stop the bots; held, it fails as Discord not answering does.
+   * POST /oauth2/token: a sign-in's code exchanged (`web-signin`, by the client's network: nobody is known yet), or a
+   * session's tokens refreshed (`web-refresh`, by whose they are). Through the guard (invalid-requests.ts guardedFetch),
+   * each class apart, so a flood of dead codes never holds signed-in people's refreshes, and neither holds the node's
+   * bots; held, it fails as Discord not answering does.
    */
-  private async token(params: Record<string, string>, client: DiscordSigninClient = this.config, actor?: string): Promise<Tokens> {
-    const response = await guardedFetch({ who: "web-signin", route: "POST /oauth2/token", actor }, `${this.apiBase}/oauth2/token`, {
+  private async token(params: Record<string, string>, client: DiscordSigninClient, guard: { who: "web-signin" | "web-refresh"; actor: string }): Promise<Tokens> {
+    const response = await guardedFetch({ ...guard, route: "POST /oauth2/token" }, `${this.apiBase}/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, ...params }),
@@ -366,7 +368,8 @@ export class Auth {
         device: finished.device, inApp: finished.inApp, startDevice: start?.device ?? null, startInApp: start?.inApp ?? null,
       };
       stage = "token";
-      const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: verifier });
+      const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: verifier }, this.config,
+        { who: "web-signin", actor: clientNetwork(request) });
       stage = "me";
       // A flood of dead tokens must leave people able to sign in.
       const me = await this.discord<DiscordMe>(tokens.access, "/users/@me", { essential: true });
@@ -718,7 +721,7 @@ export class Auth {
       if (!tokens.refresh) throw new ApiError(401, "unauthenticated", "Sign in again");
       const client = refreshClient(this.config, this.config.legacyClient, tokens.clientId);
       if (!client) throw new ApiError(401, "unauthenticated", "Sign in again");
-      tokens = await this.token({ grant_type: "refresh_token", refresh_token: tokens.refresh }, client, session.user.id);
+      tokens = await this.token({ grant_type: "refresh_token", refresh_token: tokens.refresh }, client, { who: "web-refresh", actor: session.user.id });
       sealed = this.encrypt(tokens);
       await this.config.db.query("update sessions set discord_tokens = $2 where id = $1", [session.id, sealed]);
     }

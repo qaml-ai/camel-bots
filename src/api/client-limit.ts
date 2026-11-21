@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { isIPv6 } from "node:net";
 
 /** The most clients a limit keeps in a minute: past it, a new one that minute is refused. */
 const CLIENTS_PER_MINUTE = 10_000;
@@ -39,4 +40,29 @@ export class ClientLimit {
   static retryAfter(now = Date.now()): number {
     return 60 - Math.floor((now % 60_000) / 1000);
   }
+}
+
+/**
+ * The client's address: Cloudflare's CF-Connecting-IP (the load balancer takes connections from Cloudflare's ranges
+ * only, infra/terraform/alb.tf), else the address the load balancer appended last to X-Forwarded-For, else "local".
+ * Its country, as Cloudflare says it, is countryOf's (src/api/signup-context.ts).
+ */
+export function clientIp(request: Request): string {
+  const cloudflare = request.headers.get("cf-connecting-ip")?.trim();
+  if (cloudflare) return cloudflare.slice(0, 64);
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return forwarded ? forwarded.slice(0, 64) : "local";
+}
+
+/**
+ * The client's network, for counting what it does: its IPv6 /64 (a host can change its address within one), else its
+ * address (an IPv4 one written as IPv6, `::ffff:203.0.113.9`, too).
+ */
+export function clientNetwork(request: Request): string {
+  const address = clientIp(request);
+  if (!isIPv6(address) || address.includes(".")) return address;
+  const [head = "", tail = ""] = address.toLowerCase().split("%")[0]!.split("::");
+  const left = head ? head.split(":") : [], right = tail ? tail.split(":") : [];
+  const groups = [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  return `${groups.slice(0, 4).map(group => group.padStart(4, "0")).join(":")}::/64`;
 }
