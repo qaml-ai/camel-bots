@@ -209,8 +209,15 @@ test("installs: one network's refused exchanges hold its installs alone; public 
 });
 
 test("installs: once Discord took the code, reading who installed it is never held for the class", async () => {
-  // The class fills while the exchange is under way (others' refusals): the code is spent, so the read still goes.
-  fake.handler = r => { if (r.path === "/oauth2/token") flood("install"); return installOk(r); };
+  // The class fills while the exchange is under way (others' refusals), and the node passes its soft line: the code is
+  // spent, so the read still goes.
+  fake.handler = r => {
+    if (r.path === "/oauth2/token") {
+      flood("install");
+      for (let i = 0; i < NODE_INVALID_SOFT; i++) noteDiscordResponse(403, null, "POST /channels/:id/messages", `bot-${i % 20}`);
+    }
+    return installOk(r);
+  };
   assert.equal((await install("good", { who: "install", actor: "203.0.113.1" })).installer?.id, "300000000000000001");
   assert.deepEqual(fake.requests.slice(-2).map(r => r.path), ["/oauth2/token", "/users/@me"]);
   // The next install is held before its exchange.
@@ -249,9 +256,10 @@ test("bot authorizations: one bot's refused exchanges hold that bot's alone, fai
     ? form(r.body).get("code") === "dead" ? { status: 401, body: { error: "invalid_client" } } : { body: { access_token: "at", refresh_token: "rt", expires_in: 3600, scope: "identify guilds.join" } }
     : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
   const store = authorizations();
-  for (let i = 0; i < CLASS_ACTOR_MAX; i++) await assert.rejects(store.complete(claimFor("bot-a"), "dead"), (error: AuthorizationError) => error.code === "invalid_client");
+  // Its app's secret was reset: whoever sends its link's callbacks, from wherever, the refusals are the bot's.
+  for (let i = 0; i < CLASS_ACTOR_MAX; i++) await assert.rejects(store.complete(claimFor("bot-a"), "dead", `203.0.113.${i}`), (error: AuthorizationError) => error.code === "invalid_client");
   const before = sent();
-  const held = await store.complete(claimFor("bot-a"), "good").catch(error => error);
+  const held = await store.complete(claimFor("bot-a"), "good", "198.51.100.1").catch(error => error);
   assert.equal(sent(), before, "held before sending");
   const down = await authorizations(closed).complete(claimFor("bot-c"), "good").catch(error => error);
   assert.ok(held instanceof AuthorizationError && down instanceof AuthorizationError);
@@ -259,6 +267,23 @@ test("bot authorizations: one bot's refused exchanges hold that bot's alone, fai
   assert.equal(held.code, "discord");
   // Another bot's go on.
   assert.equal((await store.complete(claimFor("bot-b"), "good")).user.id, "300000000000000001");
+  botsGoOn();
+});
+
+test("bot authorizations: strangers sending a bot's link's callbacks hold their own network, never the bot", async () => {
+  fake.handler = r => r.path === "/oauth2/token"
+    ? form(r.body).get("code") === "junk" ? { status: 400, body: { error: "invalid_grant" }, delayMs: 300 } : { body: { access_token: "at", refresh_token: "rt", expires_in: 3600, scope: "identify guilds.join" } }
+    : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
+  const store = authorizations();
+  // Ten junk codes at once from one network, all waiting on Discord.
+  const junk = Array.from({ length: CLASS_ACTOR_MAX }, () => store.complete(claimFor("bot-a"), "junk", "203.0.113.5").catch(error => error));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const before = sent();
+  // That network's next is held unsent; someone else's on the same bot goes on.
+  await assert.rejects(store.complete(claimFor("bot-a"), "good", "203.0.113.5"), (error: AuthorizationError) => error.code === "discord");
+  assert.equal(sent(), before);
+  assert.equal((await store.complete(claimFor("bot-a"), "good", "198.51.100.7")).user.id, "300000000000000001");
+  assert.ok((await Promise.all(junk)).every(error => error instanceof AuthorizationError && error.code === "invalid_grant"));
   botsGoOn();
 });
 

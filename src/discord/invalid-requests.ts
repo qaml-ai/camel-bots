@@ -325,22 +325,27 @@ export function takeDiscordResponses(): DiscordResponses {
  * (when one is known: the person, link or bot whose doing it is), and Discord's answer counted for both. Held, it
  * rejects with DiscordHeldError before anything is sent, as a network failure rejects, so each caller's handling of
  * one is unchanged. `route` names the call without ids or tokens (`POST /oauth2/token`): it is counted and logged.
+ * `actor` sent it: its requests waiting count toward it. `target`, when a refusal is also another's doing (the bot
+ * whose app's secret Discord refuses, when strangers send its link's callbacks): its refusals count toward it, and
+ * hold it at CLASS_ACTOR_MAX, but others' requests waiting never do, so nobody holds it by sending on its behalf.
  * `issued`: a read with a token Discord has just issued (its exchange passed the guard): only the node's and the
- * address's ceilings hold it, so a hold between the two never leaves a code spent and its answer unread.
+ * address's ceilings hold it, so a hold between the two never leaves a code spent and its answer unread; it waits
+ * among the class's and its actor's as any other.
  */
-export async function guardedFetch(guard: { who: GuardedClass; route: string; actor?: string | null; issued?: boolean }, url: string, init: RequestInit, send: typeof fetch = globalThis.fetch): Promise<Response> {
-  const { who, route, issued = false } = guard, actor = guard.actor || undefined, now = Date.now();
-  const theirs = actor ? `${who}\0${actor}` : undefined;
+export async function guardedFetch(guard: { who: GuardedClass; route: string; actor?: string | null; target?: string | null; issued?: boolean }, url: string, init: RequestInit, send: typeof fetch = globalThis.fetch): Promise<Response> {
+  const { who, route, issued = false } = guard, actor = guard.actor || undefined, target = guard.target || undefined, now = Date.now();
+  const theirs = actor ? `${who}\0${actor}` : undefined, its = target ? `${who}\0${target}` : undefined;
   const mine = (bots.get(who)?.count(now) ?? 0) + (waiting.get(who) ?? 0);
-  const its = theirs ? (memberWindows.get(theirs)?.count(now) ?? 0) + (waiting.get(theirs) ?? 0) : 0;
-  if (!issued && (mine >= CLASS_INVALID_MAX || its >= CLASS_ACTOR_MAX)) {
+  const sender = theirs ? (memberWindows.get(theirs)?.count(now) ?? 0) + (waiting.get(theirs) ?? 0) : 0;
+  const targeted = its ? (memberWindows.get(its)?.count(now) ?? 0) + (waiting.get(its) ?? 0) : 0;
+  if (!issued && (mine >= CLASS_INVALID_MAX || sender >= CLASS_ACTOR_MAX || targeted >= CLASS_ACTOR_MAX)) {
     counts.botHeld++;
     limitHit("discord_class_refusals", who, null, mine >= CLASS_INVALID_MAX ? CLASS_INVALID_MAX : CLASS_ACTOR_MAX, now);
-    throw new DiscordHeldError(route, "class", mine >= CLASS_INVALID_MAX ? mine : its);
+    throw new DiscordHeldError(route, "class", mine >= CLASS_INVALID_MAX ? mine : Math.max(sender, targeted));
   }
-  // The node's and the address's ceilings (and, near them, a class with OFFENDER_MIN of its own).
-  discordRoom(route, who, false, undefined, now);
-  const keys = issued ? [] : theirs ? [who, theirs] : [who];
+  // The node's and the address's ceilings (and, near them, a class with OFFENDER_MIN of its own: never a read issued).
+  discordRoom(route, issued ? undefined : who, false, undefined, now);
+  const keys = theirs ? [who, theirs] : [who];
   for (const key of keys) waiting.set(key, (waiting.get(key) ?? 0) + 1);
   let response: Response;
   try {
@@ -355,7 +360,10 @@ export async function guardedFetch(guard: { who: GuardedClass; route: string; ac
   }
   const scope = response.headers.get("x-ratelimit-scope");
   noteDiscordResponse(response.status, scope, route, who);
-  if (actor && (response.status === 401 || response.status === 403 || (response.status === 429 && scope !== "shared"))) notePersonRefusal(who, actor);
+  if (response.status === 401 || response.status === 403 || (response.status === 429 && scope !== "shared")) {
+    if (actor) notePersonRefusal(who, actor);
+    if (target && target !== actor) notePersonRefusal(who, target);
+  }
   return response;
 }
 

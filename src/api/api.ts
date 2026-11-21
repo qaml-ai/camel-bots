@@ -670,7 +670,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    * app to add them to servers. Their tokens are kept (never shown), and the bot's `authorized` handler runs once, keyed
    * by the link's nonce. Every outcome is a page of its own (they are not signed in to camel bots, nor need to be).
    */
-  const authorized = async (url: URL, claim: AuthorizeClaim): Promise<Response> => {
+  const authorized = async (request: Request, url: URL, claim: AuthorizeClaim): Promise<Response> => {
     const log = (outcome: string, fields: Record<string, unknown> = {}) => console.log(JSON.stringify({ type: "bot_authorized", outcome, bot: claim.b, app: claim.a, ...fields }));
     const page = (ok: boolean, title: string, detail: string, status = ok ? 200 : 400) => installPage({ ok, tab: ok ? "Authorized" : "Not authorized", title, detail, links: [] }, status);
     if (!config.authorizations) return page(false, "This link doesn't work here", "Ask the bot for a new one.", 404);
@@ -684,7 +684,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return page(false, "Not authorized", "Nothing changed. If you meant to allow it, ask the bot for a new link.");
     }
     try {
-      const { user, scopes } = await config.authorizations.store.complete(claim, code);
+      const { user, scopes } = await config.authorizations.store.complete(claim, code, clientNetwork(request));
       const event: AuthorizedEvent = {
         kind: "authorized", bot: claim.b, guild: null, channel: null, at: Date.now(), scopes, ...(claim.d ? { data: claim.d } : {}),
         user: { id: user.id, name: user.global_name ?? user.username, avatar: avatarUrl(user) },
@@ -773,7 +773,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     try { claim = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString("utf8")) : null; } catch {}
     // Someone authorizing a bot's own app (its authorize link), not an install: Discord's screen came back here, as
     // camel's one redirect an own app has.
-    if (claim?.k === "authz") return authorized(url, claim as unknown as AuthorizeClaim);
+    if (claim?.k === "authz") return authorized(request, url, claim as unknown as AuthorizeClaim);
     // camel's Roblox link page's Discord step, from before it moved to the sign-in callback on 2026-11-20: refused as
     // expired, saying to start over (src/api/roblox-link.ts).
     if (claim?.k === "rblx" && config.robloxLink) return config.robloxLink.discordBack(request, url, claim as unknown as RobloxLinkClaim);

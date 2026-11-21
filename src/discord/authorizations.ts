@@ -15,9 +15,10 @@
  * - **Deleting**: with the bot or its app (foreign keys); one whose bot moved to another app at its next use or sweep;
  *   unused for UNUSED_DAYS by `sweep` (revoked on Discord first, best effort); and `forget`.
  * - **The guard** on Discord's refused requests (invalid-requests.ts guardedFetch): the calls here count as
- *   `bot-authorizations`, by bot (its link and its addToServer drive them; the person is unknown until Discord says who
- *   they are), and the sweep's revokes as `authorization-revokes`, so stale ones can't hold the others. A bot whose
- *   app's secret was reset is held alone, never the node's bots; held, a call fails as Discord not answering does.
+ *   `bot-authorizations`, a link's callback by the network it came from (a link's state can be replayed while it
+ *   lasts) with its refusals the bot's too, addToServer's refreshes by bot; and the sweep's revokes as
+ *   `authorization-revokes`, so stale ones can't hold the others. A bot whose app's secret was reset is held alone,
+ *   never the node's bots; held, a call fails as Discord not answering does.
  */
 
 import type { Db } from "../db.ts";
@@ -99,16 +100,18 @@ export class BotAuthorizations {
 
   /**
    * Discord's screen came back with `code` for `claim` (checked and unexpired by the caller): exchange it, read who
-   * they are, and keep their tokens. The bot must still run under that app and ask for `joinServers`.
+   * they are, and keep their tokens. The bot must still run under that app and ask for `joinServers`. `network`: the
+   * client's (clientNetwork), for the guard.
    */
-  async complete(claim: AuthorizeClaim, code: string): Promise<{ user: RawUser; scopes: string[] }> {
+  async complete(claim: AuthorizeClaim, code: string, network?: string): Promise<{ user: RawUser; scopes: string[] }> {
     const { rows: [bot] } = await this.#options.db.query<{ app: string | null; join: boolean | null }>(
       "select app, (manifest->>'joinServers')::boolean as join from discord_bots where bot = $1", [claim.b]);
     if (!bot || bot.app !== claim.a || bot.join !== true) throw new AuthorizationError("This bot doesn't add people to servers any more.", "bot_changed");
-    const answer = await this.#token(claim.b, claim.a, { grant_type: "authorization_code", code, redirect_uri: this.#options.redirectUri });
+    const guard = { who: "bot-authorizations", actor: network ?? null, target: claim.b } as const;
+    const answer = await this.#token(guard, claim.a, { grant_type: "authorization_code", code, redirect_uri: this.#options.redirectUri });
     const scopes = (answer.scope ?? "").split(" ").filter(Boolean);
     if (!answer.access_token || !scopes.includes("guilds.join")) throw new AuthorizationError("Discord didn't give the bot leave to add you to servers. Try the link again and allow it.", "scope_missing");
-    const me = await guardedFetch({ who: "bot-authorizations", route: "GET /users/@me", actor: claim.b, issued: true }, `${this.#api}/users/@me`,
+    const me = await guardedFetch({ ...guard, route: "GET /users/@me", issued: true }, `${this.#api}/users/@me`,
       { headers: { authorization: `Bearer ${answer.access_token}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
     const user = me?.ok ? await me.json() as RawUser : null;
     if (!user?.id) throw new AuthorizationError("Discord didn't say who you are. Try the link again.", "identify_failed");
@@ -139,7 +142,7 @@ export class BotAuthorizations {
     }
     let answer: TokenAnswer;
     try {
-      answer = await this.#token(bot, app, { grant_type: "refresh_token", refresh_token: await this.#options.vault.open(context, row.refresh_token) });
+      answer = await this.#token({ who: "bot-authorizations", actor: bot }, app, { grant_type: "refresh_token", refresh_token: await this.#options.vault.open(context, row.refresh_token) });
     } catch (error) {
       // Revoked, or gone: they authorize again. Anything else (Discord down, a secret reset) leaves it for later.
       if (error instanceof AuthorizationError && error.code === "invalid_grant") {
@@ -186,11 +189,11 @@ export class BotAuthorizations {
       [bot, app, user, scopes, access, refresh, seconds]);
   }
 
-  /** POST /oauth2/token with the app's client secret, for `bot`. A refusal throws AuthorizationError with Discord's error code. */
-  async #token(bot: string, app: Snowflake, form: Record<string, string>): Promise<TokenAnswer> {
+  /** POST /oauth2/token with the app's client secret, as `guard` says. A refusal throws AuthorizationError with Discord's error code. */
+  async #token(guard: { who: "bot-authorizations"; actor: string | null; target?: string }, app: Snowflake, form: Record<string, string>): Promise<TokenAnswer> {
     const secret = await this.#options.apps.clientSecret(app);
     if (!secret) throw new AuthorizationError("The bot's app has no client secret in camel bots any more: its owner adds it again in the bot's Settings.", "needs_client_secret");
-    const response = await guardedFetch({ who: "bot-authorizations", route: "POST /oauth2/token", actor: bot }, `${this.#api}/oauth2/token`, {
+    const response = await guardedFetch({ ...guard, route: "POST /oauth2/token" }, `${this.#api}/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${Buffer.from(`${app}:${secret}`).toString("base64")}` },
       body: new URLSearchParams(form), signal: AbortSignal.timeout(10_000),
