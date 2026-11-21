@@ -396,6 +396,19 @@ export class Drafts {
     return ((await this.runtime.volume(rows[0].draft_volume).info()).seq ?? 0) !== Number(rows[0].saved_seq ?? -1);
   }
 
+  /** Remove one file from the draft if it is still at `version`; returns false on 412 version conflict. */
+  async removeFile(bot: string, path: string, version: number): Promise<boolean> {
+    filePath(path);
+    const volume = await this.volume(bot);
+    try {
+      await reach(() => volume.remove(path, { version }));
+      return true;
+    } catch (error) {
+      if ((error as { status?: number }).status === 412) return false;
+      throw error;
+    }
+  }
+
   /** Delete the bot's volume, when it has one. */
   async remove(bot: string) {
     const { rows } = await this.db.query("select draft_volume from app_bots where bot = $1", [bot]);

@@ -789,8 +789,10 @@ export class Builder {
 
   private async activeV2(owner: string, create = false): Promise<BuilderV2Entry | undefined> {
     let row = await this.ownerRoute(owner);
-    if (!row && create && this.config.v2New && this.config.v2Tenant && !this.v2ByOwner.has(owner)) {
-      row = await this.prepareNewV2(owner, this.config.v2Tenant);
+    if (create && this.config.v2New && this.config.v2Tenant && !this.v2ByOwner.has(owner)) {
+      if (!row || row.runtime === "v1") {
+        row = await this.prepareNewV2(owner, this.config.v2Tenant);
+      }
     }
     if (row?.runtime !== "v2") return undefined;
     return (!row.v2_agent && this.v2ByOwner.get(owner)) || this.v2Entry(this.v2Config(owner, row));
@@ -804,7 +806,7 @@ export class Builder {
     const model = config.v2Model ?? config.model;
     const toolsUrl = new URL(BUILDER_V2_TOOLS_PATH, config.publicUrl).toString();
     const instructions = [
-      "Use open_bot to select the bot's draft. Where the guide refers to files in /bot, use read_draft_file and write_draft_file with their relative paths. Pass the version from the read when writing. The workspace file tools are for /workspace. For features with no callable tool, direct the person to their bot's page in Camel Bots.",
+      "Use open_bot to select the bot's draft. Where the guide refers to files in /bot, use read_draft_file, edit_draft_file, write_draft_file, delete_draft_file, and grep_draft_files with their relative paths. Prefer edit_draft_file for targeted changes to existing files, passing the version from read_draft_file. The workspace file tools (read_file, edit_file, write_file) are ONLY for /workspace, never for bot draft files. For features with no callable tool, direct the person to their bot's page in Camel Bots.",
       withMadeWithSwitch(config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, config.twitch === true, templates), config.madeWithOff === true, "builder"),
     ].join("\n\n");
     const agent = await BuilderV2.provision(tenant, userAgentKey(config.publicUrl, owner), {
@@ -820,7 +822,14 @@ export class Builder {
     // owner lock as v1 setup, so two app nodes always return the same placement.
     return this.forOwner(owner, async sql => {
       const existing = await this.ownerRoute(owner, sql);
-      if (existing) return existing;
+      if (existing && existing.runtime !== "v1") return existing;
+      if (existing?.runtime === "v1") {
+        const { rows: [upgraded] } = await sql.query<BuilderRoute>(`
+          update builder_agents set runtime = 'v2', v2_agent = coalesce(v2_agent, $2), updated_at = now()
+          where owner = $1 and runtime = 'v1'
+          returning runtime, agent, v2_agent`, [owner, agent]);
+        return upgraded!;
+      }
       const { rows: [created] } = await sql.query<BuilderRoute>(`
         insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v2', $2)
         returning runtime, agent, v2_agent`, [owner, agent]);
@@ -2465,10 +2474,14 @@ export class Builder {
     this.v2Tools ??= serveTools(async identity => {
       await this.caller(identity, true);
       const { list_bots, open_bot, read_sdk_reference, read_guide, check, save, versions, read_version_file,
-        list_installs, list_channels, publish_bot, rollback_bot, create_bot, update_bot, use_template } = this.toolset();
+        list_installs, list_channels, publish_bot, rollback_bot, create_bot, update_bot, use_template,
+        preview, preview_ui, preview_data, read_test_server, preview_transcript, logs, failures,
+        label_version, reset_test_data, delete_bot } = this.toolset();
       return recordToolErrors({
         list_bots, open_bot, read_sdk_reference, read_guide, check, save, versions, read_version_file,
         list_installs, list_channels, publish_bot, rollback_bot, create_bot, update_bot,
+        preview, preview_ui, preview_data, read_test_server, preview_transcript, logs, failures,
+        label_version, reset_test_data, delete_bot,
         ...(use_template ? { use_template } : {}),
         read_draft_file: tool({
           description: "Read one source file from the open bot's live draft, with its edit version. Open the bot first. An absent file has content null and version zero.",
@@ -2481,15 +2494,97 @@ export class Builder {
             return { path: args.path, content: draft.files[args.path] ?? null, version: versions[args.path] ?? 0 };
           },
         }),
+        edit_draft_file: tool({
+          description: "Apply targeted exact string replacements to an existing source file in the open bot's live draft without rewriting the whole file. Pass the version from read_draft_file. Provide either oldText + newText, or an edits array of { oldText, newText } applied in order.",
+          input: schema.Object({
+            bot: schema.String(),
+            path: schema.String(),
+            version: schema.Integer({ minimum: 1 }),
+            oldText: schema.Optional(schema.String()),
+            newText: schema.Optional(schema.String()),
+            replaceAll: schema.Optional(schema.Boolean()),
+            edits: schema.Optional(schema.Array(schema.Object({ oldText: schema.String(), newText: schema.String() }), { minItems: 1 })),
+          }),
+          execute: async (args, context) => {
+            const { bot } = await this.openBot(context.identity, args.bot);
+            filePath(args.path);
+            const { draft, versions } = await this.drafts.readVersions(bot.id);
+            if (draft.problems.length) throw new Error("The draft has unreadable files");
+            const current = draft.files[args.path];
+            const currentVersion = versions[args.path] ?? 0;
+            if (current === undefined) throw new Error(`File ${args.path} does not exist in the draft. Use write_draft_file to create it.`);
+            if (currentVersion !== args.version) throw new Error("The draft changed. Read this file again before editing it.");
+            const ops = args.edits?.length
+              ? args.edits
+              : (args.oldText !== undefined && args.newText !== undefined ? [{ oldText: args.oldText, newText: args.newText }] : null);
+            if (!ops) throw new Error("Provide either oldText + newText or a non-empty edits array.");
+            let next = current;
+            for (let i = 0; i < ops.length; i++) {
+              const { oldText, newText } = ops[i]!;
+              if (!oldText) throw new Error(`edits[${i}].oldText must be non-empty.`);
+              const first = next.indexOf(oldText);
+              if (first === -1) throw new Error(`oldText not found in ${args.path}${ops.length > 1 ? ` (edit ${i})` : ""}. Reread the file with read_draft_file and copy the exact text.`);
+              if (args.replaceAll && ops.length === 1) {
+                next = next.split(oldText).join(newText);
+              } else {
+                if (next.indexOf(oldText, first + 1) !== -1) throw new Error(`oldText matched multiple times in ${args.path}${ops.length > 1 ? ` (edit ${i})` : ""}. Include more surrounding lines so it is unique, or pass replaceAll: true.`);
+                next = next.slice(0, first) + newText + next.slice(first + oldText.length);
+              }
+            }
+            const result = await this.drafts.write(bot.id, [{ path: args.path, content: next, version: args.version }]);
+            if (!result.written.length) throw new Error("The draft changed. Read this file again before editing it.");
+            return { path: args.path, edited: true, version: args.version + 1 };
+          },
+        }),
         write_draft_file: tool({
-          description: "Write a source file in the open bot's live draft. Use the version from read_draft_file to avoid overwriting concurrent edits.",
+          description: "Create or overwrite a source file in the open bot's live draft. Prefer edit_draft_file for targeted changes to existing files. Use the version from read_draft_file (0 for a new file) to avoid overwriting concurrent edits.",
           input: schema.Object({ bot: schema.String(), path: schema.String(), content: schema.String(), version: schema.Integer({ minimum: 0 }) }),
           execute: async (args, context) => {
             const { bot } = await this.openBot(context.identity, args.bot);
             const { path, content, version } = args;
             const result = await this.drafts.write(bot.id, [{ path, content, version }]);
             if (!result.written.length) throw new Error("The draft changed. Read this file again before editing it.");
-            return { path, written: true };
+            return { path, written: true, version: version + 1 };
+          },
+        }),
+        delete_draft_file: tool({
+          description: "Delete a source file from the open bot's live draft. Pass the version from read_draft_file.",
+          input: schema.Object({ bot: schema.String(), path: schema.String(), version: schema.Integer({ minimum: 1 }) }),
+          execute: async (args, context) => {
+            const { bot } = await this.openBot(context.identity, args.bot);
+            const removed = await this.drafts.removeFile(bot.id, args.path, args.version);
+            if (!removed) throw new Error("The draft changed. Read this file again before deleting it.");
+            return { path: args.path, deleted: true };
+          },
+        }),
+        grep_draft_files: tool({
+          description: "Search source files in the open bot's live draft for a regular expression or text substring. Returns matching file paths, 1-based line numbers, and line text.",
+          input: schema.Object({
+            bot: schema.String(),
+            pattern: schema.String({ minLength: 1 }),
+            pathPrefix: schema.Optional(schema.String()),
+            maxMatches: schema.Optional(schema.Integer({ minimum: 1, maximum: 200 })),
+          }),
+          execute: async (args, context) => {
+            const { bot } = await this.openBot(context.identity, args.bot);
+            const draft = await this.drafts.read(bot.id);
+            if (draft.problems.length) throw new Error("The draft has unreadable files");
+            let re: RegExp;
+            try { re = new RegExp(args.pattern, "i"); } catch { re = new RegExp(args.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"); }
+            const limit = args.maxMatches ?? 50;
+            const prefix = args.pathPrefix?.replace(/^\//, "") ?? "";
+            const matches: Array<{ path: string; line: number; text: string }> = [];
+            for (const path of Object.keys(draft.files).sort()) {
+              if (prefix && !path.startsWith(prefix)) continue;
+              const lines = draft.files[path]!.split("\n");
+              for (let i = 0; i < lines.length; i++) {
+                if (re.test(lines[i]!)) {
+                  matches.push({ path, line: i + 1, text: lines[i]!.slice(0, 300) });
+                  if (matches.length >= limit) return { matches, truncated: true };
+                }
+              }
+            }
+            return { matches, truncated: false };
           },
         }),
       }, this.config.db);
