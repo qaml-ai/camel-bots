@@ -136,7 +136,7 @@ export class BuilderHealer {
         for (const input of inputs) {
           const args = input.detail.arguments;
           let publish = input.kind === "approval" && String(input.detail.tool).replace(/^bot__/, "") === "publish_bot"
-            && args?.bot === a.bot && args?.version === undefined && input.detail.source === "bot"
+            && args?.bot === a.bot && args?.version == null && input.detail.source === "bot"
             && !activity.chatted && activity.version === a.version;
           if (input.kind === "approval" && String(input.detail.tool).replace(/^bot__/, "") === "publish_bot"
             && args?.bot === a.bot && (activity.chatted || activity.version !== a.version)) {

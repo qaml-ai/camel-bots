@@ -828,3 +828,106 @@ test("a browser poll distinguishes disconnect, early EOF, failed open and its ow
     });
   }
 });
+
+test("v2 builder tools omit version on publish_bot and tolerate strict-mode null and blank optional args", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
+  const bot = "b0000000000000099";
+  const released: Array<{ bot: string; version: number | undefined; user: string | undefined; label: string | undefined }> = [];
+  const updates: Array<Record<string, unknown>> = [];
+  const previewCalls: Array<{ sql: string | undefined; opts: Record<string, unknown> }> = [];
+  const builder = new Builder({
+    db,
+    bots: {
+      release: async (id: string, version?: number, user?: string, _healBase?: number, label?: string) => {
+        released.push({ bot: id, version, user, label });
+        return { version: released.length + 1 };
+      },
+      listVersions: async () => released.map((_, i) => ({ version: i + 2, released: true })),
+      webhooks: { list: async () => [] },
+      get: async () => ({
+        id: bot, name: "quiz", status: "draft", avatarEmoji: "🎲", description: "Updated", voice: "rachel",
+        releasedVersion: 1, bindings: [], app: { id: "1558517178225918054", name: "QuizApp", status: "ready" },
+      }),
+      permissions: async () => 0n,
+      update: async (_owner: string, _id: string, patch: Record<string, unknown>) => { updates.push(patch); },
+      previewData: async (_owner: string, _id: string, sql?: string, opts: Record<string, unknown> = {}) => {
+        previewCalls.push({ sql, opts });
+        return { tables: [] };
+      },
+    } as never,
+    apps: {
+      botGuilds: async () => [{ id: "1548747155605299250", name: "Test Server" }],
+    } as never,
+    auth: {} as never, credits: {} as never, publicUrl,
+    camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: runtime.fetch },
+    v2Tenant: config,
+  });
+  await db.query("insert into users (id, name) values ($1, 'Strict owner')", [config.owner]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'quiz')", [bot]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, config.owner]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent, open_bot) values ($1, $2, '', 'v2', $2, $3)", [config.owner, config.agentId, bot]);
+
+  const rpc = async (method: string, params?: Record<string, unknown>, claims?: Record<string, unknown>) => {
+    const token = await runtime.token({
+      agent: config.agentId, subject: config.owner, actor: config.owner,
+      tenant: config.tenantId, context: { builder: "user" },
+    }, toolsUrl, claims ? { claims } : undefined);
+    const response = await builder.toolServerV2(new Request(toolsUrl, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...(params ? { params } : {}) }),
+    }));
+    return response.json() as Promise<{ result?: { tools?: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>; isError?: boolean; content?: Array<{ text: string }> }; error?: unknown }>;
+  };
+
+  // Schema check: v2 publish_bot has no `version` property and allows null on optional fields.
+  const listed = await rpc("tools/list");
+  const byName = new Map(listed.result!.tools!.map(t => [t.name, t.inputSchema.properties]));
+  const pubProps = byName.get("publish_bot")!;
+  assert.equal("version" in pubProps, false, "v2 publish_bot must not expose version");
+  const allowsNull = (prop: unknown) => Array.isArray((prop as { anyOf?: unknown[] })?.anyOf) &&
+    (prop as { anyOf: Array<{ type?: string }> }).anyOf.some(branch => branch.type === "null");
+  assert.equal(allowsNull(pubProps.summary), true);
+  assert.equal(allowsNull(pubProps.label), true);
+  assert.equal(allowsNull(byName.get("list_channels")!.guild), true);
+  assert.equal(allowsNull(byName.get("preview_data")!.server), true);
+  assert.equal(allowsNull(byName.get("update_bot")!.paused), true);
+  assert.equal(allowsNull(byName.get("update_bot")!.resumeSchedule), true);
+  assert.equal(allowsNull(byName.get("preview_transcript")!.before), true);
+
+  // publish_bot with blank label "" and with null label/summary both release saved code (version: undefined, label: undefined).
+  const approval = { approval: { input: "in_pub", by: { id: config.owner }, at: Date.now() } };
+  const pubBlank = await rpc("tools/call", { name: "publish_bot", arguments: { bot, summary: "Fix commands", label: "" }, _meta: { "agent-runtime/idempotencyKey": "pub-blank" } }, approval);
+  assert.notEqual(pubBlank.result?.isError, true, JSON.stringify(pubBlank));
+  const pubNull = await rpc("tools/call", { name: "publish_bot", arguments: { bot, summary: null, label: null }, _meta: { "agent-runtime/idempotencyKey": "pub-null" } }, approval);
+  assert.notEqual(pubNull.result?.isError, true, JSON.stringify(pubNull));
+  assert.deepEqual(released, [
+    { bot, version: undefined, user: config.owner, label: undefined },
+    { bot, version: undefined, user: config.owner, label: undefined },
+  ]);
+
+  // list_channels with guild: "" or guild: null lists servers cleanly instead of failing.
+  for (const guild of ["", null]) {
+    const ch = await rpc("tools/call", { name: "list_channels", arguments: { bot, guild } });
+    assert.notEqual(ch.result?.isError, true, JSON.stringify(ch));
+    assert.match(ch.result!.content![0]!.text, /Test Server/);
+  }
+
+  // preview_data with blank/null server & sql reads default test tables without throwing.
+  for (const args of [{ bot, sql: "", server: "", shared: false }, { bot, sql: null, server: null, shared: null }]) {
+    const pd = await rpc("tools/call", { name: "preview_data", arguments: args });
+    assert.notEqual(pd.result?.isError, true, JSON.stringify(pd));
+  }
+  assert.deepEqual(previewCalls, [{ sql: undefined, opts: {} }, { sql: undefined, opts: {} }]);
+
+  // update_bot with blank strings and paused: null only changes the non-empty field.
+  const upd = await rpc("tools/call", {
+    name: "update_bot",
+    arguments: { bot, name: "", emoji: "", description: "Updated", paused: null, resumeSchedule: "", voice: "" },
+  });
+  assert.notEqual(upd.result?.isError, true, JSON.stringify(upd));
+  assert.equal(updates.length, 1);
+  assert.deepEqual(Object.fromEntries(Object.entries(updates[0]!).filter(([, v]) => v !== undefined)), { description: "Updated" });
+});

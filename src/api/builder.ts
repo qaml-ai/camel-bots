@@ -2474,9 +2474,10 @@ export class Builder {
     this.v2Tools ??= serveTools(async identity => {
       await this.caller(identity, true);
       const { list_bots, open_bot, read_sdk_reference, read_guide, check, save, versions, read_version_file,
-        list_installs, list_channels, publish_bot, rollback_bot, create_bot, update_bot, use_template,
+        list_installs, list_channels, rollback_bot, create_bot, update_bot, use_template,
         preview, preview_ui, preview_data, read_test_server, preview_transcript, logs, failures,
         label_version, reset_test_data, delete_bot } = this.toolset();
+      const publish_bot = this.publishBotTool(false);
       return recordToolErrors({
         list_bots, open_bot, read_sdk_reference, read_guide, check, save, versions, read_version_file,
         list_installs, list_channels, publish_bot, rollback_bot, create_bot, update_bot,
@@ -2500,10 +2501,10 @@ export class Builder {
             bot: schema.String(),
             path: schema.String(),
             version: schema.Integer({ minimum: 1 }),
-            oldText: schema.Optional(schema.String()),
-            newText: schema.Optional(schema.String()),
-            replaceAll: schema.Optional(schema.Boolean()),
-            edits: schema.Optional(schema.Array(schema.Object({ oldText: schema.String(), newText: schema.String() }), { minItems: 1 })),
+            oldText: nullable(schema.String()),
+            newText: nullable(schema.String()),
+            replaceAll: nullable(schema.Boolean()),
+            edits: nullable(schema.Array(schema.Object({ oldText: schema.String(), newText: schema.String() }), { minItems: 1 })),
           }),
           execute: async (args, context) => {
             const { bot } = await this.openBot(context.identity, args.bot);
@@ -2516,7 +2517,7 @@ export class Builder {
             if (currentVersion !== args.version) throw new Error("The draft changed. Read this file again before editing it.");
             const ops = args.edits?.length
               ? args.edits
-              : (args.oldText !== undefined && args.newText !== undefined ? [{ oldText: args.oldText, newText: args.newText }] : null);
+              : (args.oldText != null && args.newText != null ? [{ oldText: args.oldText, newText: args.newText }] : null);
             if (!ops) throw new Error("Provide either oldText + newText or a non-empty edits array.");
             let next = current;
             for (let i = 0; i < ops.length; i++) {
@@ -2562,8 +2563,8 @@ export class Builder {
           input: schema.Object({
             bot: schema.String(),
             pattern: schema.String({ minLength: 1 }),
-            pathPrefix: schema.Optional(schema.String()),
-            maxMatches: schema.Optional(schema.Integer({ minimum: 1, maximum: 200 })),
+            pathPrefix: nullable(schema.String()),
+            maxMatches: nullable(schema.Integer({ minimum: 1, maximum: 200 })),
           }),
           execute: async (args, context) => {
             const { bot } = await this.openBot(context.identity, args.bot);
@@ -2572,7 +2573,7 @@ export class Builder {
             let re: RegExp;
             try { re = new RegExp(args.pattern, "i"); } catch { re = new RegExp(args.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"); }
             const limit = args.maxMatches ?? 50;
-            const prefix = args.pathPrefix?.replace(/^\//, "") ?? "";
+            const prefix = optionalText(args.pathPrefix)?.replace(/^\//, "") ?? "";
             const matches: Array<{ path: string; line: number; text: string }> = [];
             for (const path of Object.keys(draft.files).sort()) {
               if (prefix && !path.startsWith(prefix)) continue;
@@ -3684,7 +3685,7 @@ export class Builder {
       // In parts: camelRun cuts a tool's result at 32,000 characters, and the whole .d.ts is twice that (src/api/sdk-reference.ts).
       read_sdk_reference: tool({
         description: `The bot SDK's types in full, in ${SDK_PARTS} parts: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx, ctx.discord (the Discord interface) and ctx.voice (Voice)), plus @camel/ui page props. The page compiler checks ui/*.tsx; check typechecks backend code. Read every part (part: 1 to ${SDK_PARTS}) before writing a bot's code; each starts with what every part holds.`,
-        input: schema.Object({ part: schema.Optional(schema.Number({ description: `Which part, 1 to ${SDK_PARTS} (1 by default)` })) }),
+        input: schema.Object({ part: nullable(schema.Number({ description: `Which part, 1 to ${SDK_PARTS} (1 by default)` })) }),
         // The .d.ts's own text, not a JSON string of it.
         resultFormat: "content",
         execute: async (args, context) => {
@@ -3797,32 +3798,36 @@ export class Builder {
         timeoutMs: 120_000,
         input: schema.Object({
           bot,
-          page: schema.Optional(schema.String()),
-          as: schema.Optional(schema.Union([schema.Literal("owner"), schema.Literal("manager"), schema.Literal("member")])),
+          page: nullable(schema.String()),
+          as: nullable(schema.Union([schema.Literal("owner"), schema.Literal("manager"), schema.Literal("member")])),
         }),
-        execute: async ({ bot: ref, ...input }, context) => {
+        execute: async ({ bot: ref, page, as }, context) => {
           const { owner, bot: found } = await this.openBot(context.identity, ref);
           await this.requireOwnTestServer(owner, found.id);
           const { rows: [person] } = await db.query<{ id: string; name: string }>("select id, name from users where id = $1", [owner]);
           const draft = await this.drafts.read(found.id);
-          return { bot: found, ...await bots.previewUi(person, found.id, input, draft) };
+          const pageName = optionalText(page);
+          return { bot: found, ...await bots.previewUi(person, found.id, { ...(pageName ? { page: pageName } : {}), ...(as ? { as } : {}) }, draft) };
         },
       }),
       preview_data: tool({
         description: "Read a bot's test data (its preview database, what its previews saved): without sql, its tables, their columns and row counts; with sql, what one SELECT finds (200 rows at most). Nothing is changed.",
         input: schema.Object({
           bot,
-          sql: schema.Optional(schema.String({ description: "One SELECT (or WITH … SELECT) statement" })),
-          server: schema.Optional(schema.String({ description: "With storage: \"server\", the id of the server whose database to read; the shared database's answer lists them (servers)." })),
-          shared: schema.Optional(schema.Boolean({ description: "With storage: \"server\", true reads the shared database; without a selector, read the current test server." })),
+          sql: nullable(schema.String({ description: "One SELECT (or WITH … SELECT) statement; pass null to list tables" })),
+          server: nullable(schema.String({ description: "With storage: \"server\", the id of the server whose database to read; the shared database's answer lists them (servers); pass null for the current test server" })),
+          shared: nullable(schema.Boolean({ description: "With storage: \"server\", true reads the shared database; without a selector, read the current test server." })),
         }),
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const found = await this.actorBot(actor, args.bot);
-          await this.requireOwnServer(found.id, args.server);
-          const picked = args.server !== undefined || args.shared === true;
+          const server = optionalText(args.server);
+          const sql = optionalText(args.sql);
+          const shared = args.shared === true;
+          await this.requireOwnServer(found.id, server);
+          const picked = server !== undefined || shared;
           if (!picked) await this.requireOwnTestServer(actor.owner, found.id);
-          const data = await bots.previewData(actor.owner, found.id, args.sql, { ...(args.server !== undefined ? { server: args.server } : {}), ...(args.shared ? { shared: true } : {}), ...(picked ? { draft: await this.drafts.read(found.id) } : {}) });
+          const data = await bots.previewData(actor.owner, found.id, sql, { ...(server !== undefined ? { server } : {}), ...(shared ? { shared: true } : {}), ...(picked ? { draft: await this.drafts.read(found.id) } : {}) });
           if ("servers" in data && data.servers) {
             const { rows: others } = await db.query(`select guild from unnest($2::text[]) as servers(guild)
               where ${otherServerSql("$1", "servers.guild")}`, [found.id, data.servers]);
@@ -3895,15 +3900,15 @@ export class Builder {
         description: "A bot's test channel, newest last, and the schedules and alarms the bot set there: what the person and you ran there (messages, commands, clicks; [saved code] is the person's, [draft] yours), what the bot did, errors and logs. Pass before (a run's #) for older runs.",
         input: schema.Object({
           bot,
-          before: schema.Optional(schema.Number({ description: "Only runs before this one (#)" })),
-          limit: schema.Optional(schema.Number({ description: `How many runs (at most ${TRANSCRIPT_LIMIT}; default 20)` })),
+          before: nullable(schema.Number({ description: "Only runs before this one (#); pass null for the latest runs" })),
+          limit: nullable(schema.Number({ description: `How many runs (at most ${TRANSCRIPT_LIMIT}; default 20)` })),
         }),
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const { owner } = actor;
           const found = await this.actorBot(actor, args.bot);
           const limit = Math.max(1, Math.min(TRANSCRIPT_LIMIT, Math.floor(args.limit ?? 20)));
-          const [{ lines, more }, schedules] = await Promise.all([bots.runs.transcript(found.id, limit, args.before), bots.previewSchedules(owner, found.id)]);
+          const [{ lines, more }, schedules] = await Promise.all([bots.runs.transcript(found.id, limit, args.before ?? undefined), bots.previewSchedules(owner, found.id)]);
           return {
             bot: found, runs: lines.length ? lines.join("\n") : "(nothing run in its test channel yet)", ...(more ? { more: "older runs: pass before" } : {}),
             ...(schedules.length ? { schedules: schedules.map(entry => ({ name: entry.name, kind: entry.kind, ...(entry.every !== undefined ? { every: entry.every } : {}), next: new Date(entry.nextAt).toISOString(), ...(entry.auto ? { goesOffByItself: true } : {}) })) } : {}),
@@ -3980,24 +3985,25 @@ export class Builder {
         description: `Make a new bot from the template, and open it. On the camel app give \`name\` (its slash command: 1-32 lowercase letters, digits, - or _, not one of the person's other bots' names, nor a well-known bot's like mee6, Discord's or Camel's own: Discord's rules don't allow it, so ask for a different one); under one of the person's own Discord apps give \`app\` instead (list_apps: ready, and running no other bot), and it is named after the app.${templates ? " `templates`: it starts from those (use_template's), when the request matches them." : ""} Then build it as asked.`,
         input: schema.Object({
           description: schema.String({ description: "What it does, in a sentence (at most 100 characters)" }),
-          name: schema.Optional(schema.String({ description: "On the camel app: its name" })),
-          emoji: schema.Optional(schema.String({ description: "Its emoji, like 🎲" })),
-          app: schema.Optional(schema.String({ description: "Only under one of the person's own Discord apps: the app's id (list_apps). Leave it out for a bot on the camel app" })),
-          ...(templates ? { templates: schema.Optional(templateList) } : {}),
+          name: nullable(schema.String({ description: "On the camel app: its name; pass null when using app" })),
+          emoji: nullable(schema.String({ description: "Its emoji, like 🎲; pass null for default" })),
+          app: nullable(schema.String({ description: "Only under one of the person's own Discord apps: the app's id (list_apps). Pass null (or leave out) for a bot on the camel app" })),
+          ...(templates ? { templates: nullable(templateList) } : {}),
         }),
         // Its templates are up to about 160 files written to camelRun, as use_template's are.
         ...(templates ? { timeoutMs: 120_000 } : {}),
         execute: async (args, context) => {
           const caller = await this.caller(context.identity);
           // Ids checked before the bot is made: a wrong one makes no bot.
-          const asked = templates ? templateIds((args as { templates?: string[] }).templates ?? []) : [];
+          const asked = templates ? templateIds((args as { templates?: string[] | null }).templates ?? []) : [];
           const unknown = asked.filter(id => !catalog.some(entry => entry.id === id));
           if (unknown.length) throw new Error(`templates: no ${unknown.map(id => `"${id}"`).join(", ")}; the templates are ${catalog.map(entry => entry.id).join(", ")}`);
           // A model that means a camel-app bot sometimes puts its name (or "camel", "null") in `app`, and resends the same
           // call whatever the error says (2026-10-14 eval: up to 391 times; #361, DeepSeek 1017: 17 times, then it told
           // the person the platform was broken). So the call is taken as meant: an own app's name is that app, a
           // placeholder is no app, and a bot's name is its name on camel's app. The answer says how it was read (`read`).
-          let app = args.app, name = args.name, read: string | undefined;
+          let app = optionalText(args.app), name = optionalText(args.name), read: string | undefined;
+          const emoji = args.emoji ?? undefined;
           if (app !== undefined && !/^\d{15,21}$/.test(app)) {
             const given = app.trim();
             const own = given && this.config.apps ? (await this.config.apps.list(caller.owner)).find(entry => entry.name.toLowerCase() === given.toLowerCase()) : undefined;
@@ -4020,7 +4026,7 @@ export class Builder {
             name = await bots.freeName(caller.owner, nameFromDescription(args.description));
             read = `no name or app was given: it is on camel's app, named ${name} from its description (update_bot renames it)`;
           }
-          const input = parsed(S.CreateBot, { name, description: args.description, avatarEmoji: args.emoji, appId: app });
+          const input = parsed(S.CreateBot, { name, description: args.description, avatarEmoji: emoji, appId: app });
           // Made once per call (camelRun calls again with the same key after a lost connection), and kept as soon as it
           // is; then opened, outside that: a bot made and not opened is answered as such, not made again. Made outside the
           // owner's lock (its Discord calls take a while); only opening it takes the lock.
@@ -4055,42 +4061,48 @@ export class Builder {
         description: "Change a bot's settings: its name, emoji or description, its voice in voice calls, or pause or resume it. On the camel app `name` is its name (its slash command). Under its own Discord app its name comes from the app's: `name` renames the app on Discord (2-32 characters; Discord allows about two renames an hour), and the bot's name follows. A new name can't be a well-known bot's or Discord's own: ask for a different one.",
         input: schema.Object({
           bot,
-          name: schema.Optional(schema.String()),
-          emoji: schema.Optional(schema.String()),
-          description: schema.Optional(schema.String({ description: "What it does, in a sentence (at most 100 characters)" })),
-          paused: schema.Optional(schema.Boolean({ description: "true: it stops answering; false: it answers again and resumes all paused schedules" })),
-          resumeSchedule: schema.Optional(schema.String({ description: "Name of one automatically paused schedule to resume. A release resumes all of them." })),
-          voice: schema.Optional(schema.String({ description: `Its voice in voice calls (the person hears and picks them in its Settings → Voice): ${BOT_VOICES.map(voice => `${voice.id} (${voice.gender}, ${voice.description.toLowerCase()})`).join(", ")}. ctx.voice.join's voice wins over it. For an accent, say it in the persona or ctx.voice.join's style` })),
+          name: nullable(schema.String()),
+          emoji: nullable(schema.String()),
+          description: nullable(schema.String({ description: "What it does, in a sentence (at most 100 characters)" })),
+          paused: nullable(schema.Boolean({ description: "true: it stops answering; false: it answers again and resumes all paused schedules; pass null to leave unchanged" })),
+          resumeSchedule: nullable(schema.String({ description: "Name of one automatically paused schedule to resume. A release resumes all of them." })),
+          voice: nullable(schema.String({ description: `Its voice in voice calls (the person hears and picks them in its Settings → Voice): ${BOT_VOICES.map(voice => `${voice.id} (${voice.gender}, ${voice.description.toLowerCase()})`).join(", ")}. ctx.voice.join's voice wins over it. For an accent, say it in the persona or ctx.voice.join's style` })),
         }),
         execute: async (args, context) => {
           const caller = await this.caller(context.identity);
           const { owner } = caller;
           const found = await this.botFor(owner, args.bot);
+          const name = optionalText(args.name);
+          const emoji = optionalText(args.emoji);
+          const description = optionalText(args.description);
+          const paused = args.paused ?? undefined;
+          const resumeSchedule = optionalText(args.resumeSchedule);
+          const voice = optionalText(args.voice);
           const app = (await db.query("select app from discord_bots where bot = $1", [found.id])).rows[0]?.app as string | null;
           // A new emoji is its picture (in place of an uploaded one) on its own colour: the colour picked for the old one
           // could make it another of the person's bots' picture. Its emoji as it is changes nothing.
-          const emojiChanges = args.emoji !== undefined && args.emoji !== (await db.query("select avatar_emoji from app_bots where bot = $1", [found.id])).rows[0]?.avatar_emoji;
+          const emojiChanges = emoji !== undefined && emoji !== (await db.query("select avatar_emoji from app_bots where bot = $1", [found.id])).rows[0]?.avatar_emoji;
           const patch = parsed(S.UpdateBot, {
-            ...(app ? {} : { name: args.name }), description: args.description, paused: args.paused, resumeSchedule: args.resumeSchedule, voice: args.voice,
-            ...(emojiChanges ? { avatarEmoji: args.emoji, avatarColor: null } : {}),
+            ...(app ? {} : { name }), description, paused, resumeSchedule, voice,
+            ...(emojiChanges ? { avatarEmoji: emoji, avatarColor: null } : {}),
           });
-          const changed = [...(args.resumeSchedule !== undefined ? ["resumeSchedule"] : []), ...(args.name !== undefined ? ["name"] : []), ...(args.emoji !== undefined ? ["emoji"] : []), ...(args.description !== undefined ? ["description"] : []), ...(args.paused !== undefined ? ["paused"] : []), ...(args.voice !== undefined ? ["voice"] : [])];
+          const changed = [...(resumeSchedule !== undefined ? ["resumeSchedule"] : []), ...(name !== undefined ? ["name"] : []), ...(emoji !== undefined ? ["emoji"] : []), ...(description !== undefined ? ["description"] : []), ...(paused !== undefined ? ["paused"] : []), ...(voice !== undefined ? ["voice"] : [])];
           if (!changed.length) throw new Error("Nothing to change: pass name, emoji, description, voice, paused or resumeSchedule");
           // On Camel's app its picture is one, in Camel and in its look in Discord; an emoji there is drawn by the web
           // app, which camel-builder can't do, so with a look it's the person's to pick (in Settings, both change).
           if (!app && emojiChanges && await bots.profiles.get(found.id)) {
             throw new Error(`${found.name} has a look in Discord, and camel-builder can't draw an emoji as its picture there, so Camel and Discord would show different pictures. Ask the person to pick the emoji in ${found.name}'s Settings → Picture (that changes both), or to send a picture for set_bot_profile.`);
           }
-          if (app && args.name !== undefined) {
+          if (app && name !== undefined) {
             await this.ownerOnly(owner, found, "rename its Discord app");
             await this.notFromManager(context.identity, caller, "rename its Discord app");
-            await bots.updateApp(owner, app, { name: args.name });
+            await bots.updateApp(owner, app, { name });
           }
           if (Object.values(patch).some(value => value !== undefined)) {
             try { await bots.update(owner, found.id, patch); }
             catch (error) {
               // Discord took the app's new name already: say so, with what didn't change.
-              if (app && args.name !== undefined) throw new Error(`The app is renamed "${args.name}" on Discord, and the bot's name follows it, but the rest didn't change: ${(error as Error).message}`);
+              if (app && name !== undefined) throw new Error(`The app is renamed "${name}" on Discord, and the bot's name follows it, but the rest didn't change: ${(error as Error).message}`);
               throw error;
             }
           }
@@ -4163,13 +4175,14 @@ export class Builder {
         description: "Start a bot's preview database afresh: later previews begin with no data, the person's too (their test channel shows the reset). The live database is untouched: a live table keeps the columns it was made with, so a reset never fixes a live \"no such column\".",
         input: schema.Object({
           bot,
-          server: schema.Optional(schema.String({ description: "With storage: \"server\", empty only this server's database (its id); without it, all test data is reset." })),
+          server: nullable(schema.String({ description: "With storage: \"server\", empty only this server's database (its id); pass null (or omit) to reset all test data." })),
         }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
-          await this.requireOwnServer(found.id, args.server);
-          if (args.server !== undefined) return { bot: found, server: args.server, ...await bots.resetPreviewServer(owner, found.id, args.server, await this.drafts.read(found.id)) };
+          const server = optionalText(args.server);
+          await this.requireOwnServer(found.id, server);
+          if (server !== undefined) return { bot: found, server, ...await bots.resetPreviewServer(owner, found.id, server, await this.drafts.read(found.id)) };
           await bots.resetPreview(owner, found.id, "builder");
           return { bot: found, reset: true };
         },
@@ -4204,33 +4217,35 @@ export class Builder {
       }),
       list_installs: tool({
         description: "Where the person's bots are in Discord: for each (or `bot`), the servers it is in, whether its app is in each (appInServer; null when Discord couldn't say), and its channels there (`allChannels`: it hears every channel there), and on the camel app its `look` there when a profile is involved (set_bot_profile: which bot's look the server shows, why, whether Discord took it, and `withLook`: whose look still shows there once this bot has one). A released bot with no servers isn't in Discord yet: request_install adds it.",
-        input: schema.Object({ bot: schema.Optional(bot) }),
+        input: schema.Object({ bot: nullable(bot) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
-          return { bots: await this.installs(owner, args.bot === undefined ? undefined : (await this.botFor(owner, args.bot)).id) };
+          const ref = optionalText(args.bot);
+          return { bots: await this.installs(owner, ref === undefined ? undefined : (await this.botFor(owner, ref)).id) };
         },
       }),
       list_channels: tool({
         description: "For a bot under the person's own Discord app: the servers that app is in (with `invite`, the link that adds the app to another server), and with `guild`, that server's text channels, then its voice channels (`voice: true`: in one, the bot is in its text chat), each with whether the bot is in it. Then add_channel.",
-        input: schema.Object({ bot, guild: schema.Optional(schema.String({ description: "A server's id (from this tool without it)" })) }),
+        input: schema.Object({ bot, guild: nullable(schema.String({ description: "A server's id (from this tool without it); pass null to list servers" })) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
-          const found = await this.ownAppBot(owner, args.bot, args.guild);
+          const guild = optionalText(args.guild);
+          const found = await this.ownAppBot(owner, args.bot, guild);
           const permissions = await this.config.bots.permissions(found.id, "own");
           const invite = appInstallUrl(found.app.id, undefined, permissions);
-          if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: (await this.appsOn().botGuilds(found.appOwner, found.app.id)).filter(guild => !found.bindings.some(binding => binding.other && binding.guildId === guild.id)), ...otherServersOf(found) };
-          if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
-          const here = found.bindings.filter(binding => binding.guildId === args.guild);
+          if (guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: (await this.appsOn().botGuilds(found.appOwner, found.app.id)).filter(server => !found.bindings.some(binding => binding.other && binding.guildId === server.id)), ...otherServersOf(found) };
+          if (!/^\d{15,21}$/.test(guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
+          const here = found.bindings.filter(binding => binding.guildId === guild);
           const all = here.some(binding => binding.allChannels);
           const bound = new Set(here.map(binding => binding.channelId));
           let channels: Awaited<ReturnType<Bots["channels"]>>;
-          try { channels = await this.config.bots.channels(args.guild, found.id, { voice: true }); }
+          try { channels = await this.config.bots.channels(guild, found.id, { voice: true }); }
           catch (error) {
-            if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, permissions)} with the person to add it, then call this again`);
+            if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, guild, permissions)} with the person to add it, then call this again`);
             throw error;
           }
           return {
-            bot: { id: found.id, name: found.name }, guild: args.guild, ...(all ? { allChannels: true } : {}), channels: channels.map(channel => ({ ...channel, botIsIn: all || bound.has(channel.id) })),
+            bot: { id: found.id, name: found.name }, guild, ...(all ? { allChannels: true } : {}), channels: channels.map(channel => ({ ...channel, botIsIn: all || bound.has(channel.id) })),
             note: `Private channels ${found.app.name} can't view aren't listed (Discord hides them from it). To add the bot to one, the person opens that channel's settings in Discord, then Permissions, and allows View Channel and Send Messages for ${found.app.name}; then call this again.`,
           };
         },
@@ -4479,46 +4494,7 @@ export class Builder {
 
       // What can't be undone waits for the person's click: camelRun shows them the call in a card, and calls again with
       // their approval (the definition's approval policy). They take the bot's id. Each acts once per call.
-      publish_bot: tool({
-        description: "Release a bot: a new version from its saved code (or `version`, an earlier one, again), which then runs in its servers. The person approves it in a card that shows this call, so call it rather than asking in words; don't call it again after a decline. Takes the bot's id (list_bots). The draft's unsaved changes are not in it (unsavedDraft says when there are: save first).",
-        input: schema.Object({
-          bot: botId,
-          version: schema.Optional(schema.Integer({ description: "An earlier version to release again; by default a new one from the saved code", minimum: 1 })),
-          summary: schema.Optional(schema.String({ description: "What changed, for the person's card: a sentence", maxLength: 200 })),
-          label: schema.Optional(schema.String({ description: "A label for it beside its number, only when the person names one (\"1.1\", \"2.0\"): letters, digits, . - _ +, not only digits; unique per bot", maxLength: 20 })),
-        }),
-        needsApproval: true,
-        // A release bundles and typechecks the bot: as long as a preview may take.
-        timeoutMs: 120_000,
-        execute: async (args, context) => {
-          const caller = await this.approvedCaller(context.identity);
-          const found = await this.botById(caller.owner, args.bot);
-          return this.once(context, caller, "publish_bot",
-            async () => {
-              const heal = await healPublishAttempt(this.config.db, caller.agent, context.identity?.requestId, found.id);
-              let released;
-              try {
-                if (heal && (heal.state !== "prompted" || heal.chatted || args.version !== undefined)) throw new Error("The owner returned or the heal changed its publish target");
-                released = await bots.release(found.id, args.version, caller.owner, heal?.version, args.label);
-              } catch (error) {
-                if (heal) await failHealPublish(this.config.db, heal.id, found.id, clipError(error, 200));
-                throw error;
-              }
-              const { version, warnings } = released;
-              return { bot: found, version, ...(warnings ? { warnings } : {}) };
-            },
-            // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
-            async kept => {
-              await recordHealPublish(this.config.db, caller.agent, context.identity?.requestId, kept.bot.id, kept.version);
-              const webhooks = await bots.webhooks.list(kept.bot.id);
-              return {
-                bot: kept.bot, ...(webhooks.length ? { webhooks } : {}), version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
-                ...(kept.warnings ? { warnings: kept.warnings } : {}), ...(await this.placement(caller.owner, kept.bot.id, context.identity?.requestId)),
-                ...(await this.addToMyApps(kept.bot.id)),
-              };
-            });
-        },
-      }),
+      publish_bot: this.publishBotTool(true),
       rollback_bot: tool({
         description: "Roll a bot back: release a new version made from an earlier one's code (history only grows), and make that code its saved code and its draft. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots).",
         input: schema.Object({ bot: botId, version: schema.Integer({ description: "The version to go back to (versions)", minimum: 1 }) }),
@@ -4590,7 +4566,73 @@ export class Builder {
       }),
     };
   }
+  /**
+   * Release a bot: always from its saved code on v2 (where strict-mode schemas otherwise force models to pass
+   * `version: 1` and revert bots to v1; rollback_bot handles restoring earlier versions), and with optional nullable
+   * `version` on v1. Blank or null `label` is treated as omitted.
+   */
+  private publishBotTool(allowVersion: boolean) {
+    const { bots } = this.config;
+    const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
+    return tool({
+      description: allowVersion
+        ? "Release a bot: a new version from its saved code (or `version`, an earlier one, again), which then runs in its servers. The person approves it in a card that shows this call, so call it rather than asking in words; don't call it again after a decline. Takes the bot's id (list_bots). The draft's unsaved changes are not in it (unsavedDraft says when there are: save first)."
+        : "Release a bot: make and publish a new version from its saved code, which then runs in its servers (to restore an earlier version, use rollback_bot). The person approves it in a card that shows this call, so call it rather than asking in words; don't call it again after a decline. Takes the bot's id (list_bots). The draft's unsaved changes are not in it (unsavedDraft says when there are: save first).",
+      input: schema.Object({
+        bot: botId,
+        ...(allowVersion ? { version: nullable(schema.Integer({ description: "An earlier version to release again; pass null (or omit) to publish a new version from the saved code", minimum: 1 })) } : {}),
+        summary: nullable(schema.String({ description: "What changed, for the person's card: a sentence; pass null when none", maxLength: 200 })),
+        label: nullable(schema.String({ description: "A label for it beside its number, only when the person names one (\"1.1\", \"2.0\"): letters, digits, . - _ +, not only digits; unique per bot; pass null when none", maxLength: 20 })),
+      }),
+      needsApproval: true,
+      // A release bundles and typechecks the bot: as long as a preview may take.
+      timeoutMs: 120_000,
+      execute: async (args, context) => {
+        const caller = await this.approvedCaller(context.identity);
+        const found = await this.botById(caller.owner, args.bot);
+        const version = allowVersion ? (args as { version?: number | null }).version ?? undefined : undefined;
+        const label = optionalText(args.label);
+        return this.once(context, caller, "publish_bot",
+          async () => {
+            const heal = await healPublishAttempt(this.config.db, caller.agent, context.identity?.requestId, found.id);
+            let released;
+            try {
+              if (heal && (heal.state !== "prompted" || heal.chatted || version !== undefined)) throw new Error("The owner returned or the heal changed its publish target");
+              released = await bots.release(found.id, version, caller.owner, heal?.version, label);
+            } catch (error) {
+              if (heal) await failHealPublish(this.config.db, heal.id, found.id, clipError(error, 200));
+              throw error;
+            }
+            const { version: releasedVersion, warnings } = released;
+            return { bot: found, version: releasedVersion, ...(warnings ? { warnings } : {}) };
+          },
+          // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
+          async kept => {
+            await recordHealPublish(this.config.db, caller.agent, context.identity?.requestId, kept.bot.id, kept.version);
+            const webhooks = await bots.webhooks.list(kept.bot.id);
+            return {
+              bot: kept.bot, ...(webhooks.length ? { webhooks } : {}), version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
+              ...(kept.warnings ? { warnings: kept.warnings } : {}), ...(await this.placement(caller.owner, kept.bot.id, context.identity?.requestId)),
+              ...(await this.addToMyApps(kept.bot.id)),
+            };
+          });
+      },
+    });
+  }
 }
+
+/** Optional parameter that also accepts null, for strict-schema models (e.g. Azure OpenAI) that require every property. */
+const nullable = <T extends Parameters<typeof schema.Union>[0][number]>(inner: T) => {
+  const description = (inner as { description?: unknown }).description;
+  return schema.Optional(schema.Union([inner, schema.Null()], ...(typeof description === "string" ? [{ description }] : [])));
+};
+
+/** Treat null, undefined, and blank strings as omitted for optional string tool parameters. */
+const optionalText = (value: string | null | undefined): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+};
 
 /** The API's names for what the tools call `emoji` and `app`. */
 const ARGUMENT_NAMES: Record<string, string> = { avatarEmoji: "emoji", appId: "app" };
