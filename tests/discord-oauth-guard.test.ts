@@ -133,7 +133,8 @@ function signinAuth(apiBase: string) {
     return { id, user: { id: `user-${id}`, name: id, avatarUrl: null } };
   };
   const finish = (code: string, address?: string) => auth.finish(new URL(`https://bots.test/auth/discord/callback?state=${"s".repeat(32)}&code=${code}`),
-    new Request("https://bots.test/auth/discord/callback", { headers: address ? { "cf-connecting-ip": address } : {} })).catch(error => error as SigninError);
+    new Request("https://bots.test/auth/discord/callback", { headers: address ? { "cf-connecting-ip": address } : {} }))
+    .then((): SigninError => assert.fail("it signed in"), error => error as SigninError);
   return { auth, session, finish };
 }
 
