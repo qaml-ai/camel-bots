@@ -115,7 +115,10 @@ test("legacy workers keep their definition and tools while new work goes to mana
     assert.match(refused.value, /not a placeholder/);
   }
   const agents = new Agents({ apiKey: camelRun.apiKey, url: camelRun.url, fetch: camelRun.fetch });
-  const workers = new BotWorkers({ db, agents, publicUrl, toolsUrl: tools, tenantId: async () => "test", call: async () => undefined });
+  const workers = new BotWorkers({
+    db, agents, publicUrl, toolsUrl: tools, tenantId: async () => "test", call: async () => undefined,
+    v2Url: `${camelRun.url}/v2`, v2ApiKey: camelRun.apiKey, v2Fetch: camelRun.fetch,
+  });
   diceWorker = await workers.ensure(USERS.ana.id, dice, agents.runtime.volume(await draftVolume(dice)));
   await db.query("insert into bot_workers (bot, owner, agent, started_at) values ($1,$2,$3,now() - interval '1 minute')", [dice, USERS.ana.id, diceWorker]);
   assert.equal(camelRun.definitions.get(workerDefinitionKey(publicUrl))!.fields.systemPrompt, WORKER_INSTRUCTIONS);

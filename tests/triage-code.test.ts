@@ -126,7 +126,7 @@ test("the script: access is added only when asked, kept on later runs, taken awa
   const publicUrl = "https://script.code.example";
   const key = triageKey(publicUrl);
   const servers = () => camelRun.definitions.get(key)!.fields.mcpServers as Array<Record<string, any>>;
-  const saves = () => camelRun.calls.filter(entry => entry.method === "POST" && entry.path === "/v1/definitions" && entry.headers["idempotency-key"] === key).map(entry => (JSON.parse(entry.text).mcpServers as Array<{ name: string }>).map(server => server.name).join("+"));
+  const saves = () => camelRun.calls.filter(entry => entry.method === "PUT" && entry.path === `/v2/definitions/${encodeURIComponent(key)}`).map(entry => (JSON.parse(entry.text).mcpServers as Array<{ name: string }>).map(server => server.name).join("+"));
   const first = await setupTriage({ camelRun: runtimeConfig, publicUrl });
   assert.equal(first.github, "off");
   assert.deepEqual(servers().map(server => server.name), ["triage"]);
@@ -150,9 +150,10 @@ test("the script: access is added only when asked, kept on later runs, taken awa
   const fresh = "https://fresh.code.example";
   const made = await setupTriage({ camelRun: runtimeConfig, publicUrl: fresh, github: "add" });
   assert.deepEqual({ github: made.github, created: made.agent.created, revision: made.definition.revision }, { github: "added", created: true, revision: 2 });
-  const order = camelRun.calls.filter(entry => entry.method === "POST" && (entry.path === "/v1/agents" || entry.path === "/v1/definitions") && entry.headers["idempotency-key"] === triageKey(fresh))
-    .map(entry => entry.path === "/v1/agents" ? "agent" : (JSON.parse(entry.text).mcpServers as unknown[]).length === 2 ? "definition with github" : "definition");
-  assert.deepEqual(order, ["definition", "agent", "definition with github"]);
+  const freshKey = encodeURIComponent(triageKey(fresh));
+  const order = camelRun.calls.filter(entry => entry.method === "PUT" && (entry.path === `/v2/agents/${freshKey}` || entry.path === `/v2/definitions/${freshKey}`))
+    .map(entry => entry.path.startsWith("/v2/agents/") ? "agent" : (JSON.parse(entry.text).mcpServers as unknown[]).length === 2 ? "definition with github" : "definition");
+  assert.deepEqual(order, ["definition", "agent", "definition with github", "agent"]);
 
   // The command line: no token is asked for, and one left in the environment is said to be ignored and goes nowhere.
   const script = new URL("../scripts/triage-agent.ts", import.meta.url).pathname;

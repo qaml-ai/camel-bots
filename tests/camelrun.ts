@@ -915,7 +915,10 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
         const generation = generations.get(key) ?? 0;
         const id = `client_${sha1(generation ? `${key}#${generation}` : key)}`;
         if (!workspaces.has(workspaceOf(id))) workspaces.set(workspaceOf(id), { seq: 0, files: new Map(), snapshots: new Map() });
-        const mounts: FakeMount[] = [{ volumeId: workspaceOf(id), path: "/workspace", mode: "rw" }];
+        const mounts: FakeMount[] = [
+          { volumeId: workspaceOf(id), path: "/workspace", mode: "rw" },
+          ...(typeof body?.repoId === "string" && volumes.has(body.repoId) ? [{ volumeId: body.repoId, path: "/bot", mode: "rw" as const }] : []),
+        ];
         const limitUsd = typeof body?.spendLimitUsd === "number" ? body.spendLimitUsd : body?.spendLimit?.usd;
         const agent: FakeAgent = {
           id, key, body: normalized, mounts, dataCollection: body?.dataCollection, prompts: [], inputs: [], requests: new Map(), events: [],
@@ -966,10 +969,6 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
         const requestId = String(body?.idempotencyKey ?? body?.requestId ?? `run_${randomBytes(6).toString("hex")}`);
         const known = agent.prompts.find(prompt => prompt.requestId === requestId);
         if (known) return [200, { id: requestId, idempotencyKey: requestId, agentId: agent.id, status: "running", usage: { costUsd: 0 } }];
-        const bucket = body?.bucket ?? agent.bucket ?? agent.body?.bucket ?? "default";
-        const payer = typeof body?.endUser === "string" ? body.endUser : agent.body?.subject;
-        const left = creditLeft(payer, bucket);
-        if (left !== null && left <= 0) return creditRefusal(payer, bucket);
         supersede(agent);
         agent.prompts.push({ text, requestId, ...(body?.actor ? { actor: body.actor } : {}), ...(body?.whileRunning ? { whileRunning: body.whileRunning } : {}) });
         agent.requests.set(requestId, { id: requestId, state: "running", prompt: text });

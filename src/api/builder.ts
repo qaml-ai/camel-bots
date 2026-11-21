@@ -832,7 +832,9 @@ export class Builder {
     ].join("\n\n");
     const slug = definitionKey(config.publicUrl);
     const body = {
+      name: "camel-builder",
       instructions,
+      ...DATA_POLICY,
       // MONEY: v2 builders have no agent cap; LocalEndUserCredits enforces per-run spendLimitUsd.
       spendLimitUsd: 0,
       ...(model ? { model } : {}),
@@ -932,26 +934,19 @@ export class Builder {
       if (row?.runtime === "hold") throw builderMoving();
       const id = encodeURIComponent(row?.agent ?? originalBuilder);
       if (row?.runtime !== "v2") {
-        const noticeBody = await body(sql);
-        await this.operatorCall("POST", `/v2/agents/${id}/runs`, {
-          prompt: noticeBody.text,
-          idempotencyKey: requestId,
-          whileRunning: "queue",
-          wait: false,
-          ...(noticeBody.from?.id ? { actor: noticeBody.from.id } : {}),
-        }, LOCKED_CALL_MS, "give camel-builder the manager agent's answer");
+        await this.operatorCall("POST", `/v1/agents/${id}/prompt`, { ...await body(sql), requestId }, LOCKED_CALL_MS, "give camel-builder the manager agent's answer");
         return;
       }
       const destination = new BuilderV2(this.v2Config(owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits);
       const signal = AbortSignal.timeout(LOCKED_CALL_MS);
       if (row.agent !== destination.config.agentId) {
         // A legacy prompt may have committed before the app recorded delivery and the builder moved.
-        const receipt = await this.operatorCall("GET", `/v2/agents/${id}/runs/${encodeURIComponent(requestId)}?by=idempotency-key`, undefined,
+        const receipt = await this.operatorCall("GET", `/v1/agents/${id}/requests/${encodeURIComponent(requestId)}`, undefined,
           LOCKED_CALL_MS, "check the manager answer's previous delivery", 1).catch((error: { status?: number; refusal?: string }) => {
-          if (error.status === 404) return undefined;
+          if (error.status === 404 && error.refusal === "Unknown request") return undefined;
           throw new ApiError(503, "builder_notice_receipt_unavailable", "Could not verify the manager answer's previous delivery");
-        }) as { id?: string; idempotencyKey?: string; method?: string } | undefined;
-        if (receipt?.idempotencyKey === requestId || (receipt?.id === requestId && receipt.method === "prompt")) return;
+        }) as RequestRecord | undefined;
+        if (receipt?.id === requestId && receipt.method === "prompt") return;
         if (receipt !== undefined) throw new ApiError(503, "builder_notice_receipt_unavailable", "Invalid manager answer delivery receipt");
       }
       const { text } = await body(sql);
@@ -1326,7 +1321,8 @@ export class Builder {
     // it is made: runs camelRun starts itself (a queued message, a worker's result, an answered card) spend from the
     // agent's bucket, and `default` has no allowance. camelRun limits that bucket: no spend limit of its own.
     const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner, bucket: BUILDER_BUCKET });
-    await this.operatorCall("PATCH", `/v2/agents/${encodeURIComponent(session.id)}/configuration`,
+    // Legacy v1 builder agent fallback (unused when v2Tenant is active).
+    await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`,
       { bucket: BUILDER_BUCKET, spendLimit: null, ...language ? { language } : hadLanguage ? { language: null } : {} }, INPUTS_CALL_MS, "set the agent's credit bucket and language");
     return this.forOwner(owner, async sql => {
       const route = await this.ownerRoute(owner, sql);
@@ -1431,8 +1427,8 @@ export class Builder {
    * own retries and waits would hold the lock, and its connection, for up to a minute).
    */
   private readonly lockedMounts: MountsApi = {
-    mounts: agentId => this.agents.runtime.mounts(agentId),
-    setMounts: (agentId, mounts) => this.agents.runtime.setMounts(agentId, mounts),
+    mounts: agentId => this.lockedCall("GET", `/v1/agents/${encodeURIComponent(agentId)}/mounts`) as Promise<Mount[]>,
+    setMounts: (agentId, mounts) => this.lockedCall("PUT", `/v1/agents/${encodeURIComponent(agentId)}/mounts`, { mounts }) as Promise<Mount[]>,
   };
 
   private lockedCall(method: string, path: string, body?: unknown): Promise<unknown> {
@@ -1959,11 +1955,8 @@ export class Builder {
   async pendingInputs(agent: string): Promise<AgentInput[]> {
     const v2 = await this.v2ForAgent(agent);
     if (v2) return v2.pendingInputs();
-    try {
-      const answer = await this.operatorCall("GET", `/v2/agents/${encodeURIComponent(agent)}/inputs?state=pending`, undefined, INPUTS_CALL_MS, "list the agent's questions") as AgentInput[] | { runs?: Array<{ pendingInputs?: AgentInput[] }> };
-      if (Array.isArray(answer)) return answer;
-      return (answer?.runs ?? []).flatMap(run => run.pendingInputs ?? []);
-    } catch (error) {
+    try { return await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/inputs?state=pending`, undefined, INPUTS_CALL_MS, "list the agent's questions") as AgentInput[]; }
+    catch (error) {
       if ((error as { status?: number }).status === 404) return [];
       throw error;
     }
@@ -1980,7 +1973,7 @@ export class Builder {
       if (v2.config.owner !== from.id) throw notFound();
       return v2.answer(input, answer);
     }
-    return await this.operatorCall("POST", `/v2/agents/${encodeURIComponent(agent)}/inputs/${encodeURIComponent(input)}`, { ...answer, from }, INPUTS_CALL_MS, "answer the agent's question") as { input: AgentInput };
+    return await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(agent)}/inputs/${encodeURIComponent(input)}`, { ...answer, from }, INPUTS_CALL_MS, "answer the agent's question") as { input: AgentInput };
   }
 
   /**
@@ -2214,7 +2207,7 @@ export class Builder {
     if (v2) { await v2.client.abort(); return; }
     const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
     if (!row) return;
-    try { await this.operatorCall("POST", `/v2/agents/${encodeURIComponent(row.agent)}/abort`, {}, INPUTS_CALL_MS, "stop camel-builder's turn"); }
+    try { await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(row.agent)}/abort`, {}, INPUTS_CALL_MS, "stop camel-builder's turn"); }
     catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
   }
 
@@ -2817,7 +2810,7 @@ export class Builder {
     } else {
       if (!request || !identity?.agent) return;
       for (let hops = 0; request.startsWith("resume_") && hops < 5; hops++) {
-        const record = await this.operatorCall("GET", `/v2/agents/${encodeURIComponent(identity.agent)}/runs/${encodeURIComponent(request)}?by=idempotency-key`, undefined, INPUTS_CALL_MS, "read camel-builder's run")
+        const record = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(identity.agent)}/requests/${encodeURIComponent(request)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run")
           .catch(() => null) as RequestRecord | null;
         if (!record?.suspension) break;
         request = record.suspension;

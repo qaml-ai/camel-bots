@@ -3,7 +3,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { BUILDER_BUCKET, type EndUserCredits } from "../app/credits.ts";
 import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, v2RecordFromRun, type BuilderV2Tenant, type V2Run } from "../app/builder-v2.ts";
-import { CamelRunError, type RequestRecord } from "../app/camelrun.ts";
+import { CamelRunError, DATA_POLICY, type RequestRecord } from "../app/camelrun.ts";
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
 import { guideDoc, withoutTemplates } from "./guides.ts";
@@ -243,7 +243,9 @@ export class BotManagers {
     const slug = managerDefinitionKey(publicUrl);
     const toolsUrl = this.config.managerToolsUrl ?? new URL(BUILDER_V2_MANAGER_TOOLS_PATH, publicUrl).toString();
     await this.v2Call("PUT", `/definitions/${encodeURIComponent(slug)}`, {
+      name: "camel-bot-manager",
       instructions: managerV2Instructions(this.config.templates !== false),
+      ...DATA_POLICY,
       ...(model ? { model } : {}),
       spendLimitUsd: 0,
       builtins: ["files", "human", "web_search", "web_fetch"],

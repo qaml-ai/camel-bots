@@ -148,6 +148,10 @@ export class CamelRun {
   private readonly config: CamelRunConfig;
   constructor(config: CamelRunConfig) { this.config = config; }
 
+  private get useV2(): boolean {
+    return !!this.config.v2;
+  }
+
   private get v2Origin(): string {
     if (this.config.v2 && "url" in this.config.v2 && this.config.v2.url) {
       return this.config.v2.url.replace(/\/+$/, "").replace(/\/v2$/, "");
@@ -184,12 +188,12 @@ export class CamelRun {
     return body as T;
   }
 
-  /** Scan redrawn image bytes (`POST /v2/moderations/images`). */
+  /** Scan redrawn image bytes (`POST /v2/moderations/images` when v2 is configured). */
   moderateImage(bytes: Uint8Array, contentType: "image/jpeg" | "image/png", signal: AbortSignal): Promise<unknown> {
-    return this.call<unknown>("POST", "/v2/moderations/images", { bytes, headers: { "content-type": contentType }, signal });
+    return this.call<unknown>("POST", this.useV2 ? "/v2/moderations/images" : "/v1/moderations/images", { bytes, headers: { "content-type": contentType }, signal });
   }
 
-  /** Start a run (`POST /v2/agents/:id/runs`). */
+  /** Start a run (`POST /v2/agents/:id/runs` when v2 is configured). */
   async prompt(agentId: string, input: {
     text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string>;
     bucket?: string;
@@ -197,6 +201,12 @@ export class CamelRun {
   }, signal?: AbortSignal) {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) return builder.prompt(input, signal);
+    if (!this.useV2) {
+      const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
+      return (await this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, {
+        body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}),
+      }))!;
+    }
     const run = await this.call<V2Run>("POST", `/v2/agents/${encodeURIComponent(agentId)}/runs`, {
       body: {
         prompt: input.text,
@@ -211,32 +221,37 @@ export class CamelRun {
     return v2RecordFromRun(run!, input.requestId);
   }
 
-  /** Fresh provider voice catalog (`GET /v2/voices/search`). */
+  /** Fresh provider voice catalog (`GET /v2/voices/search` when v2 is configured). */
   async searchVoices(input: { provider: VoiceProvider; q?: string; category?: string; limit?: number }): Promise<{ voices: LibraryVoice[] }> {
     const query = new URLSearchParams({ provider: input.provider, q: input.q ?? "", limit: String(input.limit ?? 10), ...(input.category ? { category: input.category } : {}) });
-    return (await this.call<{ voices: LibraryVoice[] }>("GET", `/v2/voices/search?${query}`, { signal: AbortSignal.timeout(20_000) }))!;
+    return (await this.call<{ voices: LibraryVoice[] }>("GET", `${this.useV2 ? "/v2" : "/v1"}/voices/search?${query}`, { signal: AbortSignal.timeout(20_000) }))!;
   }
 
-  /** The tenant the API key belongs to (`GET /v2/me`). */
+  /** The tenant the API key belongs to (`GET /v2/me` when v2 is configured). */
   async tenant(signal?: AbortSignal): Promise<string> {
-    const me = (await this.call<{ tenant?: string; tenantId?: string }>("GET", "/v2/me", { ...(signal ? { signal } : {}) }))!;
+    const me = (await this.call<{ tenant?: string; tenantId?: string }>("GET", this.useV2 ? "/v2/me" : "/v1/me", { ...(signal ? { signal } : {}) }))!;
     return me.tenant ?? me.tenantId!;
   }
 
-  /** The id of the agent made with `key`, or null when there is none (`GET /v2/agents/:key`). */
+  /** The id of the agent made with `key`, or null when there is none (`GET /v2/agents/:key` when v2 is configured). */
   async agentId(key: string, signal?: AbortSignal): Promise<string | null> {
-    return (await this.call<{ id: string }>("GET", `/v2/agents/${encodeURIComponent(key)}`, { ok404: true, ...(signal ? { signal } : {}) }))?.id ?? null;
+    const path = this.useV2 ? `/v2/agents/${encodeURIComponent(key)}` : `/v1/agents/${encodeURIComponent(key)}/credentials`;
+    return (await this.call<{ id: string }>("GET", path, { ok404: true, ...(signal ? { signal } : {}) }))?.id ?? null;
   }
 
-  /** The definition slug of the agent, or null (`GET /v2/agents/:id`). */
+  /** The definition slug/id of the agent, or null (`GET /v2/agents/:id` when v2 is configured). */
   async agentDefinition(agentId: string, signal?: AbortSignal): Promise<string | null> {
-    const agent = await this.call<{ definition?: string | { id?: string } | null }>("GET", `/v2/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) });
+    const agent = await this.call<{ definition?: string | { id?: string } | null }>("GET", `${this.useV2 ? "/v2" : "/v1"}/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) });
     if (!agent?.definition) return null;
     return typeof agent.definition === "string" ? agent.definition : agent.definition.id ?? null;
   }
 
-  /** Set the agent's spend limit (`PATCH /v2/agents/:id/spend-limit`). */
+  /** Set the agent's spend limit (`PATCH /v2/agents/:id/spend-limit` when v2 is configured). */
   async setSpendLimit(agentId: string, usd: number, signal?: AbortSignal): Promise<void> {
+    if (!this.useV2) {
+      await this.call("PATCH", `/v1/agents/${encodeURIComponent(agentId)}/configuration`, { body: { spendLimit: { usd } }, ...(signal ? { signal } : {}) });
+      return;
+    }
     const current = await this.call<{ spendLimitUsd?: number }>("GET", `/v2/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) });
     if (!current) return;
     await this.call("PATCH", `/v2/agents/${encodeURIComponent(agentId)}/spend-limit`, {
@@ -245,38 +260,56 @@ export class CamelRun {
     });
   }
 
-  /** Update an agent's spend limit when requested via `configure`. */
+  /** Update an agent's configuration (`PATCH /v2/agents/:id/spend-limit` when v2 is configured). */
   async configure(agentId: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
+    if (!this.useV2) {
+      await this.call("PATCH", `/v1/agents/${encodeURIComponent(agentId)}/configuration`, { body, ...(signal ? { signal } : {}) });
+      return;
+    }
     const limit = body.spendLimit as { usd?: number } | null | undefined;
     if (limit !== undefined) {
       await this.setSpendLimit(agentId, limit === null ? 0 : Number(limit.usd ?? 0), signal);
     }
   }
 
-  /** Deprecated v1 end-user credit endpoints (replaced by LocalEndUserCredits in Postgres). */
-  async endUser(_id: string, _buckets: string[], _signal?: AbortSignal): Promise<EndUser> {
-    throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+  /** End-user credit endpoints: retired on v2 (replaced by LocalEndUserCredits in Postgres); kept only when v2 is unset for legacy tests. */
+  async endUser(id: string, buckets: string[], signal?: AbortSignal): Promise<EndUser> {
+    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+    const query = buckets.length ? `?buckets=${buckets.map(encodeURIComponent).join(",")}` : "";
+    return (await this.call<EndUser>("GET", `/v1/end-users/${encodeURIComponent(id)}${query}`, signal ? { signal } : {}))!;
   }
-  async endUserSettings(_body: Record<string, unknown>): Promise<void> {
-    throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+  async endUserSettings(body: Record<string, unknown>): Promise<void> {
+    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+    await this.call("PUT", "/v1/end-user-settings", { body, signal: AbortSignal.timeout(15_000) });
   }
-  async endUserAllowances(_id: string, _allowances: Record<string, number | null>, _sharedAllowances: Record<string, number | null> = {}): Promise<void> {
-    throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+  async endUserAllowances(id: string, allowances: Record<string, number | null>, sharedAllowances: Record<string, number | null> = {}): Promise<void> {
+    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+    await this.call("PATCH", `/v1/end-users/${encodeURIComponent(id)}`, { body: { allowances, sharedAllowances }, signal: AbortSignal.timeout(15_000) });
   }
-  async endUserEntry(_id: string, _body: { kind: "grant" | "refund" | "adjustment" | "spend"; amount: number; key: string; reference?: string; description?: string; metadata?: Record<string, unknown>; expiresAt?: number | Date; lot?: string }): Promise<{ entry: EndUserLedgerEntry; replayed: boolean }> {
-    throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+  async endUserEntry(id: string, body: { kind: "grant" | "refund" | "adjustment" | "spend"; amount: number; key: string; reference?: string; description?: string; metadata?: Record<string, unknown>; expiresAt?: number | Date; lot?: string }): Promise<{ entry: EndUserLedgerEntry; replayed: boolean }> {
+    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+    const expiresAt = body.expiresAt instanceof Date ? body.expiresAt.getTime() : body.expiresAt;
+    return (await this.call<{ entry: EndUserLedgerEntry; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/entries`, { body: { ...body, ...(expiresAt === undefined ? {} : { expiresAt }) } }))!;
   }
-  async markLot(_id: string, _body: { key: string; amount: number; expiresAt: number }): Promise<{ lot: EndUserLot; replayed: boolean }> {
-    throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+  async markLot(id: string, body: { key: string; amount: number; expiresAt: number }): Promise<{ lot: EndUserLot; replayed: boolean }> {
+    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+    return (await this.call<{ lot: EndUserLot; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/lots`, { body }))!;
   }
-  async endUserUsage(_id: string, _query: { from: number; to: number; step: "hour" | "day"; bucket?: string }): Promise<EndUserUsage> {
-    throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+  async endUserUsage(id: string, query: { from: number; to: number; step: "hour" | "day"; bucket?: string }): Promise<EndUserUsage> {
+    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
+    const params = new URLSearchParams({ from: String(query.from), to: String(query.to), step: query.step, ...(query.bucket ? { bucket: query.bucket } : {}) });
+    return (await this.call<EndUserUsage>("GET", `/v1/end-users/${encodeURIComponent(id)}/usage?${params}`))!;
   }
 
-  /** A request's record, waiting up to `wait` seconds for a running one to settle (`GET /v2/agents/:id/runs/:key?by=idempotency-key`). */
+  /** A request's record, waiting up to `wait` seconds for a running one to settle. */
   async request(agentId: string, requestId: string, wait = 0, signal?: AbortSignal): Promise<RequestRecord> {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) return builder.request(requestId, wait, signal);
+    if (!this.useV2) {
+      return (await this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}${wait ? `?wait=${wait}` : ""}`, {
+        ...(signal ? { signal } : {}),
+      }))!;
+    }
     const deadline = Date.now() + wait * 1000;
     for (;;) {
       const run = (await this.call<V2Run>("GET", `/v2/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(requestId)}?by=idempotency-key`, {
@@ -298,16 +331,31 @@ export class CamelRun {
         throw error;
       }
     }
+    if (!this.useV2) {
+      return this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}`, { ok404: true, ...(signal ? { signal } : {}) });
+    }
     const run = await this.call<V2Run>("GET", `/v2/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(requestId)}?by=idempotency-key`, {
       ok404: true, ...(signal ? { signal } : {}),
     });
     return run ? v2RecordFromRun(run, requestId) : null;
   }
 
-  /** The agent's events after `cursor` (`GET /v2/agents/:id/events`). */
-  async events(agentId: string, cursor: string | null, wait: number, signal?: AbortSignal, _options: { subagents?: boolean } = {}): Promise<{ cursor: string | null; events: EventFrame[] }> {
+  /** The agent's events after `cursor`. */
+  async events(agentId: string, cursor: string | null, wait: number, signal?: AbortSignal, options: { subagents?: boolean } = {}): Promise<{ cursor: string | null; events: EventFrame[] }> {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) return builder.events(cursor, wait, signal);
+    if (!this.useV2) {
+      const answer = await this.call<{ cursor?: string | number | null; events?: Array<{ id?: string | number; data: unknown }> }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/events?poll=1&wait=${wait}${options.subagents ? "&subagents=1" : ""}`, {
+        headers: cursor ? { "last-event-id": cursor } : {},
+        ...(signal ? { signal } : {}),
+      });
+      const events = (answer?.events ?? []).map(event => {
+        let data = event.data as any;
+        if (typeof data === "string") { try { data = JSON.parse(data); } catch { data = {}; } }
+        return { id: String(event.id ?? ""), data: (data ?? {}) as Record<string, any> };
+      });
+      return { cursor: answer?.cursor !== undefined && answer?.cursor !== null ? String(answer.cursor) : cursor, events };
+    }
     const after = cursor ?? "latest";
     const page = await this.call<{ nextAfter?: number; events?: Array<{ seq?: number; type?: string; data?: Record<string, unknown>; runId?: string | null }> }>(
       "GET", `/v2/agents/${encodeURIComponent(agentId)}/events?after=${encodeURIComponent(after)}`, {
@@ -322,14 +370,48 @@ export class CamelRun {
   }
 
   /** Signed file links are not used in CamelRun v2 (files are read directly from CamelFS repos). */
-  async link(_agentId: string, _path: string, _expiresInSeconds: number): Promise<{ url: string; expiresAt: number | null } | null> {
-    return null;
+  async link(agentId: string, path: string, expiresInSeconds: number): Promise<{ url: string; expiresAt: number | null } | null> {
+    if (this.useV2) return null;
+    const signFor = agentFilePath(path);
+    if (!signFor) return null;
+    const link = await this.call<{ url?: unknown; expiresAt?: unknown }>("POST", `/v1/agents/${encodeURIComponent(agentId)}/links`, { body: { path: signFor, expiresIn: expiresInSeconds }, ok404: true, signal: AbortSignal.timeout(15_000) });
+    if (typeof link?.url !== "string") return null;
+    return { url: new URL(link.url, this.config.url).toString(), expiresAt: typeof link.expiresAt === "number" ? link.expiresAt : null };
   }
 
-  /** Download a file from the agent's CamelFS repository (`GET /v2/repos/:repoId/files`). */
+  /** Download a file from the agent's CamelFS repository (`GET /v2/repos/:repoId/files` when v2 is configured). */
   async download(agentId: string, file: { url?: string; path: string }, maxBytes: number): Promise<Uint8Array> {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) return (await builder.read(file.path, maxBytes)).data;
+    if (!this.useV2) {
+      const doFetch = this.config.fetch ?? fetch;
+      const agent = `/v1/agents/${encodeURIComponent(agentId)}`;
+      const signFor = agentFilePath(file.path);
+      const tries: Array<() => Promise<Response>> = [
+        ...(file.url ? [() => doFetch(new URL(file.url!, this.config.url), { signal: AbortSignal.timeout(30_000) })] : []),
+        ...(signFor ? [async () => {
+          const signed = await doFetch(new URL(`${agent}/links`, this.config.url), {
+            method: "POST", headers: { authorization: `Bearer ${this.config.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ path: signFor }),
+            redirect: "manual", signal: AbortSignal.timeout(15_000),
+          });
+          const link = signed.ok ? await signed.json().catch(() => null) as { url?: unknown } | null : null;
+          if (typeof link?.url !== "string") return signed;
+          return doFetch(new URL(link.url, this.config.url), { signal: AbortSignal.timeout(30_000) });
+        }] : []),
+      ];
+      if (!tries.length) throw new CamelRunError(400, `${file.path.slice(0, 200)}: not a file of the agent's (under /workspace or /bot)`);
+      let response: Response | null = null;
+      for (const attempt of tries) {
+        response = await attempt().catch(() => null);
+        if (response?.ok) break;
+        await response?.body?.cancel().catch(() => {});
+      }
+      if (!response?.ok) throw new CamelRunError(response?.status ?? 502, `camelRun answered ${response?.status ?? "nothing"} for a presented file`);
+      if (Number(response.headers.get("content-length") ?? 0) > maxBytes) throw new Error(`the file is over ${maxBytes} bytes`);
+      const data = new Uint8Array(await response.arrayBuffer());
+      if (data.byteLength > maxBytes) throw new Error(`the file is over ${maxBytes} bytes`);
+      return data;
+    }
     const valid = agentFilePath(file.path);
     if (!valid) throw new CamelRunError(400, `${file.path.slice(0, 200)}: not a file of the agent's (under /workspace or /bot)`);
     const state = await this.call<{ repoId?: string | null; branch?: string }>("GET", `/v2/agents/${encodeURIComponent(agentId)}`, { ok404: true });
@@ -343,7 +425,7 @@ export class CamelRun {
     return data;
   }
 
-  /** A page of the agent's history (`GET /v2/agents/:id/history`, or BuilderV2 when routed). */
+  /** A page of the agent's history (`GET /v2/agents/:id/history` when v2 is configured, or BuilderV2 when routed). */
   async history(agentId: string, limit: number, signal?: AbortSignal, before?: number, after?: number): Promise<{ entries: Array<{ index: number; message: any }>; next: number | null; nextAfter?: number; total?: number; truncated?: true } | null> {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) {
@@ -354,6 +436,21 @@ export class CamelRun {
         return { entries, next: page.next, nextAfter };
       }
       return builder.history(before !== undefined ? String(before) : "latest", limit, signal);
+    }
+    if (!this.useV2) {
+      const page = await this.call<{ entries?: Array<{ index: number; message: any }>; next?: number | null; nextAfter?: number; total?: number; truncated?: true }>(
+        "GET", `/v1/agents/${encodeURIComponent(agentId)}/history?limit=${limit}${before !== undefined ? `&before=${before}` : ""}${after !== undefined ? `&after=${after}` : ""}`, {
+          ok404: true, ...(signal ? { signal } : {}),
+        },
+      );
+      if (!page) return null;
+      return {
+        entries: page.entries ?? [],
+        next: page.next ?? null,
+        ...(page.nextAfter !== undefined ? { nextAfter: page.nextAfter } : {}),
+        ...(page.total !== undefined ? { total: page.total } : {}),
+        ...(page.truncated ? { truncated: true as const } : {}),
+      };
     }
     const params = new URLSearchParams({ limit: String(limit) });
     if (before !== undefined) params.set("before", String(before));
@@ -390,47 +487,47 @@ export class CamelRun {
     };
   }
 
-  /** The tenant's AI spend per UTC day, model and kind (`GET /v2/usage`). */
+  /** The tenant's AI spend per UTC day, model and kind (`GET /v2/usage` when v2 is configured). */
   async usage(days: number): Promise<UsageDay[]> {
     const count = Math.min(365, Math.max(1, Math.floor(days)));
-    const usage = await this.call<{ days?: UsageDay[] }>("GET", `/v2/usage?days=${count}`, { signal: AbortSignal.timeout(count > 31 ? 120_000 : 40_000) });
+    const usage = await this.call<{ days?: UsageDay[] }>("GET", `${this.useV2 ? "/v2" : "/v1"}/usage?days=${count}`, { signal: AbortSignal.timeout(count > 31 ? 120_000 : 40_000) });
     return usage?.days ?? [];
   }
 
-  /** The tenant's agents busy now and concurrency limit (`GET /v2/billing`). */
+  /** The tenant's agents busy now and concurrency limit (`GET /v2/billing` when v2 is configured). */
   async busyAgents(): Promise<{ busy: number; limit: number | null }> {
-    const billing = await this.call<{ busyAgents?: { busy?: number; limit?: number | null } }>("GET", "/v2/billing", { signal: AbortSignal.timeout(40_000) });
+    const billing = await this.call<{ busyAgents?: { busy?: number; limit?: number | null } }>("GET", this.useV2 ? "/v2/billing" : "/v1/billing", { signal: AbortSignal.timeout(40_000) });
     const { busy, limit } = billing?.busyAgents ?? {};
     if (typeof busy !== "number" || (typeof limit !== "number" && limit !== null)) throw new Error("camelRun's billing has no busyAgents");
     return { busy, limit };
   }
 
-  /** The catalog's models this tenant has a key for (`GET /v2/models?available=true`). */
+  /** The catalog's models this tenant has a key for (`GET /v2/models?available=true` when v2 is configured). */
   async models(signal?: AbortSignal): Promise<CamelRunModel[]> {
-    return (await this.call<CamelRunModel[]>("GET", "/v2/models?available=true", signal ? { signal } : {})) ?? [];
+    return (await this.call<CamelRunModel[]>("GET", `${this.useV2 ? "/v2" : "/v1"}/models?available=true`, signal ? { signal } : {})) ?? [];
   }
 
-  /** Stop the agent's running turn and queued runs (`POST /v2/agents/:id/abort`). */
+  /** Stop the agent's running turn and queued runs (`POST /v2/agents/:id/abort` when v2 is configured). */
   async abort(agentId: string) {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) { await builder.abort(); return; }
-    await this.call("POST", `/v2/agents/${encodeURIComponent(agentId)}/abort`, { body: {}, ok404: true });
+    await this.call("POST", `${this.useV2 ? "/v2" : "/v1"}/agents/${encodeURIComponent(agentId)}/abort`, { body: {}, ok404: true });
   }
 
-  /** Delete the agent (`DELETE /v2/agents/:id`). */
+  /** Delete the agent (`DELETE /v2/agents/:id` when v2 is configured). */
   async deleteAgent(agentId: string) {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) { await builder.delete(); return; }
-    await this.call("DELETE", `/v2/agents/${encodeURIComponent(agentId)}`, { ok404: true });
+    await this.call("DELETE", `${this.useV2 ? "/v2" : "/v1"}/agents/${encodeURIComponent(agentId)}`, { ok404: true });
   }
 
-  /** Speech synthesis (`POST /v2/speech`). */
+  /** Speech synthesis (`POST /v2/speech` when v2 is configured). */
   async speech(body: SpeechRequest, signal?: AbortSignal): Promise<{ audio: ReadableStream<Uint8Array>; contentType: string }> {
     const voice = typeof body.voice === "string" ? body.voice : body.voice?.id;
-    const response = await (this.config.fetch ?? fetch)(new URL("/v2/speech", this.v2Origin), {
+    const response = await (this.config.fetch ?? fetch)(new URL(this.useV2 ? "/v2/speech" : "/v1/speech", this.v2Origin), {
       method: "POST",
       headers: { authorization: `Bearer ${this.v2ApiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ format: "wav", ...body, input: body.text, ...(voice ? { voice } : {}) }),
+      body: JSON.stringify(this.useV2 ? { format: "wav", ...body, input: body.text, ...(voice ? { voice } : {}) } : { format: "wav", ...body }),
       signal: signal ?? AbortSignal.timeout(30_000),
     });
     if (!response.ok || !response.body) {

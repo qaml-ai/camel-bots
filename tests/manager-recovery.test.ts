@@ -25,7 +25,7 @@ test("overdue manager cancellation retains the writer until completion, then del
   const row = { id: "brief", bot: "bot", agent: "manager", request: "request", person: "owner", state: "sent", status: "running", error: null as string | null, sent_at: new Date(0), created_at: new Date(0) };
   const updates: string[] = [];
   const calls: { method: string; path: string; body: unknown }[] = [];
-  let record: RequestRecord = { id: "request", state: "running", began: Date.now() - MANAGER_OVERDUE_MS - 10_000 };
+  let runRecord: Record<string, unknown> = { id: "run_1", idempotencyKey: "request", agentId: "manager", status: "running", startedAt: Date.now() - MANAGER_OVERDUE_MS - 10_000 };
   let failAbort = true;
   let dispatched = 0;
   let delivered = 0;
@@ -37,11 +37,15 @@ test("overdue manager cancellation retains the writer until completion, then del
       if (sql.includes("set state = 'ended'")) { row.state = "ended"; row.status = String(args[1]); }
       return { rows: [], rowCount: 1 };
     } },
-    call: async (method: string, path: string, body: unknown) => {
-      calls.push({ method, path, body });
-      if (method === "GET") return record;
+    v2ApiKey: "test-v2-key",
+    v2Fetch: async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      calls.push({ method, path: url.pathname, body });
+      if (method === "GET") return Response.json(runRecord);
       if (failAbort) throw new Error("abort response lost");
-      return { aborted: true };
+      return Response.json({ aborted: true });
     },
   } as unknown as ManagersConfig;
   const managers = new BotManagers(config);
@@ -52,10 +56,10 @@ test("overdue manager cancellation retains the writer until completion, then del
   assert.equal(dispatched, 0);
   failAbort = false;
   assert.equal(await managers.step("brief"), false);
-  assert.deepEqual(calls.at(-1), { method: "POST", path: "/v1/agents/manager/abort", body: { requestId: "request" } });
+  assert.deepEqual(calls.at(-1), { method: "POST", path: "/v2/agents/manager/abort", body: {} });
   assert.equal(row.state, "sent"); // successful abort acknowledgment alone cannot release the writer
   assert.equal(delivered, 0);
-  record = { id: "request", state: "completed", outcome: { result: { code: "aborted", usage: { costUsd: 0.25 } } } };
+  runRecord = { id: "run_1", idempotencyKey: "request", agentId: "manager", status: "cancelled", error: { code: "aborted", message: "aborted" }, usage: { costUsd: 0.25 } };
   assert.equal(await managers.step("brief"), true);
   assert.equal(row.state, "ended");
   assert.equal(row.status, "failed");

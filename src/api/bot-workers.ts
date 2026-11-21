@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Agents, DefinitionInput, VolumeHandle } from "@camelai/run";
 import type { Db } from "../db.ts";
 import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, type BuilderV2Tenant } from "../app/builder-v2.ts";
-import { CamelRunError } from "../app/camelrun.ts";
+import { CamelRunError, DATA_POLICY } from "../app/camelrun.ts";
 import { guideDoc, leanWorkerInstructions, withoutTemplates, type PromptMode } from "./guides.ts";
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
@@ -136,7 +136,9 @@ export class BotWorkers {
     const slug = workerDefinitionKey(publicUrl);
     const toolsUrl = this.config.toolsUrl ?? new URL(BUILDER_V2_MANAGER_TOOLS_PATH, publicUrl).toString();
     await this.v2Call("PUT", `/definitions/${encodeURIComponent(slug)}`, {
+      name: "camel-bot-worker",
       instructions: workerInstructions(prompt, this.config.templates !== false),
+      ...DATA_POLICY,
       ...(model ? { model } : {}),
       spendLimitUsd: 0,
       builtins: ["files", "web_search", "web_fetch"],
@@ -170,8 +172,8 @@ export class BotWorkers {
   async busy(agent: string, _handed?: Date): Promise<boolean> {
     if (!this.v2ApiKey) return false;
     try {
-      const found = await this.v2Call<{ status?: string; activeRunId?: string | null }>("GET", `/agents/${encodeURIComponent(agent)}`, undefined, 5_000);
-      return found.status === "running" || found.activeRunId !== null;
+      const found = await this.v2Call<{ busy?: boolean; status?: string; activeRunId?: string | null }>("GET", `/agents/${encodeURIComponent(agent)}`, undefined, 5_000);
+      return found.busy === true || found.status === "running" || (found.activeRunId !== undefined && found.activeRunId !== null);
     } catch (error) {
       if ((error as { status?: number }).status === 404) return false;
       throw error;

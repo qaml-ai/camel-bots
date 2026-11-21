@@ -26,7 +26,7 @@ test("a manager answer follows the builder's placement and its native run cannot
   const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
   const bot = "0000000000000001";
   const legacy = "client_" + "a".repeat(40);
-  const legacyPath = `/v2/agents/${legacy}`;
+  const legacyPath = `/v1/agents/${legacy}`;
   const nativePath = `/v2/agents/${config.agentId}/runs`;
   const prior = "mb_old_answer";
   const delivered = "mb_migrated_answer";
@@ -40,20 +40,20 @@ test("a manager answer follows the builder's placement and its native run cannot
     if (url.pathname.endsWith("/.well-known/jwks.json")) return runtime.fetch(input, init);
     paths.push(`${init?.method} ${url.pathname}`);
     const bearer = new Headers(init?.headers).get("authorization");
-    if (url.pathname === legacyPath + "/runs") {
+    if (url.pathname === legacyPath + "/prompt") {
       assert.equal(bearer, "Bearer v1-key");
       const notice = JSON.parse(String(init?.body));
-      assert.equal(notice.idempotencyKey, prior);
-      assert.equal(notice.actor, config.owner);
-      assert.equal(notice.whileRunning, "queue");
-      legacyReceipts.add(notice.idempotencyKey);
-      return Response.json({ id: notice.idempotencyKey, idempotencyKey: notice.idempotencyKey, status: "running" });
+      assert.equal(notice.requestId, prior);
+      assert.deepEqual(notice.from, { id: config.owner, name: "@mybot's manager" });
+      assert.deepEqual(notice.metadata, { brief: "mb_old" });
+      legacyReceipts.add(notice.requestId);
+      return Response.json({ id: notice.requestId, state: "running" });
     }
-    if (url.pathname.startsWith(legacyPath + "/runs/")) {
+    if (url.pathname.startsWith(legacyPath + "/requests/")) {
       assert.equal(bearer, "Bearer v1-key");
       const id = url.pathname.split("/").at(-1)!;
       if (!archiveAvailable) return Response.json({ error: "The archive is unavailable" }, { status: 503 });
-      if (legacyReceipts.has(id)) return Response.json({ id, idempotencyKey: id, method: "prompt", status: "completed" });
+      if (legacyReceipts.has(id)) return Response.json({ id, method: "prompt", state: "completed" });
       if (revokeOnRead) await db.query("update app_bots set owner = $1 where bot = $2", [other.owner, bot]);
       return Response.json({ error: "Unknown request" }, { status: 404 });
     }
@@ -111,7 +111,7 @@ test("a manager answer follows the builder's placement and its native run cannot
   assert.equal(await builder.managers.step("mb_migrated"), true);
   assert.deepEqual([...nativeRuns.keys()], [delivered]);
   assert.equal(paths.filter(path => path === `POST ${nativePath}`).length, 2);
-  assert.equal(paths.filter(path => path === `POST ${legacyPath}/runs`).length, 1);
+  assert.equal(paths.filter(path => path === `POST ${legacyPath}/prompt`).length, 1);
 
   // The signer supplies a native run ID. Only the bound native runtime's stored request key classifies its origin.
   const call = async (id: string) => {
@@ -260,9 +260,9 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
     if (init?.method !== "POST") return runtime.fetch(input, init);
     calls.push(url.pathname);
     const inputBody = JSON.parse(String(init.body));
-    if (url.pathname === `/v2/agents/${legacyAgent}/runs`) {
+    if (url.pathname === `/v1/agents/${legacyAgent}/prompt`) {
       assert.equal(new Headers(init.headers).get("authorization"), "Bearer v1-key");
-      return Response.json({ id: inputBody.idempotencyKey, idempotencyKey: inputBody.idempotencyKey, status: "running" });
+      return Response.json({ id: inputBody.requestId, state: "running" });
     }
     assert.equal(url.pathname, `/v2/agents/${config.agentId}/runs`);
     assert.equal(new Headers(init.headers).get("authorization"), "Bearer " + config.apiKey);
@@ -299,7 +299,7 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
     body: JSON.stringify({ action: "send", clientId: "waiting-web-id", text: "Wait for v2" }),
   }), config.owner);
   await new Promise(resolve => setTimeout(resolve, 20));
-  assert.deepEqual(calls, [`/v2/agents/${legacyAgent}/runs`]);
+  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`]);
   route.runtime = "v2";
   const sent = await held;
   assert.equal(sent.status, 200, await sent.clone().text());
@@ -307,7 +307,7 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
   assert.equal(await first.ensureAgent(config.owner), legacyAgent);
   assert.equal((await second.session(config.owner)).agentId, legacyAgent);
   assert.equal((await client.prompt(legacyAgent, { text: "Second", requestId: "second" })).id, "second");
-  assert.deepEqual(calls, [`/v2/agents/${legacyAgent}/runs`, `/v2/agents/${config.agentId}/runs`, `/v2/agents/${config.agentId}/runs`]);
+  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`, `/v2/agents/${config.agentId}/runs`, `/v2/agents/${config.agentId}/runs`]);
   const list = (agent: string) => runtime.request(toolsUrl, { jsonrpc: "2.0", id: 1, method: "tools/list" }, {
     subject: config.owner, agent, tenant: config.tenantId, context: { builder: "user" },
   }).then(request => second.toolServerV2(request));
@@ -437,9 +437,9 @@ test("the shared Camel Bots client routes builders to BuilderV2 and other agents
   };
   const v2 = new BuilderV2(config, fetchV2);
   const v1: typeof fetch = async (input, init) => {
-    assert.equal(String(input), "https://v1.example/v2/agents/other/runs");
+    assert.equal(String(input), "https://v1.example/v1/agents/other/prompt");
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer v1-key");
-    return Response.json({ id: requestId, idempotencyKey: requestId, status: "running" });
+    return Response.json({ id: requestId, state: "running" });
   };
   const second = new BuilderV2(other, async (input, init) => {
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + other.apiKey);

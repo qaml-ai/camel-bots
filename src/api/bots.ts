@@ -849,7 +849,7 @@ export class Bots {
     const notAdded = await this.notAdded(ids, ownServers);
     const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
     const headCommits = new Map<string, string>();
-    if (this.deps.drafts.hasV2) {
+    if (this.deps.drafts?.hasV2) {
       const repoRows = rows.filter(row => row.repo_id && row.commit_sha);
       await Promise.all(repoRows.map(async row => {
         try {
@@ -1855,7 +1855,7 @@ export class Bots {
       from app_bots b left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
       where b.bot = $1`, [bot]);
     if (!row || row.version === null) return { releasedVersion: null, savedIsLive: false };
-    if (this.deps.drafts.hasV2 && row.repo_id && row.commit_sha) {
+    if (this.deps.drafts?.hasV2 && row.repo_id && row.commit_sha) {
       try {
         const head = await this.deps.drafts.headCommitOfRepo(row.repo_id, AbortSignal.timeout(5_000));
         return { releasedVersion: row.version, savedIsLive: head === row.commit_sha };
@@ -2909,13 +2909,13 @@ export class Bots {
         pinnedRef = await pin(version);
         return {
           sourceHash: sourceHash(files), snapshot: pinnedRef,
-          ...(this.deps.drafts.hasV2 ? { commitSha: pinnedRef } : {}),
+          ...(this.deps.drafts?.hasV2 ? { commitSha: pinnedRef } : {}),
           handlers: bundled.handlers, pages: bundled.pages,
           ...(bundled.sourceMap ? { sourceMap: bundled.sourceMap } : {}),
           ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
         };
       })));
-    if (this.deps.drafts.hasV2 && pinnedRef && (options.snapshot === undefined || options.snapshot === null || typeof options.snapshot === "string")) {
+    if (this.deps.drafts?.hasV2 && pinnedRef && (options.snapshot === undefined || options.snapshot === null || typeof options.snapshot === "string")) {
       await this.deps.db.query(
         "update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), server_storage_required = server_storage_required or $4 where bot = $1",
         [bot, pinnedRef, sourceHash(files), bundled.manifest.storage === "server"],
