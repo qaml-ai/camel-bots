@@ -40,7 +40,9 @@
  *   (`who`, GUARDED_CLASSES), held at CLASS_INVALID_MAX, and per `actor` (the person, network, link or bot whose doing
  *   it is) at CLASS_ACTOR_MAX. Its requests still waiting on Discord's answer count as refused, so a burst sent at once
  *   can't pass the counts before they come back. A flood of dead codes or wrong secrets on one holds that class or that
- *   actor; all of them at their ceilings stay under NODE_INVALID_SOFT, so the node's bots go on.
+ *   actor; all of them at their ceilings stay under NODE_INVALID_SOFT, so the node's bots go on. People's own Discord
+ *   reads (`user-tokens`, Auth.askDiscord) and Activity code exchanges (`activity-exchange`) ask discordRoom directly,
+ *   held as a bot is: they have more normal refusals, so they need caps of their own to join these.
  *
  * Essential: an interaction's responses (routeOf's `interaction`) and what keeps the gateway connected
  * (RequestOptions.essential).
