@@ -908,9 +908,9 @@ export class VoiceCalls {
       } : {}),
     };
     let session;
+    const voiceHeaders = request.realtime?.agentToken ? { "x-camelrun-v2-agent-token": request.realtime.agentToken } : undefined;
     try {
       // A bot that only listens: a muted session that transcribes (brain "listen").
-      const voiceHeaders = request.realtime?.agentToken ? { "x-camelrun-v2-agent-token": request.realtime.agentToken } : undefined;
       session = speak && request.realtime ? await this.#camelRun.createVoiceSession(body, AbortSignal.timeout(SESSION_TIMEOUT_MS), voiceHeaders)
         : await listening(input => this.#camelRun.createVoiceSession(input, AbortSignal.timeout(SESSION_TIMEOUT_MS)), body);
     } catch (firstError) {
