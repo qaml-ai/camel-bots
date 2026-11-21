@@ -816,7 +816,7 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
-      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.banned_at, b.voice, r.version, b.updated_at,
+      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.banned_at, b.voice, b.voice_v2, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
@@ -886,6 +886,7 @@ export class Bots {
       } : null,
       chatsInDms: row.chats_in_dms,
       // River and Daniel are the voices they sound the same as; one since dropped from the list is the default's.
+      ...(row.voice_v2 ? { voiceV2: true } : {}),
       voice: (row.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE,
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
       ...(row.safety_limits ? { safetyLimits: { ...safetyLimitsFrom(row.safety_limits), setBy: row.safety_set_by, setAt: iso(row.safety_set_at) } } : {}),
@@ -1296,7 +1297,7 @@ export class Bots {
    * uploaded picture (`picture`; null: its emoji again). `avatarColor` null: its emoji's own colour. Its picture is one
    * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
    */
-  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string }) {
+  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string; voiceV2?: boolean }) {
     // Its owner's or a collaborator's (a shared bot): a new name must be free among its owner's bots.
     const { owner } = await this.worked(user, bot);
     // A banned bot (src/app/bans.ts) stays off. Renames and pictures are still allowed.
@@ -1335,10 +1336,10 @@ export class Bots {
       update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = case when banned_at is not null then true else coalesce($3, paused) end,
         avatar_color = case when $4 then $5 else avatar_color end,
         picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
-        picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
+        picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), voice_v2 = coalesce($11, voice_v2), updated_at = now()
       where bot = $1`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
-        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null]);
+        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null, input.voiceV2 ?? null]);
     if (input.paused === false || input.resumeSchedule !== undefined) {
       await transaction(this.deps.db, async sql => {
         await sql.query("select bot from bot_releases where bot = $1 for update", [bot]);

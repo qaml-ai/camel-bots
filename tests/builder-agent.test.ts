@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, CHAT_PATH, MAX_MESSAGE, definitionKey, userAgentKey } from "../src/api/builder.ts";
-import { BOT_SDK, V8Exec } from "../src/runtime/index.ts";
+import { BOT_SDK, BUNDLE_LIMITS, V8Exec } from "../src/runtime/index.ts";
 import { SDK_PARTS, sdkReference } from "../src/api/sdk-reference.ts";
 import { SDK_STAMP, sdkNote } from "../src/api/sdk-version.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -465,7 +465,7 @@ test("the owner's lock is cheap to wait for: waiters hold no connection (other r
 test("results stay small: problems, ignored files, files, versions and log lines past their caps are counted, not sent", async () => {
   // dice is open. Files too large to be a bot's are problems found as the draft is read, before anything runs.
   const draft = camelRun.volumes.get((await draftVolume(dice.id))!)!;
-  const big = Buffer.alloc(256 * 1024 + 1, "x");
+  const big = Buffer.alloc(BUNDLE_LIMITS.fileBytes + 1, "x");
   for (let index = 0; index < 21; index++) draft.files.set(`/big${index}.ts`, { content: big, version: ++draft.seq });
   for (let index = 0; index < 190; index++) draft.files.set(`/scratch/${index}.txt`, { content: Buffer.from("x"), version: ++draft.seq });
   const checked = (await tool("check", { bot: "dice-bot" })).value;

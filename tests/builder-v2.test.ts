@@ -230,6 +230,10 @@ test("the app routes two isolated builders and verifies their signed tools", asy
   ]);
   const accepted = await (await list(config.owner)).json();
   assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "write_draft_file"));
+  assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "edit_draft_file"));
+  assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "delete_draft_file"));
+  assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "grep_draft_files"));
+  assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "preview"));
   assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "publish_bot"));
   assert.equal((await list(config.owner, config.agentId, publicUrl + "/builder/mcp")).status, 401);
   for (const [subject, agent] of [[other.owner, config.agentId], [config.owner, other.agentId]]) {

@@ -8837,6 +8837,10 @@
             "type": "boolean",
             "description": "People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app"
           },
+          "voiceV2": {
+            "description": "Use the v2 voice service for Discord calls",
+            "type": "boolean"
+          },
           "voice": {
             "type": "string",
             "description": "The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, roger, will, brian, george, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins"
@@ -9792,6 +9796,10 @@
             "nullable": true,
             "type": "string",
             "maxLength": 1000000
+          },
+          "voiceV2": {
+            "description": "Use the v2 voice service for Discord calls",
+            "type": "boolean"
           },
           "voice": {
             "description": "The voice it speaks in, in voice calls",

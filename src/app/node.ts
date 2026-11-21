@@ -65,7 +65,9 @@ import { Feeds } from "./feeds.ts";
 import { Scheduler, Schedules, reportAlarmRepair } from "./schedules.ts";
 import { BotSecrets } from "./bot-secrets.ts";
 import { Inbox } from "./inbox.ts";
-import { VoiceCalls } from "./voice.ts";
+import { VoiceCalls, type VoiceOptions } from "./voice.ts";
+import { AUDIO_LIMITS } from "./voice-v2/media/jukebox.ts";
+import { createVoiceV2, voiceV2Rpc } from "./voice-v2/index.ts";
 import { PresenceReader } from "./presence.ts";
 import { registerGateway } from "./gateway-nodes.ts";
 import { Versions } from "./versions.ts";
@@ -135,6 +137,7 @@ export interface NodeConfig {
   builderV2Tenant?: BuilderV2Tenant;
   builderV2New?: boolean;
   nativeBotAiText?: boolean;
+  nativeBotAgents?: boolean;
   /** The AZ this node runs in, on ECS: its NAT gateway's, so the address Discord sees (src/discord/invalid-requests.ts). */
   az?: string;
   /** This node's name in the cluster (ownership, events). */
@@ -436,6 +439,7 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 
 async function bootNode(config: NodeConfig, started: Array<() => void>): Promise<BotsNode> {
   if (config.nativeBotAiText && !config.builderV2Tenant) throw new Error("BOT_AI_V2_TEXT requires BUILDER_V2_TENANT");
+  if (config.nativeBotAgents && !config.builderV2Tenant) throw new Error("BOT_AGENTS_V2 requires BUILDER_V2_TENANT");
   const bootStarted = Date.now();
   const bootPhase = (phase: string) => console.log(JSON.stringify({ type: "boot_phase", node: config.node, phase, ms: Date.now() - bootStarted }));
   // camelRun's 503 while an agent's ownership moves between its nodes is retried on every path (camelrun.ts).
@@ -622,6 +626,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const agents = new BotAgents({
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
     runs, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}),
+    ...(config.builderV2Tenant ? { v2Tenant: config.builderV2Tenant } : {}),
+    ...(config.nativeBotAgents ? { v2Agents: true } : {}),
     previewTranscribe: (owner, bot, audio) => ai.transcribe({ bot, preview: { owner } }, audio),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
@@ -637,7 +643,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     }
     : undefined;
   // Listening in voice (VOICE=on): the inbox and REST clients it uses are made below, before anything can call it.
-  const voice: VoiceCalls | undefined = config.voice ? new VoiceCalls({
+  const voiceOptions: VoiceOptions | undefined = config.voice ? {
     db, node: config.node, camelRun: camelRunConfig, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId, directory,
     restOf: bot => restOf(bot), accept: (key, events): Promise<boolean> => inbox.accept(key, events),
     webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
@@ -648,7 +654,17 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     },
     realtimeAgent: (bot, guild) => agents.voiceAgent(bot, guild),
     previewAgent: (bot, manifest, preview) => agents.previewVoiceAgent(bot, manifest, preview),
-  }) : undefined;
+  } : undefined;
+  const v2 = voiceOptions && createVoiceV2({
+    ...voiceOptions,
+    camelRun: new CamelRun({
+      ...camelRunConfig,
+      ...(config.nativeBotAgents && config.builderV2Tenant ? { voiceV2: { apiKey: config.builderV2Tenant.apiKey } } : {}),
+    }),
+    objects: config.objects,
+    outbound,
+  });
+  const voice = voiceOptions && new VoiceCalls({ ...voiceOptions, v2 });
   // Members' presences (src/discord/presences.ts): kept by the gateway node holding the connection (the shared app's
   // shard's, with SHARED_PRESENCE, or an own app's: AppGateways, made below), and read from any node.
   const presenceBudget = new PresenceBudget();
@@ -804,6 +820,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (path === "/internal/preview-query") return json(await dispatcher.previewQueryAnswer({ store: String(body.store), sql: String(body.sql), params: body.params ?? [], ...(typeof body.deadline === "number" ? { deadline: body.deadline } : {}) }, Number(body.hops) || 0));
     if (path === "/internal/destroy") { await dispatcher.destroy(String(body.id), Number(body.hops) || 0); return new Response(null, { status: 204 }); }
     if (path === "/internal/presence") return json(await presenceReader.handle(body));
+    if (path === "/internal/voice-v2") return v2 ? json({ result: await v2.handle(voiceV2Rpc(body)) }) : new Response("not found", { status: 404 });
     if (path === "/internal/voice") return voice ? json(await voice.handle(body)) : new Response("not found", { status: 404 });
     if (path === "/internal/export") return new Response(await dispatcher.exportDatabase(String(body.bot), Number(body.hops) || 0), { headers: { "content-type": "application/vnd.sqlite3" } });
     // Local administration until the builder exists (scripts/release.ts).
@@ -955,6 +972,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       db, versions, dispatch: event => dispatcher.dispatch(event), runtime: config.camelRun.url, publicUrl: config.web.publicUrl,
       ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       tenant: () => agents.tenant(),
+      ...(config.builderV2Tenant ? { v2Tenant: config.builderV2Tenant } : {}),
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
       previewTool: input => bots.previewTool(input),
     });
@@ -1152,10 +1170,26 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // A forwarded preview includes the bundle: JSON can use six bytes per script byte (\u0000),
   // plus the usual megabyte for its event, manifest and server copy. Check its secret before buffering
   // more than a megabyte. The public preview takes only an event.
+  const voiceForwardBytes = Math.ceil(AUDIO_LIMITS.uploadBytes / 3) * 4 + 65_536;
   const previewForwardBytes = 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20);
   // A test channel's file uploads take up to a file's limit, a dictation its recording, a webhook its body's; other routes a megabyte.
-  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: (url, headers) => url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? previewForwardBytes : pictureBodyLimit(url, headers) ?? (PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20),
-    bodyTooLarge: (url, headers, method) => refuseLargePicture(handler, url, headers, method), closing: () => !accepting }));
+  const server: Server = createServer(nodeListener(handler, {
+    maxBodyBytes: (url, headers) =>
+      url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)
+        ? previewForwardBytes
+        : url === "/internal/voice-v2" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)
+          ? voiceForwardBytes
+          : pictureBodyLimit(url, headers) ??
+            (PREVIEW_UPLOAD.test(url)
+              ? PREVIEW_FILE_LIMITS.bytes + 65_536
+              : url === "/api/dictation"
+                ? DICTATION_LIMITS.bytes
+                : url.startsWith("/hooks/")
+                  ? WEBHOOK_LIMITS.bodyBytes
+                  : 1 << 20),
+    bodyTooLarge: (url, headers, method) => refuseLargePicture(handler, url, headers, method),
+    closing: () => !accepting,
+  }));
   // Idle keep-alive sockets outlive the load balancer's (its idle timeout is 120 s): it closes them, never this node
   // under a request it just sent (an ELB 502). Headers' timeout past it, as Node requires.
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;
@@ -1463,6 +1497,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     void db.query("delete from webhook_budgets where day < current_date - 1").catch(() => {});
     void inbox.prune(23 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_inbox_failed", error: (error as Error).message })));
+    void v2?.sweepRecordings().catch(error => console.error(JSON.stringify({ type: "voice_v2_recording_sweep_failed", error: (error as Error).name })));
     void gatewayState.prune(24 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_gateway_events_failed", error: (error as Error).message })));
     // Authorizations unused for 30 days, or given to an app the bot has left (src/discord/authorizations.ts).
@@ -1561,6 +1596,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       // Leased: no longer chosen for any connection, and any take under way finished, before the handoff.
       await leases?.leave().catch(error => console.error(JSON.stringify({ type: "gateway_leave_failed", error: (error as Error).message })));
       await sharedTick;
+      await v2?.close();
       // Resumable, so the next node to start the shared app's shards resumes them and misses nothing. Each lease goes as
       // soon as its session is saved, for the other gateway nodes to take at their next tick; the messages still being
       // handled here finish after (below). Waiting for them first kept a node's every connection closed for 32 s behind
@@ -1624,6 +1660,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       if (ownsPool) await db.end();
     },
     async crash() {
+      await v2?.close();
       clearTimeout(smokeTimer);
       stopTaking();
       await feeds.stop();

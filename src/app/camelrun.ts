@@ -4,8 +4,8 @@
  * node's API key; nothing here logs a token or a prompt.
  */
 
-import type { EndUser, EndUserLedgerEntry, VoiceSessionInput as SdkVoiceSessionInput, VoiceRealtime as SdkVoiceRealtime } from "@camelai/run";
-import type { BuilderV2 } from "./builder-v2.ts";
+import type { EndUser, EndUserLedgerEntry } from "@camelai/run";
+import { BUILDER_V2_RUNTIME, type BuilderV2 } from "./builder-v2.ts";
 
 /**
  * Part of an end user's balance by when it expires (camelRun's `lots` on GET /v1/end-users/:id, in the order paid spend
@@ -24,14 +24,15 @@ export const lotsOf = (user: EndUser): EndUserLot[] => {
   return Array.isArray(lots) ? lots as EndUserLot[] : [];
 };
 
-export interface CamelRunConfig { url: string; apiKey: string; fetch?: typeof globalThis.fetch; builderV2?: (agent: string) => Promise<BuilderV2 | undefined> }
+export interface CamelRunConfig {
+  url: string;
+  apiKey: string;
+  fetch?: typeof globalThis.fetch;
+  builderV2?: (agent: string) => Promise<BuilderV2 | undefined>;
+  voiceV2?: { url?: string; apiKey: string };
+}
 
 /** A camelRun answer that was not 2xx: its status, its code and message when it gave them, and its Retry-After. */
-/** A track of audio a voice session plays (camelRun's POST …/audio), and its queue. */
-export type VoiceTrack = { id: string; title: string | null; source: "url" | "upload"; addedAt: number };
-export type VoiceAudioQueued = { track: VoiceTrack; position: number };
-export type VoiceAudioState = { playing: (VoiceTrack & { positionMs: number; paused: boolean }) | null; queue: VoiceTrack[]; volume: number; paused: boolean };
-
 export class CamelRunError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -344,6 +345,8 @@ export class CamelRun {
    * segment, is asked for (AGENT_FILE_PATH, as Builder.agentFile takes them). At most `maxBytes`, or it throws.
    */
   async download(agentId: string, file: { url?: string; path: string }, maxBytes: number): Promise<Uint8Array> {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) return (await builder.read(file.path, maxBytes)).data;
     const doFetch = this.config.fetch ?? fetch;
     const agent = `/v1/agents/${encodeURIComponent(agentId)}`;
     const signFor = agentFilePath(file.path);
@@ -421,6 +424,8 @@ export class CamelRun {
 
   /** Delete the agent, its history and its files (an agent already gone is fine). */
   async deleteAgent(agentId: string) {
+    const builder = await this.config.builderV2?.(agentId);
+    if (builder) { await builder.delete(); return; }
     await this.call("DELETE", `/v1/agents/${encodeURIComponent(agentId)}`, { ok404: true });
   }
 
@@ -446,140 +451,68 @@ export class CamelRun {
     return { audio: response.body as ReadableStream<Uint8Array>, contentType: response.headers.get("content-type") ?? "audio/wav" };
   }
 
-  /**
-   * Record a session's call (POST …/recording, qaml-ai/run#503): its audio kept as Ogg Opus until it stops, then made
-   * into files camelRun keeps `retentionHours`. camelRun before recordings answers 404.
-   */
-  async startRecording(session: string, body: { tracks: "mixed" | "speakers"; maxMinutes: number; maxBytes: number; retentionHours: number; metadata: Record<string, unknown> }): Promise<CamelRunRecording> {
-    return (await this.call<CamelRunRecording>("POST", `/v1/voice/sessions/${encodeURIComponent(session)}/recording`, { body, signal: AbortSignal.timeout(15_000) }))!;
-  }
-
-  /** Stop it: the recording with its files once made (20 s at most, else `stopping`). */
-  async stopRecording(session: string): Promise<CamelRunRecording> {
-    return (await this.call<CamelRunRecording>("DELETE", `/v1/voice/sessions/${encodeURIComponent(session)}/recording`, { signal: AbortSignal.timeout(30_000) }))!;
-  }
-
-  async recording(id: string): Promise<CamelRunRecording | null> {
-    return this.call<CamelRunRecording>("GET", `/v1/voice/recordings/${encodeURIComponent(id)}`, { ok404: true, signal: AbortSignal.timeout(15_000) });
-  }
-
-  /** One of its files' bytes, `maxBytes` at most. */
-  async recordingFile(id: string, name: string, maxBytes: number): Promise<Uint8Array> {
-    const response = await (this.config.fetch ?? fetch)(new URL(`/v1/voice/recordings/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}`, this.config.url), {
-      headers: { authorization: `Bearer ${this.config.apiKey}` }, signal: AbortSignal.timeout(60_000),
+  private async callVoiceV2<T>(
+    method: string,
+    path: string,
+    options: { body?: unknown; signal?: AbortSignal; ok404?: boolean } = {},
+  ): Promise<T | null> {
+    const v2 = this.config.voiceV2;
+    const base = (v2 ? (v2.url ?? BUILDER_V2_RUNTIME) : new URL("/v2", this.config.url).toString()).replace(/\/+$/, "");
+    const apiKey = v2?.apiKey ?? this.config.apiKey;
+    const response = await (this.config.fetch ?? fetch)(`${base}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        ...(options.body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      signal: options.signal ?? AbortSignal.timeout(40_000),
     });
+    if (response.status === 404 && options.ok404) return null;
+    const text = await response.text();
+    let body: any = null;
+    try { body = text ? JSON.parse(text) : null; } catch {}
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      throw new CamelRunError(response.status, response.status === 410 || response.status === 404 ? "The recording's files are no longer kept" : `camelRun answered ${response.status}`);
+      const errObj = body?.error && typeof body.error === "object" ? body.error : null;
+      const msg = String(errObj?.message ?? body?.error ?? body?.message ?? `camelRun answered ${response.status}`).slice(0, 500);
+      const code = typeof errObj?.code === "string" ? errObj.code : typeof body?.code === "string" ? body.code : undefined;
+      throw new CamelRunError(response.status, msg, code, retryAfter(response.headers.get("retry-after")));
     }
-    if (Number(response.headers.get("content-length")) > maxBytes) {
-      await response.body?.cancel().catch(() => {});
-      throw new RangeError(`the file is over ${Math.round(maxBytes / 1024 / 1024)} MiB`);
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > maxBytes) throw new RangeError(`the file is over ${Math.round(maxBytes / 1024 / 1024)} MiB`);
-    return bytes;
+    return body as T;
   }
 
-  async deleteRecording(id: string): Promise<void> {
-    await this.call("DELETE", `/v1/voice/recordings/${encodeURIComponent(id)}`, { ok404: true, signal: AbortSignal.timeout(15_000) });
+  async createVoiceCall(body: VoiceCallInput) {
+    return (await this.callVoiceV2<{ id: string; connect: { sdpAnswer: string } | { signedUrl: string; conversationId: string } }>(
+      "POST", "/voice/calls", { body, signal: AbortSignal.timeout(12_000) }))!;
   }
 
-  /** Start listening with the voice credentials Discord gave the bot's gateway: the session and the notice to post. */
-  async createVoiceSession(body: VoiceSessionInput, signal?: AbortSignal): Promise<VoiceSessionCreated> {
-    return (await this.call<VoiceSessionCreated>("POST", "/v1/voice/sessions", { body, ...(signal ? { signal } : {}) }))!;
+  async voiceTranscript(id: string, body: { speaker: string; text: string; seconds?: number; startedAt?: number; endedAt?: number }): Promise<{ seq: number }> {
+    return (await this.callVoiceV2<{ seq: number }>("POST", `/voice/calls/${encodeURIComponent(id)}/transcript`,
+      { body, signal: AbortSignal.timeout(12_000) }))!;
   }
 
-  /** Forward what changed in Discord's answers (a new voice server, a move, a new session), or the bots to ignore. */
-  async updateVoiceSession(id: string, body: { discord?: { channelId?: string; sessionId?: string; endpoint?: string | null; token?: string }; ignoreUserIds?: string[]; speakers?: Record<string, string> }): Promise<void> {
-    await this.call("PATCH", `/v1/voice/sessions/${encodeURIComponent(id)}`, { body, ok404: true });
+  async endVoiceCall(id: string, reason: string): Promise<void> {
+    await this.callVoiceV2("POST", `/voice/calls/${encodeURIComponent(id)}/end`, { body: { reason }, ok404: true, signal: AbortSignal.timeout(12_000) });
   }
 
-  /** Stop what the session is saying (DELETE …/speak, which cuts off its realtime brain's answer): whether anything was (a session gone is nothing). */
-  async stopSpeaking(id: string): Promise<{ stopped: boolean }> {
-    return (await this.call<{ stopped: boolean }>("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}/speak`, { ok404: true })) ?? { stopped: false };
+  async updateVoiceCall(id: string, body: { speakers?: Record<string, string>; metadata?: Record<string, unknown> }): Promise<void> {
+    await this.callVoiceV2("PATCH", `/voice/calls/${encodeURIComponent(id)}`, { body, signal: AbortSignal.timeout(12_000) });
   }
-
-  /**
-   * Say `text` in the session's call (POST …/say): word for word, in its voice, once its turn comes (`interrupt`: now).
-   * Its voice.speech.* events have `source: "say"` and the answer's `id`.
-   */
-  async say(id: string, body: { text: string; interrupt?: boolean }): Promise<{ id: string; queued: number }> {
-    return (await this.call<{ id: string; queued: number }>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/say`, { body }))!;
-  }
-
-  /** Have the session's realtime model speak up on its own about `instructions` (POST …/prompt). */
-  async promptVoice(id: string, body: { instructions: string; interrupt?: boolean }): Promise<{ id: string; queued: number }> {
-    return (await this.call<{ id: string; queued: number }>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/prompt`, { body }))!;
-  }
-
-  /** Queue audio in the session's call (POST …/audio): an https URL camelRun reads as it plays, or the file's bytes. */
-  async playAudio(id: string, source: { url: string } | { bytes: Uint8Array }, options: { title?: string; next?: boolean; volume?: number } = {}): Promise<VoiceAudioQueued> {
-    const path = `/v1/voice/sessions/${encodeURIComponent(id)}/audio`;
-    if ("url" in source) return (await this.call<VoiceAudioQueued>("POST", path, { body: { url: source.url, ...options } }))!;
-    const query = new URLSearchParams(Object.entries(options).flatMap(([name, value]) => value === undefined ? [] : [[name, String(value)]]));
-    return (await this.call<VoiceAudioQueued>("POST", `${path}${query.size ? `?${query}` : ""}`, { bytes: source.bytes, signal: AbortSignal.timeout(60_000) }))!;
-  }
-
-  /** What the session plays and has waiting (GET …/audio), or with `control` after pausing, skipping… (PATCH …/audio). */
-  async audio(id: string, control?: { action?: "pause" | "resume" | "skip" | "stop"; volume?: number }): Promise<VoiceAudioState> {
-    const path = `/v1/voice/sessions/${encodeURIComponent(id)}/audio`;
-    return (await this.call<VoiceAudioState>(control ? "PATCH" : "GET", path, control ? { body: control } : {}))!;
-  }
-
-  /** End a session (one gone or ended already is fine). */
-  async endVoiceSession(id: string): Promise<void> {
-    await this.call("DELETE", `/v1/voice/sessions/${encodeURIComponent(id)}`, { ok404: true });
-  }
-
-  /**
-   * A voice session a browser joins as the call (camelRun's provider "browser": its socket carries the person's
-   * microphone in and the bot's speech out, and mirrors each utterance): for testing a voice bot without Discord.
-   */
-  async createBrowserVoiceSession(body: BrowserVoiceSessionInput): Promise<BrowserVoiceSession> {
-    return (await this.call<BrowserVoiceSession>("POST", "/v1/voice/sessions", { body: { provider: "browser", ...body }, signal: AbortSignal.timeout(15_000) }))!;
-  }
-}
-
-/** A voice recording as camelRun answers it (qaml-ai/run's VoiceRecording). */
-export interface CamelRunRecording {
-  id: string; session: string; state: "recording" | "stopping" | "ready" | "failed"; tracks: "mixed" | "speakers";
-  maxMinutes: number; startedAt: number; endedAt: number | null;
-  endReason: "stopped" | "max_duration" | "max_size" | "session_ended" | "error" | null;
-  seconds: number | null; files: Array<{ name: string; contentType: "audio/ogg"; bytes: number; seconds: number; speakerId?: string }>;
-  error?: string; expiresAt: number | null; metadata: Record<string, unknown>;
 }
 
 /**
  * POST /v1/speech's body, as camel-bots sends it (camelRun's docs/guides/voice.md, "Speech on its own"): no `speech`
  * (providers and their voices), so OpenAI's text to speech says it, in `voice`.
  */
+export type VoiceCallInput = ({ provider: "openai"; sdp: string; interruptResponse?: boolean } | { provider: "elevenlabs"; sdp?: never }) & {
+  agent: string; subject: string; bucket?: string;
+  context?: Record<string, unknown>; metadata?: Record<string, unknown>; speakers?: Record<string, string>;
+  maxMinutes?: number; instructions?: string; language?: string; voice?: string; model?: string;
+};
+
 export interface SpeechRequest {
   text: string; voice?: string; format?: "wav" | "pcm";
   subject?: string; bucket?: string; context?: Record<string, unknown>;
-}
-
-/** A browser call's session settings (camelRun's docs/guides/voice-calls.md, "From a browser"). */
-export type BrowserVoiceSessionInput = Omit<VoiceSessionInput, "discord" | "provider"> & {
-  deliver: { webhooks: false; agent?: string };
-};
-export interface BrowserVoiceSession { id: string; browser: { url: string; token: string; expiresAt: number | string } }
-
-/** POST /v1/voice/sessions's body, as camel-bots sends it. */
-// SDK 0.22.1 still describes cascade voice: main's API also has listen, Grok and publicOwnerId.
-export type VoiceSessionInput = Omit<SdkVoiceSessionInput, "brain" | "realtime"> & {
-  brain?: "realtime" | "listen";
-  realtime?: Omit<Partial<SdkVoiceRealtime>, "provider"> & {
-    provider?: "openai" | "gemini" | "grok" | "elevenlabs";
-    publicOwnerId?: string;
-  };
-};
-
-/** Its answer, the fields read here. */
-export interface VoiceSessionCreated {
-  id: string; state: string; notice: { channelId: string; text: string };
-  /** How the bot should be in the channel (OP 4): unmuted when the session speaks. */
-  join?: { self_mute: boolean; self_deaf: boolean };
 }
 
 export type VoiceProvider = "elevenlabs" | "grok" | "openai" | "gemini";

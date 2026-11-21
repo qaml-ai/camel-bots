@@ -203,6 +203,12 @@ variable "bot_ai_v2_text" {
   default     = false
 }
 
+variable "bot_agents_v2" {
+  description = "Provision new bot, preview, and voice agents directly on the shared native v2 tenant."
+  type        = bool
+  default     = false
+}
+
 variable "alb_idle_timeout" {
   type    = number
   default = 120

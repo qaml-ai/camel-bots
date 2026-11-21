@@ -285,13 +285,18 @@ export class BuilderV2 {
     this.agentPath = "/agents/" + encodeURIComponent(config.agentId);
   }
 
-  /** Provision by stable owner key. The repository must be ready before the app admits the first turn. */
-  static async provision(tenant: BuilderV2Tenant, key: string, setup: Record<string, unknown>, fetcher = fetch): Promise<string> {
-    const { id } = await builderRequest<{ id: string }>(fetcher, tenant.apiKey, "PUT", "/agents/" + encodeURIComponent(key), setup);
+  /** Provision by stable owner key and return its id + scoped agent token. The repository must be ready before the app admits the first turn. */
+  static async provisionWithToken(tenant: BuilderV2Tenant, key: string, setup: Record<string, unknown>, fetcher = fetch): Promise<{ id: string; agentToken?: string }> {
+    const { id, agentToken } = await builderRequest<{ id: string; agentToken?: string }>(fetcher, tenant.apiKey, "PUT", "/agents/" + encodeURIComponent(key), setup);
     if (typeof id !== "string" || !id) throw new Error("Builder v2 did not return an agent ID");
     const { repoId } = await builderRequest<{ repoId?: string }>(fetcher, tenant.apiKey, "PUT", `/agents/${encodeURIComponent(id)}/repo`);
     if (!repoId) throw new Error("Builder v2 did not return a workspace repository");
-    return id;
+    return { id, ...(typeof agentToken === "string" && agentToken ? { agentToken } : {}) };
+  }
+
+  /** Provision by stable owner key. The repository must be ready before the app admits the first turn. */
+  static async provision(tenant: BuilderV2Tenant, key: string, setup: Record<string, unknown>, fetcher = fetch): Promise<string> {
+    return (await BuilderV2.provisionWithToken(tenant, key, setup, fetcher)).id;
   }
 
   private call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -402,6 +407,15 @@ export class BuilderV2 {
 
   abort(signal?: AbortSignal) {
     return this.call(this.agentPath + "/abort", {}, signal);
+  }
+
+  async delete(signal?: AbortSignal) {
+    try {
+      await builderRequest(this.fetcher, this.config.apiKey, "DELETE", this.agentPath, undefined, signal);
+    } catch (error) {
+      if (error instanceof CamelRunError && error.status === 404) return;
+      throw error;
+    }
   }
 
   billing(signal?: AbortSignal) {
