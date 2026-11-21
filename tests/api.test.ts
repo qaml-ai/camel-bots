@@ -744,14 +744,14 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([heard.request.kind, heard.request.content, heard.request.as], ["speech", "add milk to the list", "Sam"]);
   assert.deepEqual([heard.actions[0].type, heard.actions[0].message.content], ["reply", `Sam said add milk to the list in ${PREVIEW_VOICE.lounge} (2 s)`]);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "speech" })).status, 400);
-  // Browser voice preview sessions (retired with CamelRun v1) return 400 with a clear message.
+  // Browser voice preview sessions (retired with CamelRun v1) return 409 voice_test_unavailable.
   await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
     export const manifest = { listen: true, speak: true, wakeWords: ["mochi"], voiceCharacter: { provider: "elevenlabs", id: "cat-library-id", name: "Cat", publicOwnerId: "manifest-owner" } } satisfies Manifest;
     export default {
       async speech(event, ctx) { await ctx.reply("You said: " + event.text); },
     } satisfies Bot;`);
   const liveTest = await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice: "coral", style: "Warm.", pauseMs: 1200 });
-  assert.equal(liveTest.status, 400);
+  assert.equal(liveTest.status, 409);
   const badVoice = await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice: { provider: "bad", id: "cat" } });
   assert.equal(badVoice.status, 400);
   // The simulated call is gone with the text-to-speech path.
