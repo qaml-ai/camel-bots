@@ -685,7 +685,12 @@ export class Builder {
     this.config = config;
     this.limits = { ...BUILDER_LIMITS, ...config.limits };
     this.agents = new Agents({ apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
-    this.drafts = config.drafts ?? new Drafts(config.db, this.agents.runtime, bot => draftKey(config.publicUrl, bot));
+    this.drafts = config.drafts ?? new Drafts(
+      config.db,
+      this.agents.runtime,
+      bot => draftKey(config.publicUrl, bot),
+      config.v2Tenant ? { apiKey: config.v2Tenant.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) } : undefined,
+    );
     this.workers = new BotWorkers({
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
       tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), ...(config.model ? { model: config.model } : {}),
@@ -2354,12 +2359,12 @@ export class Builder {
     const { rows: collaborators } = await this.config.db.query<{ person: string }>("select person from bot_collaborators where bot = $1", [bot]);
     // The bot is going, so close it for them even though their collaborator rows are still there.
     for (const { person } of collaborators) await this.leftBot(bot, person, "off").catch(error => failures.push(error));
-    const { rows: [found] } = await this.config.db.query("select owner, draft_volume from app_bots where bot = $1", [bot]);
-    if (found?.draft_volume) {
+    const { rows: [found] } = await this.config.db.query("select owner, draft_volume, repo_id from app_bots where bot = $1", [bot]);
+    if (found?.draft_volume || found?.repo_id) {
       await this.forOwner(found.owner, async sql => {
         const route = await this.ownerRoute(found.owner, sql);
         if (!route) return;
-        if (route.runtime === "v2") {
+        if (route.runtime === "v2" || !found.draft_volume) {
           await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [found.owner, bot]);
           return;
         }
@@ -2381,13 +2386,13 @@ export class Builder {
    */
   private async remountOpen(person: string, bot: string, force?: "off") {
     await this.forOwner(person, async sql => {
-      const { rows: [row] } = await sql.query("select a.agent, a.runtime, b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and a.open_bot = $2", [person, bot]);
-      if (!row?.draft_volume) return;
+      const { rows: [row] } = await sql.query("select a.agent, a.runtime, b.draft_volume, b.repo_id from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and a.open_bot = $2", [person, bot]);
+      if (!row?.draft_volume && !row?.repo_id) return;
       const access = force === "off" ? null : await botAccess(sql, person, bot);
       if (!access) {
-        if (row.runtime !== "v2") await unmountDraft(this.lockedMounts, row.agent, row.draft_volume);
+        if (row.runtime !== "v2" && row.draft_volume) await unmountDraft(this.lockedMounts, row.agent, row.draft_volume);
         await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [person, bot]);
-      } else if (row.runtime !== "v2") await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: await this.draftMode(sql, person, bot, row.draft_volume) });
+      } else if (row.runtime !== "v2" && row.draft_volume) await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: await this.draftMode(sql, person, bot, row.draft_volume) });
     });
   }
 
@@ -2760,14 +2765,22 @@ export class Builder {
   }
 
   /**
-   * The draft the builder works on. v1 uses the runtime's /bot mount. v2 uses the current app selection.
+   * The bot currently selected/mounted. v2 managers are permanently bound to their bot's CamelFS repo;
+   * v2 builders use `builder_agents.open_bot`; legacy v1 agents use `/bot` mounts.
    */
-  private async mounted({ owner, agent, v2 }: Pick<Actor, "owner" | "agent" | "v2">): Promise<{ id: string; name: string; volume: string } | "none" | "other"> {
+  private async mounted({ owner, agent, v2, bot }: Pick<Actor, "owner" | "agent" | "v2" | "bot">): Promise<{ id: string; name: string; volume: string } | "none" | "other"> {
+    if (v2 && bot) {
+      const { rows: [owned] } = await this.config.db.query<{ id: string; name: string; volume: string }>(`
+        select b.bot as id, d.name, coalesce(b.repo_id, b.draft_volume) as volume
+        from app_bots b join discord_bots d using (bot)
+        where b.bot = $1 and coalesce(b.repo_id, b.draft_volume) is not null and ${workedBy("b", "$2")}`, [bot, owner]);
+      return owned ?? "none";
+    }
     if (v2) {
       const { rows: [open] } = await this.config.db.query<{ id: string; name: string; volume: string }>(`
-        select b.bot as id, d.name, b.draft_volume as volume from builder_agents a
+        select b.bot as id, d.name, coalesce(b.repo_id, b.draft_volume) as volume from builder_agents a
         join app_bots b on b.bot = a.open_bot join discord_bots d using (bot)
-        where a.owner = $1 and a.runtime = 'v2' and b.draft_volume is not null and ${workedBy("b", "$1")}`, [owner]);
+        where a.owner = $1 and a.runtime = 'v2' and coalesce(b.repo_id, b.draft_volume) is not null and ${workedBy("b", "$1")}`, [owner]);
       return open ?? "none";
     }
     const volume = await mountedDraft(this.agents.runtime, agent);
@@ -2838,7 +2851,7 @@ export class Builder {
    * lock (forOwner) for just that. What the agent sees of it: its files, the start of its notes, its status and app.
    */
   private async open({ owner, agent, v2 }: Pick<Actor, "owner" | "agent" | "v2">, bot: { id: string; name: string }, signal?: AbortSignal) {
-    const volume = await this.drafts.volume(bot.id);
+    const repoOrVolumeId = this.drafts.hasV2 ? await this.drafts.ensureRepo(bot.id) : (await this.drafts.volume(bot.id)).id;
     const access = await this.accessTo(owner, bot);
     // Calls of one step run at once: the last mount must be the bot recorded. Background work keeps its mount too.
     await this.forOwner(owner, async sql => {
@@ -2846,9 +2859,9 @@ export class Builder {
       if (signal?.aborted) throw new Error("The call was cancelled before the bot was opened");
       if (v2) {
         if ((await this.ownerRoute(owner, sql))?.runtime !== "v2") throw new Error("Your builder moved. Open the bot again.");
-        await this.draftMode(sql, owner, bot.id, volume.id);
-      } else {
-        await mountDraft(this.lockedMounts, agent, volume, { mode: await this.draftMode(sql, owner, bot.id, volume.id) });
+        await this.draftMode(sql, owner, bot.id, repoOrVolumeId);
+      } else if (!this.drafts.hasV2) {
+        await mountDraft(this.lockedMounts, agent, { id: repoOrVolumeId }, { mode: await this.draftMode(sql, owner, bot.id, repoOrVolumeId) });
       }
       await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
     });
@@ -2878,7 +2891,7 @@ export class Builder {
    * The caller has checked the bot is the agent's to change (openBot: at its /bot, held by no worker).
    */
   private async useTemplate(bot: { id: string; name: string }, ids: readonly string[]) {
-    const { draft, versions } = await this.drafts.readVersions(bot.id);
+    const { draft, versions, commit } = await this.drafts.readVersions(bot.id);
     if (draft.problems.length) throw new Error(`The draft can't be read whole (${draft.problems.map(problem => `${problem.file ? `${problem.file}: ` : ""}${problem.message}`).join("; ")}): fix that first`);
     // The live version's forms count with the templates' (a bot's own module may have some): fit.ts's liveForms.
     const plan = await planTemplate(draft.files, ids, { starter: TEMPLATE, liveForms: await liveForms(this.config.db, bot.id) });
@@ -2886,7 +2899,11 @@ export class Builder {
       try { await recordCopies(this.config.db, bot.id, plan.writes, written, templatesVersion()); }
       catch (error) { console.log(JSON.stringify({ type: "template_record_failed", bot: bot.id, error: (error as Error).message })); }
     };
-    const outcome = await this.drafts.write(bot.id, Object.entries(plan.writes).map(([path, content]) => ({ path, content, version: versions[path] ?? 0 }))).catch(async (error: unknown) => {
+    const outcome = await this.drafts.write(
+      bot.id,
+      Object.entries(plan.writes).map(([path, content]) => ({ path, content, version: versions[path] ?? 0 })),
+      commit ? { expectedCommit: commit, message: `Apply template(s): ${templateIds(ids).join(", ")}` } : undefined,
+    ).catch(async (error: unknown) => {
       if (error instanceof DraftWriteError) {
         await record(error.written);
         console.log(JSON.stringify({ type: "builder_template_stopped", bot: bot.id, mode: plan.mode, asked: templateIds(ids), failed: error.path, written: error.written.length, notWritten: error.notWritten.length }));
@@ -3487,11 +3504,36 @@ export class Builder {
     return { validate, store };
   }
 
+  /** Validate and record the bot's CamelFS HEAD (backwards-compatible `save` in the 2-state HEAD + live model). */
+  private async saveHead(bot: { id: string; name: string }, by?: string) {
+    const bots = this.config.bots;
+    const draft = await this.drafts.read(bot.id);
+    const { problems, handlers, warnings: checkWarnings, manifest } = this.linted(await bots.checkDraft(draft), draft);
+    if (problems.length) {
+      const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) =>
+        `${file ? `${file}${line ? `:${line}` : ""}: ` : ""}${message}`);
+      throw new Error(shown.join("\n"));
+    }
+    const commit = draft.commit ?? await this.drafts.headCommit(bot.id) ?? "";
+    const warnings = [...(checkWarnings ?? []), ...await bots.botWarnings(bot.id, { handlers, manifest }, draft.files)];
+    const saved = await bots.saveDraft(bot.id, draft.files, { id: commit, commit }, by);
+    return {
+      bot, ...saved, ...(commit ? { commit } : {}), live: liveOf(await bots.live(bot.id)),
+      servers: serverSetup(manifest, draft.files), handlers,
+      ...(warnings.length ? { warnings } : {}),
+      ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}),
+    };
+  }
+
   /** Copy and save a new bot, without a model turn or a release. Failed copies keep the saved starter. */
   async startTemplate(bot: { id: string; name: string }, ids: readonly string[]): Promise<boolean> {
     try {
       const copied = await this.useTemplate(bot, ids);
       if (copied.conflicts) throw new Error("The template draft changed while it was being copied");
+      if (this.drafts.hasV2) {
+        await this.saveHead(bot);
+        return true;
+      }
       const result = await new DraftProject(await this.drafts.volume(bot.id), bot).publish(this.saveOptions());
       if (!result.ok) throw new Error(result.problems.map(problem => problem.message).join("; "));
       return true;
@@ -3732,14 +3774,30 @@ export class Builder {
           return { bot: found, ...capped(this.linted(await bots.check(found.id, draft), draft)) };
         },
       }),
-      // camelRun's project publish: the draft at /bot snapshotted, read at the snapshot, checked, and stored as the
-      // saved code. What was checked is exactly what is saved, whatever the agent writes meanwhile.
-      save: publishTool({
-        description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message). Saving releases nothing: `live` says what runs live, read at the save; `servers`, what its servers must give it (say this, not your own list).",
-        project: identity => this.openDraft(identity),
-        ...this.saveOptions(),
-        published: ({ stored }) => stored,
-      }),
+      // Backwards-compatible save: on CamelFS repos (HEAD + live), validates HEAD and records its hash/commit;
+      // on legacy v1 volumes, snapshots via publishTool.
+      save: this.drafts.hasV2
+        ? tool({
+            description: "Validate the bot's current code (HEAD) as check does and record it as ready to publish. Fails with any problems (file:line: message). Does not release: `live` says what runs live; `servers` says what its servers must give it.",
+            input: schema.Object({ bot: schema.Optional(bot) }),
+            execute: async (args, context) => {
+              const actor = await this.actor(context.identity);
+              const target = args.bot !== undefined
+                ? (await this.openBot(context.identity, args.bot)).bot
+                : await (async () => {
+                    const open = await this.mounted(actor);
+                    if (open === "none" || open === "other") throw new Error("No bot is open: open_bot first");
+                    return { id: open.id, name: open.name };
+                  })();
+              return this.saveHead(target, actor.owner);
+            },
+          })
+        : publishTool({
+            description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message). Saving releases nothing: `live` says what runs live, read at the save; `servers`, what its servers must give it (say this, not your own list).",
+            project: identity => this.openDraft(identity),
+            ...this.saveOptions(),
+            published: ({ stored }) => stored,
+          }),
       preview: tool({
         description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
         input: schema.Object({

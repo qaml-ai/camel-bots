@@ -823,6 +823,7 @@ export class Bots {
         (select count(*)::int from bot_events e where e.bot = b.bot and e.id > (select after from day) and e.at > now() - interval '24 hours'
           and ${LAST_USED_SQL("e")}) as uses_24h,
         v.manifest as released_manifest, v.pages as released_pages, v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
+        b.repo_id, v.commit_sha,
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
@@ -847,6 +848,18 @@ export class Bots {
       where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
     const notAdded = await this.notAdded(ids, ownServers);
     const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
+    const headCommits = new Map<string, string>();
+    if (this.deps.drafts.hasV2) {
+      const repoRows = rows.filter(row => row.repo_id && row.commit_sha);
+      await Promise.all(repoRows.map(async row => {
+        try {
+          const head = await this.deps.drafts.headCommitOfRepo(row.repo_id, AbortSignal.timeout(5_000));
+          if (head) headCommits.set(row.bot, head);
+        } catch {
+          // Transient CamelFS error falls back to saved_hash vs source_hash below.
+        }
+      }));
+    }
     return rows.map(row => ({
       id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
       // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
@@ -857,8 +870,10 @@ export class Bots {
       releasedVersion: row.version,
       ...(row.app_id && row.version !== null && row.released_manifest?.storage !== "server"
         && hasCustomPageForOthers(row.released_pages, row.released_manifest?.ui) ? { strangerPagesHidden: true } : {}),
-      // Unreleased, or released from sources of unknown hash (scripts/release.ts), counts as changed.
-      draftChanged: row.source_hash === null || row.source_hash !== row.draft_hash,
+      // Unreleased, or HEAD commit SHA differs from live release commit_sha, or source hash differs.
+      draftChanged: row.version === null ? true
+        : headCommits.has(row.bot) ? headCommits.get(row.bot) !== row.commit_sha
+        : (row.source_hash === null || row.source_hash !== row.draft_hash),
       lastActivityAt: row.last_activity ? iso(row.last_activity) : null, usesLast24h: row.uses_24h,
       bindings: bindings.filter(binding => binding.bot === row.bot)
         .map(binding => ({
@@ -1805,18 +1820,26 @@ export class Bots {
    * sources' hash): camelRun keeps the files. A save of an older snapshot than the saved code's (two saves crossing)
    * changes nothing: `saved` false.
    */
-  async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq: number }, by?: string): Promise<{ saved: boolean; files: string[] }> {
+  async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq?: number; commit?: string }, by?: string): Promise<{ saved: boolean; files: string[] }> {
     const built = await this.bundle(bot, files);
     if (!built.ok) throw badRequest(built.problems.map(problem => problem.message).join("; "));
     const steps = await this.stepsProblem(bot, built.manifest);
     if (steps) throw badRequest(steps);
     const hash = sourceHash(files);
-    const { rowCount } = await this.deps.db.query(`
-      update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now(),
-        server_storage_required = server_storage_required or $5,
-        page_made_at = case when $6 then coalesce(page_made_at, now()) else page_made_at end
-      where bot = $1 and (saved_seq is null or saved_seq <= $3)
-        and (not server_storage_required or $5)`, [bot, snapshot.id, snapshot.seq, hash, built.manifest.storage === "server", Object.keys(files).some(path => path.startsWith("ui/"))]);
+    const isCommit = typeof snapshot.commit === "string" || snapshot.seq === undefined;
+    const { rowCount } = isCommit
+      ? await this.deps.db.query(`
+          update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), updated_at = now(),
+            server_storage_required = server_storage_required or $4,
+            page_made_at = case when $5 then coalesce(page_made_at, now()) else page_made_at end
+          where bot = $1 and (not server_storage_required or $4)`,
+          [bot, snapshot.commit ?? snapshot.id, hash, built.manifest.storage === "server", Object.keys(files).some(path => path.startsWith("ui/"))])
+      : await this.deps.db.query(`
+          update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now(),
+            server_storage_required = server_storage_required or $5,
+            page_made_at = case when $6 then coalesce(page_made_at, now()) else page_made_at end
+          where bot = $1 and (saved_seq is null or saved_seq <= $3)
+            and (not server_storage_required or $5)`, [bot, snapshot.id, snapshot.seq, hash, built.manifest.storage === "server", Object.keys(files).some(path => path.startsWith("ui/"))]);
     const saved = !!rowCount;
     // Its sources' hash, as bot_versions.source_hash has it once released: never the code.
     if (saved) await recordChange(this.deps.db, bot, by, "code_saved", { hash: hash.slice(0, 12), files: Object.keys(files).length });
@@ -1824,15 +1847,21 @@ export class Bots {
   }
 
   /**
-   * What runs live, read now: the released version (null: never released) and whether it has the saved code. The
-   * person can publish in the app at any time, so camel-builder says what is live from this, not from memory (#215).
+   * What runs live, read now: the released version (null: never released) and whether it matches HEAD / saved code.
    */
   async live(bot: string): Promise<{ releasedVersion: number | null; savedIsLive: boolean }> {
     const { rows: [row] } = await this.deps.db.query(`
-      select r.version, v.source_hash is not null and v.source_hash = b.saved_hash as same
+      select r.version, b.repo_id, v.commit_sha, v.source_hash is not null and v.source_hash = b.saved_hash as same
       from app_bots b left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
       where b.bot = $1`, [bot]);
-    return { releasedVersion: row?.version ?? null, savedIsLive: !!row?.same };
+    if (!row || row.version === null) return { releasedVersion: null, savedIsLive: false };
+    if (this.deps.drafts.hasV2 && row.repo_id && row.commit_sha) {
+      try {
+        const head = await this.deps.drafts.headCommitOfRepo(row.repo_id, AbortSignal.timeout(5_000));
+        return { releasedVersion: row.version, savedIsLive: head === row.commit_sha };
+      } catch {}
+    }
+    return { releasedVersion: row.version, savedIsLive: !!row.same };
   }
 
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
@@ -2783,7 +2812,7 @@ export class Bots {
   async listVersions(bot: string) {
     const { rows } = await this.deps.db.query(`
       select v.version, v.label, v.created_at, v.manifest, r.version is not null as released, v.rolled_back_from, v.released_by, u.name as released_by_name,
-        v.snapshot is not null as has_sources
+        (v.snapshot is not null or v.commit_sha is not null) as has_sources
       from bot_versions v left join bot_releases r on r.bot = v.bot and r.version = v.version left join users u on u.id = v.released_by
       where v.bot = $1 order by v.version desc`, [bot]);
     return rows.map(row => versionView(row));
@@ -2874,12 +2903,24 @@ export class Bots {
     const storageProblem = await publicStorageProblem(this.deps.db, bot, bundled.manifest);
     if (storageProblem) throw new ApiError(422, "needs_server_storage", storageProblem);
     options.beforePin?.(bundled.manifest);
+    let pinnedRef: string | undefined;
     const made = await this.deps.drafts.withReleaseSnapshot(bot, files, options.snapshot, pin =>
-      labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, async version => ({
-        sourceHash: sourceHash(files), snapshot: await pin(version), handlers: bundled.handlers, pages: bundled.pages,
-        ...(bundled.sourceMap ? { sourceMap: bundled.sourceMap } : {}),
-        ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
-      }))));
+      labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, async version => {
+        pinnedRef = await pin(version);
+        return {
+          sourceHash: sourceHash(files), snapshot: pinnedRef,
+          ...(this.deps.drafts.hasV2 ? { commitSha: pinnedRef } : {}),
+          handlers: bundled.handlers, pages: bundled.pages,
+          ...(bundled.sourceMap ? { sourceMap: bundled.sourceMap } : {}),
+          ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
+        };
+      })));
+    if (this.deps.drafts.hasV2 && pinnedRef && (options.snapshot === undefined || options.snapshot === null || typeof options.snapshot === "string")) {
+      await this.deps.db.query(
+        "update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), server_storage_required = server_storage_required or $4 where bot = $1",
+        [bot, pinnedRef, sourceHash(files), bundled.manifest.storage === "server"],
+      );
+    }
     return { version: made.version, warnings: [...bundled.warnings, ...modelWarnings(bundled.manifest, sources)] };
   }
 
@@ -2901,10 +2942,10 @@ export class Bots {
     change?: { kind: BotChangeKind; detail: Record<string, unknown> }; checkManifest?: (manifest: BotManifest) => void;
   }) {
     await assertBotNotBanned(this.deps.db, bot);
-    const { rows: [base] } = await this.deps.db.query("select snapshot, manifest from bot_versions where bot = $1 and version = $2", [bot, options.expectedVersion]);
-    if (!base?.snapshot) throw new ApiError(503, "source_unavailable", "The live version's source snapshot was not recorded.");
+    const { rows: [base] } = await this.deps.db.query("select coalesce(commit_sha, snapshot) as source_ref, manifest from bot_versions where bot = $1 and version = $2", [bot, options.expectedVersion]);
+    if (!base?.source_ref) throw new ApiError(503, "source_unavailable", "The live version's source snapshot was not recorded.");
     let changes!: ReturnType<typeof manifestChanges>;
-    const prepared = await this.prepareRelease(bot, files, { ...options, sizes: true, snapshot: { baseSnapshot: base.snapshot, ...(options.removed ? { removed: options.removed } : {}) },
+    const prepared = await this.prepareRelease(bot, files, { ...options, sizes: true, snapshot: { baseSnapshot: base.source_ref, ...(options.removed ? { removed: options.removed } : {}) },
       beforePin: manifest => {
         changes = manifestChanges(base.manifest, manifest);
         if (options.unchangedManifest && changes.changed) {
@@ -2941,16 +2982,17 @@ export class Bots {
   /** Restore a release's saved sources and draft. A caller can leave a draft that changed meanwhile alone. */
   async restoreReleased(bot: string, version: number, clean?: () => Promise<boolean>): Promise<boolean> {
     const { rows: [recorded] } = await this.deps.db.query(`
-      select v.snapshot, v.source_hash, b.saved_seq, b.saved_snapshot, b.saved_hash
+      select coalesce(v.commit_sha, v.snapshot) as source_ref, v.commit_sha, v.snapshot, v.source_hash, b.saved_seq, b.saved_snapshot, b.saved_hash
       from bot_versions v join app_bots b using (bot) where v.bot = $1 and v.version = $2`, [bot, version]);
-    if (!recorded?.snapshot) throw new Error(`Version ${version}'s source was not recorded`);
+    if (!recorded?.source_ref) throw new Error(`Version ${version}'s source was not recorded`);
     if (clean && !await clean()) return false;
-    const seq = await this.deps.drafts.restore(bot, recorded.snapshot);
+    const restored = await this.deps.drafts.restoreRepo(bot, recorded.source_ref);
+    const nextSnapshot = restored.commit ?? recorded.source_ref;
     const { rowCount } = await this.deps.db.query(`
       update app_bots set saved_snapshot = $2, saved_hash = $3, saved_seq = $4, saved_at = now(), updated_at = now()
       where bot = $1 and saved_seq is not distinct from $5 and saved_snapshot is not distinct from $6
         and saved_hash is not distinct from $7`,
-      [bot, recorded.snapshot, recorded.source_hash, seq, recorded.saved_seq, recorded.saved_snapshot, recorded.saved_hash]);
+      [bot, nextSnapshot, recorded.source_hash, restored.seq, recorded.saved_seq, recorded.saved_snapshot, recorded.saved_hash]);
     if (!rowCount) throw new Error("The saved code changed during the draft restore; its saved snapshot was kept.");
     return true;
   }
@@ -2989,10 +3031,10 @@ export class Bots {
     await assertBotNotBanned(this.deps.db, bot);
     const [target, { rows: [recorded] }] = await Promise.all([
       this.deps.versions.get(bot, version),
-      this.deps.db.query("select snapshot, source_hash from bot_versions where bot = $1 and version = $2", [bot, version]),
+      this.deps.db.query("select coalesce(commit_sha, snapshot) as source_ref, commit_sha, snapshot, source_hash from bot_versions where bot = $1 and version = $2", [bot, version]),
     ]);
     if (!target) throw notFound(`No version ${version}`);
-    if (!recorded.snapshot) throw new ApiError(409, "source_not_recorded", `Version ${version}'s source was not recorded, so it can't be rolled back to`);
+    if (!recorded?.source_ref) throw new ApiError(409, "source_not_recorded", `Version ${version}'s source was not recorded, so it can't be rolled back to`);
     // Its script as built then, on the runtime as it is now (whose host API is meant to stay backward compatible): it
     // must still load, with the manifest it was released with, or nothing is released. The copy keeps the handlers it
     // has on this runtime.
@@ -3005,7 +3047,7 @@ export class Bots {
       if (!(error instanceof BundleError)) throw error;
       if (options.restoreIf) throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots. The draft was left alone; roll back from the versions list instead.`, error.problems);
       // Its code goes into the builder's draft instead (the saved code stays), so camel-builder can fix it.
-      const brought = await this.deps.drafts.bringBack(bot, version, recorded.snapshot).then(() => true, failed => {
+      const brought = await this.deps.drafts.bringBack(bot, version, recorded.source_ref).then(() => true, failed => {
         console.error(JSON.stringify({ type: "draft_bring_back_failed", bot, version, error: (failed as Error).message }));
         return false;
       });
@@ -3017,7 +3059,11 @@ export class Bots {
     // Before a copy is made: going back to a version without the steps the databases ran fails every event.
     const steps = await this.stepsProblem(bot, target.manifest, `Version ${version}`);
     if (steps) throw new ApiError(422, "database_steps_dropped", steps);
-    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers, pages: target.pages, ...(target.sourceMap ? { sourceMap: target.sourceMap } : {}) });
+    const copy = await this.deps.versions.create(bot, target.script, target.manifest, {
+      sourceHash: recorded.source_hash, snapshot: recorded.snapshot ?? recorded.source_ref,
+      ...(recorded.commit_sha ? { commitSha: recorded.commit_sha } : {}),
+      releasedBy: user, rolledBackFrom: version, handlers, pages: target.pages, ...(target.sourceMap ? { sourceMap: target.sourceMap } : {}),
+    });
     await options.beforePublish?.();
     if (options.expectedVersion !== undefined && (await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
       throw new ApiError(409, "changed_meanwhile", "You've published since; roll back from the versions list instead.");
@@ -3046,9 +3092,16 @@ export class Bots {
         .then(restored => { if (!restored) console.error(JSON.stringify({ type: "rollback_draft_left_alone", bot, version: copy.version })); })
         .catch(error => console.error(JSON.stringify({ type: "draft_restore_failed", bot, version, error: (error as Error).message })));
     } else {
-      await this.deps.db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now() where bot = $1", [bot, recorded.snapshot, recorded.source_hash]);
-      await this.deps.drafts.restore(bot, recorded.snapshot)
-        .then(seq => this.deps.db.query("update app_bots set saved_seq = $2 where bot = $1", [bot, seq]))
+      await this.deps.db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now() where bot = $1", [bot, recorded.source_ref, recorded.source_hash]);
+      await this.deps.drafts.restoreRepo(bot, recorded.source_ref)
+        .then(async restored => {
+          if (restored.commit) {
+            await this.deps.db.query("update app_bots set saved_snapshot = $2 where bot = $1", [bot, restored.commit]);
+            await this.deps.db.query("update bot_versions set commit_sha = $3, snapshot = coalesce(snapshot, $3) where bot = $1 and version = $2", [bot, copy.version, restored.commit]);
+          } else {
+            await this.deps.db.query("update app_bots set saved_seq = $2 where bot = $1", [bot, restored.seq]);
+          }
+        })
         .catch(error => console.error(JSON.stringify({ type: "draft_restore_failed", bot, version, error: (error as Error).message })));
     }
     return (await this.listVersions(bot)).find(entry => entry.version === copy.version)!;

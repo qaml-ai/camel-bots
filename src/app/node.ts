@@ -883,7 +883,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.
     const camelRun = { apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
     const publicUrl = config.web.publicUrl;
-    const drafts = new Drafts(db, new Agents(camelRun).runtime, bot => draftKey(publicUrl, bot));
+    const drafts = new Drafts(
+      db,
+      new Agents(camelRun).runtime,
+      bot => draftKey(publicUrl, bot),
+      config.builderV2Tenant ? { apiKey: config.builderV2Tenant.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) } : undefined,
+    );
     const postAs = { rest, directory, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) };
     const hellos: FirstUsers = new FirstUsers({
       db, publicUrl, rest, applicationId: config.discord.applicationId,

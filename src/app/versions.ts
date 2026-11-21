@@ -18,6 +18,8 @@ export interface VersionSource {
   pages?: BotVersion["pages"];
   /** The pinned camelRun snapshot of its sources (src/api/drafts.ts). */
   snapshot?: string;
+  /** The immutable CamelFS commit SHA of its sources (bot_versions.commit_sha). */
+  commitSha?: string;
   releasedBy?: string;
   rolledBackFrom?: number;
   /**
@@ -136,10 +138,10 @@ export class Versions {
           const next = (await sql.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
           if (next !== version) return null;
           const { rows } = await sql.query(`
-            insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label, pages, source_map)
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select version from bot_releases where bot = $1), $10, $11, $12)
+            insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, commit_sha, released_by, rolled_back_from, handlers, parent_version, label, pages, source_map)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, (select version from bot_releases where bot = $1), $11, $12, $13)
             returning extract(epoch from created_at) * 1000 as created_at`,
-            [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null, from.pages ? JSON.stringify(from.pages) : null, from.sourceMap ?? null]);
+            [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.commitSha ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null, from.pages ? JSON.stringify(from.pages) : null, from.sourceMap ?? null]);
           if (from.pages?.some(page => !isGeneratedPage(page))) {
             await sql.query("update app_bots set page_made_at = coalesce(page_made_at, now()) where bot = $1", [bot]);
           }

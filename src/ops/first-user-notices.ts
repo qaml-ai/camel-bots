@@ -513,7 +513,7 @@ export class FirstUserNotices {
     const { rows } = await this.options.db.query(`
       select f.bot, d.name as bot_name, f.owner, f.started_at, u.name as owner_name, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_tips
       from mcp_first_builds f join app_bots b on b.bot = f.bot and b.owner = f.owner join discord_bots d on d.bot = f.bot join users u on u.id = f.owner
-      where f.claimed_at is null and f.request_id is not null and b.saved_snapshot is not null
+      where f.claimed_at is null and f.request_id is not null and (b.saved_snapshot is not null or b.repo_id is not null)
         and f.started_at <= $1::timestamptz - make_interval(mins => $3) and f.started_at > $2::timestamptz - make_interval(hours => $4)
         and not exists (select 1 from ops_events e where e.kind = 'builder_send' and e.subject = f.owner and e.at > f.started_at + interval '1 minute')
         and not exists (select 1 from first_user_notices n where n.bot = f.bot and n.kind = 'win_back')

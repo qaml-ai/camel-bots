@@ -312,6 +312,8 @@ interface LiveBot {
   saved_hash: string | null;
   saved_seq: string | null;
   saved_snapshot: string | null;
+  repo_id?: string | null;
+  commit_sha?: string | null;
   /** The live manifest's settings fields. */
   config: unknown;
 }
@@ -428,7 +430,7 @@ export class TemplateUpdates {
   private async live(bot: string): Promise<LiveBot> {
     const { rows: [row] } = await this.options.db.query<LiveBot>(`
       select b.bot, coalesce(d.name, b.bot) as name, b.owner, r.version, v.source_hash,
-        b.saved_hash, b.saved_seq, b.saved_snapshot, v.manifest -> 'config' as config
+        b.saved_hash, b.saved_seq, b.saved_snapshot, b.repo_id, v.commit_sha, v.manifest -> 'config' as config
       from app_bots b left join discord_bots d using (bot) left join bot_releases r using (bot)
       left join bot_versions v on v.bot = r.bot and v.version = r.version where b.bot = $1`, [bot]);
     if (!row) throw notFound(`No bot ${bot}`);
