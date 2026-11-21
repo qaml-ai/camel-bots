@@ -111,7 +111,8 @@ export class BotAuthorizations {
     const answer = await this.#token(guard, claim.a, { grant_type: "authorization_code", code, redirect_uri: this.#options.redirectUri });
     const scopes = (answer.scope ?? "").split(" ").filter(Boolean);
     if (!answer.access_token || !scopes.includes("guilds.join")) throw new AuthorizationError("Discord didn't give the bot leave to add you to servers. Try the link again and allow it.", "scope_missing");
-    const me = await guardedFetch({ ...guard, route: "GET /users/@me", issued: true }, `${this.#api}/users/@me`,
+    // The bot is no target here: a refusal of a token just issued isn't its app's secret.
+    const me = await guardedFetch({ who: guard.who, actor: guard.actor, route: "GET /users/@me", issued: true }, `${this.#api}/users/@me`,
       { headers: { authorization: `Bearer ${answer.access_token}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
     const user = me?.ok ? await me.json() as RawUser : null;
     if (!user?.id) throw new AuthorizationError("Discord didn't say who you are. Try the link again.", "identify_failed");

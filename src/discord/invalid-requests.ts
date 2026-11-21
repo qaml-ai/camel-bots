@@ -325,9 +325,10 @@ export function takeDiscordResponses(): DiscordResponses {
  * (when one is known: the person, link or bot whose doing it is), and Discord's answer counted for both. Held, it
  * rejects with DiscordHeldError before anything is sent, as a network failure rejects, so each caller's handling of
  * one is unchanged. `route` names the call without ids or tokens (`POST /oauth2/token`): it is counted and logged.
- * `actor` sent it: its requests waiting count toward it. `target`, when a refusal is also another's doing (the bot
- * whose app's secret Discord refuses, when strangers send its link's callbacks): its refusals count toward it, and
- * hold it at CLASS_ACTOR_MAX, but others' requests waiting never do, so nobody holds it by sending on its behalf.
+ * `actor` sent it: its requests waiting count toward it. `target`, when a 401 is another's doing (the bot whose app's
+ * secret Discord refuses, when strangers send its link's callbacks): those count toward it, and hold it at
+ * CLASS_ACTOR_MAX, but nothing else of others' does (their requests waiting, a flood's 429s), so nobody holds it by
+ * sending on its behalf.
  * `issued`: a read with a token Discord has just issued (its exchange passed the guard): only the node's and the
  * address's ceilings hold it, so a hold between the two never leaves a code spent and its answer unread; it waits
  * among the class's and its actor's as any other.
@@ -362,7 +363,7 @@ export async function guardedFetch(guard: { who: GuardedClass; route: string; ac
   noteDiscordResponse(response.status, scope, route, who);
   if (response.status === 401 || response.status === 403 || (response.status === 429 && scope !== "shared")) {
     if (actor) notePersonRefusal(who, actor);
-    if (target && target !== actor) notePersonRefusal(who, target);
+    if (target && target !== actor && response.status === 401) notePersonRefusal(who, target);
   }
   return response;
 }

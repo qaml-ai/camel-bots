@@ -284,6 +284,11 @@ test("bot authorizations: strangers sending a bot's link's callbacks hold their 
   assert.equal(sent(), before);
   assert.equal((await store.complete(claimFor("bot-a"), "good", "198.51.100.7")).user.id, "300000000000000001");
   assert.ok((await Promise.all(junk)).every(error => error instanceof AuthorizationError && error.code === "invalid_grant"));
+  // A flood's 429s are nobody's secret: they hold the networks that sent them, never the bot.
+  fake.handler = r => r.path === "/oauth2/token" ? { status: 429, body: { retry_after: 1 }, headers: { "x-ratelimit-scope": "user" } } : undefined;
+  for (let i = 0; i < CLASS_ACTOR_MAX; i++) await assert.rejects(store.complete(claimFor("bot-a"), "good", `192.0.2.${i}`), (error: AuthorizationError) => error.code === "status_429");
+  fake.handler = r => r.path === "/oauth2/token" ? { body: { access_token: "at", scope: "identify guilds.join" } } : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
+  assert.equal((await store.complete(claimFor("bot-a"), "good", "198.51.100.8")).user.id, "300000000000000001");
   botsGoOn();
 });
 
