@@ -39,6 +39,7 @@ import { replayServer, searchReplayPeople, type ReplayServer } from "./pages-rep
 import { KIT3_PEOPLE, kit3Channels, kit3Roles, searchKit3People, setKit3Lists } from "./pages-kit3-forms";
 import { kit4Emojis, kit4Roles, setKit4Roles } from "./pages-kit4-forms";
 import type { PageScope } from "../pages";
+import { mockActivity } from "./activity";
 
 type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
 const configViews = new Map<string, ConfigState>();
@@ -1023,6 +1024,11 @@ export const mockApi: Api = {
       const at = publicPages(scope.code, scope);
       return mockPages.list(closedBot(at), at.viewer, false);
     }
+    // The Discord Activity's, by its session (mock/activity.ts): its bot, as the person sees it.
+    if (scope.activity) {
+      const at = mockActivity.pagesAt(scope);
+      return mockActivity.marked(mockPages.list(at.bot, at.viewer, false));
+    }
     return mockPages.list(id, pageViewer(id, scope), scope.preview);
   },
   async botPage(id, page, scope) {
@@ -1034,11 +1040,16 @@ export const mockApi: Api = {
       const at = publicPages(scope.code, scope);
       return mockPages.page(closedBot(at), page, scope, at.viewer, true);
     }
+    if (scope.activity) {
+      const at = mockActivity.pagesAt(scope);
+      return mockActivity.view(mockPages.page(at.bot, page, scope, at.viewer, true));
+    }
     return mockPages.page(id, page, scope, pageViewer(id, scope), true);
   },
   async botPageData(id, request) {
     await latency();
     await mockPagesReady();
+    if (request.activity) return mockPages.data(request, mockActivity.pagesAt(request).viewer);
     if (request.code) {
       const at = publicPages(request.code, request);
       // As the server does: a closed viewer's data and calls are refused before anything runs.
@@ -1050,6 +1061,10 @@ export const mockApi: Api = {
   async botPageCall(id, request) {
     await latency();
     await mockPagesReady();
+    if (request.activity) {
+      const at = mockActivity.pagesAt(request);
+      return mockPages.call(at.bot, request, at.viewer);
+    }
     if (request.code) {
       const at = publicPages(request.code, request);
       if (at.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");

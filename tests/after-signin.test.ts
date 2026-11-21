@@ -11,6 +11,7 @@ import { signinTo, type Auth } from "../src/api/auth.ts";
 import { createMcp } from "../src/api/mcp.ts";
 import { OAuth } from "../src/api/oauth.ts";
 import { OAUTH_STEPS, OAuthCounts } from "../src/api/oauth-counts.ts";
+import { noteDiscordResponse, resetDiscordGuard, takeDiscordResponses } from "../src/discord/invalid-requests.ts";
 import { browserOf } from "../src/ops/browser.ts";
 import { opsTools } from "../src/ops/mcp.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
@@ -156,7 +157,7 @@ async function signIn(who: Person, start: string, browsers: { start: Record<stri
   return { location: back.headers.get("location")!, session: back.headers.getSetCookie().find(cookie => cookie.startsWith("camel_session="))!.split(";")[0] };
 }
 
-test("a sign-in records where it went, where it started and whether it came back to that browser; the account, how it was made", async () => {
+test("a sign-in records where it went, where it started and whether it came back to that browser; the account, how it was made", async t => {
   // Ana: the sign-in page's button on her phone, back in the same Safari.
   const ana = await signIn("ana", `/auth/discord?agree=${TERMS_VERSION}`, {
     start: { "user-agent": UA.iphoneSafari, "sec-fetch-site": "same-origin" }, back: { ua: UA.iphoneSafari, same: true },
@@ -180,7 +181,9 @@ test("a sign-in records where it went, where it started and whether it came back
     isNew: true, ref: null, to: "app", started: "link", sameBrowser: false, confirmed: true, device: "phone", inApp: null, startDevice: "phone", startInApp: "instagram",
   });
 
-  // Signing in again isn't a new account: how it was made stays.
+  // Ana can sign in again even when dead tokens have filled the class. Her account keeps its source.
+  t.after(() => { resetDiscordGuard(); takeDiscordResponses(); });
+  for (let i = 0; i < 1000; i++) noteDiscordResponse(401, null, "GET /users/@me/guilds", "user-tokens");
   await signIn("ana", "/auth/discord?next=%2Fbots%2Fb0123456789abcdef%2Fadd", {
     start: { "user-agent": UA.macChrome, referer: `${publicUrl}/` }, back: { ua: UA.macChrome, same: true },
   });

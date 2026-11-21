@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en" class="discord dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- The Discord Activity's shell (src/activity/main.tsx), served at /activity (src/app/static.ts) and inside
+         Discord at https://<app id>.discordsays.com/. Its Content-Security-Policy is `script-src 'self'`: no inline
+         script here, and nothing loads from another host. -->
+    <title>Camel</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/activity/main.tsx"></script>
+  </body>
+</html>

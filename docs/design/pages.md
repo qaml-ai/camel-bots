@@ -482,125 +482,225 @@ so someone opening another person's bot is not described as a failed builder.
 
 ## 5. Discord Activities
 
-Activities are not built yet (only the `"activity"` surface exists); they will use `pageRights`.
+Status: built (2026-11-20). Anyone in a server can open a bot's pages inside Discord, on the shared camelBot app and
+on own apps. The lead's build spec made twelve decisions, D1 to D12. They are below as built. Line numbers are on the
+`act-join` branch.
 
-**Direction (Miguel, 2026-11-08):** Activities are a general camel-builder capability, not only a way to open pages. Any bot the builder makes can offer an Activity, such as a game, a poll or a shared board in a voice channel or chat. A page shown in an Activity is the first case v1 builds. Keep the manifest, launch and guide pieces below general enough for that: a bot declares which page or pages it offers as Activities, and the builder can suggest one when an idea is something people do together.
+**Direction (Miguel, 2026-11-08):** Activities are a general camel-builder capability, not only a way to open pages.
+Any bot could later offer one, such as a game, a poll or a shared board. A page shown in an Activity is the first case,
+and the one built.
 
 ### What Discord gives us
 
-Researched 2026-11-08 at docs.discord.com/developers. discord.com/developers/docs now redirects there.
-- **Enabling.** Activities are switched on in the Developer Portal (Activities → Settings → Enable Activities). That
-  creates a global `PRIMARY_ENTRY_POINT` command (type 4) named "Launch". URL Mappings are set in the portal too, and
-  `/` serves the app.
-  - No API sets either one. `PATCH /applications/@me` has no field for them.
-  - The `EMBEDDED` flag (`1<<17`) is listed as "currently unavailable publicly", so availability to all users needs
-    the CTO to confirm in the portal.
-  - iOS and Android are opt-in checkboxes in the same settings.
-- **Launching.** The entry point's `handler` is either `DISCORD_LAUNCH_ACTIVITY (2)`, the default, or
-  `APP_HANDLER (1)`, in which case we get the interaction. The interaction response type `LAUNCH_ACTIVITY (12)` works
-  for commands, components and modal submits. Its callback response includes `activity_instance.id`. A launch cannot
-  carry a `custom_id`; only Activity *links* (`discord.com/activities/<app>?custom_id=`) can. Activities run in voice
-  channels and text channels (Discord posts a Join message), and in DMs and group DMs with user install. Members need
-  the `USE_EMBEDDED_ACTIVITIES` permission.
-- **Proxy and CSP.** The iframe origin is `https://<app_id>.discordsays.com`. CSP blocks every host except the app's
-  own proxy, so all our requests go through a mapping. Cookies would need `SameSite=None; Partitioned`. We use a bearer
-  token instead.
-- **SDK.**
-  1. `new DiscordSDK(clientId)`, then `ready()`.
-  2. `commands.authorize({client_id, response_type:"code", prompt:"none", scope:[…]})`.
-  3. Our server exchanges the code at `/oauth2/token` with the app's client secret.
-  4. `commands.authenticate({access_token})`.
+Verified at docs.discord.com/developers:
+- **One Activity per app.** The shared camelBot app has one Activity for every camel bot in a server. An own app has
+  one bot, so its Activity is that bot's.
+- **No API turns Activities on or sets URL mappings.** Both are in the Developer Portal (Activities → Settings, and
+  Activities → URL Mappings). `PATCH /applications/@me` has no field for either. Turning Activities on creates a global
+  `PRIMARY_ENTRY_POINT` command (type 4) named "Launch". iOS and Android are checkboxes in the same settings.
+- **Unverified apps are limited.** Until Discord verifies an app, only its team and up to 50 testers can open its
+  Activity, and only in servers under 25 members. Verifying needs the app owner's ID check, in the portal's App
+  Verification tab.
+- **Launching.** The interaction response `LAUNCH_ACTIVITY` (type 12) opens the app's Activity for the person who
+  pressed. It takes no data: no `custom_id` and no page. So we record the press before we answer. Discord's Launch
+  command keeps its default handler, `DISCORD_LAUNCH_ACTIVITY`, and its starts never reach us.
+- **The instance read.** `GET /applications/{app}/activity-instances/{instance}`, with the app's bot token, answers
+  `{application_id, instance_id, location: {guild_id?, channel_id}, users: [ids]}`, or 404 once it has ended. A
+  location with no `guild_id` is a DM or a group DM. The SDK's `instanceId`, `guildId` and `channelId` come from the
+  iframe's query string, so we don't trust them. We trust this read.
+- **Proxy and CSP.** The iframe's origin is `https://<app id>.discordsays.com`. Its proxy maps `/` to
+  `bots.camelai.com/activity` and blocks every other host. Cookies would need `SameSite=None; Partitioned`, so we use a
+  bearer.
+- **SDK.** `ready()`, then `commands.authorize({client_id, response_type: "code", prompt: "none", scope})`. Our server
+  exchanges the code at `/oauth2/token` with the app's client secret, with no `redirect_uri`. Then
+  `commands.authenticate({access_token})`.
 
-  `instanceId`, `guildId`, `channelId` and `customId` come from the iframe's query string, and Discord says not to trust
-  them. The server checks them with `GET /applications/{app}/activity-instances/{instance}` (bot token), which returns
-  `{location:{guild_id, channel_id}, users:[ids]}` or 404. `getActivityInstanceConnectedParticipants` and
-  `ACTIVITY_INSTANCE_PARTICIPANTS_UPDATE` need no scope.
+### The decisions as built
 
-Not confirmed: an age gate, the exact `/.proxy/` semantics, and whether public availability needs anything beyond the
-portal switch. Slice A1 checks these on the shared app before any other Activity slice ships.
+**D1. Another way into the pages that exist.** The Activity shows every page the person may open for that bot in that
+server, with the web's rights and pruning: `pageRightsFor` (src/api/guild-access.ts:63), closed managers, P8's stranger
+rule and "pages opened by others stay in their server". So every bot with a page, all 20 templates included, works.
+GuildAccess takes a viewer (a cache key, the user, and a reader of their server list) rather than a web `Session`
+(src/api/guild-access.ts:19). The web and the Activity share one path, and the web's tests prove it kept its
+behaviour. A session's viewer reads the server list with the person's own Discord token (src/api/activity.ts:208).
+Which bots a person may open: `mayOpen` (src/api/activity.ts:257).
 
-### Our design
+**D2. `<Page activity>` picks the page that opens first.** It is written alone (src/shared/pages/compile.ts:295). A
+second marked page is refused: "Only one page can open first in Discord." (`page_activity_twice`,
+src/api/pages.ts:110). The page list's answer has an optional `activity: true` (src/api/page-routes.ts:336). The shell
+opens the page the person picked, else the button's page, else the marked page, else the first
+(web/src/activity/pages.ts:13). A page no longer in their list counts as none.
 
-**Shell.**
-- A second Vite entry, `web/activity.html` → `web/src/activity/main.tsx`, holds the same renderer plus
-  `@discord/embedded-app-sdk` (pinned).
-- It is served at `/activity/*` on bots.camelai.com, and only there, with:
-  - `Content-Security-Policy: default-src 'self'; script-src 'self'; frame-ancestors https://discord.com https://*.discord.com https://*.discordsays.com`;
-  - no `X-Frame-Options`.
+**D3. Discord's Launch command stays as Discord sets it.** We don't PATCH it and there's no portal step for it.
+`settle` (src/api/activity.ts:289) picks the bot, skipping any the person may no longer open:
+1. their own press in this channel in the last 5 minutes (`activity_launches`, by app, server, channel and person);
+2. an own app's one bot;
+3. the instance's bot (`activity_instances`), set by whoever settled first. People who press Discord's Join land here;
+4. the one bot in this server with a page for them;
+5. otherwise the picker (GET /activity/api/bots), or `empty: "no_bots"`.
 
-  The trusted app keeps `X-Frame-Options: DENY` (src/app/static.ts:69).
-- The URL mapping for each app is `/` → `bots.camelai.com/activity`. The shell's API is `/activity/api/*`, which it
-  reaches as relative `/api/*` through the proxy.
-- The shell holds no bot code, so this CSP is all the shell needs.
+A session that settles on a bot adds the instance's row if there is none (`on conflict do nothing`,
+src/api/activity.ts:397). Picking from the picker (POST /activity/api/bot) reads the instance again first, so someone
+who left can't set the bot for later joiners.
 
-**Token.** `POST /activity/api/session` takes `{app, code, instance}`. The server then:
-1. Exchanges `code` with that app's client secret. For the shared app that is `DISCORD_CLIENT_SECRET`
-   (src/app/main.ts:184), the same one web login uses. For an own app it is the sealed secret
-   (src/discord/apps.ts:911).
-2. Reads `/users/@me` to learn who the user is.
-3. Verifies the instance with the app's bot token: the user must be in `users`, and `location.guild_id` becomes the
-   guild.
-4. Stores an `activity_sessions` row. The row keeps the Discord access token sealed so manager checks can run later.
-5. Returns `{access_token, session}`. The SDK needs `access_token` for `authenticate`. `session` is a 48-hex bearer,
-   kept as a hash and valid for 1 hour. Renewing it repeats `authorize` with `prompt:"none"`.
+**D4. A bot's button.** `{ type: "button", label, activity: true, page? }` becomes custom_id `act:<bot>:<page>`
+(src/discord/validate.ts:115). Only validate.ts makes one. It takes no `customId`, `url`, `modal` or `dm`, and `page`
+has a page file's name shape (src/discord/validate.ts:322). The node answers the press before any bot code runs
+(src/discord/activity-launch.ts:42). It records the launch with the app's real id: `config.discord.applicationId` for
+the shared app, the own app's id otherwise. Then it answers `{ type: 12 }` in the HTTP body. Both endpoints send the
+press there: the shared app's `camel` handler (src/app/node.ts:767) and an own app's `intercept`
+(src/discord/interactions.ts:148). An unknown page opens the bot's first page.
 
-Scopes are `identify guilds`. Rights come from `GuildAccess` logic over `/users/@me/guilds` (guild-access.ts:37)
-called with that token:
-- the owner is `owner`;
-- someone with `managesGuild` is `manager`;
-- any other verified participant is `member`.
+**D5. When Activities are on.** The shared app: when its global commands include a `PRIMARY_ENTRY_POINT`, read at node
+start and every 10 minutes (src/discord/activity-launch.ts:25). An own app: `discord_apps.entry_point_command is not
+null`. A press while it is off answers "This screen can't open in Discord yet." On an own app, its owner and editors
+get "Turn on Activities for this bot's app first. Its Dashboard tab in camelBots shows how." The shell is served
+either way. It does nothing without Discord's SDK handshake.
 
-Reads accept a session that is still valid. Writes check the instance again (the user must still be in `users`), and
-check the rights again for `guildAdmin` or `owner` methods, before the call is admitted. DMs and group DMs (with no
-`guild_id`) show "Pages work in servers" in v1.
+**D6. Sessions.** POST /activity/api/session `{app, code, instance, ancestors?}` (src/api/activity.ts:366):
+1. The cheap checks come first, before anything is counted or asked: the body's shape, with a code shaped like
+   Discord's (20 to 64 letters and digits; else 400), then the app. It must be the shared app, or a ready own app with
+   a stored client secret. An unknown app gets the same 401 `activity_code` as a code Discord refuses, so nobody can
+   tell which apps have a secret here.
+2. The code is exchanged with that app's secret (src/api/activity.ts:139), decrypted only now. Both scopes, `identify`
+   and `guilds`, must come back. An own app's `invalid_client` drops its stored secret. Every answer is counted by the
+   invalid-request guard (src/discord/invalid-requests.ts).
+3. GET /users/@me with the token. A banned account is refused here, and at every later lookup.
+4. The instance read (src/api/activity.ts:183) must list the person. With no `guild_id`, the answer is a session with
+   `guild: null` and `empty: "dm"`.
+5. Settle the bot (D3). Store `activity_sessions`: the sha256 of a random 32-byte bearer, and the Discord token sealed
+   with TokenVault under `activity:<id>`. It lasts at most an hour, and never past Discord's token. An own app's
+   `activity_seen_at` is set.
+6. Answer with ActivitySessionResponse (src/shared/activity.ts).
 
-**Which bot: the shared camelBot app.** Many camel bots share one app in a server, but the app has one Activity.
-- Set the shared entry point to `APP_HANDLER`. "Launch" then answers with an ephemeral select listing the bots in this
-  guild that have a page this person may open (`installedBots`, guild-access.ts:84). Choosing one answers the select
-  with `LAUNCH_ACTIVITY`.
-- Add `/camel page bot:<name>` (a subcommand of the global `/camel`, src/discord/camel/index.ts:60), and let a bot
-  attach a **Open page** button (`ctx.discord` component `{ type: "page", page?: "id" }`). Both answer with
-  `LAUNCH_ACTIVITY` directly.
-- On each launch we store `activity_launches(app, instance, bot, page, guild, channel, launcher, at)`, keyed by the
-  `activity_instance.id` from the callback response.
-- When the shell connects, it looks up its instance. The first launch decides which bot the instance shows. If there is
-  no row (an App Launcher start through the old `DISCORD_LAUNCH_ACTIVITY` handler), the shell shows the same bot
-  picker, and the first choice is saved for that instance.
-- `/camel page` checks the same rights as the page itself. The Activity shows only that bot. Sibling bots are never
-  reachable through another bot's instance.
+Guards, each through `limitHit`, after the cheap checks, with an IPv6 address counted by its /64: 600 starts a minute
+per address (Discord's proxy shares addresses), then at most `ACTIVITY_REFUSED_CODES_PER_MINUTE` (20) codes Discord
+refused a minute per address. Each exchange reserves its place before it goes out, and gets it back when Discord
+accepts the code, so requests sent at once can't all pass; only refusals keep their place, so junk codes can't lock real
+people out. Then 10 starts a minute per Discord user after /users/@me. Any 429 from Discord's token endpoint holds every
+exchange on the node for its Retry-After, at most a minute: our exchanges share Discord's OAuth limits with web
+sign-in. Choosing a bot (POST /activity/api/bot) has its own 10 a minute per Discord user, checks the bot before the
+instance, and reuses an instance read up to 2 seconds old.
 
-**Which bot: own apps.** One app means one bot, so the entry point is that bot's page and it needs no picker. The
-owner's steps are portal-only, because there is no API:
-1. Activities → Settings: Enable Activities, plus iOS and Android if wanted.
-2. Activities → URL Mappings: `/` → `bots.camelai.com/activity`.
-3. Give camel the app's client secret. The existing client-secret flow
-   (web/src/pages/client-secret-page.tsx, `hasClientSecret`) already does this.
+Code exchanges and people's own Discord reads (the web's and the Activity's, through `Auth.askDiscord`) ask the
+invalid-request guard before they go out, each under a class of its own (`activity-exchange`, `user-tokens`), and
+report Discord's answer under it. A flood of refusals in one class is held at that class's own ceiling
+(src/discord/invalid-requests.ts, BOT_INVALID_MAX), below the node's, so bots' requests go on. While it's held, a
+sign-in answers 429 `activity_busy`, and a person's Discord read fails as Discord being unavailable does. People's reads
+also count per person: one account's dead token is held alone at MEMBER_INVALID_MAX (100), long before the class
+fills. The web sign-in callback's own `/users/@me` read never waits on the class. At most
+`ACTIVITY_EXCHANGES_IN_FLIGHT` (20) code exchanges are in flight per node, which bounds a burst from many addresses
+before Discord's first 429 comes back. Only codes Discord refuses (its 4xx but 429) keep their address's place, so
+real people's sign-ins during a Discord outage don't use up an address.
 
-We detect step 1 with no extra work: `syncAppCommands` already keeps the entry point and records its name
-(src/discord/commands.ts:418–437, `apps.setEntryPoint` apps.ts:1215, migration 045). We detect step 2 when the shell
-first loads with that client id. The bot page's Dashboard tab shows this checklist with each step's status, and
-camel-builder's `own-apps` guide links to it. We leave the own app's handler as Discord set it, the default
-`DISCORD_LAUNCH_ACTIVITY`, so it needs no interaction routing.
+A session in a DM or group DM is never stored: nothing is sealed, and its bearer names no one. It opens no page, and
+only POST /activity/api/app-error takes it (counted by address). The shell doesn't renew it.
 
-**Live refresh (minimal).** `GET /api/bots/:id/pages/events` (web) and `/activity/api/events` (Activity) are SSE
-streams. They are built like the existing `/live` stream (api.ts:1423), polling every 1 s (`LIVE_POLL_MS`, api.ts:128)
-and closing after 10 min with a client reconnect.
-- **Events.** The stream sends `event: changed {seq}` when the bot's committed data moves. That is
-  `max(seq) from bot_log where bot=$1` (migrations/002_storage.sql:19), or the preview store's equivalent. It also
-  sends `changed` right after any page method completes, which covers Discord-only side effects.
-- **On `changed`.** Every open viewer of that bot, in the same Activity instance or on the web, refetches the data of
-  the tab it is showing, at most once per 2 s per viewer.
-- **Rights.** The stream checks the session or rights when it connects and when it reconnects, and closes when the
-  session expires.
-- **Payload.** It carries only seq numbers, never data.
-- **Cost.** At 20 viewers and 5 fetches each, one bot write costs at most 100 read-only runs. That is acceptable for
-  v1, and we measure it.
-- **Left for later:** per-data invalidation (methods returning `refresh: ["top"]`, read sets tracked per data), shared
-  read results per instance, presence and cursors, optimistic updates, push without polling (Postgres `NOTIFY`), and a
-  per-instance shared state API.
+A session ends early, so nothing asks Discord about it again:
+- when Discord answers 404 for its instance: every session of that instance goes, and the node remembers the instance
+  as ended for a minute;
+- when an instance read no longer lists the person, or names another server or channel: that person's session goes;
+- at the first 401 from Discord on the session's own token (it can't be refreshed: src/api/activity.ts:254);
+- when the person is banned (src/app/bans.ts:207).
 
+Later requests get our own 401, and the shell's renewal makes a fresh start. The hourly sweep deletes expired sessions,
+and their sealed tokens with them; launches and instance rows go after a day (src/api/activity.ts:466, run from
+src/app/node.ts:1464). A renewal doesn't revoke the old session's Discord token in v1: the SDK may still be using it.
 
-**Decided (Miguel, 2026-11-08):** server members may call a write method in v1 only when the bot declares it `access: "member"`; `check` warns about each such method.
+**D7. Page routes behind a session.** `/activity/api/pages`, `/pages/:page`, `/pages/data`, `/pages/call` and
+`/pages/img` take the members' routes' bodies (src/api/api.ts:1577-1651). The bot and the server are the session's. A
+`guild` in a query or a body must be the session's. Calls carry `surface: "activity"` and the session's instance and
+channel. `call.instance` was checked when the session started and is checked before every method; reads don't check it
+again. Every `pages/call` reads the instance again (cached 15 seconds, src/api/activity.ts:237) and the rights fresh.
+A queued method finds its session again by hash at dispatch, every time (src/api/page-routes.ts:223). The Activity's
+channel tells a page call which server it is in, but a method still needs the bot added to a channel to post there, as
+on the web (src/discord/host.ts `#checkChannel`). There's no preview, view-as or picture upload. Images use `?k=`, an
+HMAC of the session id (src/api/activity.ts:287), never the bearer. A Form's pickers have their own routes,
+`/activity/api/servers/:guild/bots/:bot/{channels,threads,roles,emojis,members}`: the web's answers, for the session's
+viewer, with the web's rights (the bot's owner in that server, or its admins) and guards; the server and bot in the
+address must be the session's. `PAGES_ENABLED=false` turns all of it off. Members may call a method only when the bot
+declares it `access: "member"` (Miguel, 2026-11-08), and `check` warns about each one.
+
+**D8. Serving.** `GET /activity` and `/activity/` serve dist/web/activity.html. `/activity/assets/*` serve the same
+files as `/assets/*`. Any other `/activity/...` outside `/activity/api/` is a 404, with no SPA fallback
+(src/app/static.ts:62-108). Activity responses carry the Activity CSP (src/app/static.ts:19) and no X-Frame-Options.
+The main app keeps `X-Frame-Options: DENY`. `/activity/api/*` reads no cookie and is outside the cookie CSRF rule
+(src/api/api.ts:2055). Everything but POST /session needs `Authorization: Bearer`.
+
+`frame-ancestors` lets discordsays.com pages frame the shell, as well as discord.com, because we can't yet confirm
+that mobile and the popout never nest the Activity inside one. To decide with data, the shell sends its frame's
+`location.ancestorOrigins` (origins only, at most 5) as `ancestors` in POST /session, and `activity_session_started`
+logs the valid ones. Once real logs show no discordsays.com ancestors, we tighten it to discord.com.
+
+**D9. The shell.** web/activity.html → web/src/activity/main.tsx. It draws a bot's pages with `MemberDashboard`
+(web/src/pages/discord/bot/page/member-dashboard.tsx:61), which the members' door (`/b/<code>/dashboard`) draws with
+too, so the two look the same. The open page is React state, not the address.
+- `@discord/embedded-app-sdk` is pinned at 2.5.0.
+- The flow: `ready()`, `authorize` (web/src/activity/discord.ts:46), POST /api/session, `authenticate`, then the bot or
+  the picker (web/src/activity/session.ts:32).
+- The bearer is held in memory only. It is renewed 5 minutes before it ends, and on a 401.
+- `configureApi({ base, bearer })` (web/src/api/runtime.ts:20) points `request()` and the image links at the
+  Activity's routes. The main app never calls it.
+- Words use the person's Discord locale. Phones' safe areas use `--discord-safe-area-inset-*`
+  (web/src/activity/activity.css:10). Links open through `openExternalLink`. Nothing loads from another host.
+- A manager's Settings block is a card that opens their settings on the web (web/src/activity/app.tsx:188). When it is
+  the only block on a page titled Settings, the card leaves out its own title.
+- Switch bot sits where the server menu would. A tree newer than the shell asks the person to close it and open it
+  again (web/src/pages/discord/bot/page/render.tsx:157).
+
+**D10. Own apps.** The Dashboard tab's "Show it in Discord" card (web/src/pages/discord/bot/page/activity-card.tsx:15)
+lists the owner's portal steps. Each is ticked from what we can see, `bot.app.activity` (src/api/apps.ts:39):
+1. Turn on Activities: `on`, from the entry point command.
+2. Point it at camelBots: the URL mapping `/` → `bots.camelai.com/activity`, and the OAuth2 redirect
+   `https://127.0.0.1`. `seen` ticks it once a session has started (`activity_seen_at`).
+3. Give camelBots the app's client secret: `clientSecret`.
+
+Then the note on unverified apps (above). Shared-app bots get no card.
+
+**D11. No new live updates.** The shell refetches the way the web does: after a call, and with the 5 second stale
+time. A page with `refresh: "live"` (the default) refetches its data every 15 seconds while it is visible
+(web/src/pages/discord/bot/page/use-page.ts:221). The SSE stream stays P7's.
+
+**D12. Words**, through t() in every language (web/src/activity/app.tsx):
+- loading: three dots, no words;
+- a DM: "Open this in a server", "Bots' screens open in servers, not in DMs.";
+- no bots: "Nothing to open here", "No bot in this server has a screen you can open yet.";
+- the picker: "Pick a bot", each row the bot's picture and name;
+- an error, and a session that couldn't be renewed: "Couldn't open this", "Something went wrong. Try again in a
+  moment.", and "Try again".
+
+### Accepted (founder, 2026-11-20)
+
+- **Own-app sessions.** Someone who controls the app's URL mapping can catch the code of anyone who opens the
+  Activity and, through our endpoint, get that person's identify+guilds token and a session with their rights on that
+  app's one bot. That is Discord's Activity model (the app's developers already receive their users' tokens); we accept
+  it. An own app's owner and editors get owner rights in their sessions, which aren't confined to one server, so their
+  sessions are only as safe as the app's URL mapping. The comment in `start` says so (src/api/activity.ts).
+- **Activity sign-ins can be turned away.** Someone holding many IPv6 /64s (about 100 junk codes a second per node), or
+  sending junk codes through Discord's proxy (whose addresses real people share), can keep a node's 20 exchange slots
+  full. While the flood lasts, people starting the Activity on that node read "Try again in a minute". No data is
+  exposed, and bots and web sign-in are unaffected. The follow-up: verify Discord's proxy signature headers in real Discord, then key the
+  limits by the signed user.
+- **Older sign-in paths don't ask the guard yet.** Outside this feature, Auth.token (web sign-in's code exchange),
+  src/discord/install.ts, src/discord/authorizations.ts, src/discord/apps.ts's client-secret check and
+  src/api/roblox-link.ts's Discord sign-in call Discord's token endpoint without the invalid-request guard's room
+  check. That's a platform follow-up.
+- **The per-address limits' client cap.** The session route's per-address limit is a `ClientLimit`, which keeps at
+  most 10,000 clients a minute and refuses new ones past that, as every ClientLimit in the API does. A flood from more
+  than 10,000 /64s in one minute could refuse others' sign-ins until the minute ends. (The refused-codes count evicts
+  its oldest addresses instead.)
+- **Shared-app bots show their emoji**, not their picture, in v1. Own-app bots show their app's Discord avatar.
+- **Kit 5 page pictures don't load** in the Activity in v1.
+
+### Not in v1
+
+- A settings form (the card opens them on the web), preview, view-as and picture upload.
+- Revoking a session's Discord token when the shell renews it (the SDK may still be using the old one). Expired
+  sessions and their sealed tokens are deleted within the hour (D6).
+- Discord's proxy signatures (§7's optional check).
+- A guide or prompt line for camel-builder. It learns the prop and the button from the SDK reference's doc comments
+  (src/runtime/bot-sdk.d.ts). The eval is docs/operations/builder-eval.md, "Activities".
+- Live updates beyond D11.
 
 ## 6. Builder
 
@@ -697,7 +797,8 @@ in Discord with /camel page.
    - Check the Installation contexts (Guild Install, which is already there).
    - Confirm whether `EMBEDDED` or public availability needs a request to Discord.
 2. Set the entry point handler to `APP_HANDLER`. This is possible in the portal or by PATCHing the entry point command;
-   slice A3 does the PATCH, but it needs the go-ahead.
+   slice A3 does the PATCH, but it needs the go-ahead. (Not needed: §5's D3 leaves the Launch command as Discord sets
+   it.)
 3. Approve that `bots.camelai.com/activity/*` may be framed by `*.discordsays.com`/`discord.com`. No new domain, DNS or
    Terraform is needed.
 4. Decide whether member methods (writes) are allowed in v1 or kept owner/admin only. Recommended: allowed with the
@@ -715,10 +816,10 @@ in Discord with /camel page.
 | P6 | Server settings integration and `hasPage`; generated Settings page for bots without `ui/` | P5 |
 | P7 | SSE `changed` stream and client refetch coalescing | P4 ∥ P5 |
 | P8 | `preview_ui` for pages (port #677 browser worker, label steps, `as` personas) and the `pages` guide with the prompt line | P4, P5 |
-| A1 | Activity spike on the staging shared app: shell entry, mapping, `authorize`→`/activity/api/session`, instance verify; settles the unconfirmed points | Miguel step 1 ∥ P1–P3 |
-| A2 | Activity sessions, rights, `member` access, member pruning, events through the shell; optional proxy signatures | A1, P4, P7 |
-| A3 | Shared-app launch: `APP_HANDLER` entry point picker, `/camel page`, `{type:"page"}` button, `activity_launches` | A2, Miguel step 2 |
-| A4 | Own-app Activities: checklist on the Dashboard tab, client-secret exchange, mapping detection, `own-apps` guide line | A2 |
+| A1 | Done (2026-11-20). Activity spike on the staging shared app: shell entry, mapping, `authorize`→`/activity/api/session`, instance verify; settles the unconfirmed points. The facts are §5's "What Discord gives us" | Miguel step 1 ∥ P1–P3 |
+| A2 | Done (2026-11-20). Activity sessions, rights, `member` access, member pruning: §5's D6 and D7. Refetching is D11's, not events through the shell. Proxy signatures are not built | A1, P4, P7 |
+| A3 | Done (2026-11-20), differently: Discord's Launch command keeps its handler and the session picks the bot (D3). No `/camel page`. The button is `{ type: "button", activity: true, page? }` (D4). `activity_launches` is keyed by app, channel and person, not by instance | A2 |
+| A4 | Done (2026-11-20). Own-app Activities: the Dashboard tab's checklist (D10), client-secret exchange (D6), mapping detection by `activity_seen_at`. No `own-apps` guide line: no guide text ships | A2 |
 | I1 | Image proxy with allow-list | P5 (∥) |
 
 Run P1, P2, P5 (on mocks) and A1 at the same time. Then P3 → P4. P6, P7, P8 and I1 can then run in parallel. A2–A4 come

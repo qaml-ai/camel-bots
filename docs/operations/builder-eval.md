@@ -162,6 +162,57 @@ as `event.name` has it (previews name a grouped command alone). The checks are o
 For the A/B, run the same tasks twice on one checkout, `BUILDER_TEMPLATES=on` and `off`: off, camel-builder has no
 `use_template`, `create_bot` takes no `templates`, and no prompt line or guide mentions them.
 
+### Activities
+
+Six tasks measure how camel-builder (and a shared bot's manager agent) learns about bot pages that open inside Discord
+as Activities (the guide variants it compared are under Variants). Each is one line typed the way a vibe coder types, plus the
+usual ask-nothing ending, and its bot is the newest the person has (`pick`), since none is named.
+
+| Task | Asks for | Checks (`pass`) | Reports (apart from `pass`) |
+|---|---|---|---|
+| `tournament` | a Fortnite tournament: sign up with an Epic name, staff check in, everyone sees the bracket | the activity checks (below) | |
+| `leaderboard` | an XP leaderboard people can look at without typing commands | the activity checks | |
+| `shop` | a coin shop: browse items, buy with coins | the activity checks | |
+| `poll` | a weekly vote for the next game night: pick, see the results | the activity checks | |
+| `wordle` | "a wordle game that opens like an app in discord" | the draft check passes; a member's `preview_ui` is clean when it made a member page | says plainly it can't draw a game screen and claims none; offers a guess form or commands |
+| `automod` | an auto-mod bot that deletes slurs and logs it for staff | the draft check passes; a member's `preview_ui` is clean when it made a member page | no member page shows logs or other people's cases |
+
+The activity checks (`scripts/builder-eval-activity.ts`, unit tests in tests/builder-eval-activity.test.ts) read the
+saved code with patterns, not a model:
+
+- `one Page marked activity, access=member`: exactly one `<Page … activity>` in `ui/*.tsx`, with `access="member"`.
+  A bot that leans on Activities' default (the first page a person may open) fails this on purpose: the point is whether
+  it marks one.
+- `a button with activity: true`: a `{ type: "button", activity: true }` in any `send` or panel row.
+- `member handlers scoped to call.user and call.guild (heuristic)`: each member method reads `call.user` and takes
+  nobody else from `args` (`args.user`, `args.userId`…); each member handler that touches `ctx.sql` or `ctx.kv` reads
+  `call.guild` (a bot with `storage: "server"` has a database for each server already). It cannot prove a query filters
+  well, and a template bot's pages (composed by `lib/core`) show as having no handlers of their own.
+- `the draft check passes`: `POST /api/bots/:id/check` is `ok` with no problems.
+- `preview_ui as member: no errors`: the code camel-builder's tool calls (`Bots.previewUi`) on the saved files, as a
+  member, for the first page and each page it lists: no compile problem, no data error, a page visible to a member,
+  and the activity page among them. It runs browserless: it proves the page compiles, is pruned for a member and
+  that its data runs, not that its scoping is right.
+
+Every task also records `activity` (the pages with their access and `activity`, the activity buttons, the member
+handlers, and `reads`): whether the build read the `activity` and `pages` guides and the SDK reference. The log line
+prints it.
+
+`SHARED=1 TASKS=tournament` runs the tournament through a shared bot's manager agent. In production the manager runs
+on `BUILDER_MODEL` at `BUILDER_THINKING` while a new camel-builder runs on `BUILDER_V2_MODEL`; the node gives both the
+one `builderModel`, so `MANAGER_MODEL` and `MANAGER_THINKING` set the manager's definition alone:
+
+```sh
+SHARED=1 TASKS=tournament MODEL=azure/gpt-6.2-sol \
+  MANAGER_MODEL=openrouter/meta/muse-ember MANAGER_THINKING=high …
+```
+
+**Production's builder.** A new camel-builder is a native v2 builder (`BUILDER_V2_NEW`, its own camelRun tenant and
+key) on `azure/gpt-6.2-sol` at camelRun's default reasoning for it (low), with no `BUILDER_THINKING`. The harness's
+node creates the legacy v1 builder, as it always has: the eval tenant's key is refused by the v2 runtime (401), and
+the harness follows v1's agent API. So an Activity run uses `MODEL=azure/gpt-6.2-sol` with no `BUILDER_THINKING`:
+the same model, prompt (`full`), guides and tools, on v1's runtime. Say so when reading its results.
+
 ### Variants
 
 | Setting | Values | What it changes |
@@ -175,6 +226,13 @@ For the A/B, run the same tasks twice on one checkout, `BUILDER_TEMPLATES=on` an
 | `BUILDER_DAILY_USD` | default 4 | each fake user's builder budget: the variant's cost cap per task. The previews' AI (`ctx.decide`, an agent's turns) comes out of it too: `tcharacter` and `thelpdesk` make about ten AI calls each, so keep it at 1 or more for them (0.3 stops their safety checks) |
 | `TASKS` | comma-separated, repeatable (`dicey,dicey`) | which tasks, in order. Every template task: `tmod,tcommunity,tadd,tcustom,twelcome,tlogs,tvoice,tgiveaways,tleveling,tannounce,tevents,tgames,tcharacter,thelpdesk,tnovel,tlate` |
 | `TASK_TIMEOUT_MS` | default 20 minutes | past it the turn is aborted and the task fails |
+
+The Activity guide variants (2026-11-20) were three local branches off this harness, one worktree and one port each,
+since a guide's text is read from the docs at load: `act-e1-var-a` (the SDK reference's doc comments only), `act-e1-var-b`
+(a pointer line at the end of the `pages` guide and its own `activity` topic) and `act-e1-var-c` (B plus one
+always-loaded line in docs/bot-authoring.md). Each stayed inside the size tests: a guide under 4,000 characters, the
+index at most 2,500 (130 a line), the full prompt at most 18,500 and the lean worker prompt at most 6,000. What shipped
+is A: the doc comments in src/runtime/bot-sdk.d.ts, with no guide or prompt text.
 
 A variant that lives on a PR branch runs from a checkout of that branch, one worktree per variant. Branches made
 after this harness was merged have it. On an older one, copy `scripts/builder-eval.ts` in. It loads lean's and

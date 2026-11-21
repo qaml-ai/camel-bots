@@ -39,6 +39,11 @@ export type DashboardFrameProps = {
   servers?: readonly FrameServer[];
   server?: string | null;
   onServer?: (id: string) => void;
+  /**
+   * Where the server menu sits, in its place: the Discord Activity's "Switch bot" (an Activity is in one server). It
+   * brings its own `dash-server` box.
+   */
+  serverSlot?: ReactNode;
   viewer?: FramePerson | null;
   /** The owner's "Edit": opens the chat with camel-builder. Missing: no Edit. */
   onEdit?: () => void;
@@ -97,7 +102,7 @@ export function DashboardFrame(props: DashboardFrameProps) {
   return <TooltipProvider delayDuration={300}><Frame {...props} /></TooltipProvider>;
 }
 
-function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer, viewer, onEdit, onSignOut, tabsEnd, note, pagesOnTop, className, children }: DashboardFrameProps) {
+function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer, serverSlot, viewer, onEdit, onSignOut, tabsEnd, note, pagesOnTop, className, children }: DashboardFrameProps) {
   const { t } = useI18n();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   // Round 5: the page's unsaved changes bar, docked under the page area.
@@ -172,7 +177,7 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
             </Tip> : null}
           </div>
         </div>
-        <ServerControl servers={servers} server={server} onServer={onServer} />
+        {serverSlot ?? <ServerControl servers={servers} server={server} onServer={onServer} />}
         {viewer ? onEdit || onSignOut
           ? <ViewerMenu viewer={viewer} botName={bot.name} container={root} onEdit={onEdit} onSignOut={onSignOut} />
           : <span className="dash-viewer-pic"><Person viewer={viewer} /></span> : null}

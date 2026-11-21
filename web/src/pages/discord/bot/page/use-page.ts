@@ -63,12 +63,23 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   botFace?: PageHost["botFace"];
   /** The server the page is open in (`PageHost.server`), for an emoji field's picker. */
   server?: PageHost["server"];
+  /**
+   * The Discord Activity (docs/design/pages.md §5, D11): a page whose `refresh` is "live" fetches its data again every
+   * LIVE_REFRESH_MS while the document is visible. The web leaves it off.
+   */
+  live?: boolean;
 }): PageHost {
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const { tree, version, config } = view;
-  // `code`: a public bot's pages, asked for by its code (`botId` is then only its name in the cache).
-  const { guild, preview, code } = scope;
+  // `code`: a public bot's pages, asked for by its code (`botId` is then only its name in the cache): no server lists
+  // and no picture uploads. `activity`: the Activity's, by its session, whose server lists are its own routes (the
+  // web's, under /activity: runtime.ts) and which has no picture uploads (v1).
+  const { guild, preview, code, activity } = scope;
+  const listless = Boolean(code);
+  const uploadless = Boolean(code || activity);
+  // "live" is a page's default, so only "off" keeps it still.
+  const refetchInterval = extra.live && tree.refresh !== "off" ? LIVE_REFRESH_MS : false;
   // The owner looking at their preview as its admin or member: sent with every request, and kept apart in the cache.
   const as = viewedAs(scope.as);
   const { isOwner, renderSettings, reload, reportMissing, botName } = extra;
@@ -88,7 +99,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     const results = useQueries({
       queries: fetches.map(({ name, args }) => ({
         queryKey: [...keys.pageData(botId), guild, preview, version, name, JSON.stringify(args), ...(as ? [as] : [])],
-        queryFn: () => fetchPageAnswer(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), version, fetches: [{ name, args: args ?? {} }] }),
+        queryFn: () => fetchPageAnswer(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), ...(activity ? { activity } : {}), version, fetches: [{ name, args: args ?? {} }] }),
         // A row field the fetch needs is missing: it is not sent, and what reads it shows "—".
         enabled: args !== null,
         // "Too many updates": wait as long as the server says, then try once more by itself.
@@ -96,6 +107,8 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
         retryDelay: pageDataRetryDelay,
         staleTime: 5_000,
         refetchOnWindowFocus: false,
+        // Only while the document is visible: React Query holds an interval back while it is hidden.
+        ...(refetchInterval ? { refetchInterval, refetchIntervalInBackground: false } : {}),
         ...(options.keep ? { gcTime: 60_000 } : {}),
       })),
     });
@@ -119,11 +132,11 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     });
     const retry = () => { for (const result of results) if (result.isError) void result.refetch(); };
     return { states, retry };
-  }, [botId, tree, config, guild, preview, as, code, version]);
+  }, [botId, tree, config, guild, preview, as, code, activity, version, refetchInterval]);
 
   const call = useCallback<PageHost["call"]>(async (method, args, id) => {
     try {
-      const answer = await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), version, id, method, args });
+      const answer = await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), ...(activity ? { activity } : {}), version, id, method, args });
       await client.invalidateQueries({ queryKey: keys.pageData(botId) });
       // Kit 3: the method's own words for what it did (`{ done: "…" }`), shown where it was pressed. Nothing else.
       const done = doneWords(answer.result);
@@ -137,24 +150,25 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
       if (failure.code === "field_invalid" && failure.message.trim()) return { outcome: "invalid", words: failure.message, ...(failure.field ? { field: failure.field } : {}) };
       return { outcome: failure.status === 0 || failure.code === "outcome_unknown" ? "unknown" : "failed", error: failure };
     }
-  }, [botId, guild, preview, as, code, version, client]);
+  }, [botId, guild, preview, as, code, activity, version, client]);
 
   // Who the page's member pickers have chosen, named through one queue for the whole page load.
   const naming = useMemo(() => new MemberNaming(), []);
   const pickSource = useCallback((kind: PickKind, q: string, ids: readonly string[] = [], threads = false) => usePickSource(botId, guild, preview, kind, q, ids, naming, threads), [botId, guild, preview, naming]);
   // A public dashboard knows the bot only by its code (`botId` is "public:<code>"): no list route takes that, so its
-  // pickers take a pasted id or mention and ask for nothing (docs/design/pages.md, Pickers).
-  const usePickList = code ? undefined : pickSource;
+  // pickers take a pasted id or mention and ask for nothing (docs/design/pages.md, Pickers). The Activity has the bot's
+  // id and its own list routes.
+  const usePickList = listless ? undefined : pickSource;
   // Kit 4: a server's own emojis for an emoji field, the same rule (none on a public dashboard).
   const emojiSource = useCallback((wanted: boolean) => useEmojiSource(botId, guild, preview, wanted), [botId, guild, preview]);
-  const useServerEmojis = code ? undefined : emojiSource;
+  const useServerEmojis = listless ? undefined : emojiSource;
 
   // Kit 5: a picture field's uploads and the server's list (spec-pictures.md). Off when the server or the tree says
-  // so; none on a public dashboard, whose people aren't the server's managers.
+  // so; none on a public dashboard, whose people aren't the server's managers, nor in the Activity (v1).
   const picturesOn = view.pictures !== false && (tree as { pictures?: unknown }).pictures !== false;
   const treeHost = (tree as { pictureHost?: unknown }).pictureHost;
   const pictureHost = view.pictureHost ?? (typeof treeHost === "string" && treeHost ? treeHost : undefined);
-  const pictures = useMemo<PictureSource | undefined>(() => (code ? undefined : {
+  const pictures = useMemo<PictureSource | undefined>(() => (uploadless ? undefined : {
     on: picturesOn,
     useList: wanted => usePictureList(botId, guild, preview, wanted),
     upload: async (picture, onProgress) => {
@@ -168,7 +182,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
       await api.removeServerBotPicture(where, botId, id, preview);
       await client.invalidateQueries({ queryKey: keys.pagePictures(botId, where, preview) });
     },
-  }), [code, picturesOn, botId, guild, preview, client]);
+  }), [uploadless, picturesOn, botId, guild, preview, client]);
 
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;
@@ -204,6 +218,9 @@ function usePictureList(botId: string, guild: string | null, preview: boolean, w
     retry: () => { if (named.isError) void named.refetch(); else void list.refetch(); },
   };
 }
+
+/** How often the Activity fetches a live page's data again (D11). */
+export const LIVE_REFRESH_MS = 15_000;
 
 /** The most chosen people one page load names, and how many of them it asks about at once (`MemberNaming`). */
 export const PAGE_NAMED_PEOPLE = 50, PAGE_NAMING_AT_ONCE = 4;

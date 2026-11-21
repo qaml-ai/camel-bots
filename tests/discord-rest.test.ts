@@ -30,6 +30,10 @@ test("routes keep the major parameter and collapse other ids and reaction emoji"
   assert.equal(routeOf("PATCH", `/channels/${C1}/messages/123456789012345678`).route, `PATCH /channels/${C1}/messages/:id`);
   assert.equal(routeOf("PUT", `/channels/${C1}/messages/123456789012345678/reactions/%F0%9F%91%8D/@me`).route, `PUT /channels/${C1}/messages/:id/reactions/:emoji`);
   assert.equal(routeOf("GET", "/applications/1234/guilds/5678/commands").route, "GET /applications/:id/guilds/5678/commands");
+  for (const instance of ["i-abc", "i-def"]) {
+    assert.deepEqual(routeOf("GET", `/applications/123/activity-instances/${instance}`),
+      { route: "GET /applications/:id/activity-instances/:instance", major: "", interaction: false });
+  }
   const hook = routeOf("PATCH", "/webhooks/1234/tok-en/messages/@original");
   assert.deepEqual(hook, { route: "PATCH /webhooks/1234/:token/messages/@original", major: "1234/tok-en", interaction: true });
 });

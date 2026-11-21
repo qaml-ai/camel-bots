@@ -329,7 +329,7 @@ function seedBot(id: string, name: string, emoji: string, description: string, k
 }
 
 /** A picture for an own app's bot, as Discord would serve it. */
-const PEBBLE_PICTURE = `data:image/svg+xml,${encodeURIComponent(
+export const PEBBLE_PICTURE = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#3b82a0"/><ellipse cx="32" cy="38" rx="20" ry="14" fill="#d9dde3"/><ellipse cx="25" cy="33" rx="7" ry="3.5" fill="#fff" opacity=".7"/></svg>',
 )}`;
 
@@ -562,6 +562,17 @@ export function seedState(scenario: string | null): MockState {
       : { blocked: [], unheard: [{ guildId: GUILDS[1].id, channelId: "920000000000000003", channelName: "off-topic", lastAt: new Date(now - 5 * MIN).toISOString() }], voice: [] };
     add(nimbus);
   }
+  // `?mock=activity`: juniper, on its own app, with a page. `&mockActivity=todo|some|done` (load() below) says how far its
+  // owner got with "Show {bot}'s dashboard in Discord" (nothing; Activities on and a secret, never opened; all three).
+  if (scenario === "activity") {
+    add(seedOwnApp(
+      now,
+      { id: "bot_juniper", name: "juniper", emoji: "🌿", description: "Welcomes people to Cozy Corner.", kind: "welcome" },
+      { id: "1300000000000000099", name: "Juniper", picture: null, status: "ready" },
+      { guild: GUILDS[0], channelId: "910000000000000003", channelName: "memes" },
+      true,
+    ));
+  }
   if (scenario === "apps" || scenario === "book-club") {
     add(seedOwnApp(
       now,
@@ -656,6 +667,13 @@ export function load(): MockState {
   if (params.get("mockAnnouncement") === "creator") {
     state.creatorStatus = "offer"; delete state.creator;
     state.announcement = { id: CREATOR_ANNOUNCEMENT, actions: [] }; save(state);
+  }
+  // `?mockActivity=todo|some|done`: juniper's "Show {bot}'s dashboard in Discord" checklist (`?mock=activity`).
+  const progress = params.get("mockActivity");
+  const juniper = progress ? state.bots.find((entry) => entry.bot.id === "bot_juniper") : undefined;
+  if (juniper?.bot.app) {
+    juniper.bot.app = { ...juniper.bot.app, activity: progress === "done" ? { on: true, seen: true, clientSecret: true } : progress === "some" ? { on: true, seen: false, clientSecret: true } : { on: false, seen: false, clientSecret: false } };
+    save(state);
   }
   // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them
   // (the dialog asks); `fail` and `changed`, the same, and its first I agree fails (mock/index.ts says how). `again`:

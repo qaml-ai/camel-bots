@@ -3384,6 +3384,583 @@
         }
       }
     },
+    "/activity/api/session": {
+      "post": {
+        "summary": "Open a session with a Discord Activity authorization code. Reads no cookie.",
+        "operationId": "postActivityApiSession",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivitySessionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivitySession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/app-error": {
+      "post": {
+        "summary": "Report an Activity startup or page error. A live bearer identifies the person. Anonymous reports count by address. Reads no cookie. Returns 429 app_error_limited after ten reports a minute.",
+        "operationId": "postActivityApiApperror",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppError"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/bots": {
+      "get": {
+        "summary": "List bots this person can open. Takes Authorization: Bearer <session>. Reads no cookie.",
+        "operationId": "getActivityApiBots",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityBots"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/bot": {
+      "post": {
+        "summary": "Choose a bot for this session. Takes Authorization: Bearer <session>. Reads no cookie.",
+        "operationId": "postActivityApiBot",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivityChooseInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityChosen"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/pages": {
+      "get": {
+        "summary": "List this bot's released pages and return the session's image key. Takes Authorization: Bearer <session>. Reads no cookie.",
+        "operationId": "getActivityApiPages",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityPages"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/pages/{page}": {
+      "get": {
+        "summary": "Read a page tree and its image key. Takes Authorization: Bearer <session>. Reads no cookie.",
+        "operationId": "getActivityApiPagesBy_page",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The kit the Activity draws"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityPageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/pages/data": {
+      "post": {
+        "summary": "Read page data for this server. Takes Authorization: Bearer <session>. Reads no cookie.",
+        "operationId": "postActivityApiPagesData",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivityPageDataInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PageDataResult"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/pages/call": {
+      "post": {
+        "summary": "Call a page method from this Activity. Takes Authorization: Bearer <session>. Reads no cookie.",
+        "operationId": "postActivityApiPagesCall",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivityPageCallInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageCallResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/pages/img": {
+      "get": {
+        "summary": "Read a page image. Takes the tree's image key in place of Authorization: Bearer <session>. Reads no cookie.",
+        "operationId": "getActivityApiPagesImg",
+        "parameters": [
+          {
+            "name": "u",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Allowed image URL"
+          },
+          {
+            "name": "k",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "This session's image key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/servers/{guild}/bots/{bot}/channels": {
+      "get": {
+        "summary": "A page picker's channels: GET /api/servers/{guildId}/bots/{botId}/channels for the session's viewer, with its rights and failures. Takes Authorization: Bearer <session>. Reads no cookie. 400 when the server or bot isn't the session's",
+        "operationId": "getActivityApiServersBy_guildBotsBy_botChannels",
+        "parameters": [
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigChannels"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/servers/{guild}/bots/{bot}/threads": {
+      "get": {
+        "summary": "A page picker's active threads, as GET /api/servers/{guildId}/bots/{botId}/threads, for the session's viewer. Bearer and refusals as for channels",
+        "operationId": "getActivityApiServersBy_guildBotsBy_botThreads",
+        "parameters": [
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigThreads"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/servers/{guild}/bots/{bot}/roles": {
+      "get": {
+        "summary": "A page picker's roles, as GET /api/servers/{guildId}/bots/{botId}/roles, for the session's viewer. Bearer and refusals as for channels",
+        "operationId": "getActivityApiServersBy_guildBotsBy_botRoles",
+        "parameters": [
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigRoles"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/servers/{guild}/bots/{bot}/emojis": {
+      "get": {
+        "summary": "A page picker's custom emojis, as GET /api/servers/{guildId}/bots/{botId}/emojis, for the session's viewer, on their page budget. Bearer and refusals as for channels",
+        "operationId": "getActivityApiServersBy_guildBotsBy_botEmojis",
+        "parameters": [
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigEmojis"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/activity/api/servers/{guild}/bots/{bot}/members": {
+      "get": {
+        "summary": "Find people for a page picker, as GET /api/servers/{guildId}/bots/{botId}/members, for the session's viewer, on their page budget. Bearer and refusals as for channels",
+        "operationId": "getActivityApiServersBy_guildBotsBy_botMembers",
+        "parameters": [
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Name to find, or a Discord id. 1 to 100 characters."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigMembers"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/pages/img": {
       "get": {
         "summary": "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials",
@@ -7739,6 +8316,29 @@
           "entryPoint": {
             "description": "The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)",
             "type": "string"
+          },
+          "activity": {
+            "description": "The owner's checklist for showing the bot's dashboard inside Discord (the three steps in the Developer Portal)",
+            "type": "object",
+            "properties": {
+              "on": {
+                "type": "boolean",
+                "description": "Activities is on in the Developer Portal: the app has an entry point command"
+              },
+              "seen": {
+                "type": "boolean",
+                "description": "Someone has opened its Activity in Discord, so its URL mapping and redirect work"
+              },
+              "clientSecret": {
+                "type": "boolean",
+                "description": "Its client secret is set, so people can sign in to the Activity"
+              }
+            },
+            "required": [
+              "on",
+              "seen",
+              "clientSecret"
+            ]
           }
         },
         "required": [
@@ -16246,6 +16846,13 @@
           "generated": {
             "description": "true on the Settings page made from the bot's settings, when its code has no page of its own",
             "type": "boolean"
+          },
+          "activity": {
+            "description": "true on the page that opens first when someone opens the bot inside Discord",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
           }
         },
         "required": [
@@ -16406,6 +17013,260 @@
           "ok"
         ]
       },
+      "ActivitySessionInput": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]{20,64}$"
+          },
+          "instance": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "ancestors": {
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        },
+        "required": [
+          "app",
+          "code",
+          "instance"
+        ]
+      },
+      "ActivityBot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "avatarEmoji": {
+            "nullable": true,
+            "type": "string"
+          },
+          "avatarColor": {
+            "nullable": true,
+            "type": "string"
+          },
+          "rights": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "manager",
+              "member"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "avatarUrl",
+          "rights"
+        ]
+      },
+      "ActivitySession": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "accessToken": {
+            "type": "string"
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "avatarUrl": {
+                "nullable": true,
+                "type": "string"
+              },
+              "locale": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "avatarUrl",
+              "locale"
+            ]
+          },
+          "guild": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "iconUrl": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "iconUrl"
+            ]
+          },
+          "bot": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityBot"
+              }
+            ]
+          },
+          "page": {
+            "nullable": true,
+            "type": "string"
+          },
+          "empty": {
+            "nullable": true,
+            "type": "string",
+            "enum": [
+              "dm",
+              "no_bots"
+            ]
+          }
+        },
+        "required": [
+          "session",
+          "expiresAt",
+          "accessToken",
+          "user",
+          "guild",
+          "bot",
+          "page",
+          "empty"
+        ]
+      },
+      "ActivityBots": {
+        "type": "object",
+        "properties": {
+          "bots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityBot"
+            }
+          }
+        },
+        "required": [
+          "bots"
+        ]
+      },
+      "ActivityChooseInput": {
+        "type": "object",
+        "properties": {
+          "bot": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bot"
+        ]
+      },
+      "ActivityChosen": {
+        "type": "object",
+        "properties": {
+          "bot": {
+            "$ref": "#/components/schemas/ActivityBot"
+          },
+          "page": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "bot",
+          "page"
+        ]
+      },
+      "ActivityPages": {
+        "type": "object",
+        "properties": {
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageSummary"
+            }
+          },
+          "imageKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pages",
+          "imageKey"
+        ]
+      },
+      "ActivityPageView": {
+        "type": "object",
+        "properties": {
+          "tree": {},
+          "version": {
+            "type": "number"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "imageHost": {
+            "type": "string"
+          },
+          "pictureHost": {
+            "type": "string"
+          },
+          "pictures": {
+            "type": "boolean"
+          },
+          "imageKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tree",
+          "version",
+          "config",
+          "pictures",
+          "imageKey"
+        ]
+      },
       "ConfigEmoji": {
         "type": "object",
         "properties": {
@@ -16473,6 +17334,85 @@
           "roles",
           "members",
           "emojis"
+        ]
+      },
+      "ActivityPageDataInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "fetches": {
+            "maxItems": 30,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+                },
+                "args": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "name",
+                "args"
+              ]
+            }
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "as": {}
+        },
+        "required": [
+          "version",
+          "fetches"
+        ]
+      },
+      "ActivityPageCallInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{8,80}$"
+          },
+          "method": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "as": {}
+        },
+        "required": [
+          "version",
+          "id",
+          "method",
+          "args"
         ]
       },
       "PictureUpload": {

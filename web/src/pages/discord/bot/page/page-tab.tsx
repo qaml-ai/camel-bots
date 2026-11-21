@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
 import { buildInChat } from "../../chat/chat-store";
 import { GREY } from "./actions";
+import { ActivityCard } from "./activity-card";
 import { PublicPageCard, publicPageQuery } from "./link-card";
 
 /**
@@ -51,9 +52,10 @@ const idea = "has-[>svg]:pr-4 max-sm:h-10";
  * yet". A released bot that is only in other people's servers (`serversOf`) lists its draft too, and each row opens
  * as the draft, but without the tag: those servers may well have the page, and we cannot tell from here.
  *
- * First, the bot's page on the web (`PublicPageCard`). `onUse`: open Share at "Let people use {name}".
+ * First, the bot's page on the web (`PublicPageCard`); last, on its own app, how to show it inside Discord (`ActivityCard`).
+ * `onUse`: open Share at "Let people use {name}". `onSecret`: open Settings, where its client secret goes in.
  */
-export function PageTab({ bot, onUse }: { bot: Bot; onUse?: () => void }) {
+export function PageTab({ bot, onUse, onSecret }: { bot: Bot; onUse?: () => void; onSecret?: () => void }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const liveGuild = bot.releasedVersion === null ? null : serversOf(bot)[0]?.id ?? null;
@@ -152,6 +154,7 @@ export function PageTab({ bot, onUse }: { bot: Bot; onUse?: () => void }) {
         </li> : null}
       </ul>
     </div> : null}
+    <ActivityCard bot={bot} owner={owner} hasPage={rows.length > 0} onSecret={onSecret} />
   </section>;
 }
 

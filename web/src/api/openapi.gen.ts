@@ -1124,6 +1124,244 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/activity/api/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open a session with a Discord Activity authorization code. Reads no cookie. */
+        post: operations["postActivityApiSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/app-error": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report an Activity startup or page error. A live bearer identifies the person. Anonymous reports count by address. Reads no cookie. Returns 429 app_error_limited after ten reports a minute. */
+        post: operations["postActivityApiApperror"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/bots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List bots this person can open. Takes Authorization: Bearer <session>. Reads no cookie. */
+        get: operations["getActivityApiBots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/bot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Choose a bot for this session. Takes Authorization: Bearer <session>. Reads no cookie. */
+        post: operations["postActivityApiBot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List this bot's released pages and return the session's image key. Takes Authorization: Bearer <session>. Reads no cookie. */
+        get: operations["getActivityApiPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/pages/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a page tree and its image key. Takes Authorization: Bearer <session>. Reads no cookie. */
+        get: operations["getActivityApiPagesBy_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/pages/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read page data for this server. Takes Authorization: Bearer <session>. Reads no cookie. */
+        post: operations["postActivityApiPagesData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/pages/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Call a page method from this Activity. Takes Authorization: Bearer <session>. Reads no cookie. */
+        post: operations["postActivityApiPagesCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/pages/img": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a page image. Takes the tree's image key in place of Authorization: Bearer <session>. Reads no cookie. */
+        get: operations["getActivityApiPagesImg"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/servers/{guild}/bots/{bot}/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page picker's channels: GET /api/servers/{guildId}/bots/{botId}/channels for the session's viewer, with its rights and failures. Takes Authorization: Bearer <session>. Reads no cookie. 400 when the server or bot isn't the session's */
+        get: operations["getActivityApiServersBy_guildBotsBy_botChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/servers/{guild}/bots/{bot}/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page picker's active threads, as GET /api/servers/{guildId}/bots/{botId}/threads, for the session's viewer. Bearer and refusals as for channels */
+        get: operations["getActivityApiServersBy_guildBotsBy_botThreads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/servers/{guild}/bots/{bot}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page picker's roles, as GET /api/servers/{guildId}/bots/{botId}/roles, for the session's viewer. Bearer and refusals as for channels */
+        get: operations["getActivityApiServersBy_guildBotsBy_botRoles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/servers/{guild}/bots/{bot}/emojis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page picker's custom emojis, as GET /api/servers/{guildId}/bots/{botId}/emojis, for the session's viewer, on their page budget. Bearer and refusals as for channels */
+        get: operations["getActivityApiServersBy_guildBotsBy_botEmojis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/api/servers/{guild}/bots/{bot}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find people for a page picker, as GET /api/servers/{guildId}/bots/{botId}/members, for the session's viewer, on their page budget. Bearer and refusals as for channels */
+        get: operations["getActivityApiServersBy_guildBotsBy_botMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/pages/img": {
         parameters: {
             query?: never;
@@ -2625,6 +2863,15 @@ export interface components {
             commandsFixUrl?: string;
             /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
             entryPoint?: string;
+            /** @description The owner's checklist for showing the bot's dashboard inside Discord (the three steps in the Developer Portal) */
+            activity?: {
+                /** @description Activities is on in the Developer Portal: the app has an entry point command */
+                on: boolean;
+                /** @description Someone has opened its Activity in Discord, so its URL mapping and redirect work */
+                seen: boolean;
+                /** @description Its client secret is set, so people can sign in to the Activity */
+                clientSecret: boolean;
+            };
         };
         MadeWith: {
             /** @description Its About me ends with "Made with camelAI · bots.camelai.com" in Discord */
@@ -4775,6 +5022,11 @@ export interface components {
             sourceHash: string;
             /** @description true on the Settings page made from the bot's settings, when its code has no page of its own */
             generated?: boolean;
+            /**
+             * @description true on the page that opens first when someone opens the bot inside Discord
+             * @enum {boolean}
+             */
+            activity?: true;
         };
         PageView: {
             tree: unknown;
@@ -4824,6 +5076,67 @@ export interface components {
             ok: true;
             result?: unknown;
         };
+        ActivitySessionInput: {
+            app: string;
+            code: string;
+            instance: string;
+            ancestors?: string[];
+        };
+        ActivityBot: {
+            id: string;
+            name: string;
+            avatarUrl: string | null;
+            avatarEmoji?: string | null;
+            avatarColor?: string | null;
+            /** @enum {string} */
+            rights: "owner" | "manager" | "member";
+        };
+        ActivitySession: {
+            session: string;
+            expiresAt: string;
+            accessToken: string;
+            user: {
+                id: string;
+                name: string;
+                avatarUrl: string | null;
+                locale: string | null;
+            };
+            guild: {
+                id: string;
+                name: string;
+                iconUrl: string | null;
+            } | null;
+            bot: components["schemas"]["ActivityBot"] | null;
+            page: string | null;
+            /** @enum {string|null} */
+            empty: "dm" | "no_bots" | null;
+        };
+        ActivityBots: {
+            bots: components["schemas"]["ActivityBot"][];
+        };
+        ActivityChooseInput: {
+            bot: string;
+        };
+        ActivityChosen: {
+            bot: components["schemas"]["ActivityBot"];
+            page: string | null;
+        };
+        ActivityPages: {
+            pages: components["schemas"]["PageSummary"][];
+            imageKey: string;
+        };
+        ActivityPageView: {
+            tree: unknown;
+            version: number;
+            config: {
+                [key: string]: unknown;
+            };
+            warnings?: string[];
+            imageHost?: string;
+            pictureHost?: string;
+            pictures: boolean;
+            imageKey: string;
+        };
         ConfigEmoji: {
             id: string;
             name: string;
@@ -4837,6 +5150,29 @@ export interface components {
             roles: components["schemas"]["ConfigRole"][];
             members: components["schemas"]["ConfigMember"][];
             emojis: components["schemas"]["ConfigEmoji"][];
+        };
+        ActivityPageDataInput: {
+            guild?: string | null;
+            version: number;
+            fetches: {
+                name: string;
+                args: {
+                    [key: string]: unknown;
+                };
+            }[];
+            preview?: boolean;
+            as?: unknown;
+        };
+        ActivityPageCallInput: {
+            guild?: string | null;
+            version: number;
+            id: string;
+            method: string;
+            args: {
+                [key: string]: unknown;
+            };
+            preview?: boolean;
+            as?: unknown;
         };
         PictureUpload: {
             id: string;
@@ -7470,6 +7806,458 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PageCallResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postActivityApiSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivitySessionInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySession"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postActivityApiApperror: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppError"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiBots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityBots"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postActivityApiBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivityChooseInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityChosen"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiPages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPages"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiPagesBy_page: {
+        parameters: {
+            query?: {
+                /** @description The kit the Activity draws */
+                kit?: string;
+            };
+            header?: never;
+            path: {
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPageView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postActivityApiPagesData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivityPageDataInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageDataResult"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postActivityApiPagesCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivityPageCallInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageCallResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiPagesImg: {
+        parameters: {
+            query?: {
+                /** @description Allowed image URL */
+                u?: string;
+                /** @description This session's image key */
+                k?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiServersBy_guildBotsBy_botChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guild: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigChannels"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiServersBy_guildBotsBy_botThreads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guild: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigThreads"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiServersBy_guildBotsBy_botRoles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guild: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigRoles"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiServersBy_guildBotsBy_botEmojis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guild: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigEmojis"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getActivityApiServersBy_guildBotsBy_botMembers: {
+        parameters: {
+            query?: {
+                /** @description Name to find, or a Discord id. 1 to 100 characters. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                guild: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigMembers"];
                 };
             };
             /** @description An error */

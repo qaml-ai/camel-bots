@@ -1,24 +1,20 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useSearch } from "@tanstack/react-router";
 import { Inbox, Link2Off, LogIn, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, type ReactNode, type Ref } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Me } from "@/api";
-import { publicPagesId, type BotPageView, type PageScope } from "@/api/pages";
+import { publicPagesId, type PageScope } from "@/api/pages";
 import type { PublicBot, PublicDashboard } from "@/api/types";
 import { errorText, keys } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { pictureColor } from "@/lib/create-flow";
 import { TERMS_VERSION } from "@/lib/legal";
-import { DashboardFrame, type FrameServer } from "@/pages/discord/bot/page/frame";
-import { LoadError } from "@/pages/discord/bot/page/page-tab";
-import { PageView } from "@/pages/discord/bot/page/render";
-import { PageLoading } from "@/pages/discord/bot/page/surface";
-import { UnsavedGuarded, useUnsavedGuard } from "@/pages/discord/bot/page/unsaved-guard";
-import { usePageSource, usePageView } from "@/pages/discord/bot/page/use-page";
+import type { FrameServer } from "@/pages/discord/bot/page/frame";
+import { MemberDashboard } from "@/pages/discord/bot/page/member-dashboard";
+import { useUnsavedGuard } from "@/pages/discord/bot/page/unsaved-guard";
 import { DiscordSignIn, focusSignInNext, takeSignInFocus } from "@/pages/discord/signed-out";
-import { ServerSettingsForm } from "@/pages/settings/server-pages";
 import { Gate, gateCta, MAKE_OFF } from "./public-bot-page";
 import { GateLoading, PublicLoading, PublicShell } from "./public-shell";
 
@@ -220,67 +216,43 @@ function Member({ code, me, bot, shared, onSignOut }: { code: string; me: Me; bo
     queryKey: keys.pages(id, guild, false), queryFn: () => api.botPages(id, scope),
     refetchOnWindowFocus: false, retry: false, placeholderData: keepPreviousData,
   });
-  const settled = !!pages.data && !pages.isPlaceholderData;
   const shown = pages.data?.find(page => page.id === search.page)?.id ?? pages.data?.[0]?.id ?? null;
-  const view = usePageView(id, shown, scope, settled);
 
   // While a Settings block (a manager's) has unsaved changes, a press that would throw them away is held back, as on
   // the owner's dashboard: another page, another server, About and Sign out.
   const guard = useUnsavedGuard();
   const open = (to: { page?: string; server?: string }) => void navigate({ search: prev => ({ ...prev, ...to }), replace: true });
-  const toPage = (page: string) => (page === shown ? open({ page }) : guard.leave(() => open({ page })));
-  const toServer = (server: string) => (server === guild ? open({ server }) : guard.leave(() => open({ server })));
   const servers: FrameServer[] = shared.servers.map(({ id: serverId, name, iconUrl }) => ({ id: serverId, name, iconUrl }));
   const emoji = bot.avatarEmoji ?? "🤖";
   // Settings blocks are a manager's, in the server they manage.
   const manages = current.rights === "manager" ? shared.botId : null;
 
-  return <div className="flex h-dvh flex-col bg-background"><UnsavedGuarded guard={guard}>
-    <div className="min-h-0 flex-1 overflow-auto">
-      <DashboardFrame
-        bot={{ name: bot.name, avatarUrl: bot.picture, face: { emoji, color: pictureColor(emoji, bot.avatarColor) } }}
-        pages={(pages.data ?? []).map(page => ({ id: page.id, title: page.generated ? t("Settings") : page.title, access: page.access }))}
-        page={shown}
-        onPage={toPage}
-        servers={servers}
-        server={guild}
-        onServer={toServer}
-        viewer={{ name: me.name, avatarUrl: me.avatarUrl ?? null, role: current.rights === "manager" ? t("Admin") : t("Member") }}
-        onSignOut={() => guard.leave(onSignOut)}
-        // Exact: this address is under its About page's, which would otherwise count it as the page open.
-        tabsEnd={<Link
-          to="/b/$code"
-          params={{ code }}
-          activeOptions={{ exact: true }}
-          className="dash-nav-item dash-focus-in"
-          onClick={(event) => {
-            if (!guard.unsaved()) return;
-            event.preventDefault();
-            guard.leave(() => {});
-          }}
-        ><span className="dash-nav-title">{t("{name}'s page", { name: bot.name })}</span></Link>}
-      >
-        {pages.isError ? <LoadError onRetry={() => void pages.refetch()} />
-          : !settled ? <PageLoading />
-          // No page for them in this server (every page is the admins', say): the pages' own empty card.
-          : shown === null ? <div className="dash-card"><div className="dash-empty">
-            <span className="dash-empty-icon"><Inbox aria-hidden="true" /></span>
-            <p className="dash-empty-title">{t("{name} has nothing for you here yet.", { name: bot.name })}</p>
-          </div></div>
-          : view.isError ? <LoadError onRetry={() => void view.refetch()} />
-          : !view.data ? <PageLoading />
-          : <Surface key={`${guild}:${shown}:${view.data.version}`} code={code} botName={bot.name} guild={guild} manages={manages} view={view.data} reload={() => void view.refetch()} />}
-      </DashboardFrame>
-    </div>
-  </UnsavedGuarded></div>;
-}
-
-/** A loaded page, drawn for someone in its server: never as its owner, and Settings only for the server's manager. */
-function Surface({ code, botName, guild, manages, view, reload }: { code: string; botName: string; guild: string; manages: string | null; view: BotPageView; reload: () => void }) {
-  const scope = useMemo<PageScope>(() => ({ guild, preview: false, code }), [guild, code]);
-  const renderSettings = useCallback((fields?: readonly string[]) => (manages ? <ServerSettingsForm guild={guild} bot={manages} fields={fields} onSaved={reload} /> : null), [guild, manages, reload]);
-  const host = usePageSource(publicPagesId(code), view, scope, { isOwner: false, renderSettings, reload, botName });
-  return <PageView host={host} />;
+  return <MemberDashboard
+    pagesId={id}
+    scope={scope}
+    pages={pages}
+    shown={shown}
+    guard={guard}
+    manages={manages}
+    bot={{ name: bot.name, avatarUrl: bot.picture, face: { emoji, color: pictureColor(emoji, bot.avatarColor) } }}
+    onPage={page => open({ page })}
+    servers={servers}
+    onServer={server => open({ server })}
+    viewer={{ name: me.name, avatarUrl: me.avatarUrl ?? null, role: current.rights === "manager" ? t("Admin") : t("Member") }}
+    onSignOut={onSignOut}
+    // Exact: this address is under its About page's, which would otherwise count it as the page open.
+    tabsEnd={<Link
+      to="/b/$code"
+      params={{ code }}
+      activeOptions={{ exact: true }}
+      className="dash-nav-item dash-focus-in"
+      onClick={(event) => {
+        if (!guard.unsaved()) return;
+        event.preventDefault();
+        guard.leave(() => {});
+      }}
+    ><span className="dash-nav-title">{t("{name}'s page", { name: bot.name })}</span></Link>}
+  />;
 }
 
 /** Sign out and stay: the sign-in card shows here, and signing in again comes back to this address. */

@@ -25,6 +25,7 @@ import {
   InteractionType, MessageFlags, ResponseType, shardOf, type BotMessageOptions,
 } from "../discord/index.ts";
 import { createCamelHandler, syncCamelCommand, type CamelSubcommand } from "../discord/camel/index.ts";
+import { createActivityLaunch } from "../discord/activity-launch.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../discord/camel/channels.ts";
 import { createCommand } from "../discord/camel/create.ts";
 import { helpCommand } from "../discord/camel/help.ts";
@@ -73,6 +74,7 @@ import { Versions } from "./versions.ts";
 import { Webhooks, WEBHOOK_LIMITS } from "./webhooks.ts";
 import { TemplateStarts, type TemplateStartsMode } from "../api/template-starts.ts";
 import { GuildAccess } from "../api/guild-access.ts";
+import { sweepActivities } from "../api/activity.ts";
 import { createApi } from "../api/api.ts";
 import { CreditLedger } from "./credit-ledger.ts";
 import { BotJourney } from "../journey/journey.ts";
@@ -779,9 +781,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Its tips' emails' Stop these link for an owner, signed by the web API's sessions (src/api/first-users.ts).
   let stopTips: ((user: string) => string) | undefined;
   let asks: DmAsks | undefined;
+  const activityLaunch = createActivityLaunch({ db, rest, directory, sharedApp: config.discord.applicationId });
   const interactions = createInteractionHandler({
     publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch: interactionInbox,
     camel: async interaction => {
+      const launched = await activityLaunch.shared(interaction);
+      if (launched) return launched;
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(ASK_PREFIX)) {
         return asks ? asks.component(interaction) : json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL } });
       }
@@ -797,6 +802,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
   const appInteractions = apps && createAppInteractionHandler({
     directory, rest, dispatch: interactionInbox,
+    activity: (interaction, app) => activityLaunch.own(interaction, app),
     app: async id => {
       const app = await apps.find(id);
       return app && { publicKey: app.publicKey, ready: app.status === "ready", bot: await directory.appBot(id) };
@@ -1057,7 +1063,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
     const pageImageHost = process.env.PAGES_IMAGE_HOST;
-    api = createApi({ publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
+    // Discord Activities (src/api/activity.ts): their sessions seal people's Discord tokens with the own apps' vault.
+    const activity = config.apps ? { db, vault: config.apps.vault, secret: config.web.sessionSecret, rest: async (app: string) => app === config.discord.applicationId ? rest : (await apps!.client(app)).rest } : undefined;
+    api = createApi({ activity, publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -1480,6 +1488,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // a timer; each email is claimed, so one node sends it.
   help?.start();
   if (config.triage?.spend !== false) triage?.start();
+  activityLaunch.start();
   // Which bot sent each message is kept 30 days: replies to older messages no longer route by it.
   const prune = setInterval(() => {
     void (directory as Partial<PgBotDirectory>).pruneSent?.(SENT_RETENTION_MS)
@@ -1495,6 +1504,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     void authorizations?.sweep()
       .then(gone => { if (gone) console.log(JSON.stringify({ type: "authorizations_swept", gone })); })
       .catch(error => console.error(JSON.stringify({ type: "authorizations_sweep_failed", error: (error as Error).message })));
+    void sweepActivities(db)
+      .then(gone => { if (gone.sessions || gone.launches || gone.instances) console.log(JSON.stringify({ type: "activity_swept", ...gone })); })
+      .catch(error => console.error(JSON.stringify({ type: "activity_sweep_failed", error: (error as Error).message })));
   }, 3600_000);
   prune.unref();
   // ctx.ai's counts, a minute at a time, for the watcher's ai_calls_failing; and the OAuth steps' once their hour is over.
@@ -1555,6 +1567,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     accepting = false;
     dispatcher.draining = true;
     clearInterval(prune);
+    activityLaunch.stop();
     clearInterval(nodesTimer);
     clearTimeout(sharedTimer);
     clearInterval(previewAlarms);

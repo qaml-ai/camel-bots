@@ -26,6 +26,7 @@ const COPY: Record<string, (message: string) => string> = {
   // Discord refused or didn't answer: the server's message says what happened (a move that stands: "The bot moved…").
   discord: (message) => message,
   discord_error: (message) => message,
+  discord_required: (message) => /^Sign in with Discord again/.test(message) ? translate("Sign in with Discord again to see your servers.") : message,
   // A banned bot: everything that would turn it back on, publish, share or add it (docs/operations/bans.md).
   bot_banned: () => translate("This bot is banned by the camelBots team, so it stays off."),
   discord_unavailable: () => translate("Discord didn't answer. Try again in a moment."),

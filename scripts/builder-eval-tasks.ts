@@ -31,6 +31,12 @@ export type Ctx = {
   previewOf: (bot: string) => Preview;
   /** A bot's test data reset (its database, the roles and channels it made), as the person's Reset does: this one's by default. */
   reset: (bot?: string) => Promise<void>;
+  /** The activity tasks' (scripts/builder-eval-activity.ts): the saved code's files, by path. */
+  files?: () => Promise<Record<string, string>>;
+  /** The saved code's check (POST /api/bots/:id/check): `ok`, `problems`, `warnings`, `manifest`. */
+  check?: () => Promise<any>;
+  /** preview_ui, the code camel-builder's tool calls (Bots.previewUi), on the saved code, as this persona; `page` names one. */
+  ui?: (as: "owner" | "manager" | "member", page?: string) => Promise<any>;
 };
 /** A task: its prompt and checks; `bot`, the bot it checks (its name; the task's own by default); `pick`, the bot it
  * checks when the person names none (from their bots, latest changed first); `setup`, run as the person before the build

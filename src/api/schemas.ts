@@ -194,6 +194,11 @@ export const BotApp = z.object({
   commandsProblem: z.string().optional().describe("When its slash commands and buttons don't reach it: what is wrong and what to do"),
   commandsFixUrl: z.string().optional().describe("With commandsProblem, when the fix is its owner's: the app's page in Discord's Developer Portal"),
   entryPoint: z.string().optional().describe("The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)"),
+  activity: z.object({
+    on: z.boolean().describe("Activities is on in the Developer Portal: the app has an entry point command"),
+    seen: z.boolean().describe("Someone has opened its Activity in Discord, so its URL mapping and redirect work"),
+    clientSecret: z.boolean().describe("Its client secret is set, so people can sign in to the Activity"),
+  }).optional().describe("The owner's checklist for showing the bot's dashboard inside Discord (the three steps in the Developer Portal)"),
 }).meta({ id: "BotApp" });
 
 /** A bot's "Made with camelAI" line (src/app/made-with-off.ts), while paid credits are on. */

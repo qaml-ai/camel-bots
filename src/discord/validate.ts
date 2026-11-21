@@ -1,10 +1,11 @@
 /**
  * What a bot sends is untrusted: validate an `OutgoingMessage` against Discord's limits and build the Discord payload
  * from known fields only. Component custom ids are namespaced to the sending bot (`b:<bot>:<id>`; a form's `f:`, a
- * Chat in DMs button's `dm:c:`), so a bot's buttons come back to it and never to another bot.
+ * Chat in DMs button's `dm:c:`, an Activity button's `act:`), so a button only names the bot that sent it.
  */
 
 import type { OutgoingFile, OutgoingMessage } from "../types.ts";
+import { ACTIVITY_BUTTON_PREFIX } from "../shared/activity.ts";
 import { ButtonStyle, CHANNEL_KINDS, ComponentType, Limits, MessageFlags, isSnowflake } from "./api.ts";
 import { checkFiles } from "./files.ts";
 
@@ -106,6 +107,21 @@ export function dmButtonCustomId(bot: string, id: string): string {
 export function parseDmButtonCustomId(customId: string): { bot: string; id: string } | null {
   const m = /^dm:c:([A-Za-z0-9_-]{1,64}):(.+)$/s.exec(customId);
   return m ? { bot: m[1]!, id: m[2]! } : null;
+}
+
+/** A page file's id, mirroring PAGE_ID in shared/pages/compile.ts. */
+const ACTIVITY_PAGE = /^[a-z][a-z0-9-]{0,31}$/;
+
+export function activityButtonCustomId(bot: string, page: string | null = null): string {
+  if (!BOT_ID.test(bot)) throw new ValidationError("invalid bot id");
+  const id = `${ACTIVITY_BUTTON_PREFIX}${bot}:${page ?? ""}`;
+  if (id.length > Limits.customId) throw new ValidationError(`customId is too long: an Open in Discord button takes at most ${Limits.customId - ACTIVITY_BUTTON_PREFIX.length - bot.length - 1} characters for this bot's page`);
+  return id;
+}
+
+export function parseActivityButtonCustomId(customId: string): { bot: string; page: string | null } | null {
+  const m = /^act:([A-Za-z0-9_-]{1,64}):([a-z][a-z0-9-]{0,31})?$/.exec(customId);
+  return m ? { bot: m[1]!, page: m[2] ?? null } : null;
 }
 
 /** The bot, the modal and the button's own id from a form's custom id, or null when it isn't one. */
@@ -269,18 +285,22 @@ function embed(value: unknown, i: number, total: { chars: number }, attached: At
  * A component's custom id as Discord gets it: namespaced to the bot (`dm`: as a Chat in DMs button's), and used once in
  * its message.
  */
-type CustomIds = (raw: unknown, field: string, modal?: string, dm?: boolean) => string;
+type CustomIds = ReturnType<typeof customIds>;
 
-function customIds(ctx: Context): CustomIds {
+function customIds(ctx: Context) {
   const seen = new Set<string>();
-  return (raw, field, modal, dm) => {
+  function use(id: string, field: string, raw = id): string {
+    if (seen.has(id)) throw new ValidationError(`${field} "${raw}" is used twice in this message`);
+    seen.add(id);
+    return id;
+  }
+  function build(raw: unknown, field: string, modal?: string, dm?: boolean): string {
     const own = str(raw, field, Limits.customId);
     if (own.startsWith("/")) throw new ValidationError(`${field} can't start with /. Commands use that. Choose another id.`);
     const id = dm ? dmButtonCustomId(ctx.bot, own) : modal === undefined ? namespaceCustomId(ctx.bot, own) : formCustomId(ctx.bot, modal, own);
-    if (seen.has(id)) throw new ValidationError(`${field} "${raw as string}" is used twice in this message`);
-    seen.add(id);
-    return id;
-  };
+    return use(id, field, own);
+  }
+  return { use, build };
 }
 
 /** A button's `modal`: the name of one of the manifest's modals (undefined: it opens none). */
@@ -299,6 +319,19 @@ function modalName(value: unknown, at: string, ctx: Context): string | undefined
  */
 function button(item: Record<string, unknown>, at: string, customId: CustomIds, ctx: Context): Record<string, unknown> {
   const dm = bool(item.dm, `${at}.dm`) === true;
+  const activity = bool(item.activity, `${at}.activity`) === true;
+  let launchId: string | undefined;
+  if (activity) {
+    if (dm) throw new ValidationError(`${at}: a button can't both open the bot's screen in Discord (activity: true) and chat in DMs (dm: true). Use two buttons.`);
+    if (item.url !== undefined || item.style === "link") throw new ValidationError(`${at}: an Open in Discord button (activity: true) opens the bot's screen, so it has no url`);
+    if (item.customId !== undefined) throw new ValidationError(`${at}: an Open in Discord button (activity: true) is answered by Discord and camelBots, not your code, so it has no customId`);
+    if (item.modal !== undefined) throw new ValidationError(`${at}: an Open in Discord button (activity: true) opens the bot's screen, not a modal`);
+    const page = item.page;
+    if (page !== undefined && (typeof page !== "string" || !ACTIVITY_PAGE.test(page))) {
+      throw new ValidationError(`${at}.page is the name of one of the bot's page files: lowercase letters, digits and -, up to 32 (for ui/bracket.tsx, write "bracket")`);
+    }
+    launchId = activityButtonCustomId(ctx.bot, page);
+  } else if (item.page !== undefined) throw new ValidationError(`${at}.page goes with activity: true`);
   if (dm && (item.url !== undefined || item.style === "link")) throw new ValidationError(`${at}: a Chat in DMs button (dm: true) opens the DM, so it has no url`);
   if (dm && item.modal !== undefined) throw new ValidationError(`${at}: a Chat in DMs button (dm: true) opens the DM, not a modal`);
   if (dm && ctx.ownApp) ctx.warn?.(`${at}.dm: Chat in DMs works on the camel app only. On the bot's own app people DM its app directly, so this is a plain button: DM them from its handler (ctx.discord.dm)`);
@@ -309,14 +342,15 @@ function button(item: Record<string, unknown>, at: string, customId: CustomIds, 
     style: ButtonStyle[style as keyof typeof ButtonStyle],
     label: str(dm ? item.label ?? DM_BUTTON_LABEL : item.label, `${at}.label`, Limits.buttonLabel),
   };
-  if (dm) out.custom_id = customId(item.customId ?? DM_BUTTON_ID, `${at}.customId`, undefined, !ctx.ownApp);
+  if (launchId) out.custom_id = customId.use(launchId, at);
+  else if (dm) out.custom_id = customId.build(item.customId ?? DM_BUTTON_ID, `${at}.customId`, undefined, !ctx.ownApp);
   else if (style === "link") {
     if (item.customId !== undefined) throw new ValidationError(`${at}: a link button has a url, not a customId`);
     if (item.modal !== undefined) throw new ValidationError(`${at}: a link button opens its url, not a modal`);
     out.url = httpsUrl(item.url, `${at}.url`, Limits.buttonUrl);
   } else {
     if (item.url !== undefined) throw new ValidationError(`${at}: only link buttons have a url`);
-    out.custom_id = customId(item.customId, `${at}.customId`, modalName(item.modal, `${at}.modal`, ctx));
+    out.custom_id = customId.build(item.customId, `${at}.customId`, modalName(item.modal, `${at}.modal`, ctx));
   }
   if (item.emoji !== undefined) {
     // A button is whole without its emoji: one Discord wouldn't take (":fire:", a word) is left out, not the message.
@@ -336,7 +370,7 @@ function button(item: Record<string, unknown>, at: string, customId: CustomIds, 
  */
 function selectForm(item: Record<string, unknown>, at: string, customId: CustomIds, ctx: Context, longest: (max: number) => number): string {
   const modal = modalName(item.modal, `${at}.modal`, ctx);
-  const id = customId(item.customId, `${at}.customId`, modal);
+  const id = customId.build(item.customId, `${at}.customId`, modal);
   if (modal !== undefined) {
     const max = typeof item.max === "number" ? item.max : 1;
     const room = Limits.customId - id.length - max;

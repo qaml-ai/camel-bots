@@ -252,6 +252,8 @@ function Page({ bot }: { bot: Bot }) {
               bot={bot}
               // Its link card's "Open Share": the row that turns the link on.
               onUse={bot.banned ? undefined : showShare}
+              // Its Activity card's client secret step: the Settings tab's row.
+              onSecret={() => press("settings")}
             />
           </TabsContent>
           <TabsContent value="channels">

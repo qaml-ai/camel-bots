@@ -1,4 +1,5 @@
 import { PAGE_MISSING_TEXT, type PageFormat } from "@shared/pages";
+import { pageImagePath } from "@/api/runtime";
 
 /** How the renderer shows a value (docs/design/pages.md §1, `Format`). Bot data is only ever turned into text here. */
 
@@ -146,8 +147,9 @@ export function keyPath(key: string): Array<string | number> {
 export const PAGE_IMAGE_HOSTS: readonly string[] = ["cdn.discordapp.com", "media.discordapp.net"];
 
 /**
- * The URL an Image loads: always through our proxy (`/api/pages/img?u=`, which validates again), and only for an
- * allowed source. null for anything else. The configured object-store image host is supplied by the running server.
+ * The URL an Image loads: always through our proxy (`/api/pages/img?u=`, which validates again; in the Discord
+ * Activity with its key, runtime.ts), and only for an allowed source. null for anything else. The configured
+ * object-store image host is supplied by the running server.
  */
 export function imageUrl(src: unknown, objectHost?: string): string | null {
   if (typeof src !== "string") return null;
@@ -155,7 +157,7 @@ export function imageUrl(src: unknown, objectHost?: string): string | null {
   try { url = new URL(src); } catch { return null; }
   if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
   if (!PAGE_IMAGE_HOSTS.includes(url.hostname) && url.hostname !== objectHost) return null;
-  return `/api/pages/img?u=${encodeURIComponent(url.href)}`;
+  return pageImagePath(url.href);
 }
 
 /** A Discord id from a bot's data: digits only, 17 to 20 of them, as text (a number that long has lost its last digits). */
@@ -182,7 +184,7 @@ export function avatarUrl(src: unknown): string | null {
   // The path as written: a ".." or an escape the URL parser would have folded away is refused, not tidied.
   const written = /^https:\/\/cdn\.discordapp\.com(\/[^?#]*)/.exec(src)?.[1];
   if (!written || written !== url.pathname || !AVATAR_PATHS.some(path => path.test(url.pathname))) return null;
-  return `/api/pages/img?u=${encodeURIComponent(`https://cdn.discordapp.com${url.pathname}?size=64`)}`;
+  return pageImagePath(`https://cdn.discordapp.com${url.pathname}?size=64`);
 }
 
 /**

@@ -25,6 +25,7 @@ export interface BotUi { data: Record<string, PageHandlerSpec>; methods: Record<
  * A handler's third argument, built by the server for each call (src/app/page-calls.ts). `id` is the browser's call id
  * (the same on a retry), checked for shape; nothing else in it comes from the browser. `channel` is an Activity's
  * channel, `instance` its instance id; both null on the web.
+ * Where the call came from: checked when the session started and before every method; reads don't check it again.
  */
 export interface PageCall {
   id: string;

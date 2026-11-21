@@ -2,6 +2,7 @@ import { managerBriefStateSchema } from "./types";
 import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, configThreadsSchema, serverBotsSchema, serverEmojisSchema, serverMembersSchema } from "./types";
 import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, pagePictureListSchema, pagePictureSchema, viewedAs, type PagePicture, type PageScope } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
+import { apiAuth, apiPath, apiUnauthorized } from "./runtime";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
 import { botActivitySchema, botHistorySchema, botInvitationSchema, botInviteSchema, botSharingSchema, publicBotSchema, publicBotTextSchema, publicDashboardSchema, publicLinkSchema, publicServersSchema } from "./types";
@@ -23,19 +24,23 @@ const enc = encodeURIComponent;
 // Every page request says which kit this build draws (`kit=` and PAGE_KIT), so a tab from before kits can be told to reload.
 const pageQuery = (scope: PageScope) => `preview=${scope.preview}${scope.guild ? `&guild=${enc(scope.guild)}` : ""}${viewedAs(scope.as) ? `&as=${viewedAs(scope.as)}` : ""}&${PAGE_KIT_QUERY}`;
 /**
- * Where a bot's pages are asked for, and what goes with them: by its id, or a public bot's by its code. The code's
- * routes are live only: their query is the server and the kit alone, and their bodies carry no `as` and no `code`.
+ * Where a bot's pages are asked for, and what goes with them: by its id, a public bot's by its code, or the Discord
+ * Activity's by its session (`activity`: the bot and the server are the session's). The code's and the session's
+ * routes are live only: their query is the server and the kit alone, and their bodies carry no `as`, `code` or `activity`.
  */
-const pagesAt = (id: string, scope: PageScope) => (scope.code ? `/api/public-bots/${enc(scope.code)}/pages` : `/api/bots/${enc(id)}/pages`);
-const pagesQuery = (scope: PageScope) => (scope.code ? `?${scope.guild ? `guild=${enc(scope.guild)}&` : ""}${PAGE_KIT_QUERY}` : `?${pageQuery(scope)}`);
-const pagesBody = <T extends PageScope>({ code, as, ...rest }: T) => (code ? rest : { ...rest, as: viewedAs(as) });
+const pagesAt = (id: string, scope: PageScope) => (scope.activity ? "/api/pages" : scope.code ? `/api/public-bots/${enc(scope.code)}/pages` : `/api/bots/${enc(id)}/pages`);
+const pagesQuery = (scope: PageScope) => (scope.code || scope.activity ? `?${scope.guild ? `guild=${enc(scope.guild)}&` : ""}${PAGE_KIT_QUERY}` : `?${pageQuery(scope)}`);
+const pagesBody = <T extends PageScope>({ code, as, activity, ...rest }: T) => (code || activity ? rest : { ...rest, as: viewedAs(as) });
 
 async function request(method: string, path: string, body?: unknown, signal?: AbortSignal, keepalive = false): Promise<Response> {
-  const headers: Record<string, string> = {};
+  // The app's cookie, or the Activity's base and bearer (runtime.ts).
+  const auth = apiAuth();
+  const headers: Record<string, string> = { ...auth.headers };
   if (method !== "GET") headers["X-Requested-With"] = "fetch";
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive });
+  const response = await fetch(apiPath(path), { method, headers, credentials: auth.credentials, body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive });
   if (!response.ok) {
+    if (response.status === 401) apiUnauthorized();
     const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown; field?: unknown } };
     const error = typeof value.error === "object" ? value.error : { message: value.error };
     // A 429 says when to ask again: in its body, or (from a proxy) only its Retry-After header.

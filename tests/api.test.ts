@@ -1157,7 +1157,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
 
   const moved = await call(ana, "PUT", `/api/bots/${bot.id}/app`, { appId: own.id });
   assert.equal(moved.status, 200, JSON.stringify(moved.body));
-  assert.deepEqual(moved.body.app, { id: own.id, name: "Counter Deluxe", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" });
+  assert.deepEqual(moved.body.app, { id: own.id, name: "Counter Deluxe", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting", activity: { on: false, seen: false, clientSecret: false } });
   // Under its own app it takes the app's name (tests below have every rule).
   assert.equal(moved.body.name, "counter-deluxe");
   assert.deepEqual(own.commands.map(command => command.name), ["add"]);
@@ -1775,8 +1775,18 @@ test("a bot created under its own app: named after it, there from the start, nev
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
     id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true,
-    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, chatsInDms: false, voice: "rachel", updatedAt: undefined,
+    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting", activity: { on: false, seen: false, clientSecret: false } }, chatsInDms: false, voice: "rachel", updatedAt: undefined,
   });
+  // Its owner's checklist for showing it inside Discord: each step on its own (entry point, seen, client secret).
+  const checklist = async () => (await call(ana, "GET", `/api/bots/${created.body.id}`)).body.app.activity;
+  assert.deepEqual(await checklist(), { on: false, seen: false, clientSecret: false });
+  await db.query("update discord_apps set entry_point_command = 'launch' where application_id = $1", [pebble.id]);
+  assert.deepEqual(await checklist(), { on: true, seen: false, clientSecret: false });
+  await db.query("update discord_apps set activity_seen_at = now() where application_id = $1", [pebble.id]);
+  assert.deepEqual(await checklist(), { on: true, seen: true, clientSecret: false });
+  await db.query("update discord_apps set client_secret = 'x' where application_id = $1", [pebble.id]);
+  assert.deepEqual(await checklist(), { on: true, seen: true, clientSecret: true });
+  await db.query("update discord_apps set entry_point_command = null, activity_seen_at = null, client_secret = null where application_id = $1", [pebble.id]);
   const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);
   assert.ok(logged.length > 0 && logged.every(app => app === pebble.id), JSON.stringify(logged));
   assert.deepEqual(discord.requests.slice(before).filter(request => request.path.startsWith(`/applications/${APP}/`)), []);

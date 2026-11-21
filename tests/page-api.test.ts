@@ -293,7 +293,7 @@ const viewPages = {
   "ui/index.tsx": `import { Page, Text, Button, Section, Settings, bot } from "@camel/ui";
 export default (<Page title="Everyone" access="member"><Text>{bot.data("everyone")}</Text><Section><Text>{bot.data("admin")}</Text><Button action={bot.method("manage")} label="Manage"/><Settings/></Section><Text>{bot.data("mine")}</Text><Button action={bot.method("own")} label="Own"/><Button action={bot.method("join")} label="Join"/></Page>);`,
   "ui/admins.tsx": `import { Page, Text, bot } from "@camel/ui";
-export default (<Page title="Admins" access="guildAdmin"><Text>{bot.data("admin")}</Text></Page>);`,
+export default (<Page title="Admins" access="guildAdmin" activity><Text>{bot.data("admin")}</Text></Page>);`,
   "ui/mine.tsx": `import { Page, Text, bot } from "@camel/ui";
 export default (<Page title="Mine"><Text>{bot.data("mine")}</Text></Page>);`,
 };
@@ -337,7 +337,11 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   const mine = await request("?preview=true");
   assert.deepEqual(accessOf(mine.value), everyPage);
   // The list comes sorted: ui/index.tsx first though "admins" is before it by path, then the rest by path.
-  for (const list of [live.value, mine.value]) assert.deepEqual(list.map((page: { id: string }) => page.id), ["index", "admins", "mine"]);
+  for (const list of [live.value, mine.value]) {
+    assert.deepEqual(list.map((page: { id: string }) => page.id), ["index", "admins", "mine"]);
+    const marked = list.filter((page: object) => "activity" in page);
+    assert.deepEqual(marked.map((page: { id: string; activity: boolean }) => [page.id, page.activity]), [["admins", true]]);
+  }
 
   // Without `as`, and as the owner, the preview is what it was.
   assert.deepEqual((await request("?preview=true&as=owner")).value, mine.value);

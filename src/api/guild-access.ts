@@ -3,7 +3,7 @@ import type { PageTree } from "../shared/pages/tree.ts";
 import { BotConfig, configGuild, configGuilds, configGuildsAmong, installedBots, liveConfigDeclaration, type ConfigActor } from "../app/bot-config.ts";
 import type { Db } from "../db.ts";
 import { isServerField, type BotConfigView, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
-import type { Auth, Session } from "./auth.ts";
+import type { Auth, Session, User } from "./auth.ts";
 import type { Bots, ConfigChannel, ConfigRole, ConfigMember, ConfigEmoji, ConfigThread } from "./bots.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { managesGuild, type ListedGuild } from "./signup-context.ts";
@@ -11,6 +11,21 @@ import { botAccess } from "./sharing.ts";
 import { recordChange } from "./bot-changes.ts";
 import { hasPageAt, releasedPageAvailability } from "./pages.ts";
 import { strangerOwnerSql } from "../discord/stranger-guilds.ts";
+
+/**
+ * Who asks about a server's pages and settings: a web session, or an Activity session (src/api/activity.ts), which
+ * reads the person's servers with its own sealed Discord token. One code path for both.
+ */
+export interface GuildViewer {
+  /** What Discord failures here, and PageRoutes' server snapshots, are kept under: a web session's id, or `activity:<id>`. */
+  key: string;
+  user: User;
+  /** The person's servers now, from Discord's /users/@me/guilds with their own token. Never cached by the viewer. */
+  guilds: () => Promise<Array<ListedGuild & { name: string; icon: string | null }>>;
+  /** An Activity's instance and channel: page calls then carry `surface: "activity"` with them. Absent on the web. */
+  activity?: { instance: string; channel: string | null };
+}
+export type Viewer = Session | GuildViewer;
 
 /**
  * Who may see and edit a bot's settings for one server (docs/design/bot-config.md, "Who can see and edit"):
@@ -67,20 +82,28 @@ export class GuildAccess {
     this.targets = deps.targets;
   }
 
+  /** A web session as a viewer (its guilds are read as before: the session's token, refreshed by Auth); a viewer as itself. */
+  viewer(viewer: Viewer): GuildViewer {
+    if (typeof (viewer as GuildViewer).guilds === "function") return viewer as GuildViewer;
+    const session = viewer as Session;
+    return { key: session.id, user: session.user,
+      guilds: async () => this.auth.discord(await this.auth.accessToken(session), "/users/@me/guilds", { actor: session.user.id }) };
+  }
+
   /** The servers the person is in now (any member), from the same Discord call as `managedGuilds`, failing closed the same way. */
-  async memberGuilds(session: Session, options: { requireDiscord?: boolean } = {}): Promise<Array<ListedGuild & { name?: string; icon?: string | null }>> {
+  async memberGuilds(session: Viewer, options: { requireDiscord?: boolean } = {}): Promise<Array<ListedGuild & { name?: string; icon?: string | null }>> {
     return this.discordGuilds(session, options.requireDiscord);
   }
 
   /** Only failures are kept here, shared by pages, settings and pickers for the same session. */
-  private async discordGuilds(session: Session, requireDiscord = false): Promise<Array<ListedGuild & { name: string; icon: string | null }>> {
+  private async discordGuilds(input: Viewer, requireDiscord = false): Promise<Array<ListedGuild & { name: string; icon: string | null }>> {
+    const viewer = this.viewer(input);
     const now = Date.now();
     for (const [id, entry] of this.discordFailures) if (now >= entry.expiresAt) this.discordFailures.delete(id);
-    const cached = this.discordFailures.get(session.id);
+    const cached = this.discordFailures.get(viewer.key);
     if (cached) throw cached.error;
     try {
-      const token = await this.auth.accessToken(session);
-      return await this.auth.discord<Array<ListedGuild & { name: string; icon: string | null }>>(token, "/users/@me/guilds");
+      return await viewer.guilds();
     } catch (error) {
       if (error instanceof ApiError && error.code === "discord_required") {
         if (requireDiscord) throw error;
@@ -88,7 +111,7 @@ export class GuildAccess {
       }
       const failure = failClosed(error);
       const seconds = failure.status === 401 ? 30 : Math.min(60, failure.retryAfter ?? RETRY_AFTER_S);
-      this.discordFailures.set(session.id, { expiresAt: Date.now() + seconds * 1000, error: failure });
+      this.discordFailures.set(viewer.key, { expiresAt: Date.now() + seconds * 1000, error: failure });
       throw failure;
     }
   }
@@ -102,7 +125,7 @@ export class GuildAccess {
   }
 
   /** Whether the person is in `guild` now, as Discord says; false when Discord can't say (only ever a message's detail). */
-  async inServer(session: Session, guild: string): Promise<boolean> {
+  async inServer(session: Viewer, guild: string): Promise<boolean> {
     try { return (await this.memberGuilds(session)).some(entry => entry.id === guild); }
     catch { return false; }
   }
@@ -112,7 +135,7 @@ export class GuildAccess {
    * pickers"): its managers there, and its owner only while a member of that server, as Discord says now. An owner
    * outside it can still save the other fields, or an id they paste (checked at save). 403 not_in_server otherwise.
    */
-  private async pickerAccess(session: Session, guild: string, bot: string): Promise<ConfigTargets> {
+  private async pickerAccess(session: Viewer, guild: string, bot: string): Promise<ConfigTargets> {
     // Decided 2026-11-08: a manager lists every channel the bot can see there, private ones too (names only), as MEE6's and Carl-bot's dashboards do.
     const { actor } = await this.authorize(session, bot, guild);
     if (!this.targets) throw new ApiError(503, "server_settings_unavailable", "Channel and role lists are not configured on this server");
@@ -123,22 +146,22 @@ export class GuildAccess {
   }
 
   /** `guild`'s channels a channel setting of `bot` may offer, for its owner (in that server) or its managers. */
-  async channels(session: Session, guild: string, bot: string): Promise<{ channels: ConfigChannel[] }> {
+  async channels(session: Viewer, guild: string, bot: string): Promise<{ channels: ConfigChannel[] }> {
     return { channels: await (await this.pickerAccess(session, guild, bot)).configChannels(guild, bot) };
   }
 
   /** `guild`'s active threads a page's channel field of `bot` that takes threads may offer, each with its parent channel, as `channels`. */
-  async threads(session: Session, guild: string, bot: string): Promise<{ threads: ConfigThread[] }> {
+  async threads(session: Viewer, guild: string, bot: string): Promise<{ threads: ConfigThread[] }> {
     return { threads: await (await this.pickerAccess(session, guild, bot)).configThreads(guild, bot) };
   }
 
   /** `guild`'s roles a role setting of `bot` may offer (no @everyone, no managed roles), as `channels`. */
-  async roles(session: Session, guild: string, bot: string): Promise<{ roles: ConfigRole[] }> {
+  async roles(session: Viewer, guild: string, bot: string): Promise<{ roles: ConfigRole[] }> {
     return { roles: await (await this.pickerAccess(session, guild, bot)).configRoles(guild, bot) };
   }
 
   /** Pictures keep picker membership checks; non-owners also need an open, unblocked manager page. */
-  async pictureAccess(session: Session, guild: string, bot: string): Promise<void> {
+  async pictureAccess(session: Viewer, guild: string, bot: string): Promise<void> {
     await this.pickerAccess(session, guild, bot);
     if (!await this.pageOwner(session, bot)) {
       const { rights, closed } = await this.pageRights(session, bot, guild);
@@ -147,13 +170,13 @@ export class GuildAccess {
   }
 
   /** Server emojis, with the same rights as the role picker. */
-  async emojis(session: Session, guild: string, bot: string): Promise<{ emojis: ConfigEmoji[] }> {
+  async emojis(session: Viewer, guild: string, bot: string): Promise<{ emojis: ConfigEmoji[] }> {
     // PageRoutes charged this request already, even when the shared copy answers it without a Discord read.
     return { emojis: await (await this.pickerAccess(session, guild, bot)).pickerEmojis(guild, bot, [], () => {}) };
   }
 
   /** People in the server, with the same access check as the settings' channel picker. */
-  async members(session: Session, guild: string, bot: string, q: string): Promise<{ members: ConfigMember[] }> {
+  async members(session: Viewer, guild: string, bot: string, q: string): Promise<{ members: ConfigMember[] }> {
     const targets = await this.pickerAccess(session, guild, bot);
     if (q.length < 1 || q.length > 100) throw badRequest("Type 1 to 100 characters to find someone.");
     return { members: await targets.configMembers(guild, bot, q) };
@@ -166,12 +189,12 @@ export class GuildAccess {
    * Failures last per session for 30 seconds (401) or Retry-After (five seconds if absent, at most 60).
    * `requireDiscord` preserves Auth's discord_required error for routes that require a Discord sign-in.
    */
-  async managedGuilds(session: Session, options: { requireDiscord?: boolean } = {}): Promise<Array<ListedGuild & { name: string; icon: string | null }>> {
+  async managedGuilds(session: Viewer, options: { requireDiscord?: boolean } = {}): Promise<Array<ListedGuild & { name: string; icon: string | null }>> {
     return (await this.discordGuilds(session, options.requireDiscord)).filter(managesGuild);
   }
 
   /** Owners and editors use the full dashboard, even when they belong to none of the bot's servers. */
-  async pageOwner(session: Session, bot: string): Promise<boolean> {
+  async pageOwner(session: Viewer, bot: string): Promise<boolean> {
     return !!await botAccess(this.db, session.user.id, bot);
   }
 
@@ -212,7 +235,7 @@ export class GuildAccess {
   }
 
   /** Unblocked public-link servers admit members only on per-server bots, and managers. Owner servers also admit members. */
-  async pageRights(session: Session, bot: string, guild: string, snapshot?: () => Promise<ListedGuild[]>) {
+  async pageRights(session: Viewer, bot: string, guild: string, snapshot?: () => Promise<ListedGuild[]>) {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
     // Membership, the block and released storage/version are read fresh, even when the bot or installation is absent.
     const { rows: [row] } = await this.db.query<{ owner: string | null; other: boolean; per_server: boolean; blocked: boolean; version: number | null; stranger: boolean; config: ConfigSchema | null }>(`
@@ -239,14 +262,14 @@ export class GuildAccess {
   }
 
   /** Rights while the bot is installed there. Owners and editors bypass Discord only in owner servers. */
-  async rights(session: Session, bot: string, guild: string): Promise<GuildRights> {
+  async rights(session: Viewer, bot: string, guild: string): Promise<GuildRights> {
     const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
     if (!row) return "none";
     return this.#rightsAmong(session, row.owner, await configGuilds(this.db, bot), guild, bot);
   }
 
   /** `rights` with the owner and installation list the caller already read. */
-  async #rightsAmong(session: Session, owner: string, installed: Array<{ id: string }>, guild: string, bot?: string): Promise<GuildRights> {
+  async #rightsAmong(session: Viewer, owner: string, installed: Array<{ id: string }>, guild: string, bot?: string): Promise<GuildRights> {
     if (!installed.some(choice => choice.id === guild)) return "none";
     // A shared bot's collaborators count as its owners here (src/api/sharing.ts).
     const other = bot && (await this.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount;
@@ -260,7 +283,7 @@ export class GuildAccess {
    * non-editors read Discord first; everyone without those rights gets the same 403 for an absent installation or
    * insufficient rights.
    */
-  async authorize(session: Session, bot: string, guild: string): Promise<{ actor: ConfigActor; guildName: string }> {
+  async authorize(session: Viewer, bot: string, guild: string): Promise<{ actor: ConfigActor; guildName: string }> {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
     const { rows: [row] } = await this.db.query<{ owner: string | null; other: boolean }>(`
       select o.owner, exists(select 1 from bot_public_servers where bot = $1 and guild = $2) as other
@@ -280,7 +303,7 @@ export class GuildAccess {
    * The bots installed in `guild` that the person may configure there: every one when they manage the server, else
    * those they own. 403 not_a_manager when that is none and they don't manage it.
    */
-  async bots(session: Session, guild: string): Promise<{ guild: { id: string; name: string }; bots: ServerBot[] }> {
+  async bots(session: Viewer, guild: string): Promise<{ guild: { id: string; name: string }; bots: ServerBot[] }> {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
     const installed = await installedBots(this.db, guild);
     const others = new Map((await this.db.query<{ bot: string; blocked: boolean }>(`
@@ -314,7 +337,7 @@ export class GuildAccess {
   }
 
   /** `bot`'s released settings for `guild`: its server fields only, with their inherited values and sources. */
-  async settings(session: Session, guild: string, bot: string): Promise<BotConfigView> {
+  async settings(session: Viewer, guild: string, bot: string): Promise<BotConfigView> {
     const { guildName } = await this.authorize(session, bot, guild);
     const declaration = await liveConfigDeclaration(this.db, bot);
     return { ...await new BotConfig(this.db).read(bot, "live", declaration.schema, declaration.version, guild), guilds: [{ id: guild, name: guildName }] };
@@ -324,7 +347,7 @@ export class GuildAccess {
    * Save `guild`'s server fields of `bot`. Rights are checked again here, before the transaction (no Discord call holds
    * a lock); BotConfig.update rechecks the installation under the bot's lock. A bot-only field is a 400.
    */
-  async setSettings(session: Session, guild: string, bot: string, patch: ConfigPatch): Promise<BotConfigView> {
+  async setSettings(session: Viewer, guild: string, bot: string, patch: ConfigPatch): Promise<BotConfigView> {
     const { actor, guildName } = await this.authorize(session, bot, guild);
     // Channel and role ids are checked with Discord here, before the transaction (no Discord call holds its lock).
     // A refusal names a channel only to someone who may browse that server's channels (a manager, or an owner in it).
