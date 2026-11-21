@@ -184,7 +184,7 @@ test("concurrent session access shares a rotating refresh and retries after fail
   stored = auth.encrypt({ access: "old", refresh: "rotating", expiresAt: 0 });
   let asks = 0;
   auth.token = async () => { asks++; await new Promise(resolve => setImmediate(resolve)); return { access: "new", refresh: "rotated", expiresAt: Date.now() + 3600_000 }; };
-  const session = { id: "session" };
+  const session = { id: "session", user: { id: "u1" } };
   assert.deepEqual(await Promise.all(Array.from({ length: 10 }, () => auth.accessToken(session))), Array(10).fill("new"));
   assert.equal(asks, 1);
   stored = auth.encrypt({ access: "old", refresh: "rotated", expiresAt: 0 });

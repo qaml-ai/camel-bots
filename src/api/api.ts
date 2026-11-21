@@ -37,7 +37,7 @@ import { BUILDER_V2_TOOLS_PATH } from "../app/builder-v2.ts";
 import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
 import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../app/test-server-counts.ts";
-import { ClientLimit } from "./client-limit.ts";
+import { ClientLimit, clientNetwork } from "./client-limit.ts";
 import { APP_ERROR_PER_CLIENT, routeOf } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
@@ -721,7 +721,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return pickPage(claim, error.code === "conflict" ? `This server already has a Camel bot called ${row.name}.` : error.message);
     }
   };
-  const publicInstalled = async (url: URL, state: string, claim: UseClaim): Promise<Response> => {
+  const publicInstalled = async (request: Request, url: URL, state: string, claim: UseClaim): Promise<Response> => {
     try {
       const links = publicLinks();
       if (!Array.isArray(claim.capabilities) || !claim.capabilities.every(c => typeof c === "string") || typeof claim.c !== "string" || typeof claim.q !== "string" || !/^\d+$/.test(claim.q) || typeof claim.a !== "string" || !/^\d+$/.test(claim.a) || !Number.isFinite(claim.e) || claim.e <= Date.now()) return publicFailed("This install link expired. Start again.");
@@ -729,8 +729,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const redirect = readInstallRedirect(url, state);
       if (!redirect.ok) return publicFailed(redirect.error);
       if (claim.g && claim.g !== redirect.guildId) return publicFailed("The server changed. Start again.");
-      // Anyone can open a public link: its installs count apart from owners' for the guard, by link.
-      const guard = { who: "public-install", actor: claim.c } as const;
+      // Anyone can open a public link: its installs count apart from owners' for the guard, by the network they come from.
+      const guard = { who: "public-install", actor: clientNetwork(request) } as const;
       const installed = await completeInstall({ ...config.discord, clientId: config.discord.clientId, clientSecret: config.discord.clientSecret,
         redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, guard });
       const { guildId, guild, legacyWebhook } = installed;
@@ -777,7 +777,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     // camel's Roblox link page's Discord step, from before it moved to the sign-in callback on 2026-11-20: refused as
     // expired, saying to start over (src/api/roblox-link.ts).
     if (claim?.k === "rblx" && config.robloxLink) return config.robloxLink.discordBack(request, url, claim as unknown as RobloxLinkClaim);
-    if (claim?.k === "use") return publicInstalled(url, state, claim as unknown as UseClaim);
+    if (claim?.k === "use") return publicInstalled(request, url, state, claim as unknown as UseClaim);
     // The channel picker's token is sealed too: never an install's state.
     if (claim?.k !== undefined) claim = null;
     const signedInAs = context.session?.user.id ?? null;
@@ -806,8 +806,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return fail(redirect.error);
     }
     const discord = config.discord.apiBase ? { apiBase: config.discord.apiBase } : {};
-    // Owners' installs count for the guard by the owner the link was made for (sealed in its state).
-    const guard = { who: "install", actor: claim.u } as const;
+    // Owners' installs count for the guard by the network they come from (a shared link's replays aren't its owner's).
+    const guard = { who: "install", actor: clientNetwork(request) } as const;
     // The bot's own app: the code is its app's, exchanged with its client secret.
     const app = claim.a;
     let installed: Awaited<ReturnType<typeof completeInstall>>;

@@ -14,10 +14,10 @@
  *   lost it) deletes it, and the bot is told they must authorize again. `used_at` moves on each use.
  * - **Deleting**: with the bot or its app (foreign keys); one whose bot moved to another app at its next use or sweep;
  *   unused for UNUSED_DAYS by `sweep` (revoked on Discord first, best effort); and `forget`.
- * - **The guard** on Discord's refused requests (invalid-requests.ts guardedFetch): every call here counts as
- *   `bot-authorizations`, by bot (its link, its addToServer and its sweep drive them; the person is unknown until
- *   Discord says who they are). A bot whose app's secret was reset is held alone, never the node's bots; held, a call
- *   fails as Discord not answering does.
+ * - **The guard** on Discord's refused requests (invalid-requests.ts guardedFetch): the calls here count as
+ *   `bot-authorizations`, by bot (its link and its addToServer drive them; the person is unknown until Discord says who
+ *   they are), and the sweep's revokes as `authorization-revokes`, so stale ones can't hold the others. A bot whose
+ *   app's secret was reset is held alone, never the node's bots; held, a call fails as Discord not answering does.
  */
 
 import type { Db } from "../db.ts";
@@ -108,7 +108,7 @@ export class BotAuthorizations {
     const answer = await this.#token(claim.b, claim.a, { grant_type: "authorization_code", code, redirect_uri: this.#options.redirectUri });
     const scopes = (answer.scope ?? "").split(" ").filter(Boolean);
     if (!answer.access_token || !scopes.includes("guilds.join")) throw new AuthorizationError("Discord didn't give the bot leave to add you to servers. Try the link again and allow it.", "scope_missing");
-    const me = await guardedFetch({ who: "bot-authorizations", route: "GET /users/@me", actor: claim.b }, `${this.#api}/users/@me`,
+    const me = await guardedFetch({ who: "bot-authorizations", route: "GET /users/@me", actor: claim.b, issued: true }, `${this.#api}/users/@me`,
       { headers: { authorization: `Bearer ${answer.access_token}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
     const user = me?.ok ? await me.json() as RawUser : null;
     if (!user?.id) throw new AuthorizationError("Discord didn't say who you are. Try the link again.", "identify_failed");
@@ -207,7 +207,7 @@ export class BotAuthorizations {
   async #revoke(bot: string, app: Snowflake, token: string): Promise<void> {
     const secret = await this.#options.apps.clientSecret(app);
     if (!secret) return;
-    await guardedFetch({ who: "bot-authorizations", route: "POST /oauth2/token/revoke", actor: bot }, `${this.#api}/oauth2/token/revoke`, {
+    await guardedFetch({ who: "authorization-revokes", route: "POST /oauth2/token/revoke", actor: bot }, `${this.#api}/oauth2/token/revoke`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${Buffer.from(`${app}:${secret}`).toString("base64")}` },
       body: new URLSearchParams({ token, token_type_hint: "access_token" }), signal: AbortSignal.timeout(10_000),

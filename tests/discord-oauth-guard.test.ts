@@ -100,6 +100,8 @@ test("every class at its ceiling leaves a busy node under its soft line: bots wi
   for (const who of GUARDED_CLASSES) flood(who);
   for (let i = 0; i < OFFENDER_MIN; i++) noteDiscordResponse(403, null, "POST /channels/:id/messages", "bot-busy");
   assert.ok(GUARDED_CLASSES.length * CLASS_INVALID_MAX + 330 + OFFENDER_MIN < NODE_INVALID_SOFT);
+  // With room for two more (qaml-ai/camel-bots#879's user-token reads and Activity exchanges, once they use the class caps).
+  assert.ok((GUARDED_CLASSES.length + 2) * CLASS_INVALID_MAX + 330 + OFFENDER_MIN < NODE_INVALID_SOFT);
   assert.doesNotThrow(() => discordRoom("POST /channels/1/messages", "bot-busy", false));
   for (const who of GUARDED_CLASSES) await assert.rejects(guardedFetch({ who, route: "POST /oauth2/token" }, "http://discord.test/", {}, answer(200)), DiscordHeldError, who);
 });
@@ -192,25 +194,34 @@ const installOk = (r: { path: string; body: unknown }) => r.path === "/oauth2/to
 const install = (code: string, guard?: Parameters<typeof completeInstall>[0]["guard"], apiBase = fake.url) =>
   completeInstall({ clientId: APP, clientSecret: "secret", redirectUri: "https://bots.test/r", code, guildId: GUILD, apiBase, ...(guard ? { guard } : {}) });
 
-test("installs: one owner's refused exchanges hold their installs alone; public links count apart", async () => {
+test("installs: one network's refused exchanges hold its installs alone; public links count apart", async () => {
   fake.handler = installOk;
-  for (let i = 0; i < CLASS_ACTOR_MAX; i++) await assert.rejects(install("dead", { who: "install", actor: "owner-1" }), InstallExchangeError);
+  for (let i = 0; i < CLASS_ACTOR_MAX; i++) await assert.rejects(install("dead", { who: "install", actor: "203.0.113.1" }), InstallExchangeError);
   const before = sent();
-  const held = await install("good", { who: "install", actor: "owner-1" }).catch(error => error);
+  const held = await install("good", { who: "install", actor: "203.0.113.1" }).catch(error => error);
   assert.equal(sent(), before, "held before sending");
   // As Discord not answering is: not an InstallExchangeError, so the callback neither drops a secret nor says Discord refused it.
-  const down = await install("good", { who: "install", actor: "owner-3" }, closed).catch(error => error);
+  const down = await install("good", { who: "install", actor: "203.0.113.3" }, closed).catch(error => error);
   assert.ok(held instanceof DiscordHeldError && !(held instanceof InstallExchangeError) && !(down instanceof InstallExchangeError));
-  assert.equal((await install("good", { who: "install", actor: "owner-2" })).installer?.id, "300000000000000001");
-  assert.equal((await install("good", { who: "public-install", actor: "link-1" })).guildId, GUILD);
+  assert.equal((await install("good", { who: "install", actor: "203.0.113.2" })).installer?.id, "300000000000000001");
+  assert.equal((await install("good", { who: "public-install", actor: "203.0.113.1" })).guildId, GUILD);
   botsGoOn();
+});
+
+test("installs: once Discord took the code, reading who installed it is never held for the class", async () => {
+  // The class fills while the exchange is under way (others' refusals): the code is spent, so the read still goes.
+  fake.handler = r => { if (r.path === "/oauth2/token") flood("install"); return installOk(r); };
+  assert.equal((await install("good", { who: "install", actor: "203.0.113.1" })).installer?.id, "300000000000000001");
+  assert.deepEqual(fake.requests.slice(-2).map(r => r.path), ["/oauth2/token", "/users/@me"]);
+  // The next install is held before its exchange.
+  await assert.rejects(install("good", { who: "install", actor: "203.0.113.1" }), DiscordHeldError);
 });
 
 test("installs: a flood through public links holds public installs, never owners' or the bots", async () => {
   fake.handler = installOk;
   flood("public-install");
   const before = sent();
-  await assert.rejects(install("good", { who: "public-install", actor: "link-1" }), DiscordHeldError);
+  await assert.rejects(install("good", { who: "public-install", actor: "203.0.113.1" }), DiscordHeldError);
   await assert.rejects(deleteInstallWebhook({ id: "700000000000000001", token: "w" }, { apiBase: fake.url, guard: { who: "public-install" } }), DiscordHeldError);
   assert.equal(sent(), before);
   // Owners' installs (the default class) go on, and their install's /users/@me read with them.
@@ -248,6 +259,29 @@ test("bot authorizations: one bot's refused exchanges hold that bot's alone, fai
   assert.equal(held.code, "discord");
   // Another bot's go on.
   assert.equal((await store.complete(claimFor("bot-b"), "good")).user.id, "300000000000000001");
+  botsGoOn();
+});
+
+test("bot authorizations: the sweep's refused revokes count apart, and never hold bots' authorizations", async () => {
+  fake.handler = r => r.path === "/oauth2/token/revoke" ? { status: 401, body: { error: "invalid_client" } }
+    : r.path === "/oauth2/token" ? { body: { access_token: "at", refresh_token: "rt", expires_in: 3600, scope: "identify guilds.join" } }
+    : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
+  // Six bots whose apps' secrets were reset, ten stale authorizations each.
+  const stale = Array.from({ length: 60 }, (_, i) => ({ bot: `bot-${Math.floor(i / 10)}`, user: `30000000000000${String(i).padStart(4, "0")}`, app: APP, access_token: "old" }));
+  let forgotten = 0;
+  const sweeping = new BotAuthorizations({
+    db: { query: async (sql: string) => sql.startsWith("delete from bot_authorizations a") ? { rows: [], rowCount: 0 }
+      : sql.includes("where used_at <") ? { rows: stale } : sql.startsWith("delete from bot_authorizations where") ? (forgotten++, { rows: [] }) : { rows: [] } } as never,
+    vault: { seal: async (_context: string, value: string) => value, open: async (_context: string, value: string) => value } as never,
+    apps: { clientSecret: async () => "secret", hasRedirect: async () => true },
+    sign: value => value, redirectUri: "https://bots.test/auth/install/callback", apiBase: fake.url,
+  });
+  const before = sent();
+  assert.equal(await sweeping.sweep(), 60);
+  assert.equal(forgotten, 60, "every stale one goes, revoked or not");
+  assert.equal(sent() - before, CLASS_INVALID_MAX, "each bot's ten, until the class's ceiling");
+  // Bots' authorizations go on.
+  assert.equal((await authorizations().complete(claimFor("bot-a"), "good")).user.id, "300000000000000001");
   botsGoOn();
 });
 

@@ -251,8 +251,9 @@ export interface InstalledGuild {
 
 /**
  * Whose install a call to Discord is, for the guard on its refused requests (invalid-requests.ts guardedFetch): `install`
- * for a bot's owner's link (`actor`: the owner it was made for), `public-install` for a public link's (`actor`: the
- * link). A flood through one holds that class, or that owner or link, and never the node's bots.
+ * for a bot's owner's link, `public-install` for a public link's, and `actor` the network it came from (a link's state
+ * can be replayed while it lasts, so never the link or its owner). A flood through one holds that class, or that
+ * network, and never the node's bots.
  */
 export interface InstallGuard {
   who: "install" | "public-install";
@@ -313,7 +314,7 @@ export async function completeInstall(options: {
   }
   let installer: { id: Snowflake; name: string } | null = null;
   if (token.access_token) {
-    const me = await guardedFetch({ ...guard, route: "GET /users/@me" }, `${base}/users/@me`, { headers: { authorization: `Bearer ${token.access_token}` }, signal });
+    const me = await guardedFetch({ ...guard, route: "GET /users/@me", issued: true }, `${base}/users/@me`, { headers: { authorization: `Bearer ${token.access_token}` }, signal });
     if (me.ok) {
       const user = (await me.json()) as { id: string; username: string; global_name?: string | null };
       installer = { id: user.id, name: user.global_name || user.username };

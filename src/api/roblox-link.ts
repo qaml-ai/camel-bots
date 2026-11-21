@@ -293,7 +293,7 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
     const token = await discordToken(code, claim.n, clientNetwork(request));
     if (token) {
       try {
-        const user = await guardedFetch({ who: "roblox-link", route: "GET /users/@me", actor: clientNetwork(request) }, `${discordApi}/users/@me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }, fetch);
+        const user = await guardedFetch({ who: "roblox-link", route: "GET /users/@me", actor: clientNetwork(request), issued: true }, `${discordApi}/users/@me`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }, fetch);
         if (user.ok) me = await user.json() as Me;
         if (!me?.id) log("discord_me_failed", { status: user.status });
       } catch (error) {

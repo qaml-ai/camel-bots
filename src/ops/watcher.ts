@@ -751,7 +751,7 @@ async function discordInvalidRequests(db: Db): Promise<Finding[]> {
     const requests = (n: number) => `${n} request${n === 1 ? "" : "s"}`;
     const held = [
       sum.held ? `; the guard held back ${requests(sum.held)} at a node's ceiling (${NODE_INVALID_MAX}) or the address's (${ADDRESS_INVALID_MAX}): every bot's but interactions'` : "",
-      sum.botHeld ? `; ${requests(sum.botHeld)} held back for their bot's own refusals (limit_hit discord_refusals, discord_route_refusals, discord_member_refusals)` : "",
+      sum.botHeld ? `; ${requests(sum.botHeld)} held back for their bot's or class's own refusals (limit_hit discord_refusals, discord_route_refusals, discord_member_refusals, discord_class_refusals)` : "",
     ].join("");
     return {
       key: `discord_invalid_requests:${az}`, check: "discord_invalid_requests", severity: sum.held ? "critical" as const : "warn" as const,
