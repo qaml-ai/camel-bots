@@ -179,8 +179,8 @@ function preamble(botName: string, images: boolean) {
 /** camelRun's builtins for a bot agent's. */
 const BUILTINS = { web: ["web_search", "web_fetch"], images: ["generate_image"] } satisfies Record<string, Builtin[]>;
 
-/** A voice call's agent, as the call's realtime brain gets it: its id, the persona, and what it can do. */
-export type VoiceAgent = { agent: string | null; instructions: string | null; abilities: string[] };
+/** A voice call's agent, as the call's realtime brain gets it: its id, optional v2 scoped token, the persona, and what it can do. */
+export type VoiceAgent = { agent: string | null; agentToken?: string | null; instructions: string | null; abilities: string[] };
 
 /** What a voice call's agent is told about the requests its voice sends. */
 const VOICE_NOTE = "You also answer for the bot's voice in Discord voice calls: those requests say so. Do the work they need with your tools first, then answer in a few plain spoken sentences (no markdown, lists, links or emoji): your reply is read aloud.";
@@ -676,9 +676,12 @@ export class BotAgents {
     }
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     let sessionId: string;
+    let agentToken: string | undefined;
     if (this.options.v2Agents && this.options.v2Tenant) {
       const setup = this.v2AgentSetup(bot, botName, voice.name, voice.config, voice.manifest, botSubject(bot, owner), { bot, agent: voice.name, key }, VOICE_NOTE);
-      sessionId = await BuilderV2.provision(this.options.v2Tenant, this.agentKey(bot, voice.name, `voice-inline:${guild}`), setup, this.options.camelRun.fetch);
+      const provisioned = await BuilderV2.provisionWithToken(this.options.v2Tenant, this.agentKey(bot, voice.name, `voice-inline:${guild}`), setup, this.options.camelRun.fetch);
+      sessionId = provisioned.id;
+      agentToken = provisioned.agentToken;
     } else {
       const tenant = await this.tenant();
       const { name: _name, ...configuration } = this.definitionInput(bot, botName, voice.name, voice.config, voice.manifest, tenant);
@@ -698,7 +701,7 @@ export class BotAgents {
       console.log(JSON.stringify({ type: "agent_deleted", bot, agent: before, why: "voice_inline" }));
       await this.camelRun.deleteAgent(before).catch(() => undefined);
     }
-    return { agent: sessionId, instructions: voice.persona, abilities: voice.abilities };
+    return { agent: sessionId, ...(agentToken ? { agentToken } : {}), instructions: voice.persona, abilities: voice.abilities };
   }
 
   /**
@@ -709,7 +712,8 @@ export class BotAgents {
     const { rows: [row] } = await this.options.db.query<{ name: string; description: string | null }>("select name, description from discord_bots where bot = $1", [bot]);
     const botName = row?.name ?? bot;
     const voice = voiceAgentConfig(manifest, botName, row?.description ?? null);
-    return { agent: await this.previewAgentFor(bot, botName, preview, voice.name, "voice-test", voice.manifest), instructions: voice.persona, abilities: voice.abilities };
+    const { id, agentToken } = await this.previewAgentWithToken(bot, botName, preview, voice.name, "voice-test", voice.manifest);
+    return { agent: id, ...(agentToken ? { agentToken } : {}), instructions: voice.persona, abilities: voice.abilities };
   }
 
   /** The bot's agent for (name, key), made in camelRun on first use from the bot's definition. */
@@ -889,6 +893,10 @@ export class BotAgents {
    * preview's agents are few and short-lived.
    */
   private async previewAgentFor(bot: string, botName: string, preview: Omit<PreviewTurn, "run" | "owner" | "actor">, name: string, key: string, manifest: BotManifest): Promise<string> {
+    return (await this.previewAgentWithToken(bot, botName, preview, name, key, manifest)).id;
+  }
+
+  private async previewAgentWithToken(bot: string, botName: string, preview: Omit<PreviewTurn, "run" | "owner" | "actor">, name: string, key: string, manifest: BotManifest): Promise<{ id: string; agentToken?: string }> {
     const { db } = this.options;
     const { generation, code } = preview;
     const config = manifest.agents![name];
@@ -903,12 +911,15 @@ export class BotAgents {
     }
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     let sessionId: string;
+    let agentToken: string | undefined;
     if (this.options.v2Agents && this.options.v2Tenant) {
       const setup = this.v2AgentSetup(bot, botName, name, config, manifest, botSubject(bot, owner), { bot, agent: name, key, preview: generation, code });
-      sessionId = await BuilderV2.provision(this.options.v2Tenant, this.agentKey(bot, name, `preview-inline:${generation}:${code}:${key}`), setup, this.options.camelRun.fetch).catch(async error => {
+      const provisioned = await BuilderV2.provisionWithToken(this.options.v2Tenant, this.agentKey(bot, name, `preview-inline:${generation}:${code}:${key}`), setup, this.options.camelRun.fetch).catch(async error => {
         const status = (error as { status?: number }).status ?? 0;
         throw status >= 400 && status < 500 && status !== 429 ? await this.refused(error, bot, name, code) : error;
       });
+      sessionId = provisioned.id;
+      agentToken = provisioned.agentToken;
     } else {
       const tenant = await this.tenant();
       const { name: _name, ...configuration } = this.definitionInput(bot, botName, name, config, manifest, tenant);
@@ -934,7 +945,7 @@ export class BotAgents {
       console.log(JSON.stringify({ type: "agent_deleted", bot, agent: before, why: "preview_inline" }));
       await this.camelRun.deleteAgent(before).catch(() => undefined);
     }
-    return sessionId;
+    return { id: sessionId, ...(agentToken ? { agentToken } : {}) };
   }
 
   /** A preview's agent.stop and agent.reset: on its own agent for (name, key). */

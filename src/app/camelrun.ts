@@ -490,8 +490,8 @@ export class CamelRun {
   }
 
   /** Start listening with the voice credentials Discord gave the bot's gateway: the session and the notice to post. */
-  async createVoiceSession(body: VoiceSessionInput, signal?: AbortSignal): Promise<VoiceSessionCreated> {
-    return (await this.call<VoiceSessionCreated>("POST", "/v1/voice/sessions", { body, ...(signal ? { signal } : {}) }))!;
+  async createVoiceSession(body: VoiceSessionInput, signal?: AbortSignal, headers?: Record<string, string>): Promise<VoiceSessionCreated> {
+    return (await this.call<VoiceSessionCreated>("POST", "/v1/voice/sessions", { body, ...(headers ? { headers } : {}), ...(signal ? { signal } : {}) }))!;
   }
 
   /** Forward what changed in Discord's answers (a new voice server, a move, a new session), or the bots to ignore. */
@@ -540,8 +540,8 @@ export class CamelRun {
    * A voice session a browser joins as the call (camelRun's provider "browser": its socket carries the person's
    * microphone in and the bot's speech out, and mirrors each utterance): for testing a voice bot without Discord.
    */
-  async createBrowserVoiceSession(body: BrowserVoiceSessionInput): Promise<BrowserVoiceSession> {
-    return (await this.call<BrowserVoiceSession>("POST", "/v1/voice/sessions", { body: { provider: "browser", ...body }, signal: AbortSignal.timeout(15_000) }))!;
+  async createBrowserVoiceSession(body: BrowserVoiceSessionInput, headers?: Record<string, string>): Promise<BrowserVoiceSession> {
+    return (await this.call<BrowserVoiceSession>("POST", "/v1/voice/sessions", { body: { provider: "browser", ...body }, ...(headers ? { headers } : {}), signal: AbortSignal.timeout(15_000) }))!;
   }
 }
 
