@@ -197,6 +197,10 @@ function spendLimitOf(error: { code?: unknown } | null | undefined): "run" | "cr
   return null;
 }
 
+function isExpectedInputClosure(error: { code?: unknown } | null | undefined): boolean {
+  return error?.code === "input_expired" || error?.code === "superseded";
+}
+
 export function v2RecordFromRun(run: V2Run, id = run.idempotencyKey ?? run.id): RequestRecord {
   const status = run.status;
   const state = status === "queued" || status === "running" ? "running" : "completed";
@@ -369,7 +373,7 @@ export class BuilderV2 {
   }
 
   async sendManagerNotice(input: { text: string; requestId: string }, signal: AbortSignal) {
-    const run = await this.start({ ...input, whileRunning: "queue" }, signal, this.config.owner);
+    const run = await this.start({ ...input, whileRunning: "queue", supersedeInputs: false }, signal, this.config.owner);
     if (!run?.id || run.agentId !== this.config.agentId || run.idempotencyKey !== input.requestId || run.actor !== this.config.owner) {
       throw new CamelRunError(502, "Could not verify delivery of the manager's answer");
     }
@@ -384,7 +388,7 @@ export class BuilderV2 {
     });
   }
 
-  private async start(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal, actor?: string) {
+  private async start(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; supersedeInputs?: boolean; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal, actor?: string) {
     let spendLimitUsd = input.spendLimit?.usd;
     if (this.credits?.isLocal && this.config.owner) {
       const rem = await this.credits.remaining(this.config.owner, BUILDER_BUCKET);
@@ -397,6 +401,7 @@ export class BuilderV2 {
     const whileRunning = spendLimitUsd !== undefined && input.whileRunning === "steer" ? "queue" : input.whileRunning;
     const run = await this.call<V2Run>(this.agentPath + "/runs", {
       prompt: input.text, idempotencyKey: input.requestId, whileRunning,
+      ...(input.supersedeInputs === false ? { supersedeInputs: false } : {}),
       files: input.files, spendLimitUsd, actor, wait: false,
     }, signal);
     if (this.credits?.isLocal && this.config.owner && run?.id) {
@@ -458,7 +463,7 @@ export class BuilderV2 {
       }
     }
     const run = await this.call<V2Run>(this.agentPath + "/inputs/" + encodeURIComponent(id), {
-      approved: answer.action === "accept", answer: content, wait: false,
+      approved: answer.action === "accept", answer: content, actor: this.config.owner, wait: false,
     }, signal);
     const input = run.inputs.find(input => input.id === id);
     if (!input) throw new CamelRunError(502, "Builder v2 did not return the answered input");
@@ -550,13 +555,14 @@ export class BuilderV2 {
           ? (event.data.error as { code?: string; message?: string } | undefined)
           : undefined;
         const spendLimit = spendLimitOf(runError);
+        const expectedStop = isExpectedInputClosure(runError);
         const outcome = event.type !== "run_failed" ? undefined
           : spendLimit
             ? { result: { stopped: "spend_limit", code: "spend_limit", limit: spendLimit, ...(runError?.message ? { error: runError.message } : {}) } }
             : { error: runError?.message };
         return [
           { id: "", data: { type: "snapshot" } },
-          ...(event.type === "run_failed" && !spendLimit ? [failureFrame(requestId)] : []),
+          ...(event.type === "run_failed" && !spendLimit && !expectedStop ? [failureFrame(requestId)] : []),
           { id, data: {
             type: "response", id: requestId,
             ...(outcome ? { outcome } : {}),
@@ -601,7 +607,9 @@ export class BuilderV2 {
     if (last && !active && last.status !== "queued") {
       this.settleRun(last);
       const result = record(last, this.remember(last));
-      if (last.status === "failed" && result.stopped !== "spend_limit") events.push(failureFrame(result.id));
+      if (last.status === "failed" && result.stopped !== "spend_limit" && !isExpectedInputClosure(last.error)) {
+        events.push(failureFrame(result.id));
+      }
       events.push({ id: cursor, data: { type: "response", id: result.id, outcome: result.outcome } });
     }
     return { cursor, events };

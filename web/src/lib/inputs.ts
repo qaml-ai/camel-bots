@@ -18,10 +18,21 @@ export const declinedAnswer = (note: AnswerNote) => `The user declined to answer
 /** How a call that waited on the person stands: still waiting, run (or answered), or closed without running. */
 export type InputOutcome = "waiting" | "done" | "declined" | "superseded" | "expired" | "cancelled" | "failed";
 
+function extractErrorText(text: string): string {
+  if (!text.trimStart().startsWith("{")) return text;
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown } | null;
+    if (parsed && typeof parsed.error === "string") return parsed.error;
+  } catch {
+    // Not a JSON error envelope; fall back to raw text.
+  }
+  return text;
+}
+
 export function inputOutcome(part: Pick<ToolPart, "state" | "result">): InputOutcome {
   if (part.state === "input_required") return "waiting";
   if (part.state !== "error") return part.state === "done" ? "done" : "waiting";
-  const text = part.result?.text ?? "";
+  const text = extractErrorText(part.result?.text ?? "");
   if (text.startsWith(SUPERSEDED)) return "superseded";
   if (text.startsWith(EXPIRED)) return "expired";
   if (text.startsWith(ABORTED)) return "cancelled";

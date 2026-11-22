@@ -62,6 +62,7 @@ test("a manager answer follows the builder's placement and its native run cannot
       const run = JSON.parse(String(init?.body));
       assert.equal(run.actor, config.owner);
       assert.equal(run.whileRunning, "queue");
+      assert.equal(run.supersedeInputs, false);
       const answer = readManagerAnswer(run.prompt);
       assert.ok(answer);
       assert.equal(answer.briefId + "_answer", run.idempotencyKey);
@@ -603,6 +604,83 @@ test("the v2 browser bridge omits builder_run_failed on spend-limit stops and re
   const genericInitial = await v2Generic.events(null, 0);
   assert.deepEqual(genericInitial.events.map(({ data }) => data.event?.type ?? data.type), ["snapshot", "builder_run_failed", "response"]);
   assert.deepEqual(genericInitial.events[1]?.data.event, { type: "builder_run_failed", requestId: "cm_generic" });
+});
+
+test("BuilderV2.answer sends owner actor, sendManagerNotice opts out of superseding, and input_expired suppresses builder_run_failed", async () => {
+  const requests: Array<{ path: string; body: Record<string, unknown> }> = [];
+  const expiredRun = {
+    id: "run_expired", idempotencyKey: "cm_expired", startedAt: 1000, status: "failed",
+    text: "", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0.01 },
+    error: { code: "input_expired", message: "Input timed out" },
+  };
+  const v2 = new BuilderV2(config, async (input, init) => {
+    const url = new URL(String(input));
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      requests.push({ path: url.pathname, body });
+      if (url.pathname === `/v2/agents/${config.agentId}/inputs/in_approve`) {
+        return Response.json({
+          id: "run_mb", agentId: config.agentId, actor: config.owner, idempotencyKey: "mb_1_answer",
+          startedAt: 1000, status: "running", text: "", output: null, batchedInto: null,
+          usage: { costUsd: 0 }, error: null,
+          inputs: [{
+            id: "in_approve", toolCallId: "tc_1", kind: "approval",
+            prompt: { tool: "bot__publish_bot", args: { bot: "b1" } },
+            status: body.approved ? "answered" : "denied", expiresAt: Date.now() + 60_000,
+          }],
+        });
+      }
+      if (url.pathname === `/v2/agents/${config.agentId}/runs`) {
+        return Response.json({
+          id: "run_" + body.idempotencyKey, agentId: config.agentId, actor: body.actor,
+          idempotencyKey: body.idempotencyKey, startedAt: 1000, status: "queued",
+          text: "", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0 }, error: null,
+        });
+      }
+    }
+    if (url.pathname.endsWith("/runs/run_expired")) return Response.json(expiredRun);
+    if (url.pathname.endsWith("/" + config.agentId)) {
+      return Response.json({ id: config.agentId, repoId: null, branch: "main", activeRunId: null, lastRun: expiredRun });
+    }
+    if (url.pathname.endsWith("/events")) {
+      if (url.searchParams.get("after") === "latest") return Response.json({ nextAfter: 7, events: [] });
+      return Response.json({
+        nextAfter: 8,
+        events: [
+          { seq: 8, runId: "run_expired", type: "run_failed", createdAt: 1008, data: { error: { code: "input_expired", message: "Input timed out" } } },
+        ],
+      });
+    }
+    assert.fail("Unexpected request: " + url.pathname);
+  });
+
+  // 1. answer() sends actor: config.owner on both accept and decline
+  const accepted = await v2.answer("in_approve", { action: "accept" });
+  assert.equal(accepted.input.state, "answered");
+  const declined = await v2.answer("in_approve", { action: "decline", content: "not now" });
+  assert.equal(declined.input.state, "declined");
+  assert.deepEqual(requests[0], {
+    path: `/v2/agents/${config.agentId}/inputs/in_approve`,
+    body: { approved: true, actor: config.owner, wait: false },
+  });
+  assert.deepEqual(requests[1], {
+    path: `/v2/agents/${config.agentId}/inputs/in_approve`,
+    body: { approved: false, answer: "not now", actor: config.owner, wait: false },
+  });
+
+  // 2. sendManagerNotice() passes supersedeInputs: false while send() omits supersedeInputs
+  await v2.sendManagerNotice({ text: "<bot-manager>done</bot-manager>", requestId: "mb_notice_answer" }, new AbortController().signal);
+  await v2.send({ text: "hello", requestId: "cm_user_msg" });
+  assert.equal(requests[2]?.body.supersedeInputs, false);
+  assert.equal(requests[2]?.body.whileRunning, "queue");
+  assert.equal(requests[2]?.body.actor, config.owner);
+  assert.equal("supersedeInputs" in (requests[3]?.body ?? {}), false);
+
+  // 3. run_failed with code "input_expired" emits no builder_run_failed frame (live or initial snapshot)
+  const live = await v2.events("7", 0);
+  assert.deepEqual(live.events.map(({ data }) => data.event?.type ?? data.type), ["snapshot", "response"]);
+  const initial = await v2.events(null, 0);
+  assert.deepEqual(initial.events.map(({ data }) => data.event?.type ?? data.type), ["snapshot", "response"]);
 });
 
 

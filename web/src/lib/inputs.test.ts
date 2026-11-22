@@ -22,6 +22,9 @@ it("reads how a call that waited on the person went", () => {
   expect(inputOutcome(part("done", "{}"))).toBe("done");
   expect(inputOutcome(part("error", declinedCall(note)))).toBe("declined");
   expect(inputOutcome(part("error", declinedAnswer(note)))).toBe("declined");
+  expect(inputOutcome(part("error", JSON.stringify({ error: "The user declined tool 'bot__publish_bot'", reason: null })))).toBe("declined");
+  expect(inputOutcome(part("error", JSON.stringify({ error: "Discord said no", reason: null })))).toBe("failed");
+  expect(inputOutcome(part("error", "{not valid json"))).toBe("failed");
   expect(inputOutcome(part("error", SUPERSEDED))).toBe("superseded");
   expect(inputOutcome(part("error", EXPIRED))).toBe("expired");
   expect(inputOutcome(part("error", ABORTED))).toBe("cancelled");
