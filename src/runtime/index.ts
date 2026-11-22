@@ -5,3 +5,4 @@ export { V8Exec, v8Exec, v8ExecBinary } from "./v8-exec.ts";
 export type { CodeExecutor } from "./codemode.ts";
 export { BUILD_LIMITS, Builds, builds, codeOf, typecheck } from "./build.ts";
 export { BOT_SDK, type TypeProblem } from "./typecheck.ts";
+export { IMAGE_RENDER_LIMITS, encodeRgbaToPng, isSafeSvgRef, normalizePngName, renderSvgToPng, sanitizeSvg } from "./image-render.ts";

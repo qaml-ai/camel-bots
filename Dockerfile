@@ -55,6 +55,12 @@ RUN npm run build
 
 FROM ${BASE_REGISTRY}/node:22-bookworm-slim
 
+# Fonts for SVG text rendering (ctx.images.renderSvg): slim images ship none, so librsvg would draw blank boxes.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fontconfig fonts-dejavu-core fonts-liberation \
+ && fc-cache -f \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 # Runtime dependencies only, exactly as locked (esbuild and typescript are among them: the node bundles and checks bots).
 COPY package.json package-lock.json ./

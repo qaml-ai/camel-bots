@@ -13,7 +13,7 @@
   // The bridge takes a call's arguments up to 128 KB of JSON; past that it throws a bare "Sandbox bridge string exceeds
   // size limit". Say which call, and what to do, instead.
   const ARGUMENT_CHARS = 128 * 1024;
-  const CTX_NAMES = { sql_exec: "ctx.sql.exec (or ctx.kv.set)", sql_query: "ctx.sql.query (or ctx.kv)", discord_send: "ctx.discord.send", reply: "ctx.reply", discord_edit: "ctx.discord.edit", ai: "ctx.ai", fetch: "ctx.fetch", decide: "ctx.decide" };
+  const CTX_NAMES = { sql_exec: "ctx.sql.exec (or ctx.kv.set)", sql_query: "ctx.sql.query (or ctx.kv)", discord_send: "ctx.discord.send", reply: "ctx.reply", discord_edit: "ctx.discord.edit", ai: "ctx.ai", fetch: "ctx.fetch", decide: "ctx.decide", images_render_svg: "ctx.images.renderSvg", images_encode_png: "ctx.images.encodePng" };
   const CREDIT_CALLS = new Set(["ai", "decide", "images_generate", "transcribe", "agent_send"]);
   const call = (name, args) => {
     const size = (JSON.stringify(args) ?? "").length;
@@ -159,6 +159,7 @@
   // A file's bytes cross the bridge as base64 in chunks under its 128 KB a call (a multiple of 4 characters), and the
   // host holds them for the event under a handle, which messages and image edits name instead.
   const CHUNK = 96 * 1024;
+  const TEXT_CHUNK = 16 * 1024;
   const upload = async data => {
     const base64 = typeof data === "string" ? data.replace(/^data:[^,]*;base64,/, "").replace(/\s+/g, "")
       : data instanceof Uint8Array ? data.toBase64()
@@ -166,6 +167,17 @@
     if (base64 === null) throw new TypeError("a file's data is a Uint8Array or a base64 string");
     let handle = null;
     for (let at = 0; at === 0 || base64.length > at; at += CHUNK) handle = await call("file_put", { handle, data: base64.slice(at, at + CHUNK) });
+    return handle;
+  };
+  const uploadText = async value => {
+    let handle = null;
+    let at = 0;
+    while (at === 0 || value.length > at) {
+      let end = Math.min(value.length, at + TEXT_CHUNK);
+      if (end !== value.length && value.charCodeAt(end - 1) >= 0xd800 && 0xdc00 > value.charCodeAt(end - 1)) end--;
+      handle = await call("file_put", { handle, text: value.slice(at, end) });
+      at = end;
+    }
     return handle;
   };
   // A file to read on the host (ctx.files): its handle; an attachment fetched first (kept as a file, even text);
@@ -380,6 +392,31 @@
         const made = fileRefs(request?.images).then(async images => Object.freeze(await call("images_generate", {
           prompt: request.prompt, size: request.size, quality: request.quality, images,
         })));
+        calls.push(made);
+        return made;
+      },
+      renderSvg: (svg, options) => {
+        const made = Promise.resolve().then(async () => {
+          const args = options === undefined ? { svg } : { svg, options };
+          if (typeof svg === "string" && (JSON.stringify(args) ?? "").length > ARGUMENT_CHARS) {
+            const handle = await uploadText(svg);
+            return Object.freeze(await call("images_render_svg", options === undefined ? { handle } : { handle, options }));
+          }
+          return Object.freeze(await call("images_render_svg", args));
+        });
+        calls.push(made);
+        return made;
+      },
+      encodePng: input => {
+        const made = Promise.resolve().then(async () => {
+          if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("encodePng takes { width, height, rgba, name? }");
+          const rgba = input.rgba;
+          if (!(rgba instanceof Uint8Array) && !(rgba instanceof ArrayBuffer)) throw new TypeError("rgba must be a Uint8Array or ArrayBuffer");
+          const handle = await upload(rgba);
+          return Object.freeze(await call("images_encode_png", {
+            width: input.width, height: input.height, handle, ...(input.name === undefined ? {} : { name: input.name }),
+          }));
+        });
         calls.push(made);
         return made;
       },

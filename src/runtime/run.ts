@@ -12,6 +12,7 @@ import { errorText } from "./rpc.ts";
 import { removedVoiceCalls } from "./voice-removed.ts";
 import { HmacCalls, safeEqual } from "./webhook-crypto.ts";
 import { imageInfo } from "./image-info.ts";
+import { IMAGE_RENDER_LIMITS, encodeRgbaToPng, normalizePngName, renderSvgToPng } from "./image-render.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 import { EventSecrets, usesSecrets } from "./secrets.ts";
 import { EventClock } from "./event-clock.ts";
@@ -290,7 +291,7 @@ export const TOOL_NAMES = ["error_info", "reply", "discord_send", "discord_edit"
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_bot_role", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member",
   "discord_get_role", "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker", "discord_set_server_commands", "discord_set_server_forms",
-  "discord_list_events", "discord_create_event", "discord_edit_event", "discord_delete_event", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
+  "discord_list_events", "discord_create_event", "discord_edit_event", "discord_delete_event", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "images_render_svg", "images_encode_png", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
   "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
   "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
   "webhook_body", "webhook_create", "webhook_list", "webhook_rotate", "webhook_remove", "crypto_hmac", "crypto_equal", "roblox_erlc", "roblox_erlc_command",
@@ -308,7 +309,7 @@ export const READ_TOOLS: ReadonlySet<string> = new Set<(typeof TOOL_NAMES)[numbe
 ]);
 /** A refused tool as the bot called it. */
 const CTX_OF: Record<string, string> = {
-  reply: "ctx.reply", fetch: "ctx.fetch", ai: "ctx.ai", decide: "ctx.decide", transcribe: "ctx.transcribe", images_generate: "ctx.images.generate",
+  reply: "ctx.reply", fetch: "ctx.fetch", ai: "ctx.ai", decide: "ctx.decide", transcribe: "ctx.transcribe", images_generate: "ctx.images.generate", images_render_svg: "ctx.images.renderSvg", images_encode_png: "ctx.images.encodePng",
   schedule_every: "ctx.schedule.every", schedule_at: "ctx.schedule.at", schedule_cancel: "ctx.schedule.cancel",
   agent_send: "ctx.agent().send", agent_stop: "ctx.agent().stop", agent_reset: "ctx.agent().reset", games_status: "ctx.games.status",
   ...Object.fromEntries(TOOL_NAMES.filter(name => name.startsWith("discord_")).map(name => [name, `ctx.discord.${name.slice(8).replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase())}`])),
@@ -466,6 +467,7 @@ export function fetchedName(url: string, contentType: string): string {
 class EventFiles {
   readonly #files = new Map<string, { chunks: Buffer[]; bytes: number; name?: string; contentType?: string }>();
   #bytes = 0;
+  #next = 0;
 
   /** What one more file may be: what a message may attach, or less when the event's files are nearly full. */
   get room() { return Math.min(FILE_LIMITS.bytes, EVENT_FILES.bytes - this.#bytes); }
@@ -477,21 +479,36 @@ class EventFiles {
 
   #create(entry: { chunks: Buffer[]; bytes: number; name?: string; contentType?: string }) {
     if (this.#files.size >= EVENT_FILES.files) throw new RangeError(`an event has ${EVENT_FILES.files} files at most`);
-    const handle = `file-${this.#files.size + 1}`;
+    const handle = `file-${++this.#next}`;
     this.#files.set(handle, entry);
     return handle;
   }
 
-  /** Add a chunk of base64 to an upload (a new one without a handle); its handle. */
+  /** Add a chunk of base64 (or UTF-8 text) to an upload (a new one without a handle); its handle. */
   put(handle: string | null, base64: string): string {
     if (!BASE64.test(base64) || base64.length % 4) throw new TypeError("a file's data must be base64 (or a Uint8Array)");
-    const chunk = Buffer.from(base64, "base64");
+    return this.#putChunk(handle, Buffer.from(base64, "base64"));
+  }
+
+  putText(handle: string | null, text: string): string {
+    return this.#putChunk(handle, Buffer.from(text, "utf8"));
+  }
+
+  #putChunk(handle: string | null, chunk: Buffer): string {
     const entry = handle === null ? undefined : this.#files.get(handle);
     if (handle !== null && !entry) throw new TypeError(`no file ${handle} in this event`);
     if ((entry?.bytes ?? 0) + chunk.length > FILE_LIMITS.bytes) throw new RangeError(`a file is ${FILE_LIMITS.bytes / 1024 / 1024} MiB at most`);
     this.#room(chunk.length);
     if (entry) { entry.chunks.push(chunk); entry.bytes += chunk.length; return handle!; }
     return this.#create({ chunks: [chunk], bytes: chunk.length });
+  }
+
+  /** Remove a temporary upload handle and return its bytes to the event's budget. */
+  drop(handle: string): void {
+    const entry = this.#files.get(handle);
+    if (!entry) return;
+    this.#files.delete(handle);
+    this.#bytes = Math.max(0, this.#bytes - entry.bytes);
   }
 
   add(data: Uint8Array, name: string, contentType: string): string {
@@ -655,6 +672,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     return value.map((entry, index) => aiImage(entry, `images[${index}]`));
   };
   let made = 0;
+  let rendered = 0;
   // One statement at a time, in the order the bot made them (BotHost.sql): the guest sends its calls in order, and
   // each starts only once the one before it has settled, so a Promise.all keeps its order, in a transaction or out.
   let statements: Promise<unknown> = Promise.resolve();
@@ -898,7 +916,9 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
         ...(images?.length ? { images } : {}),
       });
     },
-    file_put: async args => files.put(optional(args.handle, "handle", string) ?? null, string(args.data, "data")),
+    file_put: async args => args.text !== undefined
+      ? files.putText(optional(args.handle, "handle", string) ?? null, string(args.text, "text"))
+      : files.put(optional(args.handle, "handle", string) ?? null, string(args.data, "data")),
     file_read: async args => files.read(args.handle, args.at ?? 0),
     file_info: async args => files.info(args.handle),
     images_generate: async args => {
@@ -919,6 +939,50 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       }, { deadline: aiDeadline() });
       const name = `image-${++made}.${EXTENSIONS[image.contentType] ?? "png"}`;
       return { handle: files.add(image.data, name, image.contentType), name, contentType: image.contentType, size: image.data.byteLength, width: image.width, height: image.height };
+    },
+    images_render_svg: async args => {
+      const uploadedHandle = optional(args.handle, "handle", string);
+      try {
+        if (rendered >= IMAGE_RENDER_LIMITS.perEvent) {
+          throw new RangeError(`ctx.images.renderSvg / encodePng can be called at most ${IMAGE_RENDER_LIMITS.perEvent} times per event`);
+        }
+        const options = optional(args.options, "options", record) ?? {};
+        const svg = uploadedHandle !== undefined
+          ? Buffer.from(files.get(uploadedHandle, "svg").data).toString("utf8")
+          : string(args.svg, "svg");
+        const name = normalizePngName(options.name, `image-${made + 1}.png`);
+        const width = options.width === undefined || options.width === null ? undefined : options.width as number;
+        const height = options.height === undefined || options.height === null ? undefined : options.height as number;
+        const background = options.background === undefined || options.background === null ? undefined : options.background as string;
+        rendered++;
+        const png = await renderSvgToPng(svg, {
+          ...(width !== undefined ? { width } : {}),
+          ...(height !== undefined ? { height } : {}),
+          ...(background !== undefined ? { background } : {}),
+        });
+        if (options.name === undefined || options.name === null) made++;
+        const handle = files.add(png.data, name, "image/png");
+        return { handle, name, contentType: "image/png", size: png.data.byteLength, width: png.width, height: png.height };
+      } finally {
+        if (uploadedHandle !== undefined) files.drop(uploadedHandle);
+      }
+    },
+    images_encode_png: async args => {
+      const uploadedHandle = string(args.handle, "rgba");
+      try {
+        if (rendered >= IMAGE_RENDER_LIMITS.perEvent) {
+          throw new RangeError(`ctx.images.renderSvg / encodePng can be called at most ${IMAGE_RENDER_LIMITS.perEvent} times per event`);
+        }
+        const { data } = files.get(uploadedHandle, "rgba");
+        const name = normalizePngName(args.name, `image-${made + 1}.png`);
+        rendered++;
+        const png = await encodeRgbaToPng(data, args.width, args.height);
+        if (args.name === undefined || args.name === null) made++;
+        const handle = files.add(png.data, name, "image/png");
+        return { handle, name, contentType: "image/png", size: png.data.byteLength, width: png.width, height: png.height };
+      } finally {
+        files.drop(uploadedHandle);
+      }
     },
     // Listening in voice (the manifest's `listen`): the host checks the channel and the manifest.
     // ctx.roblox: ids and names are checked by the host (src/app/roblox.ts), which says what it wants.

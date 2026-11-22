@@ -1,0 +1,465 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import vm from "node:vm";
+import sharp from "sharp";
+import {
+  IMAGE_RENDER_LIMITS,
+  V8Exec,
+  bundleBot,
+  encodeRgbaToPng,
+  isSafeSvgRef,
+  normalizePngName,
+  renderSvgToPng,
+  runEvent,
+  sanitizeSvg,
+  typecheck,
+  v8ExecBinary,
+  type CodeExecutor,
+} from "../src/runtime/index.ts";
+import type { Guest } from "../src/runtime/codemode.ts";
+import type { WireMessage } from "../src/runtime/rpc.ts";
+import { PRELUDE } from "../src/runtime/run.ts";
+import type { BotEvent, BotHost, BotVersion, OutgoingFile } from "../src/types.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+// A valid 1x1 red PNG as base64 for testing inline data:image/png;base64,... embedding.
+const TINY_PNG_B64 = (await sharp({
+  create: { width: 2, height: 2, channels: 4, background: { r: 220, g: 40, b: 40, alpha: 1 } },
+}).png().toBuffer()).toString("base64");
+
+test("PRELUDE still has no '<' characters (v8-exec TS-stripper invariant)", () => {
+  assert.ok(!PRELUDE.includes("<"));
+});
+
+test("renderSvgToPng renders crisp PNGs with text, gradients, clipPaths, inline data URIs, resizing, and background flattening", async () => {
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+    <!-- rank card -->
+    <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="480" height="160" viewBox="0 0 480 160">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#1e1f22"/>
+          <stop offset="100%" stop-color="#2b2d31"/>
+        </linearGradient>
+        <clipPath id="av"><circle cx="80" cy="80" r="44"/></clipPath>
+        <polygon id="star" points="0,-10 3,-3 10,-3 4,2 6,10 0,5 -6,10 -4,2 -10,-3 -3,-3" fill="#fee75c"/>
+      </defs>
+      <style><![CDATA[
+        .title { font-family: sans-serif; font-weight: bold; font-size: 32px; fill: #ffffff; }
+        .sub { font-family: monospace; font-size: 16px; fill: #b5bac1; }
+      ]]></style>
+      <rect width="480" height="160" rx="16" fill="url(#bg)"/>
+      <image xlink:href="data:image/png;base64,${TINY_PNG_B64}" x="36" y="36" width="88" height="88" clip-path="url(#av)"/>
+      <text x="150" y="72" class="title">Ana &amp; Friends</text>
+      <text x="150" y="106" class="sub">Level 42 - 9,850 XP</text>
+      <use href="#star" x="430" y="42"/>
+    </svg>`;
+
+  const png = await renderSvgToPng(svg);
+  assert.equal(png.width, 480);
+  assert.equal(png.height, 160);
+  assert.ok(Buffer.from(png.data.subarray(0, 8)).equals(PNG_MAGIC), "valid PNG header");
+  const meta = await sharp(png.data).metadata();
+  assert.equal(meta.format, "png");
+  assert.equal(meta.width, 480);
+  assert.equal(meta.height, 160);
+
+  // Confirm text & star actually drew bright pixels on top of the dark background.
+  const raw = await sharp(png.data).ensureAlpha().raw().toBuffer();
+  let bright = 0;
+  for (let i = 0; i < raw.length; i += 4) if (raw[i]! > 200 && raw[i + 1]! > 200) bright++;
+  assert.ok(bright > 500, `expected rendered text pixels, saw ${bright}`);
+
+  // Explicit width + height resize.
+  const resized = await renderSvgToPng(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="100" height="50" fill="#5865f2"/></svg>`,
+    { width: 400, height: 200 },
+  );
+  assert.deepEqual([resized.width, resized.height], [400, 200]);
+
+  // Width-only preserves aspect ratio.
+  const aspect = await renderSvgToPng(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#57f287"/></svg>`,
+    { width: 300 },
+  );
+  assert.deepEqual([aspect.width, aspect.height], [300, 150]);
+
+  // Background option flattens alpha with the requested CSS color.
+  const flattened = await renderSvgToPng(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="8" fill="#ffffff"/></svg>`,
+    { background: "#112233" },
+  );
+  const flatMeta = await sharp(flattened.data).metadata();
+  assert.equal(flatMeta.channels, 3);
+  const corner = await sharp(flattened.data).raw().toBuffer();
+  assert.deepEqual([corner[0], corner[1], corner[2]], [0x11, 0x22, 0x33]);
+});
+
+test("encodeRgbaToPng encodes exact RGBA8 pixels to valid PNG and rejects invalid sizes or byte lengths", async () => {
+  const width = 4, height = 3;
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    rgba[i * 4] = (i * 19) & 255;
+    rgba[i * 4 + 1] = (i * 37) & 255;
+    rgba[i * 4 + 2] = (i * 73) & 255;
+    rgba[i * 4 + 3] = i === 0 ? 128 : 255;
+  }
+  const png = await encodeRgbaToPng(rgba, width, height);
+  assert.equal(png.width, width);
+  assert.equal(png.height, height);
+  assert.ok(Buffer.from(png.data.subarray(0, 8)).equals(PNG_MAGIC));
+  const meta = await sharp(png.data).metadata();
+  assert.equal(meta.format, "png");
+  assert.equal(meta.width, width);
+  assert.equal(meta.height, height);
+  const decoded = await sharp(png.data).ensureAlpha().raw().toBuffer();
+  assert.deepEqual(Buffer.from(decoded), Buffer.from(rgba));
+
+  // Rejections
+  await assert.rejects(() => encodeRgbaToPng(new Uint8Array(10), 2, 2), /expected 16/);
+  await assert.rejects(() => encodeRgbaToPng(new Uint8Array(0), 0, 10), /1 to 2048/);
+  await assert.rejects(() => encodeRgbaToPng(new Uint8Array(4), 1.5, 1), /1 to 2048/);
+  await assert.rejects(() => encodeRgbaToPng(new Uint8Array(2049 * 4), 2049, 1), /1 to 2048/);
+  await assert.rejects(() => encodeRgbaToPng(new Uint8Array(2049 * 4), 1, 2049), /1 to 2048/);
+});
+
+test("SVG security: rejects SSRF, LFI, XXE, CSS @import/url(), entity/escape obfuscation, forbidden elements, and oversized inputs", async () => {
+  assert.equal(isSafeSvgRef("#grad-1"), true);
+  assert.equal(isSafeSvgRef(`data:image/png;base64,${TINY_PNG_B64}`), true);
+  assert.equal(isSafeSvgRef("http://169.254.169.254/latest/meta-data/"), false);
+  assert.equal(isSafeSvgRef("file:///etc/passwd"), false);
+  assert.equal(isSafeSvgRef("data:image/svg+xml;base64,PHN2Zy8+"), false);
+  assert.equal(isSafeSvgRef("//169.254.169.254/a.png"), false);
+  assert.equal(isSafeSvgRef("/etc/passwd"), false);
+
+  const malicious: Array<[string, string, RegExp]> = [
+    ["SSRF http href", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="http://169.254.169.254/latest/meta-data/"/></svg>`, /href must only reference/],
+    ["SSRF https xlink:href", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10"><image xlink:href="https://evil.example/x.png"/></svg>`, /href must only reference/],
+    ["LFI file:// href", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="file:///etc/passwd"/></svg>`, /href must only reference/],
+    ["LFI custom namespace prefix", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink" width="10" height="10"><image x:href="file:///etc/passwd"/></svg>`, /href must only reference/],
+    ["LFI relative path", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="../package.json"/></svg>`, /href must only reference/],
+    ["SSRF protocol-relative", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="//169.254.169.254/a"/></svg>`, /href must only reference/],
+    ["Entity-obfuscated file://", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="&#x66;ile:///etc/passwd"/></svg>`, /href must only reference/],
+    ["Entity-obfuscated http://", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="&#104;ttp://169.254.169.254/"/></svg>`, /href must only reference/],
+    ["Quote-sneak '>' inside attr", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image data-x=">" href="file:///etc/passwd"/></svg>`, /href must only reference/],
+    ["Nested SVG data URI", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="data:image/svg+xml;base64,PHN2Zy8+"/></svg>`, /href must only reference/],
+    ["CSS style url(https://)", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style>rect { fill: url(https://evil.example/a.svg#x); }</style><rect width="10" height="10"/></svg>`, /external resources/],
+    ["CSS style CDATA @import", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style><![CDATA[@import "https://evil.example/x.css";]]></style><rect width="10" height="10"/></svg>`, /@import/],
+    ["CSS escape obfuscated url()", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect style="fill: u\\72l(https://evil.example/a)" width="10" height="10"/></svg>`, /external resources/],
+    ["CSS escape obfuscated @import", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style>@\\69mport url(http://evil.example/a.css);</style><rect width="10" height="10"/></svg>`, /@import/],
+    ["Presentation attr external url()", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect fill="url(https://evil.example/g.svg#a)" width="10" height="10"/></svg>`, /external resources/],
+    ["XXE DOCTYPE + ENTITY", `<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>&xxe;</text></svg>`, /DOCTYPE, ENTITY/],
+    ["Billion laughs ENTITY", `<!DOCTYPE lolz [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;">]><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>&lol2;</text></svg>`, /DOCTYPE, ENTITY/],
+    ["xml-stylesheet PI", `<?xml-stylesheet type="text/css" href="https://evil.example/a.css"?><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>`, /processing instructions/],
+    ["xml:base", `<svg xmlns="http://www.w3.org/2000/svg" xml:base="file:///etc/" width="10" height="10"/>`, /xml:base/],
+    ["<script> element", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>alert(1)</script></svg>`, /not allowed/],
+    ["<foreignObject> element", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><foreignObject><img src="http://evil.example/a"/></foreignObject></svg>`, /not allowed/],
+    ["XInclude element", `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xi="http://www.w3.org/2001/XInclude" width="10" height="10"><xi:include href="file:///etc/passwd"/></svg>`, /not allowed/],
+    ["Null byte", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">\0</svg>`, /null bytes/],
+    ["Non-SVG markup", `<html><body>hi</body></html>`, /<svg> root/],
+  ];
+
+  for (const [label, payload, pattern] of malicious) {
+    assert.throws(() => sanitizeSvg(payload), pattern, label);
+    await assert.rejects(() => renderSvgToPng(payload), pattern, label);
+  }
+
+  // Oversized SVG (> 256 KiB)
+  const oversizedSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>${"a".repeat(IMAGE_RENDER_LIMITS.svgBytes)}</text></svg>`;
+  await assert.rejects(() => renderSvgToPng(oversizedSvg), /256 KiB/);
+
+  // Oversized dimensions (intrinsic and explicit)
+  await assert.rejects(
+    () => renderSvgToPng(`<svg xmlns="http://www.w3.org/2000/svg" width="10000" height="10000"><rect width="10000" height="10000" fill="red"/></svg>`),
+    /pixel limit|2048x2048/,
+  );
+  await assert.rejects(
+    () => renderSvgToPng(`<svg xmlns="http://www.w3.org/2000/svg" width="3000" height="100"><rect width="3000" height="100" fill="red"/></svg>`),
+    /2048x2048/,
+  );
+  await assert.rejects(
+    () => renderSvgToPng(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>`, { width: 2049 }),
+    /1 to 2048/,
+  );
+  await assert.rejects(
+    () => renderSvgToPng(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>`, { height: 0 }),
+    /1 to 2048/,
+  );
+  await assert.rejects(
+    () => renderSvgToPng(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>`, { background: "definitely-not-a-color" }),
+    /Invalid background color/,
+  );
+
+  // Filename normalization & safety
+  assert.equal(normalizePngName(undefined, "image-1.png"), "image-1.png");
+  assert.equal(normalizePngName("rank-card.png", "image-1.png"), "rank-card.png");
+  assert.equal(normalizePngName("rank-card", "image-1.png"), "rank-card.png");
+  assert.throws(() => normalizePngName("../evil.png", "image-1.png"), /letters, digits/);
+  assert.throws(() => normalizePngName("card.jpg", "image-1.png"), /\.png/);
+});
+
+test("SDK types for ctx.images.renderSvg and ctx.images.encodePng typecheck cleanly", async () => {
+  const source = `
+    import type { Bot, BotFile, EncodePngInput, Image, RenderSvgOptions } from "camel-bots";
+    export default {
+      async command(event, ctx) {
+        const opts: RenderSvgOptions = { width: 600, height: 200, background: "#1e1f22", name: "card.png" };
+        const card: Image = await ctx.images.renderSvg('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"/>', opts);
+        const input: EncodePngInput = { width: 2, height: 2, rgba: new Uint8Array(16), name: "px.png" };
+        const px: BotFile = await ctx.images.encodePng(input);
+        const px2: Image = await ctx.images.encodePng({ width: 2, height: 2, rgba: new ArrayBuffer(16) });
+        const bytes: Uint8Array = await ctx.files.read(card);
+        const info = await ctx.files.info(card);
+        await ctx.reply({ content: \`\${card.width}x\${card.height} (\${bytes.byteLength}B, \${info.image?.format})\`, files: [card, px, px2] });
+      },
+    } satisfies Bot;`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+});
+
+/**
+ * In-process CodeExecutor running `PRELUDE` + bot script over the exact Rpc/ToolBridge wire protocol,
+ * so full prelude.js -> bridge -> EventFiles -> image-render.ts tests always run locally even without v8-exec.
+ */
+function vmPool(): CodeExecutor {
+  return {
+    open(): Guest {
+      let onMessage: ((message: unknown) => void) | undefined;
+      const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+      let seq = 0;
+      return {
+        dispatched: true,
+        listen(msg) { onMessage = msg; },
+        end() { pending.clear(); },
+        send(message: WireMessage) {
+          if (message.type === "response") {
+            const entry = pending.get(message.id);
+            if (!entry) return;
+            pending.delete(message.id);
+            if (message.error !== undefined) entry.reject(new Error(message.error));
+            else entry.resolve(message.result);
+            return;
+          }
+          if (message.type === "request" && message.method === "execute") {
+            const { code, tools: toolNames } = message.params as { code: string; tools: string[] };
+            const output: string[] = [];
+            const context = vm.createContext({
+              // Polyfill V8 13+ Uint8Array base64 methods used by prelude.js when running under Node 22.
+              __toB64: (u8: Uint8Array) => Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString("base64"),
+              __fromB64: (b64: string) => new Uint8Array(Buffer.from(b64, "base64")),
+            });
+            vm.runInContext(
+              `Uint8Array.prototype.toBase64 ??= function() { return __toB64(this); };
+               Uint8Array.fromBase64 ??= function(s) { const b = __fromB64(s); const out = new Uint8Array(b.length); out.set(b); return out; };`,
+              context,
+            );
+            const tools: Record<string, (args: unknown) => Promise<unknown>> = {};
+            for (const name of toolNames) {
+              tools[name] = (args: unknown) => new Promise((resolve, reject) => {
+                const id = `vm-${++seq}`;
+                pending.set(id, {
+                  resolve: json => resolve(JSON.parse(json as string)),
+                  reject,
+                });
+                onMessage?.({ type: "request", id, method: "tool", params: { name, args } });
+              });
+            }
+            const text = (line: string) => {
+              output.push(line);
+              onMessage?.({ type: "event", event: { type: "output", text: line } });
+            };
+            (context as Record<string, unknown>).tools = tools;
+            (context as Record<string, unknown>).text = text;
+            Promise.resolve()
+              .then(() => vm.runInContext(`(async () => {\n${code}\n})()`, context))
+              .then(result => {
+                const json = JSON.stringify(result);
+                const index = output.length;
+                output.push(json);
+                onMessage?.({ type: "response", id: message.id, result: { output, truncated: false, returned: { index, json: true, truncated: false }, cpuMs: 1 } });
+              })
+              .catch(err => {
+                onMessage?.({ type: "response", id: message.id, error: (err as Error).message });
+              });
+          }
+        },
+      };
+    },
+  };
+}
+
+async function runE2eSandboxScenario(pool: CodeExecutor) {
+  const replies: Array<{ files?: OutgoingFile[]; content?: string }> = [];
+  const host: BotHost = {
+    discord: new Proxy({} as BotHost["discord"], {
+      get: (_target, prop) => prop === "reply"
+        ? async (_event: BotEvent, message: unknown) => { replies.push(message as { files?: OutgoingFile[]; content?: string }); return { id: "r1" }; }
+        : async () => { throw new Error(`unexpected discord.${String(prop)}`); },
+    }),
+    sql: { exec: async () => ({ changes: 0, lastInsertRowid: null }), query: async () => [], begin: async () => 1, commit: async () => {}, rollback: async () => {} },
+    games: { status: async () => { throw new Error("unused"); } },
+    fetch: async () => { throw new Error("unused"); },
+    ai: async () => { throw new Error("unused"); },
+    transcribe: async () => { throw new Error("unused"); },
+    images: { generate: async () => { throw new Error("generate must not be called"); } },
+    decide: async () => { throw new Error("unused"); },
+    schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
+    agent: { send: async () => ({ turn: "t1" }), stop: async () => {}, reset: async () => {} },
+    log: () => {},
+  };
+
+  const botCode = `
+    import type { Bot, Manifest, Ui } from "camel-bots";
+    export const manifest = { commands: [{ name: "card", description: "Render card" }] } satisfies Manifest;
+    export const ui = {
+      data: {
+        probe: {
+          access: "owner",
+          async run(_args, ctx) {
+            const results: string[] = [];
+            for (const fn of [
+              () => ctx.images.renderSvg('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'),
+              () => ctx.images.encodePng({ width: 1, height: 1, rgba: new Uint8Array(4) }),
+            ]) {
+              try { await fn(); results.push("UNEXPECTED_SUCCESS"); }
+              catch (err) { results.push((err as Error).message); }
+            }
+            return { results };
+          },
+        },
+      },
+    } satisfies Ui;
+    export default {
+      async command(event, ctx) {
+        // 1. Small SVG card with options
+        const card = await ctx.images.renderSvg(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120"><rect width="320" height="120" fill="#1e1f22"/><text x="20" y="70" font-family="sans-serif" font-size="28" fill="#ffffff">Rank #1</text></svg>',
+          { width: 640, height: 240, background: "#000000", name: "rank.png" },
+        );
+        const cardInfo = await ctx.files.info(card);
+        const cardBytes = await ctx.files.read(card);
+
+        // 2. Large SVG (>140 KiB, exceeds 128 KB bridge call cap -> exercises chunked uploadText)
+        const pad = " ".repeat(145_000);
+        const bigSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="#5865f2"/>' + pad + '</svg>';
+        const bigCard = await ctx.images.renderSvg(bigSvg, { name: "big-svg.png" });
+
+        // 3. encodePng with Uint8Array (>150 KiB RGBA -> exercises chunked upload)
+        const w = 200, h = 200;
+        const rgba = new Uint8Array(w * h * 4);
+        for (let i = 0; i < rgba.length; i += 4) { rgba[i] = 88; rgba[i + 1] = 101; rgba[i + 2] = 242; rgba[i + 3] = 255; }
+        const encoded = await ctx.images.encodePng({ width: w, height: h, rgba, name: "solid.png" });
+
+        // 4. encodePng with ArrayBuffer and default name
+        const ab = new ArrayBuffer(2 * 2 * 4);
+        new Uint8Array(ab).fill(255);
+        const fromAb = await ctx.images.encodePng({ width: 2, height: 2, rgba: ab });
+
+        // 5. Security & validation errors are catchable in bot code
+        const errors: string[] = [];
+        const expectFail = async (fn: () => Promise<unknown>) => {
+          try { await fn(); errors.push("UNEXPECTED_SUCCESS"); }
+          catch (err) { errors.push((err as Error).message); }
+        };
+        await expectFail(() => ctx.images.renderSvg('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="http://169.254.169.254/"/></svg>'));
+        await expectFail(() => ctx.images.renderSvg('<!DOCTYPE svg [<!ENTITY x "y">]><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'));
+        await expectFail(() => ctx.images.encodePng({ width: 4, height: 4, rgba: new Uint8Array(4) }));
+        await expectFail(() => ctx.images.encodePng({ width: 3000, height: 10, rgba: new Uint8Array(3000 * 10 * 4) }));
+
+        ctx.log(JSON.stringify({
+          card: { name: card.name, width: card.width, height: card.height, contentType: card.contentType, frozen: Object.isFrozen(card), readLen: cardBytes.byteLength, info: cardInfo.image },
+          bigCard: { name: bigCard.name, width: bigCard.width, height: bigCard.height },
+          encoded: { name: encoded.name, width: encoded.width, height: encoded.height },
+          fromAb: { name: fromAb.name, width: fromAb.width, height: fromAb.height },
+          errors,
+        }));
+        await ctx.reply({ content: "rendered", files: [card, bigCard, encoded, fromAb] });
+      },
+    } satisfies Bot;
+  `;
+
+  const bundled = await bundleBot({ "bot.ts": botCode }, "bot.ts", { pool });
+  const version: BotVersion = { bot: "b1", version: 1, script: bundled.script, manifest: bundled.manifest, createdAt: 0 };
+  const event: BotEvent = { kind: "command", bot: "b1", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, at: 0, name: "card", options: {}, interaction: { id: "i1", token: "t" } };
+  const outcome = await runEvent({ version, event, host, pool });
+  assert.equal(outcome.ok, true, outcome.error);
+
+  const summary = JSON.parse(outcome.logs[0]!.message);
+  assert.deepEqual(summary.card, {
+    name: "rank.png", width: 640, height: 240, contentType: "image/png", frozen: true,
+    readLen: replies[0]!.files![0]!.data.byteLength,
+    info: { format: "png", width: 640, height: 240 },
+  });
+  assert.deepEqual(summary.bigCard, { name: "big-svg.png", width: 64, height: 32 });
+  assert.deepEqual(summary.encoded, { name: "solid.png", width: 200, height: 200 });
+  assert.deepEqual(summary.fromAb, { name: "image-1.png", width: 2, height: 2 });
+  assert.match(summary.errors[0], /href must only reference/);
+  assert.match(summary.errors[1], /DOCTYPE, ENTITY/);
+  assert.match(summary.errors[2], /expected 64/);
+  assert.match(summary.errors[3], /1 to 2048/);
+
+  // Verify every attached file is a real PNG with expected metadata.
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0]!.files!.length, 4);
+  for (const [idx, [expectedName, expectedW, expectedH]] of ([
+    ["rank.png", 640, 240],
+    ["big-svg.png", 64, 32],
+    ["solid.png", 200, 200],
+    ["image-1.png", 2, 2],
+  ] as const).entries()) {
+    const file = replies[0]!.files![idx]!;
+    assert.equal(file.name, expectedName);
+    assert.equal(file.contentType, "image/png");
+    const meta = await sharp(file.data).metadata();
+    assert.equal(meta.format, "png");
+    assert.equal(meta.width, expectedW);
+    assert.equal(meta.height, expectedH);
+  }
+
+  // Page data handlers (readOnly) refuse renderSvg and encodePng.
+  const pageEvent: BotEvent = {
+    kind: "page", bot: "b1", guild: "g1", channel: null, at: Date.now(), user: { id: "u1", name: "ada" }, op: "data", name: "probe", args: {},
+    call: { id: "call-0001", user: { id: "u1", name: "ada" }, rights: "owner", guild: { id: "g1", name: "Cafe" }, channel: null, surface: "web", instance: null, preview: false },
+  };
+  const pageOutcome = await runEvent({ version, event: pageEvent, host, pool });
+  assert.equal(pageOutcome.ok, true, pageOutcome.error);
+  const pageResults = (pageOutcome.result as { results: string[] }).results;
+  assert.match(pageResults[0]!, /ctx\.images\.renderSvg:.*data handlers only read/);
+  assert.match(pageResults[1]!, /ctx\.images\.encodePng:.*data handlers only read/);
+
+  // Per-event cap: 17th render in one event is refused.
+  const capCode = `
+    import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { commands: [{ name: "card", description: "Render card" }] } satisfies Manifest;
+    export default {
+      async command(_event, ctx) {
+        const tiny = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#fff"/></svg>';
+        for (let i = 0; i < ${IMAGE_RENDER_LIMITS.perEvent}; i++) await ctx.images.renderSvg(tiny);
+        try {
+          await ctx.images.renderSvg(tiny);
+          ctx.log("UNEXPECTED_SUCCESS");
+        } catch (err) {
+          ctx.log((err as Error).message);
+        }
+      },
+    } satisfies Bot;
+  `;
+  const capBundled = await bundleBot({ "bot.ts": capCode }, "bot.ts", { pool });
+  const capOutcome = await runEvent({
+    version: { bot: "b1", version: 2, script: capBundled.script, manifest: capBundled.manifest, createdAt: 0 },
+    event, host, pool,
+  });
+  assert.equal(capOutcome.ok, true, capOutcome.error);
+  assert.match(capOutcome.logs[0]!.message, /at most 16 times per event/);
+}
+
+test("end-to-end prelude -> bridge -> EventFiles -> sharp rendering (in-process VM)", { timeout: 60_000 }, async () => {
+  await runE2eSandboxScenario(vmPool());
+});
+
+test("end-to-end sandbox execution on real v8-exec: ctx.images.renderSvg & ctx.images.encodePng", { skip, timeout: 60_000 }, async t => {
+  const pool = new V8Exec({ prespawn: 2 });
+  t.after(() => pool.close());
+  await runE2eSandboxScenario(pool);
+});

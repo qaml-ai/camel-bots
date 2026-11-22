@@ -125,6 +125,7 @@ ctx.decide({ items: [{ state: "first", questions: RULES }, { state: "second", qu
   and `ctx.agent().send` have `error.limit === "day"`. Agent events keep `error.code === "budget"`;
   `error.limit` distinguishes `"day"` from the turn's own `"turn"` limit. With a partial answer,
   `stopped === "budget"` has the same distinction in `stoppedBy`. Older platforms may omit these fields.
+- Cards, banners, charts: use `ctx.images.renderSvg(svg, { width?, height?, background?, name? })` (or `encodePng({ width, height, rgba, name? })`) — fast, free PNGs, not JS PNG encoders or `generate`. Inline images as `data:image/png;base64,...` (no external URLs/DOCTYPE; max 256 KiB, 2048px, 16/event).
 
 ## Limits
 <!-- index: limits: before saying it can't: camel-bots and Discord limits, API keys -->

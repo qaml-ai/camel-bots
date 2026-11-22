@@ -809,7 +809,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     size: number;
   }
 
-  /** An image `ctx.images.generate` made: attach it (rename it with `{ ...image, name }`) or edit it again, in the same event. */
+  /** An image `ctx.images` made (`generate`, `renderSvg`, or `encodePng`): attach it (`files: [image]`, rename with `{ ...image, name }`), read it (`ctx.files`), or edit it again, in the same event. */
   export interface Image {
     handle: string;
     name: string;
@@ -828,6 +828,28 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     quality?: "low" | "medium" | "high";
     /** Images to edit or combine (4 at most, PNG, JPEG or WebP): a message's attachments, or files. */
     images?: Array<Attachment | BotFile>;
+  }
+
+  export interface RenderSvgOptions {
+    /** Output width in pixels (integer 1..2048; default: the SVG's own width, capped at 2048). */
+    width?: number;
+    /** Output height in pixels (integer 1..2048; default: the SVG's own height, capped at 2048). */
+    height?: number;
+    /** Background fill color (CSS color such as `"#1e1f22"` or `"white"`), flattening transparency. */
+    background?: string;
+    /** Output file name (e.g. `"rank-card.png"`). Defaults to `"image-N.png"`. */
+    name?: string;
+  }
+
+  export interface EncodePngInput {
+    /** Image width in pixels (integer 1..2048). */
+    width: number;
+    /** Image height in pixels (integer 1..2048). */
+    height: number;
+    /** Raw RGBA8 pixel bytes: exactly `width * height * 4` bytes. */
+    rgba: Uint8Array | ArrayBuffer;
+    /** Output file name (e.g. `"chart.png"`). Defaults to `"image-N.png"`. */
+    name?: string;
   }
 
   export type SqlValue = string | number | bigint | null | Uint8Array;
@@ -1016,6 +1038,31 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
        * Throws as ctx.ai does, 5 s before the event's time limit at the latest, so the handler can still answer.
        */
       generate(request: ImageRequest): Promise<Image>;
+      /**
+       * Render an SVG string to a crisp PNG file locally: fast (~15 ms), deterministic, and free (no AI cost).
+       * Prefer this over hand-writing pixel rasterizers or PNG encoders in JS for rank cards, TCG/profile cards,
+       * leaderboards, welcome banners, charts, and badges. At most 256 KiB of SVG, 2048x2048 pixels (4,194,304 total),
+       * 8 MiB PNG output, and 16 renders per event (shared with `encodePng`). External URLs (`http:`, `https:`, `file:`)
+       * and XML `<!DOCTYPE`/`<!ENTITY` are refused; `#fragment` refs and inline `data:image/(png|jpeg|webp|gif);base64,...`
+       * data URIs are allowed.
+       * ```ts
+       * const card = await ctx.images.renderSvg(
+       *   `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">
+       *      <rect width="600" height="200" rx="16" fill="#1e1f22"/>
+       *      <text x="32" y="110" font-family="sans-serif" font-size="36" fill="#ffffff">Level 12</text>
+       *    </svg>`,
+       *   { name: "rank.png" },
+       * );
+       * await ctx.reply({ files: [card] });
+       * ```
+       */
+      renderSvg(svg: string, options?: RenderSvgOptions): Promise<Image>;
+      /**
+       * Encode raw RGBA8 pixel bytes (`width * height * 4` bytes) to a PNG file natively: fast and free (no AI cost).
+       * Use `renderSvg` for cards, banners, charts, and text; use `encodePng` for procedural pixel art or heatmaps.
+       * At most 2048x2048 pixels (4,194,304 total), 8 MiB PNG output, and 16 renders per event (shared with `renderSvg`).
+       */
+      encodePng(input: EncodePngInput): Promise<Image>;
     };
     /**
      * Typed answers from a decision model, not text: yes/no (`noul`), one of a set of options (`choice`) or a level on
