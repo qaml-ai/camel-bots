@@ -1,13 +1,7 @@
-import { translate as translateText } from "@/i18n";
-import { useI18n as useMessageTranslation } from "@/i18n";
+import { Markdown } from "@/components/markdown";
+import { useI18n } from "@/i18n";
+import { CopyField } from "@/pages/discord/bot/page/in-discord/copy-field";
 import { SecretBox } from "@/pages/discord/bot/page/in-discord/secret-box";
-import { useState } from "react";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-
-import { T } from "@/i18n";
-
-const small = "h-7 gap-1.5 px-2.5 text-[13px]";
 
 /**
  * Where a person gives their own Discord app's client secret (its Settings row, camel-builder's card, its page from a
@@ -21,35 +15,22 @@ export function ClientSecretForm({ appName, oauthPortalUrl, installRedirectUri, 
   /** Resolves once it's saved (the field empties then); rejects to keep it for another try. */
   onSecret: (secret: string) => Promise<unknown>;
 }) {
-  const { t: translateMessage } = useMessageTranslation();
-  const [copied, setCopied] = useState(false);
+  const { t } = useI18n();
+  const first = t("Open {oauthPage}. Under **Redirects**, add this link, then press **Save Changes**.");
   return (
     <>
-      <ol className="grid min-w-0 list-decimal gap-2 pl-5 text-[13px] text-muted-foreground">
+      <ol className="grid min-w-0 list-decimal gap-2 pl-5 text-[13px] text-muted-foreground [&_strong]:text-foreground">
         <li>
-           <T source={"Open"} />{" "}
-          <a className="text-dc-link hover:underline" href={oauthPortalUrl} target="_blank" rel="noreferrer">
-            {appName}<T source={"'s page on Discord's developer site"} /><span className="sr-only">  <T source={"(opens in a new tab)"} /></span>
-          </a>
-           <T source={". Under"} /> <b className="text-foreground">{translateText("Redirects", {}, "en")}</b><T source={", add this link and save:"} /> <span className="mt-1 flex flex-wrap items-center gap-2">
-            <code className="min-w-0 rounded bg-dc-field px-1.5 py-0.5 font-mono text-[12px] break-all text-foreground">{installRedirectUri}</code>
-            <Button
-              type="button"
-              variant="grey"
-              className={small}
-              onClick={() =>
-                void navigator.clipboard.writeText(installRedirectUri).then(
-                  () => setCopied(true),
-                  () => toast.error(translateText("Couldn't copy: select it and copy it instead")),
-                )
-              }
-            >
-              {copied ? translateMessage("Copied") : translateMessage("Copy")}
-            </Button>
-          </span>
+          {first.split(/(\{oauthPage\})/).map((part, index) => part === "{oauthPage}" ? (
+            <a key={index} className="text-dc-link hover:underline" href={oauthPortalUrl} target="_blank" rel="noreferrer">
+              {t("{App}'s OAuth2 page", { App: appName })}<span className="sr-only"> {t("(opens in a new tab)")}</span>
+            </a>
+          ) : <Markdown key={index} text={part} />)}
+          <div className="in-discord mt-1">
+            <CopyField value={installRedirectUri} failure={t("Couldn't copy. Select it and copy it yourself.")} />
+          </div>
         </li>
-        <li>
-           <T source={"On the same page, click"} /> <b className="text-foreground">{translateText("Reset Secret", {}, "en")}</b><T source={", then"} /> <b className="text-foreground"><T source={"Copy"} /></b><T source={", and paste it below."} /></li>
+        <li><Markdown text={t("On the same page, under **Client Secret**, press **Reset Secret** and confirm. Copy the new secret and paste it below.")} /></li>
       </ol>
       <SecretBox appName={appName} busy={busy} onSecret={onSecret} />
     </>

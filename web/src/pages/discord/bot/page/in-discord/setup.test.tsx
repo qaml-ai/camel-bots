@@ -26,7 +26,7 @@ function render(step: Step, activity: NonNullable<OwnApp["activity"]>, options: 
   client.setQueryData(keys.appGuilds(app.id), options.guilds ?? []);
   return renderToStaticMarkup(<QueryClientProvider client={client}>
     <SetupWindow bot={bot} app={app} rows={[{ id: "index", title: "Tickets", access: "guildAdmin" }]} initial={{ step, replace: options.replace }}
-      lastCheck={{ current: 0 }} statuses={stepStatuses(activity, true)} onClose={() => {}} onMark={() => {}} />
+      lastChecks={{ 2: 0, 3: 0 }} statuses={stepStatuses(activity, true)} onClose={() => {}} onMark={() => {}} />
   </QueryClientProvider>).replaceAll("&#x27;", "'");
 }
 
@@ -37,6 +37,8 @@ it("an owner reviewing a completed step sees its actual redirect and stored secr
   expect(html).toContain("Juniper has a different redirect.");
   expect(html).toContain("camelBots already has Juniper's Client Secret.");
   expect(html).toContain("Replace it");
+  expect(html).toContain("General Information");
+  expect(html).not.toContain("Art Assets");
   expect(html).not.toContain('type="password"');
   expect(html).not.toContain("It works");
   const replace = render(3, { ...activity, redirect: "ours" }, { replace: true });

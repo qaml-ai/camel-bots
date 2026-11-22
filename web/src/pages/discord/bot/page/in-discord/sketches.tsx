@@ -29,11 +29,13 @@ export function PortalSketch({ step, app, caughtId, hasSecret }: { step: 1 | 2 |
   const target = step === 1 ? mappings : step === 2 ? settings : oauth;
   const redirectDone = app.activity?.redirect === "ours";
   const ring = step !== 3 || !redirectDone;
+  const menu = [t("General Information"), t("Installation"), oauth, label("Bot")];
+  if (step !== 3) menu.push(activities, settings, mappings, t("Art Assets"));
   return <Sketch caption={t("Sketch of Discord's page")}>
     <div className="pk-bar"><div className="pk-path">{app.name}<i>›</i>{step !== 3 && <>{activities}<i>›</i></>}
       <span className="crumb"><b className={ring ? "hlbox-m" : ""}>{target}</b>{ring && <span className="only-m"><Marker letter="A" small /></span>}</span>
     </div></div>
-    <div className="pk-body"><div className="pk-menu">{[t("General Information"), t("Installation"), oauth, label("Bot"), activities, settings, mappings, t("Art Assets")].map(item =>
+    <div className="pk-body"><div className="pk-menu">{menu.map(item =>
       <span key={item} className={item === activities ? "h" : item === target && ring ? "hl" : ""}>{item}{item === target && ring && <Marker small letter="A" />}</span>)}</div>
       <div className="pk-main">
         {step === 1 && <><div className="pk-h">{mappings}</div><div className="pk-table">

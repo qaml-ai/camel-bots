@@ -679,7 +679,8 @@ export function load(): MockState {
     const clientSecret = complete || progress === "secret";
     state.apps.find(entry => entry.app.id === botApp.id)!.app.clientSecret = clientSecret;
     botApp.oneScreenInstall = clientSecret;
-    botApp.activity = { on: complete || progress === "on", redirect: complete ? "ours" : "none", clientSecret, seen: progress === "done" };
+    const redirected = complete || progress === "redirect";
+    botApp.activity = { on: redirected || progress === "on", redirect: redirected ? "ours" : "none", clientSecret, seen: progress === "done" };
     save(state);
   }
   // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them

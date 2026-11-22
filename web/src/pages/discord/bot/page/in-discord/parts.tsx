@@ -1,7 +1,7 @@
 import { useApp } from "@/api/queries";
 import { mappingFor, redirectFor } from "./logic";
 import { ArrowUpRight, Check, ChevronLeft, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { Bot } from "@/api/types";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -31,16 +31,39 @@ export function Line({ letter, done, children }: { letter: string; done?: boolea
   return <li><Marker letter={letter} done={done} /><div className="txt">{children}</div></li>;
 }
 
+function StepBody({ children }: { children: ReactNode }) {
+  const body = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = body.current!;
+    const measure = () => {
+      element.toggleAttribute("data-scrolled", element.scrollTop > 0);
+      element.toggleAttribute("data-more", element.scrollHeight - element.scrollTop - element.clientHeight > 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    observer.observe(content.current!);
+    element.addEventListener("scroll", measure, { passive: true });
+    return () => { observer.disconnect(); element.removeEventListener("scroll", measure); };
+  }, []);
+  return <div className="mb" ref={body}><div className="mb-inner" ref={content}>{children}</div></div>;
+}
+
 export function Window({ bot, title, description, progress, onBack, onClose, footer, children, finished, bodyKey }: {
   bot: Bot; title: string; description: string; progress?: ReactNode; onBack?: () => void;
   onClose: () => void; footer: ReactNode; children: ReactNode; finished?: boolean; bodyKey?: Step;
 }) {
   const { t } = useI18n();
+  const dialog = useRef<HTMLDivElement>(null);
   const close = <DialogClose asChild><button type="button" className="xbtn" aria-label={t("Close")}><X size={20} /></button></DialogClose>;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className={`in-discord modal ${!progress || finished ? "narrow" : ""}`} showCloseButton={false}>
-      <div className="mh">
-        <div className="sheet-top">{onBack ? <button type="button" className="back" onClick={onBack}><ChevronLeft size={20} />{t("Back")}</button> : <span />}{close}</div>
+    <DialogContent ref={dialog} tabIndex={-1} onOpenAutoFocus={event => {
+      event.preventDefault();
+      dialog.current?.focus({ preventScroll: true });
+    }} className={`in-discord modal ${!progress || finished ? "narrow" : ""}`} showCloseButton={false}>
+      <div className={finished ? "mh finished" : "mh"}>
+        {!finished && <div className="sheet-top">{onBack ? <button type="button" className="back" onClick={onBack}><ChevronLeft size={20} />{t("Back")}</button> : <span />}{close}</div>}
         {finished ? <div className="finish-close">{close}</div> : <div className="mh-top">
           <BotPicture {...faceOf(bot)} className="size-10 text-[40px]" />
           <div><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></div>{close}
@@ -48,7 +71,7 @@ export function Window({ bot, title, description, progress, onBack, onClose, foo
         {progress}
       </div>
       {finished ? <div className="fin"><span className="big"><Check size={28} /></span><DialogTitle>{title}</DialogTitle><DialogDescription>{description}</DialogDescription></div>
-        : <div className="mb" key={bodyKey}>{children}</div>}
+        : <StepBody key={bodyKey}>{children}</StepBody>}
       <div className="mf">{onBack && <button type="button" className="linkbtn desk" onClick={onBack}>{t("Back")}</button>}{footer}</div>
     </DialogContent>
   </Dialog>;

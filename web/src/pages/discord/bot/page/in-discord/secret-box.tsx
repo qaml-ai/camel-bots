@@ -1,5 +1,5 @@
 import { CircleAlert, Info, Loader2, LockKeyhole, TriangleAlert } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type Ref } from "react";
 import { ApiError } from "@/api/types";
 import { Markdown } from "@/components/markdown";
 import { formatMessage, useI18n } from "@/i18n";
@@ -8,9 +8,10 @@ import "./in-discord.css";
 
 type Result = "idle" | "client-id" | "token" | "invalid" | "refused" | "offline" | "error";
 
-export function SecretBox({ appName, onSecret, busy, onClientId }: {
+export function SecretBox({ appName, onSecret, busy, onClientId, ref }: {
   appName: string; onSecret: (secret: string) => Promise<unknown>; busy?: boolean;
   onClientId?: (caught: boolean) => void;
+  ref?: Ref<HTMLFormElement>;
 }) {
   const { t } = useI18n();
   const id = useId();
@@ -53,7 +54,7 @@ export function SecretBox({ appName, onSecret, busy, onClientId }: {
   const Icon = tone === "warn" ? TriangleAlert : tone === "bad" ? CircleAlert : Info;
   const retry = result === "offline" || result === "error";
   const locked = pending || busy;
-  return <form className="in-discord secret-form" onSubmit={e => { e.preventDefault(); void submit(value); }}>
+  return <form ref={ref} className="in-discord secret-form" onSubmit={e => { e.preventDefault(); void submit(value); }}>
     <label className="flab" htmlFor={id}>{t("{App}'s Client Secret", vars)}</label>
     <div className={`secret ${tone}`}><LockKeyhole size={16} className="lock" aria-hidden />
       <input id={id} type={result === "client-id" && /^\d{17,20}$/.test(value) ? "text" : "password"}

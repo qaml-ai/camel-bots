@@ -294,7 +294,7 @@ function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const hint = t("The same secret lets {bot}'s dashboard open inside Discord.", { bot: bot.name });
   if (app.clientSecret)
     return (
-      <Row title={t("Add to Discord in one screen")} hint={<>{t("On: Discord's own screen picks the server, then you pick the channel here for {bot}.", { bot: bot.name })} {hint}</>} error={save.isError ? errorText(save.error) : null}>
+      <Row title={t("Add to Discord in one screen")} hint={<>{t("Discord's own screen picks the server. Then you pick the channel here for {bot}.", { bot: bot.name })} {hint}</>} error={save.isError ? errorText(save.error) : null}>
         <Button variant="grey" className={small} disabled={save.isPending} onClick={() => bot.app?.activity?.on || bot.app?.activity?.seen ? setConfirm(true) : save.mutate(null)}>
            <T source={"Turn off"} /></Button>
         <AlertDialog open={confirm} onOpenChange={setConfirm}><AlertDialogContent className="border-input bg-popover">
@@ -304,14 +304,14 @@ function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
       </Row>
     );
   return (
-    <Row column title={t("Add to Discord in one screen")} hint={<>{t("Optional. Without it, Add to Discord still works: you pick the channel here.")} {hint}</>}>
+    <Row column title={t("Add to Discord in one screen")} hint={<>{t("Optional. Without it, Add to Discord still works, and you pick the channel here.")} {hint}</>}>
       <Collapsible>
         <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
            <T source={"Set it up"} /><span className="sr-only">  <T source={"(Add to Discord in one screen)"} /></span>
           <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         </CollapsibleTrigger>
         <CollapsibleContent className="mt-1 grid gap-3">
-          <p className="text-[13px] text-muted-foreground"><T source={"Then Discord's own screen picks the server, and you pick the channel here. It takes two steps on Discord's developer site:"} /></p>
+          <p className="text-[13px] text-muted-foreground">{t("Then Discord's own screen picks the server, and you pick the channel here. It takes two steps in Discord's Developer Portal.")}</p>
           <ClientSecretForm appName={app.name} oauthPortalUrl={app.oauthPortalUrl} installRedirectUri={app.installRedirectUri} busy={save.isPending} onSecret={(secret) => save.mutateAsync(secret)} />
         </CollapsibleContent>
       </Collapsible>

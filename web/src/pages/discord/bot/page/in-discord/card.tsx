@@ -63,8 +63,10 @@ function SetupAction({ bot, status, onOpen }: { bot: Bot; status: Status[]; onOp
     ? t("Only {owner} can set this up. It's 4 steps in Discord's Developer Portal.", { owner: bot.sharing.ownerName })
     : t("Only the bot's owner can set this up. It's 4 steps in Discord's Developer Portal.")}</span>;
   const count = status.filter(s => s !== "todo").length;
+  const needsRedirect = bot.app?.activity?.clientSecret && bot.app.activity.redirect === "none";
   const next = [
-    t("Next, add camelBots' link."), t("Next, turn on Activities."), t("Next, add the Client Secret."), t("Next, open it once in Discord."),
+    t("Next, add camelBots' link."), t("Next, turn on Activities."),
+    needsRedirect ? t("Next, add the redirect.") : t("Next, add the Client Secret."), t("Next, open it once in Discord."),
   ][firstStep(status) - 1];
   return <>
     <button className="btn blurple" onClick={onOpen}>{count ? t("Continue setup") : t("Set it up")}</button>
@@ -83,12 +85,13 @@ export function InDiscordCard({ bot, rows, sharedActivity, setup, onSetup, ask }
   const [marked, setMarked] = useState(() => !!app && remembered(mappingKey(app.id)));
   const [settled, setSettled] = useState(() => !app && remembered(sharedKey(bot.id)));
   const [details, setDetails] = useState(false);
-  const lastCheck = useRef(0);
+  const lastChecks = useRef({ 2: 0, 3: 0 });
   if (!rows.length || (!app && !sharedActivity)) return null;
 
   const status = stepStatuses(app?.activity, marked);
   const done = app ? status.every(s => s === "checked") : settled;
   const page = memberPage(rows);
+  const admin = rows.find(row => row.access === "guildAdmin");
   const name = { bot: bot.name, App: app?.name ?? "camelBot", page: page?.title ?? "" };
   const channel = firstChannel(bot);
   const settle = () => {
@@ -107,6 +110,7 @@ export function InDiscordCard({ bot, rows, sharedActivity, setup, onSetup, ask }
       <div className="dc-body">
         <h3>{app ? t("Put {bot}'s dashboard inside Discord", name) : t("{bot}'s dashboard opens inside Discord", name)}</h3>
         <p>{!app ? t("Nothing to set up. Members press the App Launcher and pick camelBot. {bot}'s pages open right there.", name)
+          : page && admin ? t("Members press the App Launcher by the message box and pick {App}. {page} opens right there, and admins get {adminPage} too.", { ...name, adminPage: admin.generated ? t("Settings") : admin.title })
           : page ? t("Members press the App Launcher by the message box and pick {App}. {page} opens right there.", name)
           : t("People press the App Launcher by the message box and pick {App}. {bot}'s dashboard opens right there.", name)}</p>
         <div className="dc-acts">{app ? <SetupAction bot={bot} status={status} onOpen={() => onSetup({})} /> : <>
@@ -116,7 +120,7 @@ export function InDiscordCard({ bot, rows, sharedActivity, setup, onSetup, ask }
       </div>
     </>}
     {app && details && <SetupDetails bot={bot} app={app} owner={!collaborates(bot)} onClose={() => setDetails(false)} onStep={s => { setDetails(false); onSetup(s); }} />}
-    {app && !collaborates(bot) && setup && <SetupWindow bot={bot} app={app} rows={rows} initial={setup} lastCheck={lastCheck} statuses={status}
+    {app && !collaborates(bot) && setup && <SetupWindow bot={bot} app={app} rows={rows} initial={setup} lastChecks={lastChecks.current} statuses={status}
       onMark={() => { remember(mappingKey(app.id)); setMarked(true); }} onClose={() => onSetup(null)} />}
   </section>;
 }

@@ -1,9 +1,22 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { pasteSecret, sampleToken } from "./in-discord-helpers";
 
 /** SHOTS=1 SHOTS_DIR=/path/to/shots npx playwright test --project=screenshots e2e/in-discord-screenshots.spec.ts */
 test.skip(process.env.SHOTS !== "1", "Set SHOTS=1 to capture the in-Discord setup.");
 const dir = process.env.SHOTS_DIR ?? "/private/tmp/claude-501/bots-web-shots";
+
+async function capture(page: Page, state: string, size: string | number) {
+  await page.mouse.move(1, 1);
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const dialog = page.getByRole("dialog");
+  if (await dialog.isVisible()) {
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)).then(() => undefined));
+  } else {
+    await page.getByTestId("in-discord").evaluate(el => el.scrollIntoView({ block: "center" }));
+  }
+  await page.screenshot({ path: `${dir}/in-discord-${state}-${size}.png`, animations: "disabled" });
+}
 
 for (const width of [1920, 375]) {
   test(`dashboard in Discord at ${width}px`, async ({ page, context }) => {
@@ -18,11 +31,7 @@ for (const width of [1920, 375]) {
       await page.goto(`/bots/bot_${bot}?mock=activity&mockActivity=${mode}&fast&tab=dashboard${extra}`);
       await expect(card).toBeVisible();
     };
-    const shot = async (state: string) => {
-      await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      if (!(await dialog.isVisible())) await card.evaluate(el => { el.scrollIntoView({ block: "center" }); });
-      await page.screenshot({ path: `${dir}/in-discord-${state}-${width}.png`, animations: "disabled" });
-    };
+    const shot = (state: string) => capture(page, state, width);
     await open("todo");
     await shot("discover-own");
     await card.getByRole("button", { name: "Set it up" }).click();
@@ -39,13 +48,7 @@ for (const width of [1920, 375]) {
     await button("Next").click();
     await shot("step-3");
 
-    // Discord can already have the redirect while the owner is replacing a removed secret.
-    await page.goto("/bots/bot_juniper?mock=activity&mockActivity=some&fast&tab=settings");
-    await page.getByRole("tabpanel").getByRole("button", { name: "Turn off", exact: true }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Turn off", exact: true }).click();
-    await expect(page.getByRole("button", { name: /Set it up.*Add to Discord/ })).toBeVisible();
-    await page.getByRole("tab", { name: "Dashboard", exact: true }).click();
-    await card.getByRole("button", { name: "Continue setup" }).click();
+    await open("redirect", "&setup=discord");
     await expect(dialog.getByText("Discord has the redirect.")).toBeVisible();
     for (const [suffix, value, message] of [
       ["client-id", "1300000000000000099", "That's Juniper's Client ID"],
@@ -55,8 +58,18 @@ for (const width of [1920, 375]) {
     ]) {
       await pasteSecret(field, value);
       await expect(dialog.getByRole("alert")).toContainText(message);
-      await dialog.getByRole("alert").scrollIntoViewIfNeeded();
-      await shot(`step-3-${suffix}`);
+      if (width === 375 && suffix === "client-id") {
+        // Capture the highlighted Client ID in the sketch, then the whole field and its correction below.
+        await dialog.locator(".pk-cred").evaluate(el => el.scrollIntoView({ block: "center" }));
+        await shot("step-3-client-id");
+        const box = dialog.locator(".secret-form");
+        await box.evaluate(el => el.scrollIntoView({ block: "end" }));
+        await expect(box).toBeInViewport({ ratio: 1 });
+        await shot("step-3-client-id-scrolled");
+      } else {
+        await dialog.getByRole("alert").scrollIntoViewIfNeeded();
+        await shot(`step-3-${suffix}`);
+      }
     }
     await field.fill("accepted-example-value");
     await button("Save").click();
@@ -104,5 +117,26 @@ for (const width of [1920, 375]) {
     await (await popup).close();
     await expect(card).toContainText("On camelBot. Nothing to set up.");
     await shot("done-shared");
+  });
+}
+
+for (const [width, height] of [[1440, 800], [1366, 660]]) {
+  test(`step 3 on a ${width}×${height} laptop`, async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await page.addInitScript(() => localStorage.setItem("camelbots.inDiscord.mapping.1300000000000000099", "1"));
+    const dialog = page.getByRole("dialog");
+    const box = dialog.locator(".secret-form");
+    await page.goto("/bots/bot_juniper?mock=activity&mockActivity=on&setup=discord&fast");
+    await expect(dialog.getByText("Step 3 of 4")).toBeVisible();
+    await expect(dialog.getByRole("textbox", { name: /auth\/install\/callback$/ })).toHaveValue("https://bots.camelai.com/auth/install/callback");
+    await capture(page, "step-3", `${width}x${height}`);
+    await dialog.getByRole("button", { name: "Copy", exact: true }).click();
+    await expect(box).toBeInViewport({ ratio: 1 });
+
+    await page.goto("/bots/bot_juniper?mock=activity&mockActivity=redirect&setup=discord&fast");
+    await expect(dialog.getByText("Discord has the redirect.")).toBeVisible();
+    await expect(box).toBeInViewport({ ratio: 1 });
   });
 }

@@ -1,11 +1,30 @@
-import { describe, expect, it } from "vitest";
-import { bestServer, classifySecret, firstStep, stepStatuses, type OwnApp } from "./logic";
+import { describe, expect, it, vi } from "vitest";
+import { bestServer, classifySecret, firstStep, stepStatuses, watchMappingReturn, type OwnApp } from "./logic";
 
 const activity = (patch: Partial<NonNullable<OwnApp["activity"]>> = {}) => ({
   on: false, redirect: null, clientSecret: false, seen: false, ...patch,
 });
 
 describe("setup progress", () => {
+  it("marks the mapping only after copying and returning to a visible tab", () => {
+    const tab = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", tab);
+    const mark = vi.fn();
+    try {
+      watchMappingReturn(false, mark);
+      tab.dispatchEvent(new Event("visibilitychange"));
+      const stop = watchMappingReturn(true, mark);
+      tab.visibilityState = "hidden";
+      tab.dispatchEvent(new Event("visibilitychange"));
+      expect(mark).not.toHaveBeenCalled();
+      tab.visibilityState = "visible";
+      tab.dispatchEvent(new Event("visibilitychange"));
+      expect(mark).toHaveBeenCalledOnce();
+      stop?.();
+      tab.dispatchEvent(new Event("visibilitychange"));
+      expect(mark).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllGlobals(); }
+  });
   it("opens the earliest unfinished step, including on an older bot response", () => {
     const todo = stepStatuses(undefined, false);
     expect(todo).toEqual(["todo", "todo", "todo", "todo"]);

@@ -15,7 +15,11 @@ test("set up the dashboard in Discord, then finish later", { tag: "@smoke" }, as
   await expect(dialog.getByText("Step 1 of 4")).toBeVisible();
   await dialog.getByRole("button", { name: "Copy", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Copied" })).toBeVisible();
+  await expect(next).toHaveClass(/blurple/);
+  await expect(dialog.getByRole("link", { name: "Open URL Mappings" })).toHaveClass(/blurple/);
+  await expect(dialog.locator(".prog i").first()).toHaveClass("cur");
   await next.click();
+  await expect(dialog.locator(".prog i").first()).toHaveClass("pass");
   await dialog.getByRole("button", { name: "Check now" }).click();
   await expect(dialog.getByText("Activities are on for Juniper.")).toBeVisible();
   await next.click();
@@ -38,6 +42,9 @@ test("set up the dashboard in Discord, then finish later", { tag: "@smoke" }, as
   await field.fill("accepted-example-value");
   await field.press("Enter");
   await expect(dialog.getByText("Juniper's Client Secret is saved. Discord accepted it.")).toBeVisible();
+  await expect(dialog.locator(".pk-cred .pin")).toHaveCount(0);
+  await expect(dialog.locator(".pk-cred .mk.ok")).toHaveCount(1);
+  await expect(dialog.locator(".lines > li").nth(1).locator(".mk.ok")).toHaveCount(1);
   await expect(dialog.getByText("Discord has the redirect.")).toBeVisible();
   await next.click();
   await expect(dialog.getByText("Cozy Corner · 12 members")).toBeVisible();
@@ -47,17 +54,33 @@ test("set up the dashboard in Discord, then finish later", { tag: "@smoke" }, as
   await expect(region).toContainText("3 of 4 done. Next, open it once in Discord.");
 });
 
+test("returning to the OAuth2 step checks the redirect for an already saved secret", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("camelbots.inDiscord.mapping.1300000000000000099", "1"));
+  await page.goto("/bots/bot_juniper?mock=activity&mockActivity=secret&fast&setup=discord");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Step 2 of 4")).toBeVisible();
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await expect(dialog.getByText("camelBots already has Juniper's Client Secret.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(dialog.getByText("Discord has the redirect.")).toBeVisible();
+});
+
 test("the setup link resumes at the missing step and an observed launch completes the dashboard", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("camelbots.inDiscord.mapping.1300000000000000099", "1"));
   await page.goto("/bots/bot_juniper?mock=activity&mockActivity=some&mockActivitySeen=soon&fast&tab=settings&setup=discord");
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Step 4 of 4")).toBeVisible();
+  await expect(dialog).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.locator("button:focus-visible")).toHaveAccessibleName(/^(Back|Close)$/);
   await expect(page).not.toHaveURL(/setup=discord/);
   await expect(dialog.getByRole("heading", { name: "It works" })).toBeVisible({ timeout: 12_000 });
   await dialog.getByRole("button", { name: "Done" }).click();
   const card = page.getByTestId("in-discord");
   await expect(card.getByRole("heading", { name: "juniper's dashboard opens in Discord" })).toBeVisible();
   await card.getByRole("button", { name: "Setup details" }).click();
+  await expect(dialog).toBeFocused();
   await dialog.getByRole("button", { name: "Replace", exact: true }).click();
   await expect(dialog.getByLabel("Juniper's Client Secret", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");

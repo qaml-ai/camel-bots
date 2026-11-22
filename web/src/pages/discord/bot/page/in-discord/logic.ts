@@ -24,6 +24,14 @@ export function remember(key: string) {
   try { localStorage.setItem(key, "1"); } catch { /* The current visit still remembers. */ }
 }
 
+/** Copy prepares the mapping. Count it once the owner has come back from Discord. */
+export function watchMappingReturn(copied: boolean, mark: () => void) {
+  if (!copied) return;
+  const returned = () => { if (document.visibilityState === "visible") mark(); };
+  document.addEventListener("visibilitychange", returned);
+  return () => document.removeEventListener("visibilitychange", returned);
+}
+
 export function stepStatuses(activity: OwnApp["activity"], marked: boolean): Status[] {
   const secret = activity?.clientSecret && (activity.redirect === "ours" || activity.redirect === "other" || activity.seen);
   return [

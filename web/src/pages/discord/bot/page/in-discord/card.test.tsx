@@ -20,14 +20,23 @@ const withActivity = (seen: boolean): Bot => ({ ...bot, app: { ...app, activity:
 const stored = (key: string) => vi.stubGlobal("localStorage", { getItem: (k: string) => k === key ? "1" : null });
 afterEach(() => vi.unstubAllGlobals());
 
-it("shows discover with real page names or the no-member-page copy", () => {
+it("names both pages, just the member page, or the dashboard when there is no member page", () => {
   const html = render();
   expect(html).toContain("Set it up");
-  expect(html).toContain("pick Juniper. Leaderboard opens right there.");
+  expect(html).toContain("pick Juniper. Leaderboard opens right there, and admins get Settings too.");
+  expect(render({ rows: [rows[0], { ...rows[1], title: "Review queue" }] })).toContain("and admins get Review queue too.");
+  expect(render({ rows: [rows[0]] })).toContain("pick Juniper. Leaderboard opens right there.");
   expect(html).toContain("For everyone");
   expect(html).toContain("For admins");
   expect(render({ rows: [rows[1]] })).toContain("juniper's dashboard opens right there.");
   expect(render({ rows: [] })).toBe("");
+});
+it("asks for the redirect when the secret is saved and Discord reports no redirect", () => {
+  stored(mappingKey(app.id));
+  const activity = { on: true, clientSecret: true, redirect: "none", seen: false } as const;
+  expect(render({ bot: { ...bot, app: { ...app, activity } } })).toContain("2 of 4 done. Next, add the redirect.");
+  expect(render({ bot: { ...bot, app: { ...app, activity: { ...activity, clientSecret: false } } } })).toContain("Next, add the Client Secret.");
+  expect(render({ bot: { ...bot, app: { ...app, activity: { ...activity, redirect: null } } } })).toContain("Next, add the Client Secret.");
 });
 it("continues with the first unfinished step and switches to compact rows after a verified launch", () => {
   stored(mappingKey(app.id));
