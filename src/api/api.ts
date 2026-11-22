@@ -10,7 +10,7 @@ import type { Rewards } from "../app/rewards.ts";
 import { REWARDS } from "../shared/rewards.ts";
 import type { Referrals } from "../app/referrals.ts";
 import { z } from "zod";
-import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
+import { ALL_CHANNELS, AppError, DiscordHeldError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { changesVia } from "./bot-changes.ts";
 import { PublicLinks, LINK_OFF, publicTextTooLong } from "./public-links.ts";
@@ -37,7 +37,7 @@ import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_TOOLS_PATH } from "../app/bui
 import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
 import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../app/test-server-counts.ts";
-import { ClientLimit } from "./client-limit.ts";
+import { ClientLimit, clientNetwork } from "./client-limit.ts";
 import { APP_ERROR_PER_CLIENT, routeOf } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
@@ -670,7 +670,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    * app to add them to servers. Their tokens are kept (never shown), and the bot's `authorized` handler runs once, keyed
    * by the link's nonce. Every outcome is a page of its own (they are not signed in to camel bots, nor need to be).
    */
-  const authorized = async (url: URL, claim: AuthorizeClaim): Promise<Response> => {
+  const authorized = async (request: Request, url: URL, claim: AuthorizeClaim): Promise<Response> => {
     const log = (outcome: string, fields: Record<string, unknown> = {}) => console.log(JSON.stringify({ type: "bot_authorized", outcome, bot: claim.b, app: claim.a, ...fields }));
     const page = (ok: boolean, title: string, detail: string, status = ok ? 200 : 400) => installPage({ ok, tab: ok ? "Authorized" : "Not authorized", title, detail, links: [] }, status);
     if (!config.authorizations) return page(false, "This link doesn't work here", "Ask the bot for a new one.", 404);
@@ -684,7 +684,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return page(false, "Not authorized", "Nothing changed. If you meant to allow it, ask the bot for a new link.");
     }
     try {
-      const { user, scopes } = await config.authorizations.store.complete(claim, code);
+      const { user, scopes } = await config.authorizations.store.complete(claim, code, clientNetwork(request));
       const event: AuthorizedEvent = {
         kind: "authorized", bot: claim.b, guild: null, channel: null, at: Date.now(), scopes, ...(claim.d ? { data: claim.d } : {}),
         user: { id: user.id, name: user.global_name ?? user.username, avatar: avatarUrl(user) },
@@ -721,7 +721,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return pickPage(claim, error.code === "conflict" ? `This server already has a Camel bot called ${row.name}.` : error.message);
     }
   };
-  const publicInstalled = async (url: URL, state: string, claim: UseClaim): Promise<Response> => {
+  const publicInstalled = async (request: Request, url: URL, state: string, claim: UseClaim): Promise<Response> => {
     try {
       const links = publicLinks();
       if (!Array.isArray(claim.capabilities) || !claim.capabilities.every(c => typeof c === "string") || typeof claim.c !== "string" || typeof claim.q !== "string" || !/^\d+$/.test(claim.q) || typeof claim.a !== "string" || !/^\d+$/.test(claim.a) || !Number.isFinite(claim.e) || claim.e <= Date.now()) return publicFailed("This install link expired. Start again.");
@@ -729,12 +729,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const redirect = readInstallRedirect(url, state);
       if (!redirect.ok) return publicFailed(redirect.error);
       if (claim.g && claim.g !== redirect.guildId) return publicFailed("The server changed. Start again.");
+      // Anyone can open a public link: its installs count apart from owners' for the guard, by the network they come from.
+      const guard = { who: "public-install", actor: clientNetwork(request) } as const;
       const installed = await completeInstall({ ...config.discord, clientId: config.discord.clientId, clientSecret: config.discord.clientSecret,
-        redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId });
+        redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, guard });
       const { guildId, guild, legacyWebhook } = installed;
       // Exchange first, then check again: the maker may have turned it off while Discord was open.
       await links.allowed(claim.c, guildId);
-      if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, config.discord).catch(() => {});
+      if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, { ...config.discord, guard }).catch(() => {});
       const was = await directory.isInstalled(guildId);
       const union = await sharedAppPermissions(links.db, guildId, [], [row.bot], true);
       const ticked = (installed.permissions ?? 0n) & BigInt(claim.a);
@@ -754,6 +756,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return await (added.needsChannel ? pickPage(pick) : publicBind(pick, ALL_CHANNELS));
     } catch (error) {
       if (error instanceof ApiError || error instanceof InstallExchangeError) return publicFailed(error.message, error instanceof ApiError ? error.status : 400);
+      // Held by the guard (Discord refused too many installs just now), as on an owner's install.
+      if (error instanceof DiscordHeldError) return publicFailed("Discord is busy right now. Try again in a few minutes.", 503);
       throw error;
     }
   };
@@ -769,11 +773,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     try { claim = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString("utf8")) : null; } catch {}
     // Someone authorizing a bot's own app (its authorize link), not an install: Discord's screen came back here, as
     // camel's one redirect an own app has.
-    if (claim?.k === "authz") return authorized(url, claim as unknown as AuthorizeClaim);
+    if (claim?.k === "authz") return authorized(request, url, claim as unknown as AuthorizeClaim);
     // camel's Roblox link page's Discord step, from before it moved to the sign-in callback on 2026-11-20: refused as
     // expired, saying to start over (src/api/roblox-link.ts).
     if (claim?.k === "rblx" && config.robloxLink) return config.robloxLink.discordBack(request, url, claim as unknown as RobloxLinkClaim);
-    if (claim?.k === "use") return publicInstalled(url, state, claim as unknown as UseClaim);
+    if (claim?.k === "use") return publicInstalled(request, url, state, claim as unknown as UseClaim);
     // The channel picker's token is sealed too: never an install's state.
     if (claim?.k !== undefined) claim = null;
     const signedInAs = context.session?.user.id ?? null;
@@ -802,6 +806,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return fail(redirect.error);
     }
     const discord = config.discord.apiBase ? { apiBase: config.discord.apiBase } : {};
+    // Owners' installs count for the guard by the network they come from (a shared link's replays aren't its owner's).
+    const guard = { who: "install", actor: clientNetwork(request) } as const;
     // The bot's own app: the code is its app's, exchanged with its client secret.
     const app = claim.a;
     let installed: Awaited<ReturnType<typeof completeInstall>>;
@@ -811,7 +817,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         failed("client_secret_missing");
         return fail("The app's client secret was removed. Add it again in the bot's Settings, or pick the channel in camel bots.");
       }
-      installed = await completeInstall({ clientId: app ?? config.discord.clientId, clientSecret, redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, ...discord });
+      installed = await completeInstall({ clientId: app ?? config.discord.clientId, clientSecret, redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId, ...discord, guard });
     } catch (error) {
       if (error instanceof InstallExchangeError) {
         failed("exchange", { discordStatus: error.status, code: error.code, redirectUri: installRedirect });
@@ -821,7 +827,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
           return fail("Discord stopped accepting the app's client secret (was it reset?). Add the new one in the bot's Settings, or pick the channel in camel bots.");
         }
       } else failed("exchange", { error: (error as Error).message });
-      return fail((error as Error).message);
+      // Held by the guard (Discord refused too many installs just now): its own words are about bots.
+      return fail(error instanceof DiscordHeldError ? "Discord is busy right now. Try again in a few minutes." : (error as Error).message);
     }
     // Another browser than it started in: the Discord account that authorized must be the bot's owner's.
     if (!owner && installed.installer?.id !== claim.u) {
@@ -834,7 +841,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       await directory.guildInstalled(guildId, installed.guildName ?? "").catch(error => failed("guild_installed", { guild: guildId, error: (error as Error).message }));
     }
     // A link made before webhook.incoming was dropped: its webhook goes, and the channel picked on Discord's screen counts.
-    if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, discord).catch(error => failed("webhook_delete", { guild: guildId, channel: legacyWebhook.channelId, error: (error as Error).message }));
+    if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, { ...discord, guard }).catch(error => failed("webhook_delete", { guild: guildId, channel: legacyWebhook.channelId, error: (error as Error).message }));
     const steps = await bots.nextSteps(bot).catch(() => ({ needsChannel: true, voice: null }));
     const server = guild.name ?? "your server";
     const botPage = `/bots/${encodeURIComponent(bot)}`;

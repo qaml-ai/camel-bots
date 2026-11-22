@@ -8,7 +8,11 @@ import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 import { opsEvent } from "../ops/events.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { clientOfAgent, type OAuthClient, type OAuthCounts, type OAuthStep } from "./oauth-counts.ts";
+import { clientIp } from "./client-limit.ts";
 import { ACCOUNT_BANNED } from "../app/bans.ts";
+
+/** Kept here for the modules that import it from here (it moved to client-limit.ts, which sign-in can import). */
+export { clientIp };
 
 /**
  * camel bots as an OAuth 2.1 authorization server for its MCP endpoint (/mcp, src/api/mcp.ts), as MCP's authorization
@@ -619,17 +623,6 @@ ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}${this.p
   }
 }
 
-/**
- * The client's address: Cloudflare's CF-Connecting-IP (the load balancer takes connections from Cloudflare's ranges
- * only, infra/terraform/alb.tf), else the address the load balancer appended last to X-Forwarded-For, else "local".
- * Its country, as Cloudflare says it, is countryOf's (src/api/signup-context.ts).
- */
-export function clientIp(request: Request): string {
-  const cloudflare = request.headers.get("cf-connecting-ip")?.trim();
-  if (cloudflare) return cloudflare.slice(0, 64);
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  return forwarded ? forwarded.slice(0, 64) : "local";
-}
 
 /** https anywhere, http only on a loopback address, or a native app's own scheme; never a fragment. */
 function validRedirect(uri: unknown) {

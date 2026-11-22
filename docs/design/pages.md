@@ -681,10 +681,12 @@ time. A page with `refresh: "live"` (the default) refetches its data every 15 se
   full. While the flood lasts, people starting the Activity on that node read "Try again in a minute". No data is
   exposed, and bots and web sign-in are unaffected. The follow-up: verify Discord's proxy signature headers in real Discord, then key the
   limits by the signed user.
-- **Older sign-in paths don't ask the guard yet.** Outside this feature, Auth.token (web sign-in's code exchange),
-  src/discord/install.ts, src/discord/authorizations.ts, src/discord/apps.ts's client-secret check and
-  src/api/roblox-link.ts's Discord sign-in call Discord's token endpoint without the invalid-request guard's room
-  check. That's a platform follow-up.
+- **This feature's two classes are held as a bot is.** The older sign-in and install paths ask the guard through
+  `guardedFetch` since 2026-11-21, each class held at 50 refusals in 10 minutes and 10 an actor, so all of them stay
+  under a node's soft line (1,000). `user-tokens` and `activity-exchange` still ask `discordRoom` directly, held at a
+  bot's 1,000 and 100 a person, so either alone can reach that line, where bots with 50 refusals of their own are held
+  (never the node's 1,500 or the address). People's reads had at most 18 refusals (all 429s) on a node in 10 minutes
+  in the two weeks before, so those uniform caps would hold real people: they need caps of their own. A follow-up.
 - **The per-address limits' client cap.** The session route's per-address limit is a `ClientLimit`, which keeps at
   most 10,000 clients a minute and refuses new ones past that, as every ClientLimit in the API does. A flood from more
   than 10,000 /64s in one minute could refuse others' sign-ins until the minute ends. (The refused-codes count evicts
