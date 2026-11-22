@@ -588,13 +588,14 @@ invalid-request guard before they go out (src/discord/invalid-requests.ts `guard
 refusals in one class is held at that class's own cap (CLASS_INVALID_MAX: 40 exchanges, 100 reads in 10 minutes), and
 every class at its cap stays under the node's soft line, so bots' requests go on. While it's held, a sign-in answers
 429 `activity_busy`, and a person's Discord read fails as Discord being unavailable does. People's reads also count per
-person: one account's dead token is held alone at CLASS_ACTOR_MAX (30), long before the class fills. And a person's
-reads of one path take turns, each sent once Discord's limit on it has reopened (its rate-limit headers), so Discord's
-per-person 429s, most of people's refusals, aren't asked for. An own app's exchanges count by the app (10), so a secret
+person: one account's dead token is held alone at CLASS_ACTOR_MAX (30), long before the class fills, and from the
+class's middle (50) people with 5 of their own are held first (CLASS_OFFENDER_MIN). An own app's exchanges count by the app (10), so a secret
 reset in Discord's portal holds that app's sign-ins alone; the shared app's count by no one, as Discord's proxy sends
 many people's from one address. The `/users/@me` read right after an exchange (the Activity's and the web sign-in
 callback's) is never held for its class, only at the node's or the address's ceiling, so a full class never leaves a
-code spent and unread; its refusals count for the exchange, so they hold the next exchange instead. At most
+code spent and unread; it isn't retried, and its refusals count for the exchange, so they hold the next exchange
+instead. Both flows check the token's scopes first (`identify`), so trimming them on Discord's screen can't make that
+read refused on demand. At most
 `ACTIVITY_EXCHANGES_IN_FLIGHT` (20) code exchanges are in flight per node, which bounds a burst from many addresses
 before Discord's first 429 comes back. Only codes Discord refuses (its 4xx but 429) keep their address's place, so
 real people's sign-ins during a Discord outage don't use up an address.
@@ -690,10 +691,12 @@ time. A page with `refresh: "live"` (the default) refetches its data every 15 se
 - **A full class holds everyone's on that node.** Since 2026-11-22 this feature's two classes have caps of their own
   (`guardedFetch`), so neither can reach a node's soft line: 100 refused reads in 10 minutes (the busiest process had
   19, almost all Discord's per-person 429s, in the two weeks before) hold every person's server lists on that node, and
-  40 refused or waiting exchanges hold its Activity sign-ins, until those age out. A person's reads taking turns keeps
-  Discord's per-person 429s from filling `user-tokens`, so filling it takes dead tokens: one per sign-in, as a 401 drops
-  the session's token. A Discord 429 on the token endpoint counts too: two bursts of 20 in 10 minutes fill
-  `activity-exchange`, and so do four own apps whose secrets were reset (10 each). With `user-tokens` full, signing in on the web
+  40 refused or waiting exchanges hold its Activity sign-ins, until those age out. Any account can get its own reads
+  refused on purpose (spend its Discord limit with its token from outside, then ask through us), so filling
+  `user-tokens` takes about twelve accounts: two to reach the middle, then 5 each. A Discord 429 on the token endpoint
+  counts too: two bursts of 20 in 10 minutes fill `activity-exchange`, and so do four own apps whose secrets were reset
+  (10 each). And if Discord can be made to refuse a just-issued token's `/users/@me` on demand (none in the two weeks
+  before), 30 sign-ins from three /64s hold a node's web sign-ins, as that read counts for `web-signin`. With `user-tokens` full, signing in on the web
   still works (its `/users/@me` read is never held for the class), but an Activity sign-in spends its code and then
   fails choosing the bot, which reads the person's servers: opening it again works once those age out. With either
   full, the bots go on.

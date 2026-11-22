@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { HostError } from "../discord/index.ts";
-import { guardedFetch } from "../discord/invalid-requests.ts";
+import { guardedFetch, lacksScope } from "../discord/invalid-requests.ts";
 import { cookies } from "./http.ts";
 import { clientNetwork } from "./client-limit.ts";
 import { browserOf } from "../ops/browser.ts";
@@ -246,8 +246,13 @@ export function robloxLinkPages(config: RobloxLinkConfig): RobloxLinkPages {
         method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(10_000),
         body: new URLSearchParams({ client_id: config.discord.clientId, client_secret: config.discord.clientSecret, grant_type: "authorization_code", code, redirect_uri: discordRedirect, code_verifier: discordVerifier(nonce) }),
       }, fetch);
-      const body = await answer.json().catch(() => null) as { access_token?: unknown; error?: unknown } | null;
-      if (answer.ok && typeof body?.access_token === "string") return body.access_token;
+      const body = await answer.json().catch(() => null) as { access_token?: unknown; error?: unknown; scope?: unknown } | null;
+      if (answer.ok && typeof body?.access_token === "string") {
+        // Not without `identify` (the scope trimmed on Discord's screen, invalid-requests.ts lacksScope).
+        if (!lacksScope(body.scope, "identify")) return body.access_token;
+        log("discord_scope_missing", {});
+        return null;
+      }
       // Its OAuth error tells a used or mismatched code (invalid_grant) from a wrong secret (invalid_client).
       log("discord_exchange_failed", { status: answer.status, error: typeof body?.error === "string" ? body.error.slice(0, 40) : null });
     } catch (error) {

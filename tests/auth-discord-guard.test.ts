@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { test, type TestContext } from "node:test";
-import { setImmediate as tick } from "node:timers/promises";
+import { test } from "node:test";
 import { Auth } from "../src/api/auth.ts";
 import type { Db } from "../src/db.ts";
 import { CLASS_ACTOR_MAX, CLASS_INVALID_MAX, discordRoom, resetDiscordGuard, takeDiscordResponses } from "../src/discord/invalid-requests.ts";
-import { takeLimitHits } from "../src/ops/limit-hits.ts";
 
 test("Discord user reads report each answer to the invalid-request guard and keep their API errors", async t => {
   resetDiscordGuard(); takeDiscordResponses();
@@ -37,8 +35,6 @@ test("A person's refused guild reads hold only that person, and a shared 429 cos
   t.after(() => { resetDiscordGuard(); takeDiscordResponses(); });
   let lastLog = "";
   t.mock.method(console, "error", (line: string) => { lastLog = line; });
-  let now = Date.now();
-  t.mock.method(Date, "now", () => now);
   const auth = new Auth({ db: {} as Db, publicUrl: "https://example.test", clientId: "test", clientSecret: "", sessionSecret: randomBytes(32).toString("hex") });
   const path = "/users/@me/guilds", token = randomBytes(24).toString("hex");
   const cap = CLASS_ACTOR_MAX["user-tokens"];
@@ -46,7 +42,6 @@ test("A person's refused guild reads hold only that person, and a shared 429 cos
   let reply = () => Response.json({ retry_after: 5 }, { status: 429, headers: { "x-ratelimit-scope": "shared" } });
   const sent = t.mock.method(globalThis, "fetch", async () => reply());
   await assert.rejects(read, { status: 429, code: "rate_limited" });
-  now += 5_000; // Let the turn reopen before testing the guard's refusal count.
   reply = () => new Response(null, { status: 401 });
   for (let i = 0; i < cap; i++) await assert.rejects(read, { status: 401, code: "unauthenticated" });
   await assert.rejects(read, { status: 503, code: "discord_unavailable" });
@@ -83,122 +78,16 @@ test("Refused user reads hold the class at its cap and leave room for sign-in an
   assert.equal(takeDiscordResponses().responses, 1);
 });
 
-function turnAuth(t: TestContext) {
-  resetDiscordGuard(); takeDiscordResponses(); takeLimitHits();
-  t.after(() => { resetDiscordGuard(); takeDiscordResponses(); takeLimitHits(); });
+test("An issued read does not retry a short Discord 429", async t => {
+  resetDiscordGuard(); takeDiscordResponses();
+  t.after(() => { resetDiscordGuard(); takeDiscordResponses(); });
   t.mock.method(console, "error", () => {});
-  t.mock.method(console, "log", () => {});
-  return new Auth({ db: {} as Db, publicUrl: "https://example.test", apiBase: "https://discord.example.test/api/v10", clientId: "test",
-    clientSecret: "", sessionSecret: randomBytes(32).toString("hex") });
-}
-
-test("A person's reads of one path take turns across tokens and wait for Discord's reset", async t => {
-  const auth = turnAuth(t), path = "/users/@me/guilds", actor = "person-a";
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  let inFlight = 0, peak = 0, firstAnsweredAt = 0, secondSentAt = 0;
-  const sent = t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
-    const bearer = new Headers(init.headers).get("authorization");
-    if (bearer !== "Bearer first" && bearer !== "Bearer second") return Response.json([]);
-    peak = Math.max(peak, ++inFlight);
-    try {
-      if (bearer === "Bearer first") {
-        await gate;
-        firstAnsweredAt = performance.now();
-        return Response.json([], { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset-after": "0.2" } });
-      }
-      secondSentAt = performance.now();
-      return Response.json([]);
-    } finally {
-      inFlight--;
-    }
-  });
-  const reads = Promise.allSettled([auth.discord("first", path, { actor }), auth.discord("second", path, { actor })]);
-  try {
-    await tick();
-    assert.equal(sent.mock.callCount(), 1);
-    const independent = Promise.all([
-      auth.discord("other-person", path, { actor: "person-b" }),
-      auth.discord("other-path", "/users/@me", { actor }),
-    ]);
-    assert.deepEqual(await Promise.race([independent, tick()]), [[], []]);
-    assert.equal(sent.mock.callCount(), 3);
-  } finally {
-    release();
-    await reads;
-  }
-  assert.deepEqual(await reads, [{ status: "fulfilled", value: [] }, { status: "fulfilled", value: [] }]);
-  assert.equal(sent.mock.callCount(), 4);
-  assert.equal(peak, 1);
-  assert.ok(secondSentAt - firstAnsweredAt >= 150, "the second read waited for the reset");
-});
-
-test("A fifth read in one person's turn is rejected before Discord answers", async t => {
-  const auth = turnAuth(t), path = "/users/@me/guilds", actor = "person-a";
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  const sent = t.mock.method(globalThis, "fetch", async () => {
-    await gate;
-    return Response.json([]);
-  });
-  const read = (i: number) => auth.discord(`token-${i}`, path, { actor });
-  const accepted = Promise.allSettled(Array.from({ length: 4 }, (_, i) => read(i)));
-  const refused = assert.rejects(read(4), { status: 429, code: "rate_limited" });
-  try {
-    assert.equal(await Promise.race([refused.then(() => true), tick()]), true);
-    assert.equal(sent.mock.callCount(), 1);
-    assert.deepEqual(takeLimitHits(), [{ limit: "discord_user_reads", bot: null, owner: actor, value: 4, n: 1 }]);
-  } finally {
-    release();
-    await Promise.allSettled([accepted, refused]);
-  }
-  assert.deepEqual(await accepted, Array.from({ length: 4 }, () => ({ status: "fulfilled", value: [] })));
-  assert.equal(sent.mock.callCount(), 4);
-});
-
-test("A Discord reset more than three seconds away rejects the next read without sending it", async t => {
-  const auth = turnAuth(t), path = "/users/@me/guilds", actor = "person-a";
-  const now = Date.now();
-  t.mock.method(Date, "now", () => now);
+  const auth = new Auth({ db: {} as Db, publicUrl: "https://example.test", clientId: "test", clientSecret: "", sessionSecret: randomBytes(32).toString("hex") });
   const sent = t.mock.method(globalThis, "fetch", async () =>
-    Response.json([], { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset-after": "5" } }));
-  assert.deepEqual(await auth.discord("first", path, { actor }), []);
-  const refused = assert.rejects(auth.discord("second", path, { actor }), { status: 429, code: "rate_limited", retryAfter: 5 });
-  assert.equal(await Promise.race([refused.then(() => true), tick()]), true);
+    Response.json({ retry_after: 0.3 }, { status: 429, headers: { "x-ratelimit-scope": "user" } }));
+  await assert.rejects(auth.discord("token", "/users/@me", { issued: { who: "web-signin", actor: "203.0.113.1" } }),
+    { status: 429, code: "rate_limited" });
   assert.equal(sent.mock.callCount(), 1);
-  assert.deepEqual(takeLimitHits(), [{ limit: "discord_user_reads", bot: null, owner: actor, value: 3_000, n: 1 }]);
-});
-
-test("A read in a turn retries a short user-scoped Discord 429 once", async t => {
-  const auth = turnAuth(t);
-  const sendTimes: number[] = [];
-  const sent = t.mock.method(globalThis, "fetch", async () => {
-    sendTimes.push(performance.now());
-    if (sendTimes.length === 1) return Response.json({ retry_after: 0.3 }, { status: 429, headers: { "x-ratelimit-scope": "user" } });
-    return Response.json([]);
-  });
-  assert.deepEqual(await auth.discord("token", "/users/@me/guilds", { actor: "person-a" }), []);
-  assert.equal(sent.mock.callCount(), 2);
-  assert.ok(sendTimes[1] - sendTimes[0] >= 250, "the retry waited for the 429's cooldown");
-});
-
-test("Reads without an actor can be in flight together", async t => {
-  const auth = turnAuth(t), path = "/users/@me/guilds";
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  const sent = t.mock.method(globalThis, "fetch", async () => {
-    await gate;
-    return Response.json([]);
-  });
-  const reads = Promise.allSettled([auth.discord("first", path), auth.discord("second", path)]);
-  try {
-    await tick();
-    assert.equal(sent.mock.callCount(), 2);
-  } finally {
-    release();
-    await reads;
-  }
-  assert.deepEqual(await reads, [{ status: "fulfilled", value: [] }, { status: "fulfilled", value: [] }]);
 });
 
 test("a Discord 401 drops only the web session tokens that Discord refused", async t => {

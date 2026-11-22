@@ -91,8 +91,8 @@ export type GuardedClass = (typeof GUARDED_CLASSES)[number];
  * weeks to 2026-11-22 (526, one bot's burst of refused channel creations) and a bot's OFFENDER_MIN, 986, under
  * NODE_INVALID_SOFT. Measured over those two weeks (CloudWatch):
  * - `user-tokens` (Auth.askDiscord, people's own reads: their server lists): at most 19 refused on one process in 10
- *   minutes, almost all Discord's per-person 429s on GET /users/@me/guilds (which a person's reads taking turns now
- *   avoids). 100 leaves room for five times that, and for the Activity's reads, which had no traffic yet.
+ *   minutes, almost all Discord's per-person 429s on GET /users/@me/guilds. 100 leaves room for five times that, and
+ *   for the Activity's reads, which had no traffic yet.
  * - `activity-exchange` (the Activity's code exchange): none refused yet. 40 is ACTIVITY_EXCHANGES_IN_FLIGHT's 20
  *   waiting, and a burst of 20 that Discord's token endpoint answers 429 (which holds every exchange for its wait).
  * - The rest: about six refused in all in those two weeks, from their own failure logs (two installs' 429s, three
@@ -113,6 +113,14 @@ export const CLASS_ACTOR_MAX: Readonly<Record<GuardedClass, number>> = {
   "web-signin": 10, "web-refresh": 10, install: 10, "public-install": 10, "bot-authorizations": 10, "authorization-revokes": 10,
   "app-secrets": 10, "app-lookups": 10, "roblox-link": 10, "user-tokens": 30, "activity-exchange": 10,
 };
+/**
+ * From half its CLASS_INVALID_MAX, a class with a line here holds first its actors with that many of their own refused
+ * or waiting, as a node near its soft line holds bots with OFFENDER_MIN: whoever is filling it stops at its middle, and
+ * everyone else goes on to its cap. `user-tokens`: any account can get its own reads refused on purpose (Discord's
+ * per-person 429s, by spending its limit with the token from outside), so 30 a person alone would let four accounts
+ * fill the class; with 5 past the middle it takes about twelve. Real traffic (19 at most) never reaches the middle.
+ */
+export const CLASS_OFFENDER_MIN: Readonly<Partial<Record<GuardedClass, number>>> = { "user-tokens": 5 };
 /** The other nodes' count, unread for this long (the database out), is none: it can't hold every bot after the fact. */
 const PEERS_FRESH_MS = 3 * 60_000;
 
@@ -364,10 +372,11 @@ export async function guardedFetch(guard: { who: GuardedClass; route: string; ac
   const mine = (bots.get(who)?.count(now) ?? 0) + (waiting.get(who) ?? 0);
   const sender = theirs ? (memberWindows.get(theirs)?.count(now) ?? 0) + (waiting.get(theirs) ?? 0) : 0;
   const targeted = its ? (memberWindows.get(its)?.count(now) ?? 0) + (waiting.get(its) ?? 0) : 0;
-  const classMax = CLASS_INVALID_MAX[who], actorMax = CLASS_ACTOR_MAX[who];
-  if (!issued && (mine >= classMax || sender >= actorMax || targeted >= actorMax)) {
+  const classMax = CLASS_INVALID_MAX[who], actorMax = CLASS_ACTOR_MAX[who], offender = CLASS_OFFENDER_MIN[who];
+  const offending = offender !== undefined && mine >= classMax / 2 && sender >= offender;
+  if (!issued && (mine >= classMax || sender >= actorMax || targeted >= actorMax || offending)) {
     counts.botHeld++;
-    limitHit("discord_class_refusals", who, null, mine >= classMax ? classMax : actorMax, now);
+    limitHit("discord_class_refusals", who, null, mine >= classMax ? classMax : sender >= actorMax || targeted >= actorMax ? actorMax : offender!, now);
     throw new DiscordHeldError(route, "class", mine >= classMax ? mine : Math.max(sender, targeted));
   }
   // The node's and the address's ceilings (and, near them, a class with OFFENDER_MIN of its own: never a read issued).
@@ -392,6 +401,15 @@ export async function guardedFetch(guard: { who: GuardedClass; route: string; ac
     if (target && target !== actor && response.status === 401) notePersonRefusal(who, target);
   }
   return response;
+}
+
+/**
+ * Whether a token answer's scopes, as Discord names them, leave out `needed` (`identify`): trimmed on Discord's screen,
+ * so the `issued` read of who it is would be refused on demand, a refusal for its exchange's class. Its flow stops
+ * before that read. Discord always names them; an answer that doesn't (a test's fake) is taken as it comes.
+ */
+export function lacksScope(scope: unknown, needed: string): boolean {
+  return typeof scope === "string" && !scope.split(" ").includes(needed);
 }
 
 /** Forgets the guard's windows and the other nodes' count (tests). */
