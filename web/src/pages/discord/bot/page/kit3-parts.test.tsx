@@ -216,10 +216,14 @@ describe("messages (spec 6)", () => {
     const out = message({ content: "x", components: [
       { type: "row", components: [{ type: "button", label: "A", style: "primary", emoji: "🎫" }, { type: "button", label: "B", style: "secondary" }, { type: "button", label: "C", style: "success" }, { type: "button", label: "D", style: "danger", disabled: true }, { type: "button", label: "E", url: "https://x.example" }] },
       { type: "row", components: [{ type: "userSelect", customId: "u" }] },
+      { type: "row", components: [{ type: "select", customId: "cat", disabled: true, options: [{ label: "Support", value: "s", emoji: "📁", default: true }, { label: "Other", value: "o" }] }] },
       { type: "row", components: [{ type: "button", dm: true }] },
     ] });
     for (const style of ["is-primary", "is-secondary", "is-success", "is-danger is-off", "is-link"]) expect(out).toContain(`dash-dcm-btn ${style}`);
     expect(out).toContain(">Make a selection<");
+    expect(out).toContain("dash-dcm-select is-off");
+    expect(out).toContain(">📁<");
+    expect(out).toContain(">Support<");
     expect(out).toContain(">Chat in DMs<");
     expect(out).not.toContain("href");
     expect(out).not.toContain("<button");

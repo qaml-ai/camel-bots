@@ -139,7 +139,7 @@ test("component layout: 5 rows of 5 buttons, a select alone, unique custom ids",
   });
 });
 
-test("selects: option counts, value uniqueness, min/max", () => {
+test("selects: option counts, value uniqueness, min/max, emoji, default and disabled", () => {
   const opts = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `L${i}`, value: `v${i}` }));
   ok({ components: [row({ type: "select", customId: "s", options: opts(25) })] } as OutgoingMessage);
   bad({ components: [row({ type: "select", customId: "s", options: opts(26) })] }, /options has 26/);
@@ -148,6 +148,43 @@ test("selects: option counts, value uniqueness, min/max", () => {
   bad({ components: [row({ type: "select", customId: "s", options: opts(2), max: 3 })] }, /max/);
   bad({ components: [row({ type: "select", customId: "s", options: opts(3), min: 3, max: 2 })] }, /max/);
   bad({ components: [row({ type: "select", customId: "s", options: [{ label: "a", value: "x".repeat(101) }] })] }, /value is 101/);
+  // Unicode, custom, and animated emojis, default, and disabled (in classic rows and layout rows).
+  const rich = {
+    type: "select",
+    customId: "cat",
+    placeholder: "Pick a category",
+    disabled: true,
+    options: [
+      { label: "Support", value: "support", description: "Get help", emoji: "📁", default: true },
+      { label: "VIP", value: "vip", emoji: "<:crown:123456789012345678>", default: false },
+      { label: "Event", value: "event", emoji: "<a:sparkle:123456789012345679>" },
+    ],
+  };
+  const expectedSelect = {
+    type: 3,
+    custom_id: "b:mochi1:cat",
+    placeholder: "Pick a category",
+    min_values: 1,
+    max_values: 1,
+    disabled: true,
+    options: [
+      { label: "Support", value: "support", description: "Get help", emoji: { name: "📁" }, default: true },
+      { label: "VIP", value: "vip", emoji: { name: "crown", id: "123456789012345678" } },
+      { label: "Event", value: "event", emoji: { name: "sparkle", id: "123456789012345679", animated: true } },
+    ],
+  };
+  assert.deepEqual((ok({ components: [row(rich)] } as OutgoingMessage).components![0] as { components: unknown[] }).components[0], expectedSelect);
+  assert.deepEqual((ok({ layout: [row(rich)] } as OutgoingMessage).components![0] as { components: unknown[] }).components[0], expectedSelect);
+  // Invalid option emoji warns and omits cleanly when warn is present, else throws (matching Button.emoji).
+  const warnings: string[] = [];
+  const warn = { ...ctx, warn: (message: string) => warnings.push(message) };
+  const built = loose({ components: [row({ type: "select", customId: "s", options: [{ label: "Bad", value: "bad", emoji: ":fire:" }, { label: "Good", value: "good", emoji: "🔥" }] })] }, warn);
+  const builtOptions = ((built.components![0] as { components: Array<{ options: Array<Record<string, unknown>> }> }).components[0]!).options;
+  assert.deepEqual(builtOptions.map((o) => o.emoji), [undefined, { name: "🔥" }]);
+  assert.deepEqual(warnings, [`components[0].components[0].options[0].emoji ":fire:" isn't an emoji Discord takes (a unicode emoji or <:name:id>): the option was sent without it`]);
+  bad({ components: [row({ type: "select", customId: "s", options: [{ label: "Bad", value: "bad", emoji: ":fire:" }] })] }, /emoji must be a unicode emoji or <:name:id>/);
+  bad({ components: [row({ type: "select", customId: "s", options: [{ label: "A", value: "a", default: "yes" }] })] }, /default must be a boolean/);
+  bad({ components: [row({ type: "select", customId: "s", disabled: "yes", options: [{ label: "A", value: "a" }] })] }, /disabled must be a boolean/);
 });
 
 test("custom ids: the namespace counts toward Discord's 100 characters", () => {

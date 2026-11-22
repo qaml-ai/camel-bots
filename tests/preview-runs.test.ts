@@ -15,12 +15,24 @@ const message = (content: string): MessageEvent => ({
 });
 
 test("a preview records the bot's messages as it wrote them: its own custom ids, ephemeral, files by name", async () => {
-  const host = new RecordingDiscordHost({ ...message("hi"), kind: "command", name: "roll", options: {}, interaction: { id: "1", token: "preview" } } as never);
+  const warnings: string[] = [];
+  const host = new RecordingDiscordHost({ ...message("hi"), kind: "command", name: "roll", options: {}, interaction: { id: "1", token: "preview" } } as never, { warn: (w) => warnings.push(w) });
   await host.reply(null as never, {
     content: "🎲 4", ephemeral: true,
     components: [
       { type: "row", components: [{ type: "button", customId: "again", label: "Roll again", emoji: "🎲" }, { type: "button", url: "https://example.com", label: "Rules" }] },
-      { type: "row", components: [{ type: "select", customId: "sides", placeholder: "Sides", options: [{ label: "6", value: "6" }, { label: "20", value: "20" }] }] },
+      {
+        type: "row",
+        components: [{
+          type: "select", customId: "sides", placeholder: "Sides", disabled: true,
+          options: [
+            { label: "6", value: "6", emoji: "🎲", default: true },
+            { label: "20", value: "20", emoji: "<:d20:123456789012345678>" },
+            { label: "100", value: "100", emoji: "<a:spin:123456789012345679>" },
+            { label: "Bad", value: "bad", emoji: ":not_valid:" },
+          ],
+        }],
+      },
     ],
     files: [{ name: "roll.txt", data: new TextEncoder().encode("4"), contentType: "text/plain" }],
   });
@@ -28,10 +40,24 @@ test("a preview records the bot's messages as it wrote them: its own custom ids,
     content: "🎲 4", ephemeral: true,
     components: [
       { type: "row", components: [{ type: "button", label: "Roll again", style: "primary", customId: "again", emoji: "🎲" }, { type: "button", label: "Rules", style: "link", url: "https://example.com" }] },
-      { type: "row", components: [{ type: "select", customId: "sides", options: [{ label: "6", value: "6" }, { label: "20", value: "20" }], min: 1, max: 1, placeholder: "Sides" }] },
+      {
+        type: "row",
+        components: [{
+          type: "select", customId: "sides", disabled: true,
+          options: [
+            { label: "6", value: "6", emoji: "🎲", default: true },
+            { label: "20", value: "20", emoji: "<:d20:123456789012345678>" },
+            { label: "100", value: "100", emoji: "<a:spin:123456789012345679>" },
+            { label: "Bad", value: "bad" },
+          ],
+          min: 1, max: 1, placeholder: "Sides",
+        }],
+      },
     ],
     files: [{ name: "roll.txt", contentType: "text/plain", size: 1 }],
   });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /options\[3\]\.emoji ":not_valid:" isn't an emoji Discord takes/);
   // Still checked as Discord would check it.
   await assert.rejects(host.send("100000000000000001", { content: "x".repeat(10_001) }), /invalid message/);
 });

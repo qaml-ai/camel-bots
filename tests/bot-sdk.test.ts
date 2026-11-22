@@ -251,9 +251,20 @@ test("layout messages typecheck, and the SDK catches mixing them with content, a
       { type: "section", text: ["## Tickets", \`\${open} open\`], accessory: { type: "button", customId: "open", label: "Open", style: "success" } },
       { type: "separator", spacing: "large" },
       { type: "gallery", items: [{ url: "attachment://chart.png", description: "This week" }] },
-      { type: "row", components: [{ type: "select", customId: "topic", options: [{ label: "Bug", value: "bug" }] }] },
+      { type: "row", components: [{ type: "select", customId: "topic", disabled: false, options: [{ label: "Bug", value: "bug", emoji: "🐛", default: true }, { label: "VIP", value: "vip", emoji: "<:crown:123456789012345678>" }] }] },
       { type: "file", url: "attachment://log.txt", spoiler: true },
     ] }, { type: "text", content: "-# updated hourly" }];
+    export const manifest = {
+      modals: {
+        ticket: {
+          title: "New ticket",
+          fields: [
+            { id: "cat", label: "Category", type: "select", options: [{ label: "Support", value: "support", emoji: "📁", default: true }] },
+            { id: "prio", label: "Priority", type: "radio", options: [{ label: "Low", value: "low" }, { label: "High", value: "high" }] },
+          ],
+        },
+      },
+    } satisfies import("camel-bots").Manifest;
     export default {
       async command(event, ctx) {
         const files = [{ name: "chart.png", data: new Uint8Array([1]) }, { name: "log.txt", data: "aGk=" }];
@@ -273,6 +284,7 @@ test("layout messages typecheck, and the SDK catches mixing them with content, a
   await fails(`{ layout: [{ type: "text", content: "done" }], ephemeral: true }`, `{ layout: [{ type: "text", content: "done" }], content: "and text" }`, /is not assignable to type 'undefined'/);
   await fails(`{ type: "separator", spacing: "large" }`, `{ type: "thumbnail", url: "https://x.test/a.png" }`, /"thumbnail"/);
   await fails(`accentColor: 0x5865f2`, `accent_color: 0x5865f2`, /'accent_color' does not exist/);
+  await fails(`{ label: "Low", value: "low" }`, `{ label: "Low", value: "low", emoji: "🔥" }`, /'emoji' does not exist/);
 });
 
 test("the builder's example module typechecks as it is", async () => {

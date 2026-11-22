@@ -18,7 +18,7 @@ describe("layout messages in the test channel", () => {
           { type: "separator", spacing: "large", divider: false },
           { type: "gallery", items: [{ url: "https://img.test/a.png", spoiler: true }] },
           { type: "file", url: "attachment://rules.pdf" },
-          { type: "row", components: [{ type: "select", customId: "topic", options: [{ label: "Bug", value: "bug" }] }] },
+          { type: "row", components: [{ type: "select", customId: "topic", disabled: true, options: [{ label: "Bug", value: "bug", emoji: "🐛", default: true }, { label: "VIP", value: "vip", emoji: "<:crown:123456789012345678>" }] }] },
         ] },
         { type: "text", content: "-# footer" },
       ],

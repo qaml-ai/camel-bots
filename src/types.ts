@@ -606,7 +606,7 @@ export type MessageButton = { type: "button"; customId?: string; url?: string; l
  */
 export type MessageDmButton = { type: "button"; dm: true; label?: string; customId?: string; style?: "primary" | "secondary" | "success" | "danger"; emoji?: string; disabled?: boolean };
 /** `modal`: one of the manifest's modals, which choosing opens; its submit carries the choices as `values`. */
-export type MessageSelect = { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number; modal?: string };
+export type MessageSelect = { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string; emoji?: string; default?: boolean }>; min?: number; max?: number; disabled?: boolean; modal?: string };
 /** The channel kinds a channel select may offer. */
 export type ChannelKind = "text" | "voice" | "category" | "announcement" | "thread" | "stage" | "forum" | "media";
 /** A select Discord fills with the server's members, roles, both, or channels: its values are their ids. */
@@ -1542,13 +1542,15 @@ export interface BotModal {
 
 /** A modal field's id (1-40 letters, digits, - or _), its label (45) and an optional description under it (100). */
 type ModalFieldBase = { id: string; label: string; description?: string };
-/** A choice of a modal's select, radio group or checkbox group; `default`, chosen to start with. */
+/** A choice of a modal's radio group or checkbox group; `default`, chosen to start with. */
 export type ModalOption = { label: string; value: string; description?: string; default?: boolean };
+/** A choice of a modal's select: also accepts `emoji` (Unicode or `<:name:id>` / `<a:name:id>`). */
+export type ModalSelectOption = ModalOption & { emoji?: string };
 export type ModalField =
   /** Text: one line (`short`, the default) or several; `value` prefills it. Required by default. */
   | (ModalFieldBase & { type?: "input"; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number; value?: string })
   /** A list to choose from: its values come in `selected`. */
-  | (ModalFieldBase & { type: "select"; options: ModalOption[]; placeholder?: string; min?: number; max?: number; required?: boolean })
+  | (ModalFieldBase & { type: "select"; options: ModalSelectOption[]; placeholder?: string; min?: number; max?: number; required?: boolean })
   /** The server's members, roles, both, or channels: their ids come in `selected`, `resolved` names them. */
   | (ModalFieldBase & { type: "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect"; placeholder?: string; min?: number; max?: number; required?: boolean; channelTypes?: ChannelKind[] })
   /** Files (1 by default, 10 at most), `fileTypes` as an attachment option's: they come in `files`. */

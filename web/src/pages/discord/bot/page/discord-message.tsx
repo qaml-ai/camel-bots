@@ -76,7 +76,10 @@ function clipEmbed(embed: Obj, words: Budget): Obj {
 /** A button or a select, its words cut to Discord's limits. */
 function clipControl(item: Obj): Obj {
   const L = MESSAGE_LIMITS;
-  return { ...item, label: short(item.label, L.label), placeholder: short(item.placeholder, L.placeholder), emoji: short(item.emoji, 64), url: short(item.url, L.url) };
+  const options = Array.isArray(item.options) ? list(item.options, 25).map(option => ({
+    ...option, label: short(option.label, 100), description: short(option.description, 100), emoji: short(option.emoji, 64),
+  })) : undefined;
+  return { ...item, label: short(item.label, L.label), placeholder: short(item.placeholder, L.placeholder), emoji: short(item.emoji, 64), url: short(item.url, L.url), ...(options ? { options } : {}) };
 }
 function clipRow(row: Obj): Obj {
   return { type: "row", components: list(row.components, MESSAGE_LIMITS.perRow).map(clipControl) };
@@ -187,9 +190,9 @@ function Media({ url, alt, spoiler, className }: { url: unknown; alt?: string; s
   return <div className={cn("dash-dcm-media", !shown && "is-ph", className)}>{picture}</div>;
 }
 
-/** A button's emoji: "🎫" or a server's `<:name:id>`. */
+/** A button's or select option's emoji: "🎫" or a server's `<:name:id>`. */
 function ButtonEmoji({ emoji }: { emoji: string }) {
-  const custom = /^<(a?):([A-Za-z0-9_]{2,32}):(\d{17,20})>$/.exec(emoji.trim());
+  const custom = /^<(a?):([A-Za-z0-9_]{2,32}):(\d{15,21})>$/.exec(emoji.trim());
   if (custom) return <CustomEmoji name={custom[2]!} id={custom[3]!} animated={custom[1] === "a"} className="dash-dcm-btn-emoji" />;
   return <span aria-hidden="true" className="dash-dcm-btn-emoji is-text">{emoji}</span>;
 }
@@ -211,9 +214,13 @@ function DcButton({ button }: { button: Obj }) {
 /** A select (a list of choices, or Discord's pickers of people, roles and channels) as Discord draws it shut. Inert. */
 function DcSelect({ select }: { select: Obj }) {
   const { t } = usePageHost();
+  const options = select.type === "select" ? list(select.options, 25) : [];
+  const chosen = options.filter(option => option.default === true && str(option.label));
   const placeholder = str(select.placeholder) || t("Make a selection");
+  const emoji = chosen.length === 1 ? str(chosen[0]!.emoji) : undefined;
   return <span className={cn("dash-dcm-select", select.disabled === true && "is-off")}>
-    <span className="dash-dcm-select-text">{placeholder}</span>
+    {emoji ? <ButtonEmoji emoji={emoji} /> : null}
+    <span className="dash-dcm-select-text">{chosen.length ? chosen.map(option => str(option.label)).join(", ") : placeholder}</span>
     <ChevronDown aria-hidden="true" className="dash-dcm-select-chev" />
   </span>;
 }

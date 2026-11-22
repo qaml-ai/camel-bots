@@ -48,24 +48,16 @@ Select role pings with `pingRoles: [roleId]` and `<@&roleId>` in the content or 
 await ctx.discord.send(channel, { content: `<@&${roleId}> An alert needs your attention.`, pingRoles: [roleId] });
 ```
 
-No capability needed; at most 10 Discord role ids. Duplicates are dropped; invalid values fail validation. Only
-listed roles may ping; other role mentions still show. Users ping as before. Discord checks the role's
-`mentionable` setting and app permissions. Personas keep only mentionable roles in that server; if roles cannot
-be read, all role pings are dropped. The server's @everyone role id is always excluded. Without the list, personas
-ping users only. DMs never ping roles. Commands and components support it; edits accept it but never ping again.
-
-`mentionRoles: true` keeps bot-wide role pings for app messages, even with `pingRoles`; leave it off for selected
-pings. @everyone/@here need `mentionEveryone: true` (3 messages/channel/hour); personas never ping them.
-
-`ctx.discord.getRole(guild, role)` returns `{ id, name, mentionable }`, or null if absent, with no capability.
-`undefined` guild means the event's server, or the bot's only one. `listRoles(guild)` needs `roles` or `moderation`.
+No capability needed; at most 10 role ids (duplicates dropped; invalid values fail). Only listed roles ping (Discord
+still checks `mentionable` and permissions; personas keep only mentionable roles and drop pings if roles can't be read;
+@everyone is excluded). DMs never ping roles; edits accept `pingRoles` without re-pinging.
+`mentionRoles: true` keeps bot-wide role pings on app messages; @everyone/@here need `mentionEveryone: true` (3/channel/hour; never personas).
+`ctx.discord.getRole(guild, role)` returns `{ id, name, mentionable }` or null (`undefined` guild: event's or only server); `listRoles` needs `roles` or `moderation`.
 
 ## Owner DMs
 
-`ctx.discord.dm(user, message, options?)` needs `messages`, except a Chat in DMs click or a server owner.
-Pass `{ guild }` from a timer; otherwise it uses the event's server. The bot must be in that server.
-Without `messages`, owner DMs are limited to one per bot and owner every 10 minutes, across restarts; the cooldown
-throws a clear error. DMs still use the ordinary DM limit and must reach a member of the bot's servers.
+`ctx.discord.dm(user, message, options?)` needs `messages`, except a Chat in DMs click or a server owner (pass `{ guild }`
+from timers; 1/10m cooldown per bot and owner across restarts). Ordinary DM limits still apply.
 
 ## Previews
 <!-- index: drafts: open_bot, check, save, preview kinds/options, preview_data, logs, versions -->
@@ -324,6 +316,11 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
 ## Forms from selects
 <!-- index: replies: before rich replies: sends, edits, embeds, buttons, selects, forms, panels, files -->
 
+- `type: "select"` takes `disabled` and up to 25 `options`, each with `label`, `value`, optional `description`, `default`,
+  and `emoji` (Unicode `"📁"` or custom `"<:name:id>"` / `"<a:name:id>"` from `ctx.discord.listEmojis()`; modal `select`
+  options take `emoji` too). When asked for a "bottom sheet / popup menu / modal sheet with icons" (a ticket or shop
+  category picker), use `type: "select"`: Discord mobile shows it as a bottom-sheet picker titled by `placeholder` with
+  each option's `emoji` on the left.
 - A select (`select`, `userSelect`, `roleSelect`, `channelSelect`) takes `modal: "<name>"` as a button does: choosing
   opens the form, and its submit is an interaction with the select's `customId`, the form's fields, and `values` (what
   was chosen). The customId, the form's name and the longest choice fit in about 90 characters.

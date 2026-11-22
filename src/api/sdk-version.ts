@@ -31,6 +31,7 @@ export interface SdkChange {
  * tells a conversation that read it before what to read again.
  */
 export const SDK_CHANGES: readonly SdkChange[] = [
+  { date: "2026-11-22", what: "Selects: option `emoji` (Unicode/`<:name:id>`), `default`, `disabled`; modal `select` `emoji` (`read_sdk_reference`, `read_guide` replies)" },
   { date: "2026-11-22", what: "`ctx.images.renderSvg` and `ctx.images.encodePng`: fast, free deterministic PNG rendering for cards, banners and charts (`read_sdk_reference`)" },
   { date: "2026-11-20", what: "Buttons: `activity: true` opens the bot's screen inside Discord, `page` picks the page (`read_sdk_reference`)" },
   { date: "2026-11-20", what: "`<Page activity>`: the page that opens first when someone opens the bot inside Discord (`read_sdk_reference`)" },

@@ -164,7 +164,7 @@ export const ALLOWED_MENTIONS = { parse: ["users"], replied_user: true };
 
 /**
  * `modals`: the names of the manifest's modals, which a button may open (unknown: not checked here). `warn`: where a
- * part left out is said (a button's emoji Discord wouldn't take); without it, that part fails the message. `line`: the
+ * part left out is said (a button's or select option's emoji Discord wouldn't take); without it, that part fails the message. `line`: the
  * name line the message will start with, in a DM with the shared app (dm-line.ts): content past what is left is
  * shortened (and `warn` says so), a layout past it refused. `ownApp`: the bot is on its own app, where a Chat in DMs
  * button (`dm: true`) is a plain one, and `warn` says so.
@@ -390,12 +390,27 @@ function select(item: Record<string, unknown>, at: string, customId: CustomIds, 
     type: ComponentType.STRING_SELECT,
     custom_id: selectForm(item, at, customId, ctx, (max) => lengths.slice(0, max).reduce((sum, n) => sum + n, 0)),
     options: options.map((o, k) => {
-      const option = object(o, `${at}.options[${k}]`);
-      const value = str(option.value, `${at}.options[${k}].value`, Limits.selectOptionText);
+      const where = `${at}.options[${k}]`;
+      const option = object(o, where);
+      const value = str(option.value, `${where}.value`, Limits.selectOptionText);
       if (values.has(value)) throw new ValidationError(`${at}.options: the value "${value}" is used twice`);
       values.add(value);
-      const description = optStr(option.description, `${at}.options[${k}].description`, Limits.selectOptionText);
-      return { label: str(option.label, `${at}.options[${k}].label`, Limits.selectOptionText), value, ...(description ? { description } : {}) };
+      const description = optStr(option.description, `${where}.description`, Limits.selectOptionText);
+      const built: Record<string, unknown> = {
+        label: str(option.label, `${where}.label`, Limits.selectOptionText),
+        value,
+        ...(description ? { description } : {}),
+      };
+      if (option.emoji !== undefined) {
+        // An option is whole without its emoji: one Discord wouldn't take (":fire:", a word) is left out, not the message.
+        try { built.emoji = parseEmoji(option.emoji, `${where}.emoji`); }
+        catch (error) {
+          if (!(error instanceof ValidationError) || !ctx.warn) throw error;
+          ctx.warn(`${where}.emoji ${JSON.stringify(String(option.emoji).slice(0, 40))} isn't an emoji Discord takes (a unicode emoji or <:name:id>): the option was sent without it`);
+        }
+      }
+      if (bool(option.default, `${where}.default`)) built.default = true;
+      return built;
     }),
   };
   const placeholder = optStr(item.placeholder, `${at}.placeholder`, Limits.selectPlaceholder);
@@ -408,6 +423,7 @@ function select(item: Record<string, unknown>, at: string, customId: CustomIds, 
   }
   out.min_values = min;
   out.max_values = max;
+  if (bool(item.disabled, `${at}.disabled`)) out.disabled = true;
   return out;
 }
 

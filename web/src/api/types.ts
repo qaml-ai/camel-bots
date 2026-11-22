@@ -945,7 +945,7 @@ const optionSchema = z.object({
   required: z.boolean().optional().catch(undefined),
   choices: z.array(z.object({ name: z.string(), value: z.union([z.string(), z.number()]) })).optional().catch(undefined),
 });
-const choiceSchema = z.object({ label: z.string(), value: z.string(), description: z.string().optional(), default: z.boolean().optional() });
+const choiceSchema = z.object({ label: z.string(), value: z.string(), description: z.string().optional(), emoji: z.string().optional(), default: z.boolean().optional() });
 /**
  * A form's field (the server checked it): an input (`type` absent), a select, a member/role/mentionable/channel select,
  * a file, a radio group, checkboxes, a checkbox, or text it shows.
@@ -1027,9 +1027,11 @@ const selectSchema = z.object({
   type: z.literal("select"),
   customId: z.string(),
   placeholder: z.string().optional(),
-  options: z.array(z.object({ label: z.string(), value: z.string(), description: z.string().optional() })),
+  options: z.array(z.object({ label: z.string(), value: z.string(), description: z.string().optional(), emoji: z.string().optional(), default: z.boolean().optional() })),
   min: z.number().optional(),
   max: z.number().optional(),
+  disabled: z.boolean().optional(),
+  modal: z.string().optional(),
 });
 const mediaSchema = z.object({ url: z.string(), description: z.string().optional(), spoiler: z.boolean().optional() });
 const rowSchema = z.object({ type: z.literal("row"), components: z.array(z.union([buttonSchema, selectSchema, pickerSchema])) });

@@ -131,8 +131,8 @@ type the manifest and handlers with `satisfies` (an example: `read_guide` module
   channels (and the event's); `edit` and `delete` only on its own messages.
 - `ephemeral` only answering commands and components; elsewhere its event's user gets it as a DM.
 - Forms: `manifest.modals`, opened by a button or select with `modal: "apply"` (not a handler), or a command's `modal`.
-- Build panels (tickets, rules, role pickers, dashboards) as layouts (`{ layout: [...] }`), not embeds unless
-  asked.
+- Build panels (tickets, rules, role pickers) as layouts (`{ layout: [...] }`), not embeds unless asked;
+  use `select` (`placeholder` + `options[].emoji`) for icon/sheet pickers.
 - `ctx.ai`, `ctx.transcribe`, `ctx.images.generate` bill AI budget (`renderSvg`/`encodePng` are free); `ctx.decide` uses its small daily allowance
   first. Previews use camel-builder's budget. Moderate/classify with `ctx.decide` (`read_guide` ai). Voice message: `content` "" with `voice` attachment (`audio`).
 - Roblox: `ctx.roblox`, not `ctx.fetch` (`read_guide` roblox).

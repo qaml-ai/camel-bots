@@ -4,7 +4,7 @@ import { randomInt } from "node:crypto";
 import type {
   AddToServerOptions, AuditEntry, CommandPermission, AuditLogOptions, AuthorizeLinkOptions, Invite, MemberListOptions, MemberPresence, ServerInfo, BanOptions, BotEvent, BotHost, BotManifest, ChannelEdit, ChannelInfo, ChannelOptions, ChannelPermissions, CloneOptions, ContentMessage, FetchOptions, FetchedMessage, GuildMember, GuildRole,
   EmojiOptions, PinListOptions, PinnedMessage, ScheduledEvent, ScheduledEventEdit, ScheduledEventOptions, ServerEmoji, ServerSticker, StickerOptions,
-  ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessageDmButton, MessagePickerSelect, MessageRow, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
+  ChannelKind, LayoutComponent, LayoutMedia, MessageButton, MessageDmButton, MessagePickerSelect, MessageRow, MessageSelect, ModerationOptions, OutgoingMessage, PermissionTarget, RoleEdit, RoleOptions, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import {
   ButtonStyle, CHANNEL_KINDS, USER_CONTEXT_ONLY, answeringOnly, avatarUrl, ComponentType, HostError, inUserContext, MessageFlags, PICKER_SELECTS, ValidationError, addresses, addressesOwnBot, ephemeralOf, isLayout, isSnowflake, parseCustomId,
@@ -1329,15 +1329,32 @@ function writtenPicker(item: Built): MessagePickerSelect {
   };
 }
 
+function writtenSelect(item: Built): MessageSelect {
+  const form = formOf(item.custom_id);
+  return {
+    type: "select",
+    customId: form?.id ?? ownId(item.custom_id),
+    options: (item.options as Built[]).map(option => ({
+      label: option.label,
+      value: option.value,
+      ...(option.description ? { description: option.description } : {}),
+      ...(option.emoji ? { emoji: emojiText(option.emoji) } : {}),
+      ...(option.default ? { default: true } : {}),
+    })),
+    min: item.min_values,
+    max: item.max_values,
+    ...(item.placeholder ? { placeholder: item.placeholder } : {}),
+    ...(item.disabled ? { disabled: true } : {}),
+    ...(form ? { modal: form.modal } : {}),
+  };
+}
+
 function writtenRow(row: Built): MessageRow {
   return {
     type: "row",
     components: (row.components as Built[]).map(item => item.type === ComponentType.BUTTON
       ? writtenButton(item)
-      : item.type === ComponentType.STRING_SELECT ? {
-        type: "select" as const, customId: formOf(item.custom_id)?.id ?? ownId(item.custom_id), options: item.options, min: item.min_values, max: item.max_values,
-        ...(item.placeholder ? { placeholder: item.placeholder } : {}), ...(formOf(item.custom_id) ? { modal: formOf(item.custom_id)!.modal } : {}),
-      } : writtenPicker(item)),
+      : item.type === ComponentType.STRING_SELECT ? writtenSelect(item) : writtenPicker(item)),
   };
 }
 

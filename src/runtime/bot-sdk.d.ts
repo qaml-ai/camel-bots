@@ -685,11 +685,15 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
    */
   export interface DmButton { type: "button"; dm: true; label?: string; customId?: string; style?: "primary" | "secondary" | "success" | "danger"; emoji?: string; disabled?: boolean }
   /**
+   * A dropdown menu (up to 25 options); on Discord mobile it opens as a bottom-sheet picker titled by `placeholder`
+   * with each option's `emoji` on the left. `options[].emoji` accepts Unicode (`"📁"`) or custom server emoji
+   * (`"<:name:id>"` / `"<a:name:id>"`, e.g. from `ctx.discord.listEmojis()`); invalid ones are left out with a warning.
+   * `options[].default` pre-selects an option; `disabled` greys out the menu.
    * `modal`: one of the manifest's modals by name, which choosing opens (as a button's does); its submit is an interaction
    * with this customId, the form's fields, and what was chosen as `values`. Its customId, the form's name and the
    * longest choices must fit in about 90 characters.
    */
-  export interface Select { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string }>; min?: number; max?: number; modal?: string }
+  export interface Select { type: "select"; customId: string; placeholder?: string; options: Array<{ label: string; value: string; description?: string; emoji?: string; default?: boolean }>; min?: number; max?: number; disabled?: boolean; modal?: string }
   export type ChannelKind = "text" | "voice" | "category" | "announcement" | "thread" | "stage" | "forum" | "media";
   /**
    * A select Discord fills with the server's members, roles, both (mentionable), or channels: `values` are their ids,
@@ -1922,13 +1926,15 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   /** A field's id (1-40 letters, digits, - or _), label (45) and an optional description under it (100). */
   interface ModalFieldBase { id: string; label: string; description?: string }
   export interface ModalOption { label: string; value: string; description?: string; default?: boolean }
+  /** A choice of a modal's `select` field: also accepts `emoji` (Unicode `"📁"` or custom `"<:name:id>"` / `"<a:name:id>"`). */
+  export interface ModalSelectOption extends ModalOption { emoji?: string }
   /**
    * Inputs are required by default. Where each comes in the submit: text and radio in `fields`; select, member, role,
    * mentionable and channel selects and checkboxes (a group) in `selected`; checkbox in `checked`; file in `files`.
    */
   export type ModalField =
     | (ModalFieldBase & { type?: "input"; style?: "short" | "paragraph"; required?: boolean; placeholder?: string; min?: number; max?: number; value?: string })
-    | (ModalFieldBase & { type: "select"; options: ModalOption[]; placeholder?: string; min?: number; max?: number; required?: boolean })
+    | (ModalFieldBase & { type: "select"; options: ModalSelectOption[]; placeholder?: string; min?: number; max?: number; required?: boolean })
     | (ModalFieldBase & { type: "userSelect" | "roleSelect" | "mentionableSelect" | "channelSelect"; placeholder?: string; min?: number; max?: number; required?: boolean; channelTypes?: ChannelKind[] })
     /** 1 file by default, 10 at most; `fileTypes` as an attachment option's. */
     | (ModalFieldBase & { type: "file"; min?: number; max?: number; required?: boolean; fileTypes?: string[] })

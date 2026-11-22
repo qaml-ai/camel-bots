@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { TEST_SERVER_PICKS } from "./message-parts";
+import { EmojiView, TEST_SERVER_PICKS } from "./message-parts";
 
 import { T } from "@/i18n";
 
@@ -23,7 +23,7 @@ export interface FormAnswers {
   files: PreviewFile[];
 }
 
-type Choice = { value: string; label: string; description?: string; default?: boolean };
+type Choice = { value: string; label: string; description?: string; emoji?: string; default?: boolean };
 
 const kindOf = (field: ModalFieldSpec) => field.type ?? "input";
 const choicesOf = (field: ModalFieldSpec): Choice[] =>
@@ -150,6 +150,7 @@ export function FormDialog({ modal, from, botId, onSubmit, onClose }: {
                   {choicesOf(field).map((choice) => (
                     <label key={choice.value} className="flex items-center gap-2 text-sm">
                       <input type="checkbox" className="size-4 accent-[#5865f2]" checked={selected[field.id]?.includes(choice.value) ?? false} onChange={(event) => toggle(field, choice.value, event.target.checked)} />
+                      {choice.emoji ? <EmojiView emoji={choice.emoji} /> : null}
                       {choice.label}
                     </label>
                   ))}
@@ -160,7 +161,14 @@ export function FormDialog({ modal, from, botId, onSubmit, onClose }: {
                 <Select value={selected[field.id]?.[0] ?? ""} onValueChange={(value) => setSelected((current) => ({ ...current, [field.id]: [value] }))}>
                   <SelectTrigger id={id} className="w-full"><SelectValue placeholder={field.placeholder ?? translateMessage("Make a selection")} /></SelectTrigger>
                   <SelectContent>
-                    {choicesOf(field).map((choice) => <SelectItem key={choice.value} value={choice.value}>{choice.label}</SelectItem>)}
+                    {choicesOf(field).map((choice) => (
+                      <SelectItem key={choice.value} value={choice.value}>
+                        <span className="inline-flex items-center gap-1.5">
+                          {choice.emoji ? <EmojiView emoji={choice.emoji} /> : null}
+                          <span>{choice.label}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               );

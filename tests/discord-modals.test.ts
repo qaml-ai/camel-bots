@@ -14,7 +14,7 @@ test("every kind of field becomes Discord's component, in a label with its descr
   const modal = form(
     { type: "text", content: "## Staff application" },
     { id: "why", label: "Why?", description: "A few lines", style: "paragraph", max: 500, value: "Because" },
-    { id: "team", label: "Team", type: "select", options: [{ label: "Mods", value: "mods", default: true }, { label: "Events", value: "events" }], max: 2, required: false, min: 0 },
+    { id: "team", label: "Team", type: "select", options: [{ label: "Mods", value: "mods", emoji: "🛡️", default: true }, { label: "Events", value: "events", emoji: "<:party:123456789012345678>" }, { label: "VIP", value: "vip", emoji: "<a:sparkle:123456789012345679>" }], max: 2, required: false, min: 0 },
     { id: "where", label: "Where", type: "channelSelect", channelTypes: ["text"] },
     { id: "proof", label: "Proof", type: "file", max: 3, fileTypes: ["image", ".PDF"] },
   );
@@ -26,7 +26,11 @@ test("every kind of field becomes Discord's component, in a label with its descr
       components: [
         { type: 10, content: "## Staff application" },
         { type: 18, label: "Why?", description: "A few lines", component: { type: 4, custom_id: "why", style: 2, required: true, max_length: 500, value: "Because" } },
-        { type: 18, label: "Team", component: { type: 3, custom_id: "team", options: [{ label: "Mods", value: "mods", default: true }, { label: "Events", value: "events" }], min_values: 0, max_values: 2, required: false } },
+        { type: 18, label: "Team", component: { type: 3, custom_id: "team", options: [
+          { label: "Mods", value: "mods", emoji: { name: "🛡️" }, default: true },
+          { label: "Events", value: "events", emoji: { name: "party", id: "123456789012345678" } },
+          { label: "VIP", value: "vip", emoji: { name: "sparkle", id: "123456789012345679", animated: true } },
+        ], min_values: 0, max_values: 2, required: false } },
         { type: 18, label: "Where", component: { type: 8, custom_id: "where", min_values: 1, max_values: 1, channel_types: [0], required: true } },
         { type: 18, label: "Proof", component: { type: 19, custom_id: "proof", min_values: 1, max_values: 3, required: true, file_types: ["image", ".pdf"] } },
       ],
@@ -57,6 +61,10 @@ test("a form's limits: title, 1-5 fields, ids, labels, descriptions, choices, ho
   assert.match(problem(form({ id: "a", label: "A", type: "radio", options: [{ label: "1", value: "1", default: true }, { label: "2", value: "2", default: true }] })), /one default at most/);
   assert.match(problem(form({ id: "a", label: "A", type: "checkboxes", options: Array.from({ length: 11 }, (_, i) => ({ label: `${i}`, value: `${i}` })) })), /options has 11 items; the limit is 10/);
   assert.match(problem(form({ id: "a", label: "A", type: "select", options: [{ label: "x", value: "x" }, { label: "y", value: "x" }] })), /the value "x" is used twice/);
+  assert.match(problem(form({ id: "a", label: "A", type: "select", options: [{ label: "x", value: "x", emoji: ":fire:" }] })), /emoji must be a unicode emoji or <:name:id>/);
+  // Discord supports emoji on modal select options only, not on radio or checkboxes options.
+  assert.match(problem(form({ id: "a", label: "A", type: "radio", options: [{ label: "1", value: "1", emoji: "🔥" }, { label: "2", value: "2" }] })), /options\[0\] has no "emoji"/);
+  assert.match(problem(form({ id: "a", label: "A", type: "checkboxes", options: [{ label: "1", value: "1", emoji: "🔥" }] })), /options\[0\] has no "emoji"/);
   // 0 only for a field that isn't required (Discord refuses min 0 on a required one).
   assert.match(problem(form({ id: "a", label: "A", type: "userSelect", min: 0 })), /min must be an integer from 1 to 25 \(0 only when it isn't required\)/);
   assert.equal(problem(form({ id: "a", label: "A", type: "userSelect", min: 0, required: false })), "");

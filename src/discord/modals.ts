@@ -10,27 +10,28 @@
 import type { Attachment, BotManifest, BotModal, InteractionEvent } from "../types.ts";
 import { ComponentType, Limits, ResponseType, type RawComponent, type RawResolved } from "./api.ts";
 import { FILE_TYPE, readResolved } from "./commands.ts";
-import { PICKER_SELECTS, ValidationError, array, bool, object, onlyFields, optStr, parseCustomId, pickerSelect, range, str } from "./validate.ts";
+import { PICKER_SELECTS, ValidationError, array, bool, object, onlyFields, optStr, parseCustomId, parseEmoji, pickerSelect, range, str } from "./validate.ts";
 
 const FIELD_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const BASE = ["type", "id", "label", "description"];
 
-/** A field's choices: a select's (25), a radio group's (2-10) or a checkbox group's (1-10), values used once. */
-function options(value: unknown, at: string, least: number, most: number): Array<Record<string, unknown>> {
+/** A field's choices: a select's (25; takes `emoji`), a radio group's (2-10) or a checkbox group's (1-10), values used once. */
+function options(value: unknown, at: string, least: number, most: number, { emoji = false } = {}): Array<Record<string, unknown>> {
   const list = array(value, `${at}.options`, most);
   if (list.length < least) throw new ValidationError(`${at}.options needs at least ${least}`);
   const values = new Set<string>();
   return list.map((entry, i) => {
     const where = `${at}.options[${i}]`;
     const option = object(entry, where);
-    onlyFields(option, where, ["label", "value", "description", "default"]);
+    onlyFields(option, where, emoji ? ["label", "value", "description", "default", "emoji"] : ["label", "value", "description", "default"]);
     const optionValue = str(option.value, `${where}.value`, Limits.selectOptionText);
     if (values.has(optionValue)) throw new ValidationError(`${at}.options: the value "${optionValue}" is used twice`);
     values.add(optionValue);
     const description = optStr(option.description, `${where}.description`, Limits.selectOptionText);
+    const parsedEmoji = emoji && option.emoji !== undefined ? parseEmoji(option.emoji, `${where}.emoji`) : undefined;
     return {
       label: str(option.label, `${where}.label`, Limits.selectOptionText), value: optionValue,
-      ...(description ? { description } : {}), ...(bool(option.default, `${where}.default`) ? { default: true } : {}),
+      ...(description ? { description } : {}), ...(parsedEmoji ? { emoji: parsedEmoji } : {}), ...(bool(option.default, `${where}.default`) ? { default: true } : {}),
     };
   });
 }
@@ -68,7 +69,7 @@ function field(value: unknown, at: string, ids: Set<string>): Record<string, unk
     }
     case "select": {
       onlyFields(item, at, [...BASE, "options", "placeholder", "min", "max", "required"]);
-      const choices = options(item.options, at, 1, Limits.selectOptions);
+      const choices = options(item.options, at, 1, Limits.selectOptions, { emoji: true });
       const { min, max } = range(item, at, choices.length, true);
       const placeholder = optStr(item.placeholder, `${at}.placeholder`, Limits.selectPlaceholder);
       input = { type: ComponentType.STRING_SELECT, custom_id: id, options: choices, min_values: min, max_values: max, required: required ?? true, ...(placeholder ? { placeholder } : {}) };

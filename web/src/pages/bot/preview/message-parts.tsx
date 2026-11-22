@@ -153,11 +153,29 @@ export function ComponentsView({ rows, onClick, disabled, flush }: {
   );
 }
 
+/** A Discord emoji: Unicode ("📁") or a custom server emoji (`<:name:id>` / `<a:name:id>`). */
+export function EmojiView({ emoji }: { emoji: string }) {
+  const custom = /^<(a?):([A-Za-z0-9_]{2,32}):(\d{15,21})>$/.exec(emoji.trim());
+  if (custom) {
+    const [, animated, name, id] = custom;
+    return (
+      <img
+        src={`https://cdn.discordapp.com/emojis/${id}.${animated === "a" ? "gif" : "webp"}?size=48`}
+        alt={`:${name}:`}
+        aria-hidden
+        referrerPolicy="no-referrer"
+        className="inline-block size-4 shrink-0 object-contain"
+      />
+    );
+  }
+  return <span aria-hidden className="shrink-0">{emoji}</span>;
+}
+
 export function ButtonView({ button, onClick, disabled }: { button: MessageButton; onClick: ComponentClick; disabled?: boolean }) {
   const style = buttonStyles[button.url ? "link" : (button.style ?? "secondary")];
   const content = (
     <>
-      {button.emoji ? <span aria-hidden>{button.emoji}</span> : null}
+      {button.emoji ? <EmojiView emoji={button.emoji} /> : null}
       {button.label}
       {button.url ? <ExternalLink className="size-3.5" /> : null}
     </>
@@ -174,14 +192,24 @@ export function ButtonView({ button, onClick, disabled }: { button: MessageButto
 
 function SelectView({ select, onClick, disabled }: { select: MessageSelect; onClick: ComponentClick; disabled?: boolean }) {
   const { t: translateMessage } = useMessageTranslation();
+  const defaultValue = select.options.find((option) => option.default)?.value;
   return (
-    <Select disabled={disabled} onValueChange={(value) => onClick(select.customId, select.options.find((option) => option.value === value)?.label ?? value, [value])}>
+    <Select
+      defaultValue={defaultValue}
+      disabled={disabled || select.disabled}
+      onValueChange={(value) => onClick(select.customId, select.options.find((option) => option.value === value)?.label ?? value, [value], select.modal)}
+    >
       <SelectTrigger className="w-full max-w-[400px] rounded-[4px] border-none bg-dc-input text-dc-text">
         <SelectValue placeholder={select.placeholder ?? translateMessage("Make a selection")} />
       </SelectTrigger>
       <SelectContent>
         {select.options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+          <SelectItem key={option.value} value={option.value}>
+            <span className="inline-flex items-center gap-1.5">
+              {option.emoji ? <EmojiView emoji={option.emoji} /> : null}
+              <span>{option.label}</span>
+            </span>
+          </SelectItem>
         ))}
       </SelectContent>
     </Select>
