@@ -383,18 +383,26 @@ export class CamelRunAi implements Ai {
     if (wallet.since !== undefined) await noteCreditRefusal(this.options.db, wallet.bot, wallet.since, error);
   }
 
-  /** `ctx.transcribe`: camelRun's transcription (`transcriptions.create`) of an attachment's URL, its cost on the bot's day. */
+  /** `ctx.transcribe`: camelRun's transcription (v2 `/v2/transcriptions`, or legacy v1 when v2Tenant is absent), its cost on the bot's day. */
   async transcribe(payer: AiPayer, audio: AudioInput, options: TranscribeOptions = {}): Promise<Transcript> {
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
     this.outOfCredit(wallet);
-    let result;
+    let result: { text: string; language?: string | null; durationSeconds: number; costUsd?: number };
     try {
       await wallet.admit();
-      result = await this.agents.transcriptions.create({
-        ...(audio.data ? { file: audio.data } : { url: audio.url }), context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
-        ...(options.language ? { language: options.language } : {}), ...(options.prompt ? { prompt: options.prompt } : {}),
-      });
+      if (this.options.v2Tenant) {
+        result = await this.v2Transcribe(audio, {
+          ...(options.language ? { language: options.language } : {}),
+          ...(options.prompt ? { prompt: options.prompt } : {}),
+          signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+        });
+      } else {
+        result = await this.agents.transcriptions.create({
+          ...(audio.data ? { file: audio.data } : { url: audio.url }), context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+          ...(options.language ? { language: options.language } : {}), ...(options.prompt ? { prompt: options.prompt } : {}),
+        });
+      }
     } catch (error) {
       const { status, code } = error as { status?: number; code?: string };
       console.error(JSON.stringify({ type: "transcribe_failed", bot, status, code, error: (error as Error).message }));
@@ -418,10 +426,84 @@ export class CamelRunAi implements Ai {
    * neither the audio nor the transcript. The hint is the words of Discord that speech alone leaves open ("role", "roll").
    */
   async dictate(audio: Uint8Array, signal: AbortSignal): Promise<{ text: string; seconds: number }> {
+    const combinedSignal = AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)]);
+    if (this.options.v2Tenant) {
+      const { text, durationSeconds } = await this.v2Transcribe(
+        { data: audio, name: "dictation.wav", contentType: "audio/wav" },
+        { prompt: DICTATION_HINT, signal: combinedSignal },
+      );
+      return { text, seconds: durationSeconds };
+    }
     const { text, durationSeconds } = await this.agents.transcriptions.create({
-      file: audio, prompt: DICTATION_HINT, context: { dictation: true }, signal: AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)]),
+      file: audio, prompt: DICTATION_HINT, context: { dictation: true }, signal: combinedSignal,
     });
     return { text, seconds: durationSeconds };
+  }
+
+  private async v2Transcribe(
+    audio: AudioInput,
+    options: { language?: string; prompt?: string; signal: AbortSignal },
+  ): Promise<{ text: string; language: string | null; durationSeconds: number; costUsd: number }> {
+    const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+    const doFetch = this.options.fetch ?? globalThis.fetch;
+    let bytes: Uint8Array;
+    let contentType = audio.contentType?.split(";")[0]?.trim() || "";
+    let filename = audio.name?.trim() || "";
+    if (audio.data) {
+      if (audio.data.byteLength > MAX_AUDIO_BYTES) throw new AgentError("Audio file is over 25 MiB", 413);
+      bytes = audio.data;
+    } else if (audio.url) {
+      const fetched = await doFetch(audio.url, {
+        redirect: "error",
+        signal: AbortSignal.any([options.signal, AbortSignal.timeout(30_000)]),
+      });
+      if (!fetched.ok) throw new AgentError(`Could not fetch audio URL (HTTP ${fetched.status})`, 400);
+      bytes = await readBoundedBytesWithStatus(fetched, MAX_AUDIO_BYTES, "Audio file is over 25 MiB", 413);
+      if (!contentType) contentType = fetched.headers.get("content-type")?.split(";")[0]?.trim() || "";
+      if (!filename) {
+        try { filename = decodeURIComponent(new URL(audio.url).pathname.split("/").pop() ?? ""); } catch {}
+      }
+    } else {
+      throw new AgentError("Audio requires bytes or a URL", 400);
+    }
+    if (!filename) {
+      filename = contentType.includes("wav") ? "audio.wav"
+        : contentType.includes("mpeg") || contentType.includes("mp3") ? "audio.mp3"
+        : contentType.includes("webm") ? "audio.webm"
+        : "audio.ogg";
+    }
+    const form = new FormData();
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    form.append("file", new Blob([copy], { type: contentType || "application/octet-stream" }), filename);
+    if (options.language) form.append("language", options.language);
+    if (options.prompt) form.append("prompt", options.prompt);
+    const response = await doFetch(`${BUILDER_V2_RUNTIME}/transcriptions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${this.options.v2Tenant!.apiKey}` },
+      body: form,
+      signal: options.signal,
+      redirect: "error",
+    });
+    const body = await response.json().catch(() => null) as {
+      text?: string; language?: string | null; durationSeconds?: number; costUsd?: number;
+      error?: { code?: string; message?: string } | string; code?: string;
+    } | null;
+    if (!response.ok || typeof body?.text !== "string") {
+      const errObj = body?.error && typeof body.error === "object" ? body.error : null;
+      const message = typeof errObj?.message === "string" ? errObj.message
+        : typeof body?.error === "string" ? body.error
+        : `HTTP ${response.status}`;
+      const code = typeof errObj?.code === "string" ? errObj.code
+        : typeof body?.code === "string" ? body.code : undefined;
+      throw Object.assign(new AgentError(message, response.status), code ? { code } : {});
+    }
+    return {
+      text: body.text,
+      language: body.language ?? null,
+      durationSeconds: Number(body.durationSeconds ?? 0),
+      costUsd: Number(body.costUsd ?? 0),
+    };
   }
 
   /**
@@ -456,17 +538,47 @@ export class CamelRunAi implements Ai {
     let v2ContentType = "image/png";
     try {
       await wallet.admit();
-      if (this.options.v2Tenant && !request.images?.length) {
+      if (this.options.v2Tenant) {
         const doFetch = this.options.fetch ?? globalThis.fetch;
+        const v2Images: Array<{ data: string; mediaType?: string }> = [];
+        if (request.images?.length) {
+          const MAX_EDIT_IMAGE_BYTES = 25 * 1024 * 1024;
+          for (const image of request.images) {
+            if ("data" in image) {
+              if (image.data.byteLength > MAX_EDIT_IMAGE_BYTES) throw new AgentError("Image to edit is over 25 MiB", 413);
+              v2Images.push({
+                data: Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength).toString("base64"),
+                ...(image.contentType ? { mediaType: image.contentType } : {}),
+              });
+            } else {
+              const fetched = await doFetch(image.url, { redirect: "error", signal: AbortSignal.timeout(30_000) });
+              if (!fetched.ok) throw new AgentError(`Could not fetch image URL (HTTP ${fetched.status})`, 400);
+              const bytes = await readBoundedBytesWithStatus(fetched, MAX_EDIT_IMAGE_BYTES, "Image to edit is over 25 MiB", 413);
+              const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim() || undefined;
+              v2Images.push({ data: bytes.toString("base64"), ...(mediaType ? { mediaType } : {}) });
+            }
+          }
+        }
         const genRes = await doFetch(`${BUILDER_V2_RUNTIME}/images`, {
           method: "POST",
           headers: { Authorization: `Bearer ${this.options.v2Tenant.apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt: request.prompt, ...(request.size ? { size: request.size } : {}) }),
+          body: JSON.stringify({
+            prompt: request.prompt,
+            ...(request.size ? { size: request.size } : {}),
+            ...(request.quality ? { quality: request.quality } : {}),
+            ...(v2Images.length ? { images: v2Images } : {}),
+          }),
           signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
         });
-        const genJson = await genRes.json().catch(() => null) as { id?: string; contentType?: string; costUsd?: number; error?: { code?: string; message?: string } } | null;
+        const genJson = await genRes.json().catch(() => null) as { id?: string; contentType?: string; costUsd?: number; error?: { code?: string; message?: string } | string; code?: string } | null;
         if (!genRes.ok || !genJson?.id) {
-          throw Object.assign(new AgentError(genJson?.error?.message ?? `HTTP ${genRes.status}`, genRes.status), genJson?.error?.code ? { code: genJson.error.code } : {});
+          const errObj = genJson?.error && typeof genJson.error === "object" ? genJson.error : null;
+          const msg = typeof errObj?.message === "string" ? errObj.message
+            : typeof genJson?.error === "string" ? genJson.error
+            : `HTTP ${genRes.status}`;
+          const code = typeof errObj?.code === "string" ? errObj.code
+            : typeof genJson?.code === "string" ? genJson.code : undefined;
+          throw Object.assign(new AgentError(msg, genRes.status), code ? { code } : {});
         }
         const imgRes = await doFetch(`${BUILDER_V2_RUNTIME}/images/${encodeURIComponent(genJson.id)}`, {
           headers: { Authorization: `Bearer ${this.options.v2Tenant.apiKey}` },
@@ -832,6 +944,30 @@ export class CamelRunAi implements Ai {
     }
     return { text: run.text ?? "", ...(request.json ? { json: run.output } : {}) };
   }
+}
+
+/** Read a fetch Response body up to `maxBytes`, aborting early if exceeded (throws AgentError with HTTP status). */
+async function readBoundedBytesWithStatus(response: Response, maxBytes: number, tooLargeMessage: string, status: number): Promise<Buffer> {
+  if (!response.body) {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw new AgentError(tooLargeMessage, status);
+    return bytes;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) throw new AgentError(tooLargeMessage, status);
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return Buffer.concat(chunks, size);
 }
 
 /** Read a fetch Response body up to `maxBytes`, aborting early if exceeded. */

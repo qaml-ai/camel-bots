@@ -931,7 +931,7 @@ export class Builder {
     const canary = this.v2ByAgent.get(agent);
     if (canary) return canary;
     const { rows: [row] } = await this.config.db.query<BuilderRoute & { owner: string }>(
-      "select owner, runtime, agent, v2_agent from builder_agents where agent = $1 and runtime = 'v2' and v2_agent is not null", [agent],
+      "select owner, runtime, agent, v2_agent from builder_agents where agent = $1 and runtime = 'v2' and v2_agent is not null or (v2_agent = $1 and runtime = 'v2')", [agent],
     );
     return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits) : undefined;
   }
@@ -1677,12 +1677,18 @@ export class Builder {
         const genRes = await doFetch(`${BUILDER_V2_RUNTIME}/images`, {
           method: "POST",
           headers: { authorization: `Bearer ${this.config.v2Tenant.apiKey}`, "content-type": "application/json" },
-          body: JSON.stringify({ prompt: args.prompt, size: DRAW_SIZES[args.kind] }),
+          body: JSON.stringify({ prompt: args.prompt, size: DRAW_SIZES[args.kind], quality: args.quality }),
           signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
         });
-        const genJson = await genRes.json().catch(() => null) as { id?: string; url?: string; contentType?: string; costUsd?: number; error?: { code?: string; message?: string } } | null;
+        const genJson = await genRes.json().catch(() => null) as { id?: string; url?: string; contentType?: string; costUsd?: number; error?: { code?: string; message?: string } | string; code?: string } | null;
         if (!genRes.ok || !genJson?.id) {
-          throw Object.assign(new Error(genJson?.error?.message ?? `CamelRun v2 answered ${genRes.status}`), { status: genRes.status, code: genJson?.error?.code });
+          const errObj = genJson?.error && typeof genJson.error === "object" ? genJson.error : null;
+          const msg = typeof errObj?.message === "string" ? errObj.message
+            : typeof genJson?.error === "string" ? genJson.error
+            : `CamelRun v2 answered ${genRes.status}`;
+          const code = typeof errObj?.code === "string" ? errObj.code
+            : typeof genJson?.code === "string" ? genJson.code : undefined;
+          throw Object.assign(new Error(msg), { status: genRes.status, ...(code ? { code } : {}) });
         }
         const imgRes = await doFetch(`${BUILDER_V2_RUNTIME}/images/${encodeURIComponent(genJson.id)}`, {
           headers: { authorization: `Bearer ${this.config.v2Tenant.apiKey}` },
@@ -2027,8 +2033,8 @@ export class Builder {
       const model = this.config.v2Model ?? this.config.model;
       if (!model) return true;
       try {
-        const models = await this.v2CatalogCall<Array<{ id?: string; input?: string[] }>>(`/models?provider=${encodeURIComponent(model.split("/")[0]!)}`);
-        const found = Array.isArray(models) ? models.find(entry => entry.id === model) : undefined;
+        const models = await this.v2CatalogModels<{ id?: string; input?: string[] }>(`/models?provider=${encodeURIComponent(model.split("/")[0]!)}`);
+        const found = models.find(entry => entry.id === model);
         return found?.input ? found.input.includes("image") : true;
       } catch (error) {
         console.error(JSON.stringify({ type: "builder_models_unread", error: (error as Error).message }));
@@ -2047,16 +2053,21 @@ export class Builder {
     return this.looker ??= (async () => {
       if (this.config.visionModel) return this.config.visionModel;
       try {
-        const models = await this.v2CatalogCall<Array<{ id?: string; input?: string[]; cost?: { input?: number; output?: number } }>>("/models?available=true");
+        const models = await this.v2CatalogModels<{ id?: string; input?: string[]; cost?: { input?: number; output?: number } }>("/models?available=true");
         const price = (model: { cost?: { input?: number; output?: number } }) => (model.cost?.input ?? Infinity) + (model.cost?.output ?? 0);
-        const seeing = (Array.isArray(models) ? models : []).filter(model => typeof model.id === "string" && model.input?.includes("image")).sort((a, b) => price(a) - price(b));
-        return seeing[0]?.id ?? null;
+        const seeing = models.filter(model => typeof model.id === "string" && model.input?.includes("image")).sort((a, b) => price(a) - price(b));
+        return seeing[0]?.id ?? (this.config.v2Tenant ? (this.config.v2Model ?? "azure/gpt-6.1-terra") : null);
       } catch (error) {
         console.error(JSON.stringify({ type: "builder_models_unread", error: (error as Error).message }));
         this.looker = undefined;
         return null;
       }
     })();
+  }
+
+  private async v2CatalogModels<T>(path: string): Promise<T[]> {
+    const res = await this.v2CatalogCall<T[] | { models?: T[] }>(path);
+    return Array.isArray(res) ? res : Array.isArray(res?.models) ? res.models : [];
   }
 
   private async v2CatalogCall<T>(path: string): Promise<T> {
@@ -2084,19 +2095,75 @@ export class Builder {
     const model = await this.describer();
     if (!model) return null;
     const { db } = this.config;
+    if (this.config.credits.isLocal) {
+      const refused = await this.config.credits.refusal(owner, BUILDER_BUCKET);
+      if (refused) return null;
+    }
     // camelRun keeps the day (and refuses the run past it).
     try {
-      const run = await this.agents.run({
-        input: DESCRIBE_PROMPT, files: [{ ...("data" in picture ? { data: picture.data } : { url: picture.url }), name: picture.name, contentType: picture.contentType }],
-        model, codeMode: false, spendLimit: { usd: PICTURE_LIMITS.usd }, runLimits: { maxSeconds: PICTURE_LIMITS.seconds }, throwOnError: false, ...DATA_POLICY,
-        subject: owner, bucket: BUILDER_BUCKET,
-        signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
-      });
+      let run: { text?: string | null; usage?: { costUsd?: number } | null; error?: { code?: string; message?: string } | null };
+      if (this.config.v2Tenant) {
+        const doFetch = this.config.camelRun.fetch ?? fetch;
+        let bytes: Uint8Array;
+        if ("data" in picture) {
+          bytes = picture.data;
+        } else {
+          const fetched = await doFetch(picture.url, { redirect: "error", signal: AbortSignal.timeout(15_000) });
+          if (!fetched.ok) return null;
+          bytes = new Uint8Array(await fetched.arrayBuffer());
+          if (bytes.byteLength > PICTURE_LIMITS.bytes) return null;
+        }
+        const response = await doFetch(`${BUILDER_V2_RUNTIME}/runs/text`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${this.config.v2Tenant.apiKey}`,
+            "content-type": "application/json",
+            "idempotency-key": crypto.randomUUID(),
+          },
+          body: JSON.stringify({
+            input: DESCRIBE_PROMPT,
+            model: model || this.config.v2Model || "azure/gpt-6.1-terra",
+            timeoutMs: Math.min(60_000, PICTURE_LIMITS.seconds * 1000),
+            images: [{
+              mediaType: picture.contentType,
+              data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64"),
+            }],
+          }),
+          signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
+          redirect: "error",
+        });
+        const body = await response.json().catch(() => null) as {
+          text?: string | null;
+          usage?: { costUsd?: number } | null;
+          error?: { code?: string; message?: string } | string | null;
+        } | null;
+        if (!response.ok || !body) {
+          const errObj = body?.error && typeof body.error === "object" ? body.error : null;
+          throw new Error(typeof errObj?.message === "string" ? errObj.message : typeof body?.error === "string" ? body.error : `HTTP ${response.status}`);
+        }
+        run = {
+          text: body.text ?? "",
+          usage: body.usage ?? null,
+          error: body.error && typeof body.error === "object" ? body.error : typeof body.error === "string" ? { code: "run_error", message: body.error } : null,
+        };
+      } else {
+        run = await this.agents.run({
+          input: DESCRIBE_PROMPT, files: [{ ...("data" in picture ? { data: picture.data } : { url: picture.url }), name: picture.name, contentType: picture.contentType }],
+          model, codeMode: false, spendLimit: { usd: PICTURE_LIMITS.usd }, runLimits: { maxSeconds: PICTURE_LIMITS.seconds }, throwOnError: false, ...DATA_POLICY,
+          subject: owner, bucket: BUILDER_BUCKET,
+          signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
+        });
+      }
       const cost = Number(run.usage?.costUsd ?? 0);
       if (cost > 0) {
         await db.query(`
           insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
           on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [owner, cost]);
+        if (this.config.credits.isLocal) {
+          await this.config.credits.debit(owner, BUILDER_BUCKET, cost, undefined, { call: "describe_picture" }).catch(error => {
+            console.error(JSON.stringify({ type: "local_credit_describe_debit_failed", owner, cost, error: clipError(error, 200) }));
+          });
+        }
       }
       if (run.error || !run.text?.trim()) {
         console.error(JSON.stringify({ type: "builder_picture_undescribed", owner, error: run.error?.code ?? "empty" }));
@@ -3049,6 +3116,7 @@ export class Builder {
         const prompt = await v2.promptTextOfRun(request, AbortSignal.timeout(INPUTS_CALL_MS));
         return personWords(prompt);
       }
+      if (this.config.v2Tenant) return null;
       const read = (id: string) => this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/requests/${encodeURIComponent(id)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run") as Promise<RequestRecord>;
       let record = await read(request);
       for (let hops = 0; record.prompt === undefined && record.suspension && hops < 5; hops++) record = await read(record.suspension);

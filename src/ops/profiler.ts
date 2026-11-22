@@ -6,6 +6,7 @@ import type { Claim, Ownership } from "../storage/index.ts";
 import { LEGACY_TEMPLATE_HASH, TEMPLATE_HASH } from "../api/bots.ts";
 import { containsToken } from "../discord/apps.ts";
 import { CamelRun, type CamelRunModel } from "../app/camelrun.ts";
+import { BUILDER_V2_RUNTIME, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, opsEvent } from "./events.ts";
 import { TEAM_SQL } from "./queries.ts";
@@ -497,6 +498,8 @@ export interface ProfilerOptions extends ProfilerSettings {
   url: string;
   apiKey: string;
   fetch?: typeof globalThis.fetch;
+  /** CamelRun v2 tenant credentials: routes model listing and profiling runs to /v2/models and /v2/runs. */
+  v2?: BuilderV2Tenant | { url?: string; apiKey: string };
   intervalMs?: number;
   perRound?: number;
   /** The clock, in ms (tests move it). */
@@ -534,7 +537,7 @@ export class BotProfiler {
     this.options = options;
     const camelRun = { apiKey: options.apiKey, url: options.url, ...(options.fetch ? { fetch: options.fetch } : {}) };
     this.agents = new Agents(camelRun);
-    this.camelRun = new CamelRun(camelRun);
+    this.camelRun = new CamelRun({ ...camelRun, ...(options.v2 ? { v2: options.v2 } : {}) });
   }
 
   /** The month's cap: one that isn't a number of dollars is none at all (fails closed). */
@@ -702,16 +705,61 @@ export class BotProfiler {
    */
   private async ask(due: Due, model: CamelRunModel, plan: RunPlan, signal: AbortSignal): Promise<{ outcome: Outcome; stop: boolean }> {
     const { runSeconds, maxOutputTokens, retentionSeconds } = PROFILER_LIMITS;
-    let run;
+    let run: { text?: string | null; output?: unknown; usage?: { costUsd?: number; subagentCostUsd?: number } | null; error?: { code: string; message: string } | null };
     try {
-      run = await this.agents.run({
-        input: profileInput(due, due.hash, plan.budget), instructions: INSTRUCTIONS, model: model.id, output: ANSWER_SCHEMA,
-        codeMode: false, fileTools: false, thinkingLevel: model.reasoning === false ? "off" : "low",
-        maxOutputTokens: Math.min(maxOutputTokens, model.maxTokens ?? maxOutputTokens), spendLimit: { usd: plan.spendUsd }, runLimits: { maxSeconds: runSeconds },
-        // camelRun's run ids are [A-Za-z0-9_-]{1,80}: the same bot and inputs are the same run, never a second one.
-        idempotencyKey: `profile-${due.bot}-${due.hash.slice(0, 48)}`, retentionSeconds, name: "camelBots bot profiler", ...DATA_POLICY,
-        throwOnError: false, signal: AbortSignal.any([signal, AbortSignal.timeout((runSeconds + 20) * 1000)]),
-      });
+      if (this.options.v2) {
+        const raw = "url" in this.options.v2 && this.options.v2.url ? this.options.v2.url.replace(/\/+$/, "") : BUILDER_V2_RUNTIME;
+        const base = raw.endsWith("/v2") ? raw : `${raw}/v2`;
+        const response = await (this.options.fetch ?? fetch)(`${base}/runs`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${this.options.v2.apiKey}`,
+            "content-type": "application/json",
+            "idempotency-key": `profile-${due.bot}-${due.hash.slice(0, 48)}`,
+          },
+          body: JSON.stringify({
+            input: profileInput(due, due.hash, plan.budget),
+            instructions: INSTRUCTIONS,
+            model: model.id,
+            outputSchema: ANSWER_SCHEMA,
+          }),
+          signal: AbortSignal.any([signal, AbortSignal.timeout((runSeconds + 20) * 1000)]),
+          redirect: "error",
+        });
+        const body = await response.json().catch(() => null) as {
+          text?: string | null;
+          output?: unknown;
+          usage?: { costUsd?: number } | null;
+          error?: { code?: string; message?: string } | string | null;
+        } | null;
+        if (!response.ok || !body) {
+          const errObj = body?.error && typeof body.error === "object" ? body.error : null;
+          const msg = typeof errObj?.message === "string" ? errObj.message
+            : typeof body?.error === "string" ? body.error
+            : `HTTP ${response.status}`;
+          throw Object.assign(new Error(msg), { status: response.status });
+        }
+        const errObj = body.error && typeof body.error === "object" ? body.error : null;
+        run = {
+          text: body.text ?? "",
+          output: body.output,
+          usage: body.usage ?? null,
+          error: errObj && typeof errObj.code === "string"
+            ? { code: errObj.code, message: String(errObj.message ?? "") }
+            : typeof body.error === "string"
+              ? { code: "run_error", message: body.error }
+              : null,
+        };
+      } else {
+        run = await this.agents.run({
+          input: profileInput(due, due.hash, plan.budget), instructions: INSTRUCTIONS, model: model.id, output: ANSWER_SCHEMA,
+          codeMode: false, fileTools: false, thinkingLevel: model.reasoning === false ? "off" : "low",
+          maxOutputTokens: Math.min(maxOutputTokens, model.maxTokens ?? maxOutputTokens), spendLimit: { usd: plan.spendUsd }, runLimits: { maxSeconds: runSeconds },
+          // camelRun's run ids are [A-Za-z0-9_-]{1,80}: the same bot and inputs are the same run, never a second one.
+          idempotencyKey: `profile-${due.bot}-${due.hash.slice(0, 48)}`, retentionSeconds, name: "camelBots bot profiler", ...DATA_POLICY,
+          throwOnError: false, signal: AbortSignal.any([signal, AbortSignal.timeout((runSeconds + 20) * 1000)]),
+        });
+      }
     } catch (error) {
       const status = (error as { status?: number }).status;
       console.error(JSON.stringify({ type: "bot_insight_failed", bot: due.bot, status, error: (error as Error).message }));

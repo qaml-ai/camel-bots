@@ -426,15 +426,18 @@ export class Drafts {
   async saved(bot: string): Promise<{ files: Record<string, string>; snapshot: string | null; commit?: string | null }> {
     const { rows: [row] } = await this.db.query<{ repo_id: string | null; draft_volume: string | null; saved_snapshot: string | null }>(
       "select repo_id, draft_volume, saved_snapshot from app_bots where bot = $1", [bot]);
-    if (this.v2 && row?.repo_id) {
+    if (this.v2) {
+      if (!row?.repo_id) return { files: { [ENTRY]: TEMPLATE }, snapshot: null, commit: null };
       const read = await reach(() => this.v2!.readAll(row.repo_id!));
       return { files: draftOfRepo(read.files, read.commit).files, snapshot: read.commit, commit: read.commit };
     }
-    if (this.v2 && !row?.draft_volume && !row?.saved_snapshot) {
-      return { files: { [ENTRY]: TEMPLATE }, snapshot: null, commit: null };
-    }
     if (!row?.saved_snapshot || !row.draft_volume) return { files: { [ENTRY]: TEMPLATE }, snapshot: null };
-    return { files: await this.snapshotFiles(row.draft_volume, row.saved_snapshot), snapshot: row.saved_snapshot };
+    try {
+      return { files: await this.snapshotFiles(row.draft_volume, row.saved_snapshot), snapshot: row.saved_snapshot };
+    } catch (error) {
+      if ((error as { status?: number }).status === 410) return { files: { [ENTRY]: TEMPLATE }, snapshot: null };
+      throw error;
+    }
   }
 
   /** A version's sources, from its immutable CamelFS commit SHA (or legacy pinned snapshot); null if not recorded. */
@@ -442,19 +445,31 @@ export class Drafts {
     const { rows: [row] } = await this.db.query<{ repo_id: string | null; commit_sha: string | null; draft_volume: string | null; snapshot: string | null }>(
       "select b.repo_id, v.commit_sha, b.draft_volume, v.snapshot from bot_versions v join app_bots b using (bot) where v.bot = $1 and v.version = $2", [bot, version]);
     if (!row) return null;
-    if (this.v2 && row.repo_id && row.commit_sha && !row.commit_sha.startsWith("snap_")) {
+    if (this.v2) {
+      const ref = row.commit_sha && !row.commit_sha.startsWith("snap_")
+        ? row.commit_sha
+        : row.snapshot && !row.snapshot.startsWith("snap_")
+          ? row.snapshot
+          : null;
+      if (!row.repo_id || !ref) return null;
       try {
-        const read = await reach(() => this.v2!.readAll(row.repo_id!, { at: row.commit_sha! }));
+        const read = await reach(() => this.v2!.readAll(row.repo_id!, { at: ref }));
         return draftOfRepo(read.files, read.commit).files;
       } catch (error) {
         const status = (error as { status?: number }).status;
-        if (status === 404 || (error instanceof Error && /not found in lineage/i.test(error.message))) {
+        if (status === 404 || status === 410 || (error instanceof Error && /not found in lineage/i.test(error.message))) {
           return null;
         }
         throw error;
       }
     }
-    return row.draft_volume && row.snapshot ? this.snapshotFiles(row.draft_volume, row.snapshot) : null;
+    if (!row.draft_volume || !row.snapshot) return null;
+    try {
+      return await this.snapshotFiles(row.draft_volume, row.snapshot);
+    } catch (error) {
+      if ((error as { status?: number }).status === 410) return null;
+      throw error;
+    }
   }
 
   /** Whether current HEAD (or saved snapshot) matches a released version's files. */
@@ -463,12 +478,18 @@ export class Drafts {
       select b.repo_id, v.commit_sha, b.draft_volume, b.saved_snapshot, v.snapshot
       from app_bots b join bot_versions v using (bot) where b.bot = $1 and v.version = $2`, [bot, version]);
     if (!row) return false;
-    if (this.v2 && row.repo_id && row.commit_sha) {
+    if (this.v2) {
+      const ref = row.commit_sha && !row.commit_sha.startsWith("snap_")
+        ? row.commit_sha
+        : row.snapshot && !row.snapshot.startsWith("snap_")
+          ? row.snapshot
+          : null;
+      if (!row.repo_id || !ref) return false;
       const [head, released] = await Promise.all([
         reach(() => this.v2!.ls(row.repo_id!, { recursive: true })),
-        reach(() => this.v2!.ls(row.repo_id!, { at: row.commit_sha!, recursive: true })),
+        reach(() => this.v2!.ls(row.repo_id!, { at: ref, recursive: true })),
       ]);
-      if (head.commit === row.commit_sha) return true;
+      if (head.commit === ref) return true;
       const toMap = (res: CamelFsLsResponse) => Object.fromEntries(
         res.entries.filter(e => e.type === "file").map(e => [e.path.replace(/^\/+/, ""), e.hash]),
       );
@@ -491,8 +512,14 @@ export class Drafts {
       where v.bot = $1 and v.version = any($2) and (v.commit_sha is not null or v.snapshot is not null)`, [bot, versions]);
     const listed = await Promise.all(rows.map(async row => {
       try {
-        if (this.v2 && row.repo_id && row.commit_sha) {
-          const ls = await reach(() => this.v2!.ls(row.repo_id!, { at: row.commit_sha!, recursive: true }));
+        if (this.v2) {
+          const ref = row.commit_sha && !row.commit_sha.startsWith("snap_")
+            ? row.commit_sha
+            : row.snapshot && !row.snapshot.startsWith("snap_")
+              ? row.snapshot
+              : null;
+          if (!row.repo_id || !ref) return null;
+          const ls = await reach(() => this.v2!.ls(row.repo_id!, { at: ref, recursive: true }));
           const paths: string[] = [];
           for (const entry of ls.entries) {
             if (entry.type !== "file") continue;
@@ -886,7 +913,7 @@ export class Drafts {
       await this.v2.deleteRepo(row.repo_id).catch((error: { status?: number }) => { if (error.status !== 404) throw error; });
     }
     if (row?.draft_volume && !row.repo_id) {
-      await this.runtime.volume(row.draft_volume).delete().catch((error: { status?: number }) => { if (error.status !== 404) throw error; });
+      await this.runtime.volume(row.draft_volume).delete().catch((error: { status?: number }) => { if (error.status !== 404 && error.status !== 410) throw error; });
     }
   }
 }

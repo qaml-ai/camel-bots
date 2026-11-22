@@ -1784,7 +1784,10 @@ export class Bots {
   async changes(bot: string) {
     const [saved, live] = await Promise.all([this.sources(bot), this.deps.db.query("select r.version, v.label from bot_releases r join bot_versions v using (bot, version) where r.bot = $1", [bot])]);
     const version: number | null = live.rows[0]?.version ?? null;
-    const before = version === null ? {} : Object.fromEntries(Object.entries((await this.deps.drafts.version(bot, version)) ?? {}).filter(([path]) => !path.endsWith(".md")));
+    const liveFiles = version === null
+      ? null
+      : await this.deps.drafts.version(bot, version).catch(error => (error as { status?: number }).status === 410 ? null : Promise.reject(error));
+    const before = Object.fromEntries(Object.entries(liveFiles ?? {}).filter(([path]) => !path.endsWith(".md")));
     const files: Array<{ path: string; change: "added" | "changed" | "removed" }> = [];
     for (const path of [...new Set([...Object.keys(saved), ...Object.keys(before)])].sort()) {
       if (!(path in before)) files.push({ path, change: "added" });

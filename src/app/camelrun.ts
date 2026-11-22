@@ -504,7 +504,8 @@ export class CamelRun {
 
   /** The catalog's models this tenant has a key for (`GET /v2/models?available=true` when v2 is configured). */
   async models(signal?: AbortSignal): Promise<CamelRunModel[]> {
-    return (await this.call<CamelRunModel[]>("GET", `${this.useV2 ? "/v2" : "/v1"}/models?available=true`, signal ? { signal } : {})) ?? [];
+    const res = await this.call<CamelRunModel[] | { models?: CamelRunModel[] }>("GET", `${this.useV2 ? "/v2" : "/v1"}/models?available=true`, signal ? { signal } : {});
+    return Array.isArray(res) ? res : Array.isArray(res?.models) ? res.models : [];
   }
 
   /** Stop the agent's running turn and queued runs (`POST /v2/agents/:id/abort` when v2 is configured). */
