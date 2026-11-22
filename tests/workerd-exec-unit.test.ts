@@ -1,0 +1,520 @@
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import { WebSocketServer, type WebSocket } from "ws";
+import { executeCode, type ToolBridge } from "../src/runtime/codemode.ts";
+import type { WireMessage } from "../src/runtime/rpc.ts";
+import {
+  WorkerdClient,
+  WorkerdExec,
+  WorkerdHttpError,
+  execWebSocketUrl,
+  safeWorkerdUrl,
+  shouldUseWorkerdForBot,
+  shouldUseWorkerdForLoadScript,
+  shouldUseWorkerdForPreview,
+  workerdSettings,
+} from "../src/runtime/workerd-exec.ts";
+
+interface MockWsServer {
+  url: string;
+  wss: WebSocketServer;
+  server: Server;
+  close(): Promise<void>;
+}
+
+async function startMockWsServer(
+  onConnection: (ws: WebSocket, req: IncomingMessage) => void,
+  options: { rejectUpgradeStatus?: number } = {},
+): Promise<MockWsServer> {
+  const server = createServer((_req, res) => {
+    res.writeHead(404);
+    res.end();
+  });
+  const wss = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (req, socket, head) => {
+    if (options.rejectUpgradeStatus) {
+      socket.write(`HTTP/1.1 ${options.rejectUpgradeStatus} Unauthorized\r\nConnection: close\r\n\r\n`);
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, ws => {
+      wss.emit("connection", ws, req);
+    });
+  });
+  wss.on("connection", onConnection);
+
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    wss,
+    server,
+    async close() {
+      for (const client of wss.clients) client.terminate();
+      await new Promise<void>(resolve => wss.close(() => resolve()));
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    },
+  };
+}
+
+describe("WorkerdExec", () => {
+  it("completes a full executeCode round-trip with tool calls, output events, and Bearer auth", async () => {
+    let seenAuth: string | undefined;
+    let seenPath: string | undefined;
+    let seenExecuteParams: Record<string, unknown> | undefined;
+
+    const mock = await startMockWsServer((ws, req) => {
+      seenAuth = req.headers.authorization;
+      seenPath = req.url;
+
+      let executeId: string | undefined;
+      ws.on("message", raw => {
+        const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+        if (msg.type === "request" && msg.method === "execute") {
+          executeId = msg.id;
+          seenExecuteParams = msg.params;
+          // Emit an output event, then call a host tool.
+          ws.send(JSON.stringify({ type: "event", event: { type: "output", text: "booting\n" } }));
+          ws.send(JSON.stringify({
+            type: "request",
+            id: "tool-1",
+            method: "tool",
+            params: { name: "add", args: { a: 2, b: 40 } },
+          }));
+        } else if (msg.type === "response" && msg.id === "tool-1") {
+          const sum = JSON.parse(msg.result as string) as { sum: number };
+          ws.send(JSON.stringify({ type: "event", event: { type: "output", text: `sum=${sum.sum}\n` } }));
+          ws.send(JSON.stringify({
+            type: "response",
+            id: executeId!,
+            result: {
+              output: ["booting\n", `sum=${sum.sum}\n`, JSON.stringify({ answer: sum.sum })],
+              truncated: false,
+              returned: { index: 2, json: true, truncated: false },
+              cpuMs: 7,
+            },
+          }));
+        }
+      });
+    });
+
+    const pool = new WorkerdExec({ url: mock.url, authToken: "top-secret-token" });
+    try {
+      const streamed: string[] = [];
+      const bridge: ToolBridge = {
+        names: ["add"],
+        async call(name, args) {
+          assert.equal(name, "add");
+          return { sum: Number(args.a) + Number(args.b) };
+        },
+      };
+
+      const result = await executeCode({
+        code: "return await tools.add({ a: 2, b: 40 });",
+        bridge,
+        pool,
+        timeoutMs: 5_000,
+        cpuMs: 1_000,
+        maxOutputCharacters: 4_096,
+        onEvent: event => streamed.push(event.text),
+      });
+
+      assert.equal(seenAuth, "Bearer top-secret-token");
+      assert.equal(seenPath, "/v1/exec");
+      assert.equal(seenExecuteParams?.code, "return await tools.add({ a: 2, b: 40 });");
+      assert.deepEqual(seenExecuteParams?.tools, ["add"]);
+      assert.equal(seenExecuteParams?.cpuMs, 1_000);
+      assert.equal(seenExecuteParams?.maxOutputCharacters, 4_096);
+      assert.deepEqual(streamed, ["booting\n", "sum=42\n"]);
+      assert.deepEqual(result, {
+        output: ["booting\n", "sum=42\n", "{\"answer\":42}"],
+        truncated: false,
+        returned: { index: 2, json: true, truncated: false },
+        cpuMs: 7,
+      });
+      assert.equal(pool.running, 0);
+      assert.equal(pool.queued, 0);
+    } finally {
+      pool.close();
+      await mock.close();
+    }
+  });
+
+  it("propagates execution errors returned by workerd", async () => {
+    const mock = await startMockWsServer(ws => {
+      ws.on("message", raw => {
+        const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+        if (msg.type === "request" && msg.method === "execute") {
+          ws.send(JSON.stringify({ type: "response", id: msg.id, error: "ReferenceError: boom is not defined" }));
+        }
+      });
+    });
+
+    const pool = new WorkerdExec({ url: mock.url });
+    try {
+      await assert.rejects(
+        executeCode({
+          code: "boom();",
+          bridge: { names: [], call: async () => null },
+          pool,
+          timeoutMs: 5_000,
+        }),
+        /ReferenceError: boom is not defined/,
+      );
+      assert.equal(pool.running, 0);
+    } finally {
+      pool.close();
+      await mock.close();
+    }
+  });
+
+  it("reports HTTP 401 upgrade rejection cleanly without leaking slots", async () => {
+    const mock = await startMockWsServer(() => {}, { rejectUpgradeStatus: 401 });
+    const pool = new WorkerdExec({ url: mock.url, authToken: "wrong-token" });
+    try {
+      await assert.rejects(
+        executeCode({
+          code: "1 + 1",
+          bridge: { names: [], call: async () => null },
+          pool,
+          timeoutMs: 5_000,
+        }),
+        /HTTP 401/,
+      );
+      assert.equal(pool.running, 0);
+      assert.equal(pool.queued, 0);
+    } finally {
+      pool.close();
+      await mock.close();
+    }
+  });
+
+  it("enforces max concurrency, preserves dispatched=false while queued, and cancels WS on end()", async () => {
+    const activeSockets: WebSocket[] = [];
+    let firstSocketClosed!: () => void;
+    const firstSocketClosedPromise = new Promise<void>(resolve => { firstSocketClosed = resolve; });
+
+    const mock = await startMockWsServer(ws => {
+      const idx = activeSockets.push(ws) - 1;
+      if (idx === 0) {
+        ws.on("close", () => firstSocketClosed());
+      }
+      ws.on("message", raw => {
+        const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+        if (msg.type === "request" && msg.method === "execute" && idx > 0) {
+          ws.send(JSON.stringify({
+            type: "response",
+            id: msg.id,
+            result: { output: [`ran-${idx}`], truncated: false, cpuMs: 1 },
+          }));
+        }
+      });
+    });
+
+    const pool = new WorkerdExec({ url: mock.url, max: 1 });
+    try {
+      // Guest 1 occupies the single slot and never responds until cancelled.
+      const g1 = pool.open();
+      assert.equal(g1.dispatched, true);
+      assert.equal(pool.running, 1);
+      assert.equal(pool.queued, 0);
+
+      // Guest 2 queues behind Guest 1 with dispatched = false.
+      const g2 = pool.open();
+      assert.equal(g2.dispatched, false);
+      assert.equal(pool.running, 1);
+      assert.equal(pool.queued, 1);
+
+      // Wait until Guest 1's WS connects to the mock server.
+      while (activeSockets.length < 1) await new Promise(r => setTimeout(r, 10));
+
+      // A third execution via executeCode times out while waiting in queue and reports the queue timeout message.
+      await assert.rejects(
+        executeCode({
+          code: "queued()",
+          bridge: { names: [], call: async () => null },
+          pool,
+          timeoutMs: 60,
+        }),
+        /waiting for a sandbox worker/,
+      );
+      assert.equal(pool.queued, 1);
+
+      // Cancelling Guest 1 closes the server WS and immediately admits Guest 2.
+      g1.end();
+      await firstSocketClosedPromise;
+      assert.equal(g2.dispatched, true);
+      assert.equal(pool.running, 1);
+      assert.equal(pool.queued, 0);
+
+      // Ending Guest 2 frees the slot for another executeCode call.
+      g2.end();
+      assert.equal(pool.running, 0);
+
+      const res = await executeCode({
+        code: "second()",
+        bridge: { names: [], call: async () => null },
+        pool,
+        timeoutMs: 5_000,
+      });
+      assert.deepEqual(res.output, ["ran-2"]);
+      assert.equal(pool.running, 0);
+    } finally {
+      pool.close();
+      await mock.close();
+    }
+  });
+
+  it("constructs scoped query parameters and shares the parent concurrency pool", async () => {
+    const seenUrls: string[] = [];
+    const mock = await startMockWsServer((ws, req) => {
+      seenUrls.push(req.url ?? "");
+      ws.on("message", raw => {
+        const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+        if (msg.type === "request" && msg.method === "execute") {
+          ws.send(JSON.stringify({
+            type: "response",
+            id: msg.id,
+            result: { output: ["ok"], truncated: false },
+          }));
+        }
+      });
+    });
+
+    assert.equal(
+      execWebSocketUrl("https://exec.internal:8443/base/", { shard: "bot:abc", nativeSql: true, readOnly: true }),
+      "wss://exec.internal:8443/base/v1/exec?shard=bot%3Aabc&nativeSql=1&readOnly=1",
+    );
+
+    const parent = new WorkerdExec({ url: mock.url, max: 1 });
+    const scoped = parent.scoped({ shard: "bot:123", nativeSql: true, readOnly: true });
+    try {
+      // Hold parent slot, verify scoped guest queues on the same pool.
+      const held = parent.open();
+      assert.equal(held.dispatched, true);
+      assert.equal(parent.running, 1);
+
+      const pendingScoped = executeCode({
+        code: "scoped()",
+        bridge: { names: [], call: async () => null },
+        pool: scoped,
+        timeoutMs: 5_000,
+      });
+      assert.equal(parent.queued, 1);
+
+      held.end();
+      const result = await pendingScoped;
+      assert.deepEqual(result.output, ["ok"]);
+      assert.equal(seenUrls.at(-1), "/v1/exec?shard=bot%3A123&nativeSql=1&readOnly=1");
+      assert.equal(parent.running, 0);
+      assert.equal(parent.queued, 0);
+    } finally {
+      parent.close();
+      await mock.close();
+    }
+  });
+
+  it("aborts both active and queued executions cleanly on close()", async () => {
+    const mock = await startMockWsServer(() => {
+      // Intentionally never answers.
+    });
+    const pool = new WorkerdExec({ url: mock.url, max: 1 });
+    try {
+      const active = executeCode({
+        code: "hang1()",
+        bridge: { names: [], call: async () => null },
+        pool,
+        timeoutMs: 10_000,
+      });
+      const queued = executeCode({
+        code: "hang2()",
+        bridge: { names: [], call: async () => null },
+        pool,
+        timeoutMs: 10_000,
+      });
+
+      assert.equal(pool.running, 1);
+      assert.equal(pool.queued, 1);
+
+      pool.close();
+
+      await assert.rejects(active, /Workerd executor closed/);
+      await assert.rejects(queued, /Workerd executor closed/);
+      assert.equal(pool.running, 0);
+      assert.equal(pool.queued, 0);
+    } finally {
+      await mock.close();
+    }
+  });
+});
+
+describe("workerdSettings and canary routing", () => {
+  it("keeps every flag safely OFF when WORKERD_URL is unset", () => {
+    const empty = workerdSettings({});
+    assert.equal(empty.url, undefined);
+    assert.equal(empty.authToken, undefined);
+    assert.equal(empty.max, 128);
+    assert.equal(empty.loadScript, false);
+    assert.equal(empty.previews, false);
+    assert.deepEqual([...(empty.bots as Set<string>)], []);
+
+    // Even if rollout flags are set in env, missing WORKERD_URL disables everything.
+    const noUrl = workerdSettings({
+      WORKERD_AUTH_TOKEN: "secret",
+      WORKERD_EXEC_LOAD_SCRIPT: "true",
+      WORKERD_EXEC_PREVIEWS: "1",
+      WORKERD_EXEC_BOTS: "*",
+    });
+    assert.equal(noUrl.url, undefined);
+    assert.equal(noUrl.loadScript, false);
+    assert.equal(noUrl.previews, false);
+    assert.equal(shouldUseWorkerdForBot(noUrl, "bot-1"), false);
+    assert.equal(shouldUseWorkerdForPreview(noUrl, "bot-1"), false);
+    assert.equal(shouldUseWorkerdForLoadScript(noUrl), false);
+  });
+
+  it("parses env vars and evaluates bot, preview, and loadScript routing correctly", () => {
+    const partial = workerdSettings({
+      WORKERD_URL: "http://workerd.internal:8787",
+      WORKERD_AUTH_TOKEN: "tok-123",
+      WORKERD_MAX_CONCURRENT: "64",
+      WORKERD_EXEC_LOAD_SCRIPT: "on",
+      WORKERD_EXEC_PREVIEWS: "off",
+      WORKERD_EXEC_BOTS: "bot-a, bot-b , ",
+    });
+
+    assert.equal(partial.url, "http://workerd.internal:8787");
+    assert.equal(partial.authToken, "tok-123");
+    assert.equal(partial.max, 64);
+    assert.equal(partial.loadScript, true);
+    assert.equal(partial.previews, false);
+    assert.equal(shouldUseWorkerdForLoadScript(partial), true);
+    assert.equal(shouldUseWorkerdForBot(partial, "bot-a"), true);
+    assert.equal(shouldUseWorkerdForBot(partial, "bot-b"), true);
+    assert.equal(shouldUseWorkerdForBot(partial, "bot-c"), false);
+    // Preview follows bot allowlist when previews=false.
+    assert.equal(shouldUseWorkerdForPreview(partial, "bot-a"), true);
+    assert.equal(shouldUseWorkerdForPreview(partial, "bot-c"), false);
+
+    // Previews=true covers all bots' previews without turning on live events for non-canary bots.
+    const previewsOnly = workerdSettings({
+      WORKERD_URL: "http://workerd.internal:8787",
+      WORKERD_EXEC_PREVIEWS: "true",
+    });
+    assert.equal(shouldUseWorkerdForPreview(previewsOnly, "any-bot"), true);
+    assert.equal(shouldUseWorkerdForBot(previewsOnly, "any-bot"), false);
+    assert.equal(shouldUseWorkerdForLoadScript(previewsOnly), false);
+
+    // Wildcard bots covers every bot.
+    const allBots = workerdSettings({
+      WORKERD_URL: "https://workerd.internal",
+      WORKERD_EXEC_BOTS: "*",
+    });
+    assert.equal(allBots.bots, "*");
+    assert.equal(shouldUseWorkerdForBot(allBots, "any-bot"), true);
+    assert.equal(shouldUseWorkerdForPreview(allBots, "any-bot"), true);
+  });
+
+  it("validates malformed settings and redacts credentials in safeWorkerdUrl", () => {
+    assert.throws(() => workerdSettings({ WORKERD_URL: "ftp://bad" }), /http:|https:|ws:|wss:/);
+    assert.throws(() => workerdSettings({ WORKERD_MAX_CONCURRENT: "0" }), /positive integer/);
+    assert.throws(() => workerdSettings({ WORKERD_URL: "http://localhost:8787", WORKERD_EXEC_PREVIEWS: "maybe" }), /must be a boolean/);
+    assert.equal(safeWorkerdUrl("https://user:secret@workerd.internal:8443/"), "https://workerd.internal:8443");
+  });
+});
+
+describe("WorkerdClient", () => {
+  it("calls health, ready, shardInfo, shardSql, and wipeShard with Bearer auth and handles errors", async () => {
+    const requests: Array<{ method: string; url: string; auth?: string; body?: unknown }> = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const raw = Buffer.concat(chunks).toString("utf8");
+      const body = raw ? JSON.parse(raw) : undefined;
+      requests.push({ method: req.method ?? "", url: req.url ?? "", auth: req.headers.authorization, body });
+
+      if (req.url === "/health" && req.method === "GET") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, runtime: "workerd-quickjs" }));
+        return;
+      }
+      if (req.url === "/ready" && req.method === "GET") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ready: true }));
+        return;
+      }
+      if (req.url?.startsWith("/v1/")) {
+        if (req.headers.authorization !== "Bearer admin-secret") {
+          res.writeHead(401, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "unauthorized" }));
+          return;
+        }
+        if (req.url === "/v1/shards/bot%3A42" && req.method === "GET") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            shardId: "bot:42",
+            databaseSizeBytes: 8192,
+            maxDatabaseSizeBytes: 52428800,
+            alarmAt: 1735689600000,
+          }));
+          return;
+        }
+        if (req.url === "/v1/shards/bot%3A42/sql" && req.method === "POST") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ results: [{ rows: [{ n: 1 }] }] }));
+          return;
+        }
+        if (req.url === "/v1/shards/preview%3Abot%3A42" && req.method === "DELETE") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, wiped: true }));
+          return;
+        }
+      }
+      res.writeHead(404);
+      res.end("not found");
+    });
+
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const client = new WorkerdClient({ url: baseUrl, authToken: "admin-secret", timeoutMs: 5_000 });
+      assert.deepEqual(await client.health(), { ok: true, runtime: "workerd-quickjs" });
+      assert.deepEqual(await client.ready(), { ready: true });
+      assert.deepEqual(await client.shardInfo("bot:42"), {
+        shardId: "bot:42",
+        databaseSizeBytes: 8192,
+        maxDatabaseSizeBytes: 52428800,
+        alarmAt: 1735689600000,
+      });
+      assert.deepEqual(
+        await client.shardSql("bot:42", [{ sql: "SELECT ? AS n", params: [1] }], true),
+        { results: [{ rows: [{ n: 1 }] }] },
+      );
+      assert.deepEqual(await client.wipeShard("preview:bot:42"), { ok: true, wiped: true });
+
+      // Verify auth headers & bodies.
+      assert.equal(requests[0].auth, undefined);
+      assert.equal(requests[1].auth, undefined);
+      assert.equal(requests[2].auth, "Bearer admin-secret");
+      assert.equal(requests[3].auth, "Bearer admin-secret");
+      assert.deepEqual(requests[3].body, {
+        statements: [{ sql: "SELECT ? AS n", params: [1] }],
+        readOnly: true,
+      });
+      assert.equal(requests[4].auth, "Bearer admin-secret");
+
+      // Unauthenticated /v1 call throws WorkerdHttpError(401).
+      const unauth = new WorkerdClient({ url: baseUrl });
+      await assert.rejects(
+        unauth.shardInfo("bot:42"),
+        (err: unknown) => err instanceof WorkerdHttpError && err.status === 401,
+      );
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+});
