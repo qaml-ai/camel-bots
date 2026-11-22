@@ -5,7 +5,7 @@ import type { CreatorStatus } from "../shared/creators.ts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import { isSnowflake } from "../discord/api.ts";
-import { DiscordHeldError, discordRoom, guardedFetch, noteDiscordResponse, notePersonRefusal } from "../discord/invalid-requests.ts";
+import { DiscordHeldError, guardedFetch, lacksScope, type GuardedClass } from "../discord/invalid-requests.ts";
 import { clientNetwork } from "./client-limit.ts";
 import type { BotJourney } from "../journey/journey.ts";
 import { emailOf, type MeEmail } from "./contact-email.ts";
@@ -127,7 +127,12 @@ const startCookieName = (state: string | null) => state && /^[A-Za-z0-9_-]{32}$/
 
 /** Who signed in, as Discord's GET /users/@me answers: the fields a sign-in keeps (`locale`: their Discord app's language). */
 type DiscordMe = { id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean; locale?: string | null };
-type DiscordReadOptions = { actor?: string; essential?: boolean };
+/**
+ * `actor`: whose token it is, so their refused reads hold them alone (invalid-requests.ts CLASS_ACTOR_MAX). `issued`: a
+ * token Discord has just issued, read right after its exchange, counted for that exchange's class and actor
+ * (guardedFetch's `issued`) instead of as `user-tokens`, and never retried, so one code is at most one refusal.
+ */
+type DiscordReadOptions = { actor?: string; issued?: { who: GuardedClass; actor?: string | null } };
 /** A sign-in's row (oauth_states) once Discord sent the person back: what saving it needs. */
 type Begun = { referral_code: string | null; next: string | null; idea_prompt: string | null; idea_ref: string | null; journey_visitor_id: string | null; terms_version: string | null };
 
@@ -319,9 +324,10 @@ export class Auth {
    * POST /oauth2/token: a sign-in's code exchanged (`web-signin`, by the client's network: nobody is known yet), or a
    * session's tokens refreshed (`web-refresh`, by whose they are). Through the guard (invalid-requests.ts guardedFetch),
    * each class apart, so a flood of dead codes never holds signed-in people's refreshes, and neither holds the node's
-   * bots; held, it fails as Discord not answering does.
+   * bots; held, it fails as Discord not answering does. `needs`: a scope the token must carry (a sign-in's `identify`,
+   * so its /users/@me read can't be refused on purpose by trimming the scopes on Discord's screen).
    */
-  private async token(params: Record<string, string>, client: DiscordSigninClient, guard: { who: "web-signin" | "web-refresh"; actor: string }): Promise<Tokens> {
+  private async token(params: Record<string, string>, client: DiscordSigninClient, guard: { who: "web-signin" | "web-refresh"; actor: string }, needs?: string): Promise<Tokens> {
     const response = await guardedFetch({ ...guard, route: "POST /oauth2/token" }, `${this.apiBase}/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -335,7 +341,10 @@ export class Auth {
       throw new DiscordAnswerError(401, "discord_refused", `Discord refused the sign-in (${response.status})`,
         { status: response.status, error: typeof answer?.error === "string" ? answer.error : null });
     }
-    const token = await response.json() as { access_token: string; refresh_token?: string; expires_in?: number };
+    const token = await response.json() as { access_token: string; refresh_token?: string; expires_in?: number; scope?: unknown };
+    if (needs && lacksScope(token.scope, needs)) {
+      throw new DiscordAnswerError(400, "signin_scope", "Discord didn't say who you are. Sign in again and allow it.", { status: response.status, error: "scope_missing" });
+    }
     return { clientId: client.clientId, access: token.access_token, refresh: token.refresh_token ?? null, expiresAt: Date.now() + (token.expires_in ?? 3600) * 1000 };
   }
 
@@ -369,10 +378,11 @@ export class Auth {
       };
       stage = "token";
       const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: verifier }, this.config,
-        { who: "web-signin", actor: clientNetwork(request) });
+        { who: "web-signin", actor: clientNetwork(request) }, "identify");
       stage = "me";
-      // A flood of dead tokens must leave people able to sign in.
-      const me = await this.discord<DiscordMe>(tokens.access, "/users/@me", { essential: true });
+      // A flood of dead tokens must leave people able to sign in: a code exchanged is never left unread for a class. Its
+      // refusals count for the exchange's network, so they hold that network's next sign-in, before another code is spent.
+      const me = await this.discord<DiscordMe>(tokens.access, "/users/@me", { issued: { who: "web-signin", actor: clientNetwork(request) } });
       stage = "save";
       // A banned Discord id (src/app/bans.ts), with an account or not yet: no account, session or held sign-in.
       await assertAccountNotBanned(this.config.db, me.id);
@@ -752,24 +762,24 @@ export class Auth {
     const started = Date.now(), route = `GET ${path}`;
     const failed = (status: number | null, answer: { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null, extra: Record<string, unknown> = {}) =>
       console.error(JSON.stringify({
-        type: "discord_user_failed", path, attempt, ms: Date.now() - started, status,
+        type: "discord_user_failed", path, attempt, ms: Date.now() - started, status, ...(options.actor ? { person: options.actor } : {}),
         code: typeof answer?.code === "number" ? answer.code : null, message: typeof answer?.message === "string" ? clip(answer.message, 120) : null,
         ...(answer?.retry_after !== undefined ? { retryAfter: Number(answer.retry_after) } : {}), ...(answer?.global === true ? { global: true } : {}), ...extra,
       }));
     let response: Response;
     try {
-      // Hold dead user tokens at 1,000 refusals in ten minutes, before the node's 1,500 would stop the bots.
-      discordRoom(route, "user-tokens", options.essential === true, options.actor ? { target: path, route, actor: options.actor } : undefined);
-      response = await fetch(`${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) });
+      // Through the guard as `user-tokens` (invalid-requests.ts guardedFetch): one person's dead token is held at their
+      // CLASS_ACTOR_MAX, and the class at its CLASS_INVALID_MAX, below the node's soft line, so the bots go on. A read
+      // just issued counts for its exchange's class instead.
+      const guard = options.issued ? { who: options.issued.who, actor: options.issued.actor, route, issued: true }
+        : { who: "user-tokens" as const, route, actor: options.actor };
+      response = await guardedFetch(guard, `${this.apiBase}${path}`,
+        { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) });
     } catch (error) {
       failed(null, null, { error: (error as Error).name, ...(error instanceof DiscordHeldError ? { held: true } : {}) });
       throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again", undefined, DISCORD_RETRY_AFTER_S);
     }
     const scope = response.headers.get("x-ratelimit-scope");
-    noteDiscordResponse(response.status, scope, route, "user-tokens");
-    if (options.actor && (response.status === 401 || response.status === 403 || (response.status === 429 && scope !== "shared"))) {
-      notePersonRefusal("user-tokens", options.actor);
-    }
     if (response.ok) return await response.json() as T;
     // Discord's JSON error (code, message; a 429's retry_after and global), or null when it isn't JSON (a proxy's page).
     const answer = await response.json().catch(() => null) as { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null;
@@ -789,7 +799,7 @@ export class Auth {
     }
     if (response.status === 429) {
       const wait = Math.max(0, Number(answer?.retry_after ?? response.headers.get("retry-after") ?? 1) * 1000) || 1000;
-      if (attempt === 1 && wait <= 3000) {
+      if (attempt === 1 && wait <= 3000 && !options.issued) {
         await new Promise(resolve => setTimeout(resolve, wait));
         return this.askDiscord<T>(accessToken, path, options, attempt + 1);
       }

@@ -31,7 +31,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { Snowflake } from "../types.ts";
 import { Permissions, isSnowflake } from "./api.ts";
-import { guardedFetch } from "./invalid-requests.ts";
+import { guardedFetch, lacksScope } from "./invalid-requests.ts";
 
 export const BOT_PERMISSIONS =
   Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.SEND_MESSAGES_IN_THREADS | Permissions.EMBED_LINKS | Permissions.READ_MESSAGE_HISTORY | Permissions.ADD_REACTIONS;
@@ -294,6 +294,7 @@ export async function completeInstall(options: {
   }
   const token = (await response.json()) as {
     access_token?: string;
+    scope?: unknown;
     guild?: { id?: string; name?: string; icon?: string | null; system_channel_id?: string | null; roles?: Array<{ managed?: boolean; tags?: { bot_id?: string }; permissions?: string }> };
     webhook?: { id?: string; token?: string; channel_id?: string; guild_id?: string };
   };
@@ -313,7 +314,9 @@ export async function completeInstall(options: {
     legacyWebhook = { channelId: hook.channel_id, webhook: { id: hook.id, token: hook.token } };
   }
   let installer: { id: Snowflake; name: string } | null = null;
-  if (token.access_token) {
+  // Not without `identify` (scopes trimmed on Discord's screen, invalid-requests.ts lacksScope): the installer is then
+  // unknown, as with no token.
+  if (token.access_token && !lacksScope(token.scope, "identify")) {
     const me = await guardedFetch({ ...guard, route: "GET /users/@me", issued: true }, `${base}/users/@me`, { headers: { authorization: `Bearer ${token.access_token}` }, signal });
     if (me.ok) {
       const user = (await me.json()) as { id: string; username: string; global_name?: string | null };

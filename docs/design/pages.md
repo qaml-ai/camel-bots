@@ -583,13 +583,21 @@ exchange on the node for its Retry-After, at most a minute: our exchanges share 
 sign-in. Choosing a bot (POST /activity/api/bot) has its own 10 a minute per Discord user, checks the bot before the
 instance, and reuses an instance read up to 2 seconds old.
 
-Code exchanges and people's own Discord reads (the web's and the Activity's, through `Auth.askDiscord`) ask the
-invalid-request guard before they go out, each under a class of its own (`activity-exchange`, `user-tokens`), and
-report Discord's answer under it. A flood of refusals in one class is held at that class's own ceiling
-(src/discord/invalid-requests.ts, BOT_INVALID_MAX), below the node's, so bots' requests go on. While it's held, a
-sign-in answers 429 `activity_busy`, and a person's Discord read fails as Discord being unavailable does. People's reads
-also count per person: one account's dead token is held alone at MEMBER_INVALID_MAX (100), long before the class
-fills. The web sign-in callback's own `/users/@me` read never waits on the class. At most
+Code exchanges and people's own Discord reads (the web's and the Activity's, through `Auth.askDiscord`) go through the
+invalid-request guard before they go out (src/discord/invalid-requests.ts `guardedFetch`), each as a class of its own
+(`activity-exchange`, `user-tokens`), which counts Discord's answers and the requests still waiting on one. A flood of
+refusals in one class is held at that class's own cap (CLASS_INVALID_MAX: 40 exchanges, 100 reads in 10 minutes), and
+every class at its cap stays under the node's soft line, so bots' requests go on. While it's held, a sign-in answers
+429 `activity_busy`, and a person's Discord read fails as Discord being unavailable does. People's reads also count per
+person: one account's dead token is held alone at CLASS_ACTOR_MAX (30), long before the class fills, and from the
+class's middle (50) people with 5 of their own are held first (CLASS_OFFENDER_MIN). An own app's exchanges count by
+the app (10), so a secret
+reset in Discord's portal holds that app's sign-ins alone; the shared app's count by no one, as Discord's proxy sends
+many people's from one address. The `/users/@me` read right after an exchange (the Activity's and the web sign-in
+callback's) is never held for its class, only at the node's or the address's ceiling, so a full class never leaves a
+code spent and unread; it isn't retried, and its refusals count for the exchange, so they hold the next exchange
+instead. Both flows check the token's scopes first (`identify`), so trimming them on Discord's screen can't make that
+read refused on demand. At most
 `ACTIVITY_EXCHANGES_IN_FLIGHT` (20) code exchanges are in flight per node, which bounds a burst from many addresses
 before Discord's first 429 comes back. Only codes Discord refuses (its 4xx but 429) keep their address's place, so
 real people's sign-ins during a Discord outage don't use up an address.
@@ -713,12 +721,30 @@ time. A page with `refresh: "live"` (the default) refetches its data every 15 se
   full. While the flood lasts, people starting the Activity on that node read "Try again in a minute". No data is
   exposed, and bots and web sign-in are unaffected. The follow-up: verify Discord's proxy signature headers in real Discord, then key the
   limits by the signed user.
-- **This feature's two classes are held as a bot is.** The older sign-in and install paths ask the guard through
-  `guardedFetch` since 2026-11-21, each class held at 50 refusals in 10 minutes and 10 an actor, so all of them stay
-  under a node's soft line (1,000). `user-tokens` and `activity-exchange` still ask `discordRoom` directly, held at a
-  bot's 1,000 and 100 a person, so either alone can reach that line, where bots with 50 refusals of their own are held
-  (never the node's 1,500 or the address). People's reads had at most 18 refusals (all 429s) on a node in 10 minutes
-  in the two weeks before, so those uniform caps would hold real people: they need caps of their own. A follow-up.
+- **A full class holds everyone's on that node.** Since 2026-11-22 this feature's two classes have caps of their own
+  (`guardedFetch`), so neither can reach a node's soft line: 100 refused reads in 10 minutes (the busiest process had
+  19, almost all Discord's per-person 429s, in the two weeks before) hold every person's server lists on that node, and
+  40 refused or waiting exchanges hold its Activity sign-ins, until those age out. Any account can get its own reads
+  refused on purpose (spend its Discord limit with its token from outside, then ask through us), so filling
+  `user-tokens` takes about twelve accounts: two to reach the middle, then 5 each, and the same twelve fill every node.
+  While two hold the middle, a real person with 5 refused of their own is held too. A Discord 429 on the token endpoint
+  counts too: two bursts of 20 in 10 minutes fill `activity-exchange`, and so do four own apps whose secrets were reset
+  (10 each). And if Discord can be made to refuse a just-issued token's `/users/@me` on demand (none in the two weeks
+  before; it would take Discord keying that limit per person, or the grant revoked between our exchange and our read),
+  each class with such a read fills from one source: about 40 Activity opens from one account and one address
+  (`activity-exchange`, the shared app's by no one), or 30 codes from three /64s (`web-signin`, `install`,
+  `public-install`, `bot-authorizations`, `roblox-link`).
+- **Someone else can get a person held.** The session cookie rides top-level navigations from other sites
+  (`SameSite=Lax`), and the API's GETs take them, so a page that keeps reloading ours in a window it opened, at
+  `/api/guilds`, makes Discord refuse reads that count for the signed-in visitor: 30 hold their server lists, settings
+  and page checks on that node until those age out (up to 10 minutes), or 5 while someone holds `user-tokens`' middle.
+  Each visitor counts as a person of their own, so such a page with a dozen visitors at once fills the class. An own
+  app's developers, who can hold its users' tokens (Accepted, above), can do the same through its Activity. The
+  follow-up: refuse cross-site GETs that read Discord as the person (Sec-Fetch-Site, with Origin or Referer when a
+  browser leaves it out), and share a person's server list across nodes for a second. With `user-tokens` full, signing in on the web
+  still works (its `/users/@me` read is never held for the class), but an Activity sign-in spends its code and then
+  fails choosing the bot, which reads the person's servers: opening it again works once those age out. With either
+  full, the bots go on.
 - **The per-address limits' client cap.** The session route's per-address limit is a `ClientLimit`, which keeps at
   most 10,000 clients a minute and refuses new ones past that, as every ClientLimit in the API does. A flood from more
   than 10,000 /64s in one minute could refuse others' sign-ins until the minute ends. (The refused-codes count evicts
