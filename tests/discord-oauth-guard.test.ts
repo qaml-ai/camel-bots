@@ -1,7 +1,7 @@
 // Discord calls that aren't a bot's (web sign-in and refresh, installs, own apps' authorizations, client-secret checks,
-// app lookups, the Roblox link's Discord step) go through the invalid-request guard, each path as a class of its own
-// (invalid-requests.ts guardedFetch): a flood of refusals on one holds that class, or that person, network, link or
-// bot, and never the node's bots. Held, a call fails as Discord not answering does, and nothing is sent.
+// app lookups, the Roblox link's Discord step, user-token reads and Activity exchanges) go through the invalid-request
+// guard (invalid-requests.ts guardedFetch). A flood of refusals holds its class or the person, network, link or bot
+// responsible. The node's bots go on. A held call fails as Discord not answering does, and nothing is sent.
 import { test, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -32,8 +32,8 @@ const closed = await new Promise<string>(resolve => {
   });
 });
 
-/** A class full: CLASS_INVALID_MAX refusals in the window. */
-const flood = (who: GuardedClass, route = "POST /oauth2/token") => { for (let i = 0; i < CLASS_INVALID_MAX; i++) noteDiscordResponse(401, null, route, who); };
+/** A class full: its own cap of refusals in the window. */
+const flood = (who: GuardedClass, route = "POST /oauth2/token") => { for (let i = 0; i < CLASS_INVALID_MAX[who]; i++) noteDiscordResponse(401, null, route, who); };
 const sent = () => fake.requests.length;
 /** The node's bots go on: a bot's request may still go out. */
 const botsGoOn = () => assert.doesNotThrow(() => discordRoom("POST /channels/1/messages", "bot-1", false));
@@ -48,23 +48,24 @@ test("guardedFetch: no flood, Discord's answer as it came, counted for its class
 });
 
 test("guardedFetch: a burst of 401s on one class holds that class alone, sending nothing", async () => {
+  const cap = CLASS_INVALID_MAX.install;
   let calls = 0;
   const refused = async () => { calls++; return new Response(null, { status: 401 }); };
-  for (let i = 0; i < CLASS_INVALID_MAX; i++) await guardedFetch({ who: "install", route: "POST /oauth2/token" }, "http://discord.test/oauth2/token", {}, refused);
+  for (let i = 0; i < cap; i++) await guardedFetch({ who: "install", route: "POST /oauth2/token" }, "http://discord.test/oauth2/token", {}, refused);
   const held = await guardedFetch({ who: "install", route: "POST /oauth2/token" }, "http://discord.test/oauth2/token", {}, refused).catch(error => error);
   assert.ok(held instanceof DiscordHeldError);
   assert.equal(held.scope, "class");
-  assert.equal(calls, CLASS_INVALID_MAX, "held before sending");
+  assert.equal(calls, cap, "held before sending");
   botsGoOn();
   assert.equal((await guardedFetch({ who: "web-signin", route: "POST /oauth2/token" }, "http://discord.test/", {}, answer(200))).status, 200, "another class goes on");
   const counted = takeDiscordResponses();
-  assert.deepEqual([counted.unauthorized, counted.botHeld, counted.held, counted.routes["POST /oauth2/token"]], [CLASS_INVALID_MAX, 1, 0, CLASS_INVALID_MAX]);
+  assert.deepEqual([counted.unauthorized, counted.botHeld, counted.held, counted.routes["POST /oauth2/token"]], [cap, 1, 0, cap]);
 });
 
 test("guardedFetch: one actor's refusals hold that actor alone; a shared 429 isn't theirs", async () => {
   const as = (actor: string) => ({ who: "app-secrets" as const, route: "POST /oauth2/token", actor });
   for (let i = 0; i < 50; i++) await guardedFetch(as("ana"), "http://discord.test/", {}, answer(429, "shared"));
-  for (let i = 0; i < CLASS_ACTOR_MAX - 1; i++) await guardedFetch(as("ana"), "http://discord.test/", {}, answer(i % 2 ? 401 : 429, "user"));
+  for (let i = 0; i < CLASS_ACTOR_MAX["app-secrets"] - 1; i++) await guardedFetch(as("ana"), "http://discord.test/", {}, answer(i % 2 ? 401 : 429, "user"));
   await guardedFetch(as("ana"), "http://discord.test/", {}, answer(200));
   await guardedFetch(as("ana"), "http://discord.test/", {}, answer(403));
   const held = await guardedFetch(as("ana"), "http://discord.test/", {}, answer(200)).catch(error => error);
@@ -76,6 +77,7 @@ test("guardedFetch: one actor's refusals hold that actor alone; a shared 429 isn
 });
 
 test("guardedFetch: requests waiting on Discord count as refused, so a burst sent at once can't pass the counts", async () => {
+  const classCap = CLASS_INVALID_MAX["app-secrets"], actorCap = CLASS_ACTOR_MAX["app-secrets"];
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   let calls = 0;
@@ -83,25 +85,27 @@ test("guardedFetch: requests waiting on Discord count as refused, so a burst sen
   // One owner's 50 wrong secrets at once, then 50 other owners' at once, all before Discord answers any.
   const burst = Array.from({ length: 100 }, (_, i) => guardedFetch({ who: "app-secrets", route: "POST /oauth2/token", actor: i < 50 ? "ana" : `owner-${i}` }, "http://discord.test/", {}, slow)
     .then(() => "answered", error => error instanceof DiscordHeldError ? "held" : "failed"));
-  assert.equal(calls, CLASS_INVALID_MAX, "ana's CLASS_ACTOR_MAX, then others' up to the class's");
+  assert.equal(calls, classCap, "Ana's up to the actor cap, then others' up to the class cap");
   release();
   const outcomes = await Promise.all(burst);
-  assert.deepEqual([outcomes.filter(o => o === "answered").length, outcomes.filter(o => o === "held").length], [CLASS_INVALID_MAX, 100 - CLASS_INVALID_MAX]);
-  assert.equal(outcomes.slice(0, 50).filter(o => o === "answered").length, CLASS_ACTOR_MAX);
+  assert.deepEqual([outcomes.filter(o => o === "answered").length, outcomes.filter(o => o === "held").length], [classCap, 100 - classCap]);
+  assert.equal(outcomes.slice(0, 50).filter(o => o === "answered").length, actorCap);
   // Answered 401, they count as refused: the class stays held.
   await assert.rejects(guardedFetch({ who: "app-secrets", route: "POST /oauth2/token", actor: "owner-x" }, "http://discord.test/", {}, answer(200)), DiscordHeldError);
-  assert.equal(takeDiscordResponses().unauthorized, CLASS_INVALID_MAX);
+  assert.equal(takeDiscordResponses().unauthorized, classCap);
   botsGoOn();
 });
 
 test("every class at its ceiling leaves a busy node under its soft line: bots with refusals of their own go on", async () => {
-  // The busiest node's own refusals in 10 minutes in the week to 2026-11-12: about 330.
-  for (let i = 0; i < 330; i++) noteDiscordResponse(403, null, "POST /channels/:id/messages", `bot-${i % 5}`);
+  // One bot's burst of refused channel creations on the busiest process in 10 minutes in the two weeks to 2026-11-22.
+  const busiestNode = 526;
+  const classRefusals = GUARDED_CLASSES.reduce((sum, who) => sum + CLASS_INVALID_MAX[who], 0);
+  assert.ok(classRefusals + busiestNode + OFFENDER_MIN < NODE_INVALID_SOFT);
+
+  for (let i = 0; i < busiestNode; i++) noteDiscordResponse(403, null, "POST /guilds/:id/channels", "bot-burst");
   for (const who of GUARDED_CLASSES) flood(who);
+  // Another bot at the offender threshold still goes on while every class is held.
   for (let i = 0; i < OFFENDER_MIN; i++) noteDiscordResponse(403, null, "POST /channels/:id/messages", "bot-busy");
-  assert.ok(GUARDED_CLASSES.length * CLASS_INVALID_MAX + 330 + OFFENDER_MIN < NODE_INVALID_SOFT);
-  // With room for two more (qaml-ai/camel-bots#879's user-token reads and Activity exchanges, once they use the class caps).
-  assert.ok((GUARDED_CLASSES.length + 2) * CLASS_INVALID_MAX + 330 + OFFENDER_MIN < NODE_INVALID_SOFT);
   assert.doesNotThrow(() => discordRoom("POST /channels/1/messages", "bot-busy", false));
   for (const who of GUARDED_CLASSES) await assert.rejects(guardedFetch({ who, route: "POST /oauth2/token" }, "http://discord.test/", {}, answer(200)), DiscordHeldError, who);
 });
@@ -158,7 +162,7 @@ test("web sign-in: one network's refused exchanges hold its sign-ins alone, and 
       : form(r.body).get("grant_type") === "refresh_token" ? { body: { access_token: "fresh", refresh_token: "next", expires_in: 3600 } } : { status: 400, body: { error: "invalid_grant" } }
     : undefined;
   const { auth, session, finish } = signinAuth(fake.url);
-  for (let i = 0; i < CLASS_ACTOR_MAX; i++) assert.equal((await finish("dead", "2001:db8:1:2::1")).stage, "token");
+  for (let i = 0; i < CLASS_ACTOR_MAX["web-signin"]; i++) assert.equal((await finish("dead", "2001:db8:1:2::1")).stage, "token");
   const before = sent();
   // The same /64 from another host: held, unsent.
   assert.equal((await finish("good", "2001:db8:1:2::99")).unexpected?.includes("not sent"), true);
@@ -178,7 +182,7 @@ test("web sign-in: one person's refused refreshes hold their refreshes alone", a
     : undefined;
   const { auth, session } = signinAuth(fake.url);
   const ana = session("ana", "dead");
-  for (let i = 0; i < CLASS_ACTOR_MAX; i++) await assert.rejects(auth.accessToken(ana), /Discord refused the sign-in \(401\)/);
+  for (let i = 0; i < CLASS_ACTOR_MAX["web-refresh"]; i++) await assert.rejects(auth.accessToken(ana), /Discord refused the sign-in \(401\)/);
   const before = sent();
   await assert.rejects(auth.accessToken(ana), DiscordHeldError);
   assert.equal(sent(), before, "held before sending");
@@ -186,6 +190,35 @@ test("web sign-in: one person's refused refreshes hold their refreshes alone", a
   assert.equal(await auth.accessToken(session("ben", "good")), "fresh");
   botsGoOn();
   assert.equal(form(fake.requests.at(-1)!.body).get("client_secret"), "signin-secret");
+});
+
+test("user tokens: one person's refused guild reads hold that person alone", async t => {
+  t.mock.method(console, "error", () => {});
+  const { auth } = signinAuth(fake.url);
+  const path = "/users/@me/guilds", cap = CLASS_ACTOR_MAX["user-tokens"];
+  let reply = () => new Response(null, { status: 401 });
+  const send = t.mock.method(globalThis, "fetch", async () => reply());
+  const read = () => auth.discord("dead", path, { actor: "ana" });
+  for (let i = 0; i < cap; i++) await assert.rejects(read, { status: 401, code: "unauthenticated" });
+  await assert.rejects(read, { status: 503, code: "discord_unavailable" });
+  assert.equal(send.mock.callCount(), cap, "held before sending");
+  reply = () => Response.json([]);
+  assert.deepEqual(await auth.discord("fresh", path, { actor: "ben" }), []);
+  assert.equal(send.mock.callCount(), cap + 1);
+  botsGoOn();
+});
+
+test("user tokens: sign-in can read an issued token when the class is full", async t => {
+  t.mock.method(console, "error", () => {});
+  const { auth } = signinAuth(fake.url);
+  const profile = { id: "300000000000000001", username: "ana" };
+  const send = t.mock.method(globalThis, "fetch", async () => Response.json(profile));
+  flood("user-tokens", "GET /users/@me/guilds");
+  await assert.rejects(auth.discord("fresh", "/users/@me"), { status: 503, code: "discord_unavailable" });
+  assert.equal(send.mock.callCount(), 0);
+  assert.deepEqual(await auth.discord("fresh", "/users/@me", { issued: true }), profile);
+  assert.equal(send.mock.callCount(), 1);
+  botsGoOn();
 });
 
 const installOk = (r: { path: string; body: unknown }) => r.path === "/oauth2/token"
@@ -196,7 +229,7 @@ const install = (code: string, guard?: Parameters<typeof completeInstall>[0]["gu
 
 test("installs: one network's refused exchanges hold its installs alone; public links count apart", async () => {
   fake.handler = installOk;
-  for (let i = 0; i < CLASS_ACTOR_MAX; i++) await assert.rejects(install("dead", { who: "install", actor: "203.0.113.1" }), InstallExchangeError);
+  for (let i = 0; i < CLASS_ACTOR_MAX.install; i++) await assert.rejects(install("dead", { who: "install", actor: "203.0.113.1" }), InstallExchangeError);
   const before = sent();
   const held = await install("good", { who: "install", actor: "203.0.113.1" }).catch(error => error);
   assert.equal(sent(), before, "held before sending");
@@ -257,7 +290,7 @@ test("bot authorizations: one bot's refused exchanges hold that bot's alone, fai
     : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
   const store = authorizations();
   // Its app's secret was reset: whoever sends its link's callbacks, from wherever, the refusals are the bot's.
-  for (let i = 0; i < CLASS_ACTOR_MAX; i++) await assert.rejects(store.complete(claimFor("bot-a"), "dead", `203.0.113.${i}`), (error: AuthorizationError) => error.code === "invalid_client");
+  for (let i = 0; i < CLASS_ACTOR_MAX["bot-authorizations"]; i++) await assert.rejects(store.complete(claimFor("bot-a"), "dead", `203.0.113.${i}`), (error: AuthorizationError) => error.code === "invalid_client");
   const before = sent();
   const held = await store.complete(claimFor("bot-a"), "good", "198.51.100.1").catch(error => error);
   assert.equal(sent(), before, "held before sending");
@@ -275,8 +308,8 @@ test("bot authorizations: strangers sending a bot's link's callbacks hold their 
     ? form(r.body).get("code") === "junk" ? { status: 400, body: { error: "invalid_grant" }, delayMs: 300 } : { body: { access_token: "at", refresh_token: "rt", expires_in: 3600, scope: "identify guilds.join" } }
     : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
   const store = authorizations();
-  // Ten junk codes at once from one network, all waiting on Discord.
-  const junk = Array.from({ length: CLASS_ACTOR_MAX }, () => store.complete(claimFor("bot-a"), "junk", "203.0.113.5").catch(error => error));
+  // One network sends its allowance in junk codes at once, all waiting on Discord.
+  const junk = Array.from({ length: CLASS_ACTOR_MAX["bot-authorizations"] }, () => store.complete(claimFor("bot-a"), "junk", "203.0.113.5").catch(error => error));
   await new Promise(resolve => setTimeout(resolve, 100));
   const before = sent();
   // That network's next is held unsent; someone else's on the same bot goes on.
@@ -286,7 +319,7 @@ test("bot authorizations: strangers sending a bot's link's callbacks hold their 
   assert.ok((await Promise.all(junk)).every(error => error instanceof AuthorizationError && error.code === "invalid_grant"));
   // A flood's 429s are nobody's secret: they hold the networks that sent them, never the bot.
   fake.handler = r => r.path === "/oauth2/token" ? { status: 429, body: { retry_after: 1 }, headers: { "x-ratelimit-scope": "user" } } : undefined;
-  for (let i = 0; i < CLASS_ACTOR_MAX; i++) await assert.rejects(store.complete(claimFor("bot-a"), "good", `192.0.2.${i}`), (error: AuthorizationError) => error.code === "status_429");
+  for (let i = 0; i < CLASS_ACTOR_MAX["bot-authorizations"]; i++) await assert.rejects(store.complete(claimFor("bot-a"), "good", `192.0.2.${i}`), (error: AuthorizationError) => error.code === "status_429");
   fake.handler = r => r.path === "/oauth2/token" ? { body: { access_token: "at", scope: "identify guilds.join" } } : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
   assert.equal((await store.complete(claimFor("bot-a"), "good", "198.51.100.8")).user.id, "300000000000000001");
   botsGoOn();
@@ -296,8 +329,9 @@ test("bot authorizations: the sweep's refused revokes count apart, and never hol
   fake.handler = r => r.path === "/oauth2/token/revoke" ? { status: 401, body: { error: "invalid_client" } }
     : r.path === "/oauth2/token" ? { body: { access_token: "at", refresh_token: "rt", expires_in: 3600, scope: "identify guilds.join" } }
     : r.path === "/users/@me" ? { body: { id: "300000000000000001", username: "ana" } } : undefined;
-  // Six bots whose apps' secrets were reset, ten stale authorizations each.
-  const stale = Array.from({ length: 60 }, (_, i) => ({ bot: `bot-${Math.floor(i / 10)}`, user: `30000000000000${String(i).padStart(4, "0")}`, app: APP, access_token: "old" }));
+  const classCap = CLASS_INVALID_MAX["authorization-revokes"], actorCap = CLASS_ACTOR_MAX["authorization-revokes"];
+  // Each bot has its actor allowance in stale authorizations, enough to fill the class with another bot's worth left.
+  const stale = Array.from({ length: classCap + actorCap }, (_, i) => ({ bot: `bot-${Math.floor(i / actorCap)}`, user: `30000000000000${String(i).padStart(4, "0")}`, app: APP, access_token: "old" }));
   let forgotten = 0;
   const sweeping = new BotAuthorizations({
     db: { query: async (sql: string) => sql.startsWith("delete from bot_authorizations a") ? { rows: [], rowCount: 0 }
@@ -307,9 +341,9 @@ test("bot authorizations: the sweep's refused revokes count apart, and never hol
     sign: value => value, redirectUri: "https://bots.test/auth/install/callback", apiBase: fake.url,
   });
   const before = sent();
-  assert.equal(await sweeping.sweep(), 60);
-  assert.equal(forgotten, 60, "every stale one goes, revoked or not");
-  assert.equal(sent() - before, CLASS_INVALID_MAX, "each bot's ten, until the class's ceiling");
+  assert.equal(await sweeping.sweep(), stale.length);
+  assert.equal(forgotten, stale.length, "every stale one goes, revoked or not");
+  assert.equal(sent() - before, classCap, "revokes stop at the class cap");
   // Bots' authorizations go on.
   assert.equal((await authorizations().complete(claimFor("bot-a"), "good")).user.id, "300000000000000001");
   botsGoOn();
@@ -327,7 +361,7 @@ test("client-secret checks: one owner retrying wrong secrets is held alone, as D
   fake.handler = r => r.path === "/oauth2/token"
     ? String(r.headers.authorization) === `Basic ${Buffer.from(`${APP}:${"g".repeat(32)}`).toString("base64")}` ? { body: { access_token: "x" } } : { status: 401, body: { error: "invalid_client" } }
     : undefined;
-  for (let i = 0; i < CLASS_ACTOR_MAX; i++) await assert.rejects(checkClientSecret(APP, "w".repeat(32), fake.url, "owner-1"), (error: AppError) => error.code === "invalid_secret");
+  for (let i = 0; i < CLASS_ACTOR_MAX["app-secrets"]; i++) await assert.rejects(checkClientSecret(APP, "w".repeat(32), fake.url, "owner-1"), (error: AppError) => error.code === "invalid_secret");
   const before = sent();
   const held = await checkClientSecret(APP, "g".repeat(32), fake.url, "owner-1").catch(error => error);
   const down = await checkClientSecret(APP, "g".repeat(32), closed, "owner-3").catch(error => error);

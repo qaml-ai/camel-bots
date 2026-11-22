@@ -5,7 +5,7 @@ import type { CreatorStatus } from "../shared/creators.ts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import { isSnowflake } from "../discord/api.ts";
-import { DiscordHeldError, discordRoom, guardedFetch, noteDiscordResponse, notePersonRefusal } from "../discord/invalid-requests.ts";
+import { DiscordHeldError, guardedFetch } from "../discord/invalid-requests.ts";
 import { clientNetwork } from "./client-limit.ts";
 import type { BotJourney } from "../journey/journey.ts";
 import { emailOf, type MeEmail } from "./contact-email.ts";
@@ -127,7 +127,11 @@ const startCookieName = (state: string | null) => state && /^[A-Za-z0-9_-]{32}$/
 
 /** Who signed in, as Discord's GET /users/@me answers: the fields a sign-in keeps (`locale`: their Discord app's language). */
 type DiscordMe = { id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean; locale?: string | null };
-type DiscordReadOptions = { actor?: string; essential?: boolean };
+/**
+ * `actor`: whose token it is, so their refused reads hold them alone (invalid-requests.ts CLASS_ACTOR_MAX). `issued`: a
+ * token Discord has just issued, read right after its exchange (guardedFetch's `issued`).
+ */
+type DiscordReadOptions = { actor?: string; issued?: boolean };
 /** A sign-in's row (oauth_states) once Discord sent the person back: what saving it needs. */
 type Begun = { referral_code: string | null; next: string | null; idea_prompt: string | null; idea_ref: string | null; journey_visitor_id: string | null; terms_version: string | null };
 
@@ -371,8 +375,8 @@ export class Auth {
       const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: verifier }, this.config,
         { who: "web-signin", actor: clientNetwork(request) });
       stage = "me";
-      // A flood of dead tokens must leave people able to sign in.
-      const me = await this.discord<DiscordMe>(tokens.access, "/users/@me", { essential: true });
+      // A flood of dead tokens must leave people able to sign in: a code exchanged is never left unread for the class.
+      const me = await this.discord<DiscordMe>(tokens.access, "/users/@me", { issued: true });
       stage = "save";
       // A banned Discord id (src/app/bans.ts), with an account or not yet: no account, session or held sign-in.
       await assertAccountNotBanned(this.config.db, me.id);
@@ -758,18 +762,15 @@ export class Auth {
       }));
     let response: Response;
     try {
-      // Hold dead user tokens at 1,000 refusals in ten minutes, before the node's 1,500 would stop the bots.
-      discordRoom(route, "user-tokens", options.essential === true, options.actor ? { target: path, route, actor: options.actor } : undefined);
-      response = await fetch(`${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) });
+      // Through the guard as `user-tokens` (invalid-requests.ts guardedFetch): one person's dead token is held at their
+      // CLASS_ACTOR_MAX, and the class at its CLASS_INVALID_MAX, below the node's soft line, so the bots go on.
+      response = await guardedFetch({ who: "user-tokens", route, actor: options.actor, issued: options.issued },
+        `${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) });
     } catch (error) {
       failed(null, null, { error: (error as Error).name, ...(error instanceof DiscordHeldError ? { held: true } : {}) });
       throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again", undefined, DISCORD_RETRY_AFTER_S);
     }
     const scope = response.headers.get("x-ratelimit-scope");
-    noteDiscordResponse(response.status, scope, route, "user-tokens");
-    if (options.actor && (response.status === 401 || response.status === 403 || (response.status === 429 && scope !== "shared"))) {
-      notePersonRefusal("user-tokens", options.actor);
-    }
     if (response.ok) return await response.json() as T;
     // Discord's JSON error (code, message; a 429's retry_after and global), or null when it isn't JSON (a proxy's page).
     const answer = await response.json().catch(() => null) as { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null;

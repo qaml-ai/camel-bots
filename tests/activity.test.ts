@@ -13,7 +13,7 @@ import { createActivityLaunch } from "../src/discord/activity-launch.ts";
 import { CommandType, InteractionType, type RawInteraction } from "../src/discord/api.ts";
 import { AppUnavailable, DiscordApps } from "../src/discord/apps.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
-import { DiscordHeldError, discordRoom, noteDiscordResponse, resetDiscordGuard, takeDiscordResponses } from "../src/discord/invalid-requests.ts";
+import { CLASS_INVALID_MAX, discordRoom, noteDiscordResponse, resetDiscordGuard, takeDiscordResponses } from "../src/discord/invalid-requests.ts";
 import { DiscordApiError, type DiscordRest } from "../src/discord/rest.ts";
 import { LocalTokenVault } from "../src/discord/vault.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
@@ -164,11 +164,11 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const auth = Object.assign(new Auth({ db, publicUrl: origin, clientId: APP, clientSecret: secret, sessionSecret: secret, apiBase }), {
       session: async () => { state.cookies++; return { id: "web-session", user: { id: MEMBER, name: people[0].name, avatarUrl: null } }; },
       accessToken: async () => people[0].token,
-      discord: async (token: string, path: string, options?: { actor?: string; essential?: boolean }) => {
+      discord: async (token: string, path: string, options?: { actor?: string; issued?: boolean }) => {
         const person = people.find(p => p.token === token);
         assert.ok(person);
         if (path === "/users/@me") {
-          assert.equal(options, undefined);
+          assert.deepEqual(options, { issued: true });
           state.meReads++;
           return { id: person.id, username: "username", global_name: person.name, avatar: "person-avatar", locale: "fr" };
         }
@@ -956,21 +956,29 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
   await t.test("the exchange guard holds sign-ins before fetch and refunds the reservation", async t => {
     t.mock.method(console, "log", () => {});
     const f = fixture(), route = "POST /oauth2/token";
-    for (let i = 0; i < 1000; i++) noteDiscordResponse(401, null, route, "activity-exchange");
-    const held = await f.start();
-    fails(held, 429, "activity_busy", "Too many people are opening this right now. Try again in a minute.");
-    assert.equal(held.retry, "60"); assert.equal(f.state.exchanges, 0);
+    const classCap = CLASS_INVALID_MAX["activity-exchange"], addressCap = ACTIVITY_REFUSED_CODES_PER_MINUTE;
+    const attempt = (ip: string) => f.request("/session", { app: APP, code: f.people[0].code, instance: "voice:1" }, undefined, { "cf-connecting-ip": ip });
+    const classHeld = (r: Answer) => {
+      fails(r, 429, "activity_busy", "Too many people are opening this right now. Try again in a minute.");
+      assert.equal(r.retry, "60");
+    };
+    const ip = "203.0.113.1";
+    for (let i = 0; i < classCap; i++) noteDiscordResponse(401, null, route, "activity-exchange");
+    classHeld(await attempt(ip));
+    assert.equal(f.state.exchanges, 0);
     assert.equal(takeDiscordResponses().botHeld, 1);
     assert.doesNotThrow(() => discordRoom("GET /channels/1", "somebot", false));
 
     resetDiscordGuard();
     f.state.exchangeReply = () => new Response(null, { status: 401 });
-    for (let i = 0; i < 20; i++) badCode(await f.start());
-    fails(await f.start(), 429, "activity_busy");
-    assert.equal(f.state.exchanges, 20);
-    // Those 20 real answers count toward the exchange guard, too.
-    for (let i = 20; i < 1000; i++) noteDiscordResponse(401, null, route, "activity-exchange");
-    assert.throws(() => discordRoom(route, "activity-exchange", false), DiscordHeldError);
+    for (let i = 0; i < addressCap; i++) badCode(await attempt(ip));
+    fails(await attempt(ip), 429, "activity_busy", "Lots of people are opening this right now. Try again shortly.");
+    assert.equal(f.state.exchanges, addressCap);
+    // Those real answers count toward the class too, so a different address is held once the class fills.
+    for (let i = addressCap; i < classCap; i++) noteDiscordResponse(401, null, route, "activity-exchange");
+    classHeld(await attempt("203.0.113.2"));
+    assert.equal(f.state.exchanges, addressCap);
+    assert.equal(takeDiscordResponses().botHeld, 1);
   });
   await t.test("IPv6 refusals share a /64 and include an own app's invalid client", async () => {
     const f = fixture(), spent = randomBytes(15).toString("hex");

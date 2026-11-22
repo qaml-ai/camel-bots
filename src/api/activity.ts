@@ -6,7 +6,7 @@ import { addressBytes } from "../app/outbound.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { avatarUrl, DEFAULT_API_BASE, SNOWFLAKE } from "../discord/api.ts";
 import { AppUnavailable, type DiscordApps } from "../discord/apps.ts";
-import { DiscordHeldError, discordRoom, noteDiscordResponse } from "../discord/invalid-requests.ts";
+import { DiscordHeldError, guardedFetch } from "../discord/invalid-requests.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { TokenVault } from "../discord/vault.ts";
 import { accountBanned, accountBannedError, assertAccountNotBanned } from "../app/bans.ts";
@@ -205,18 +205,18 @@ export class Activities {
         this.checkExchangeHold(); // Another exchange may have got a 429 while the vault was opening.
       }
       issued = clock();
-      // Hold refused sign-ins at 1,000 in ten minutes, before the node's 1,500 would stop the bots.
-      discordRoom("POST /oauth2/token", "activity-exchange", false);
       if (this.exchangesInFlight >= ACTIVITY_EXCHANGES_IN_FLIGHT) {
         limitHit("activity_exchanges_in_flight", null, null, ACTIVITY_EXCHANGES_IN_FLIGHT);
         throw exchangeBusy();
       }
       this.exchangesInFlight++;
       sent = true;
-      response = await (this.options.fetch ?? fetch)(`${discord.apiBase ?? DEFAULT_API_BASE}/oauth2/token`, {
+      // Through the guard as `activity-exchange` (invalid-requests.ts guardedFetch), held at its CLASS_INVALID_MAX before
+      // the node's soft line, so the bots go on. No actor: Discord's proxy sends many people's codes from one address.
+      response = await guardedFetch({ who: "activity-exchange", route: "POST /oauth2/token" }, `${discord.apiBase ?? DEFAULT_API_BASE}/oauth2/token`, {
         method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, redirect: "error", signal: AbortSignal.timeout(10_000),
         body: new URLSearchParams({ client_id: app, client_secret: secret, grant_type: "authorization_code", code }),
-      });
+      }, this.options.fetch);
     } catch (error) {
       if (error instanceof DiscordHeldError) throw exchangeBusy();
       if (sent) throw discordUnavailable();
@@ -225,7 +225,6 @@ export class Activities {
       if (sent) this.exchangesInFlight--;
       if (!response || response.status < 400 || response.status === 429 || response.status >= 500) this.refusedCodes.refund(network, reservedAt);
     }
-    noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), "POST /oauth2/token", "activity-exchange");
     const answer: unknown = await response.json().catch(() => null); // A 4xx can be empty. A 429's wait can come in the header.
     if (response.status === 429) {
       const said = Number((answer as { retry_after?: unknown } | null)?.retry_after ?? response.headers.get("retry-after"));
@@ -459,7 +458,8 @@ export class Activities {
       stage = "exchange";
       const token = await this.exchange(app, input.code, network, reservedAt);
       stage = "user";
-      const profile = discordUser.safeParse(await auth.discord(token.access_token, "/users/@me"));
+      // The token was just issued: a full class never leaves its code spent and unread (guardedFetch's `issued`).
+      const profile = discordUser.safeParse(await auth.discord(token.access_token, "/users/@me", { issued: true }));
       if (!profile.success) throw discordUnavailable();
       const me = profile.data;
       // A banned account can't sign in on the web either (Auth.finish); a ban deletes these sessions too (src/app/bans.ts).
