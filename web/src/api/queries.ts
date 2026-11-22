@@ -239,7 +239,11 @@ export function storeApp(client: QueryClient, app: DiscordApp) {
   if (app.botId) {
     const summary = { id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status };
     const bot = client.getQueryData<Bot>(keys.bot(app.botId));
-    if (bot) storeBot(client, { ...bot, app: summary });
+    if (bot) {
+      const activity = bot.app?.id === app.id ? bot.app.activity : undefined;
+      storeBot(client, { ...bot, app: { ...summary, oneScreenInstall: app.clientSecret,
+        ...(activity && { activity: { ...activity, clientSecret: app.clientSecret } }) } });
+    }
     // Its bot's name follows the app's (a rename, a refresh, a new token): read it again, and its page, whose name rule
     // can turn it off or on.
     void client.invalidateQueries({ queryKey: keys.bot(app.botId), exact: true });

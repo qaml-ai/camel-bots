@@ -3,8 +3,11 @@ import { MAX_APPS } from "@/lib/app-setup";
 import { followAppName, nameFromApp, uniqueName } from "@/lib/naming";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import type { Api } from "../contract";
-import { ApiError, type AppCheck, type Bot, type DiscordApp } from "../types";
+import { ApiError, type AppCheck, type DiscordApp } from "../types";
 import { appPicture, botView, countCall, fitsRequest, GUILDS, oauthFields, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
+
+/** The mock servers' member counts (an app's server list): one small, the rest large. */
+const MEMBER_COUNTS: Record<string, number> = { "900000000000000001": 12 };
 
 /**
  * Bring your own Discord app, imitated: a pasted token stands for an application whose id is the token's first part
@@ -90,7 +93,7 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
   const ready = (entry: MockApp) => {
     if (entry.app.status !== "ready") throw new ApiError(409, "invalid_token", "This application needs a new bot token first.");
   };
-  const summary = (app: DiscordApp): Bot["app"] => ({ id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status, oneScreenInstall: app.clientSecret });
+  const summary = (app: DiscordApp) => ({ id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status, oneScreenInstall: app.clientSecret });
   const otherNames = (bot: MockBot) => state.bots.filter((other) => other !== bot).map((other) => other.bot.name);
   /**
    * Keep the bot's copy of its app's summary in step, and, after what may rename the app (`named`), its name, which
@@ -100,7 +103,9 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
     entry.app.updatedAt = Date.now();
     for (const bot of state.bots) {
       if (bot.bot.app?.id !== entry.app.id) continue;
+      const { activity } = bot.bot.app;
       bot.bot.app = summary(entry.app);
+      if (activity) bot.bot.app.activity = { ...activity, clientSecret: entry.app.clientSecret };
       if (named) bot.bot.name = followAppName(bot.bot.name, entry.app.name, otherNames(bot));
     }
     save(state);
@@ -201,6 +206,12 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       await latency();
       const entry = get(appId);
       ready(entry);
+      const activity = state.bots.find(b => b.bot.id === "bot_juniper" && b.bot.app?.id === appId)?.bot.app?.activity;
+      if (activity && params.get("mock") === "activity") {
+        // The owner changed the portal before coming back. "off" lets screenshots exercise a missed switch.
+        activity.on = params.get("mockRefresh") !== "off";
+        if (entry.app.clientSecret) activity.redirect = "ours";
+      }
       sync(entry);
       return clone(entry.app);
     },
@@ -220,11 +231,13 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       sync(entry, { named: false });
       return clone(entry.app);
     },
-    /** A secret with "wrong" in it is one Discord doesn't accept. */
+    /** Only the call is counted. Its argument is never recorded. */
     async setAppClientSecret(appId, secret) {
+      countCall("setAppClientSecret");
       await latency();
       const entry = get(appId);
-      if (secret !== null && (secret.trim().length < 16 || /wrong/i.test(secret))) {
+      if (secret?.startsWith("offline")) throw new ApiError(503, "discord", "Discord is unavailable.");
+      if (secret !== null && (secret.trim().length < 16 || secret.startsWith("wrong"))) {
         throw new ApiError(400, "invalid_secret", "Discord didn't accept that client secret for this app. Copy it again (or reset it) on the app's OAuth2 page.");
       }
       entry.app.clientSecret = secret !== null;
@@ -235,7 +248,8 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       countCall("appGuilds");
       await latency();
       const ids = installs()[get(appId).app.id] ?? [];
-      return GUILDS.filter((guild) => ids.includes(guild.id)).map((guild) => ({ id: guild.id, name: guild.name }));
+      // Member counts as Discord gives them: Cozy Corner is small enough for an unverified app's Activity (under 25).
+      return GUILDS.filter((guild) => ids.includes(guild.id)).map((guild) => ({ id: guild.id, name: guild.name, memberCount: params.get("mockGuilds") === "big" ? 340 : MEMBER_COUNTS[guild.id] ?? 340 }));
     },
     async appInstallUrl(app, guildId) {
       return `/mock-discord/app-install?app=${encodeURIComponent(app.id)}&name=${encodeURIComponent(app.name)}${guildId ? `&guildId=${encodeURIComponent(guildId)}` : ""}`;

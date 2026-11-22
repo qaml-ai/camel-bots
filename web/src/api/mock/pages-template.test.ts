@@ -648,7 +648,9 @@ describe("the moderation template's page in the mock", () => {
   });
 });
 
-describe("?mockPages=template", () => {
+// Each load imports the whole mock API afresh (vi.resetModules): about half a second here, but well over the default
+// 5 seconds on a busy runner that is transforming those modules alongside the other suites (2026-11-22, shard 1).
+describe("?mockPages=template", { timeout: 30_000 }, () => {
   let api: Api;
   afterEach(() => vi.unstubAllGlobals());
   async function load(search: string) {

@@ -546,7 +546,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     : undefined;
   const versions = new Versions(db);
   const schedules = new Schedules(db);
-  const webhooks = new Webhooks(db, config.web?.publicUrl ?? "https://bots.camelai.com");
+  const publicUrl = config.web?.publicUrl ?? PRODUCTION_URL;
+  const webhooks = new Webhooks(db, publicUrl);
   const feeds = new Feeds(db);
   const pool = config.pool ?? new V8Exec({ prespawn: 2 });
   const dailyUsd = config.camelRun.dailyUsd ?? FREE_TIER.botDailyUsd;
@@ -790,7 +791,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Its tips' emails' Stop these link for an owner, signed by the web API's sessions (src/api/first-users.ts).
   let stopTips: ((user: string) => string) | undefined;
   let asks: DmAsks | undefined;
-  const activityLaunch = createActivityLaunch({ db, rest, directory, sharedApp: config.discord.applicationId });
+  const activityLaunch = createActivityLaunch({ db, rest, directory, sharedApp: config.discord.applicationId, publicUrl });
   const interactions = createInteractionHandler({
     publicKey: config.discord.publicKey, applicationId: config.discord.applicationId, directory, rest, dispatch: interactionInbox,
     camel: async interaction => {
@@ -888,7 +889,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     reports = new IssueReports({ db, node: config.node, ...config.issueReports });
     // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.
     const camelRun = { apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}), ...(config.builderV2Tenant ? { v2: config.builderV2Tenant } : {}) };
-    const publicUrl = config.web.publicUrl;
     const drafts = new Drafts(
       db,
       new Agents(camelRun).runtime,
@@ -1080,7 +1080,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const pageImageHost = process.env.PAGES_IMAGE_HOST;
     // Discord Activities (src/api/activity.ts): their sessions seal people's Discord tokens with the own apps' vault.
     const activity = config.apps ? { db, vault: config.apps.vault, secret: config.web.sessionSecret, rest: async (app: string) => app === config.discord.applicationId ? rest : (await apps!.client(app)).rest } : undefined;
-    api = createApi({ activity, publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
+    api = createApi({ activity, sharedActivity: activityLaunch.sharedKnown, publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.

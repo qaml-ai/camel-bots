@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, Lightbulb, Lock, Pencil, Plus, Shield, Users } from "lucide-react";
@@ -10,7 +11,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
 import { buildInChat } from "../../chat/chat-store";
 import { GREY } from "./actions";
-import { ActivityCard } from "./activity-card";
+import { InDiscordCard } from "./in-discord/card";
+import type { Setup } from "./in-discord/logic";
 import { PublicPageCard, publicPageQuery } from "./link-card";
 
 /**
@@ -52,10 +54,12 @@ const idea = "has-[>svg]:pr-4 max-sm:h-10";
  * yet". A released bot that is only in other people's servers (`serversOf`) lists its draft too, and each row opens
  * as the draft, but without the tag: those servers may well have the page, and we cannot tell from here.
  *
- * First, the bot's page on the web (`PublicPageCard`); last, on its own app, how to show it inside Discord (`ActivityCard`).
- * `onUse`: open Share at "Let people use {name}". `onSecret`: open Settings, where its client secret goes in.
+ * The public link and the in-Discord card come before the pages.
  */
-export function PageTab({ bot, onUse, onSecret }: { bot: Bot; onUse?: () => void; onSecret?: () => void }) {
+export function PageTab({ bot, onUse, setup, onSetup, setupLink, sharedActivity }: {
+  bot: Bot; onUse?: () => void; setup: Setup | null; onSetup: (setup: Setup | null) => void;
+  setupLink?: (hasPages: boolean) => void; sharedActivity?: boolean;
+}) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const liveGuild = bot.releasedVersion === null ? null : serversOf(bot)[0]?.id ?? null;
@@ -95,6 +99,8 @@ export function PageTab({ bot, onUse, onSecret }: { bot: Bot; onUse?: () => void
   // The Settings page made from the bot's settings is not a page of its own.
   const hasOwn = rows.some(row => !row.generated);
 
+  useEffect(() => { if (!loading) setupLink?.(!failed && rows.length > 0); }, [setupLink, loading, failed, rows.length]);
+
   const linkCard = <PublicPageCard bot={bot} owner={owner} onUse={onUse} />;
   if (failed) return <section aria-label={t("Dashboard")} className="grid gap-6">{linkCard}<LoadError onRetry={() => { void live.refetch(); if (wantDraft) void draft.refetch(); }} /></section>;
   if (loading) return <section aria-label={t("Dashboard")} aria-busy="true" className="grid gap-6">{linkCard}<div className="grid gap-2">
@@ -102,6 +108,7 @@ export function PageTab({ bot, onUse, onSecret }: { bot: Bot; onUse?: () => void
   </div></section>;
   return <section aria-label={t("Dashboard")} className="grid gap-6">
     {linkCard}
+    <InDiscordCard key={bot.app?.id ?? bot.id} bot={bot} rows={rows} setup={setup} onSetup={onSetup} sharedActivity={sharedActivity} ask={ask} />
     {hasOwn ? null : <div className={`${card} p-4`}>
       <h3 className="text-base leading-5 font-semibold text-dc-strong">{t("Add pages to {bot}'s dashboard", { bot: bot.name })}</h3>
       <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">{t("Pages your members and admins open on the web.")}</p>
@@ -154,7 +161,6 @@ export function PageTab({ bot, onUse, onSecret }: { bot: Bot; onUse?: () => void
         </li> : null}
       </ul>
     </div> : null}
-    <ActivityCard bot={bot} owner={owner} hasPage={rows.length > 0} onSecret={onSecret} />
   </section>;
 }
 

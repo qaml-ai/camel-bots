@@ -20,7 +20,7 @@ import { AppDmStops } from "./dm-stops.ts";
 import type { Db } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
-import { CommandType, EDGE_INTENTS, Intents, isSnowflake } from "./api.ts";
+import { CommandType, EDGE_INTENTS, Intents, isSnowflake, type RawApplicationCommand } from "./api.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError, RateLimitedError } from "./rest.ts";
 import { guardedFetch } from "./invalid-requests.ts";
 import { ACTIVITY_TYPES, PRESENCE_STATUSES, type ActivityType, type Presence, type PresenceStatus } from "./gateway.ts";
@@ -875,12 +875,17 @@ export class DiscordApps {
    * couldn't be asked.
    */
   async hasRedirect(applicationId: Snowflake, uri: string): Promise<boolean> {
+    let app: RawApplication;
     try {
       const { rest } = await this.client(applicationId);
-      return ((await rest.get<RawApplication>("/applications/@me")).redirect_uris ?? []).includes(uri);
+      app = await rest.get<RawApplication>("/applications/@me");
     } catch {
       return false;
     }
+    await this.setOAuthRedirect(applicationId, app.redirect_uris).catch(error => {
+      console.error(JSON.stringify({ type: "app_redirect_record_failed", app: applicationId, error: (error as Error).message }));
+    });
+    return app.redirect_uris?.includes(uri) ?? false;
   }
 
   /**
@@ -941,7 +946,7 @@ export class DiscordApps {
     return this.client(applicationId);
   }
 
-  /** Read the app's profile and flags from Discord again (after changes in the developer portal). */
+  /** Read the app's profile, flags and Activity setup after changes in the Developer Portal. */
   async refresh(owner: string, applicationId: Snowflake): Promise<AppRecord> {
     const { rest } = await this.#ownedClient(owner, applicationId);
     let user: RawBotUser, app: RawApplication;
@@ -954,6 +959,15 @@ export class DiscordApps {
       "update discord_apps set name = $2, avatar = $3, banner = $4, description = $5, flags = $6, public_key = $7, updated_at = now() where application_id = $1",
       [applicationId, user.username, user.avatar ?? null, user.banner ?? null, ownAboutMe(app.description), app.flags ?? 0, app.verify_key],
     );
+    await this.setOAuthRedirect(applicationId, app.redirect_uris);
+    let entryPoint: string | null | undefined;
+    try {
+      const commands = await rest.get<RawApplicationCommand[]>(`/applications/${applicationId}/commands`, { retries: 0 });
+      entryPoint = commands.find(command => command.type === CommandType.PRIMARY_ENTRY_POINT)?.name ?? null;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "app_entry_point_read_failed", app: applicationId, error: (error as Error).message }));
+    }
+    if (entryPoint !== undefined) await this.setEntryPoint(applicationId, entryPoint);
     return this.owned(owner, applicationId);
   }
 
@@ -1163,11 +1177,12 @@ export class DiscordApps {
   }
 
   /** The servers the app's bot is in, as Discord says now (up to 200). */
-  async botGuilds(owner: string, applicationId: Snowflake): Promise<Array<{ id: Snowflake; name: string }>> {
+  async botGuilds(owner: string, applicationId: Snowflake): Promise<Array<{ id: Snowflake; name: string; memberCount?: number }>> {
     const { rest } = await this.#ownedClient(owner, applicationId);
     try {
-      const guilds = await rest.get<Array<{ id: Snowflake; name: string }>>("/users/@me/guilds", { query: { limit: 200 } });
-      return guilds.map((guild) => ({ id: guild.id, name: guild.name }));
+      // With Discord's approximate member counts: an Activity on an unverified app opens only in servers under 25.
+      const guilds = await rest.get<Array<{ id: Snowflake; name: string; approximate_member_count?: number }>>("/users/@me/guilds", { query: { limit: 200, with_counts: true } });
+      return guilds.map((guild) => ({ id: guild.id, name: guild.name, ...(typeof guild.approximate_member_count === "number" ? { memberCount: guild.approximate_member_count } : {}) }));
     } catch (error) {
       throw new AppError("discord", 502, discordFailure("Discord couldn't list the bot's servers", error, applicationId));
     }
@@ -1216,9 +1231,17 @@ export class DiscordApps {
     if (rowCount) console.log(JSON.stringify({ type: "app_commands_problem", app: applicationId, kind: detail === null ? null : "registration" }));
   }
 
-  /** Record the name of the app's Activity entry point command as a sync found it (null: none). */
+  /** Record the name of the app's Activity entry point command (null: none). */
   async setEntryPoint(applicationId: Snowflake, name: string | null): Promise<void> {
     await this.#options.db.query("update discord_apps set entry_point_command = $2 where application_id = $1 and entry_point_command is distinct from $2", [applicationId, name]);
+  }
+
+  /** Keep the last redirects Discord showed us. It can leave the field out. */
+  async setOAuthRedirect(applicationId: Snowflake, uris: string[] | undefined): Promise<void> {
+    if (!uris) return;
+    const callback = new URL("/auth/install/callback", this.#options.publicUrl).toString();
+    const state = uris.includes(callback) ? "ours" : uris.length ? "other" : "none";
+    await this.#options.db.query("update discord_apps set oauth_redirect = $2 where application_id = $1 and oauth_redirect is distinct from $2", [applicationId, state]);
   }
 
   /** Record what Discord said of the app's flags (the gateway learns them again after a 4014). */

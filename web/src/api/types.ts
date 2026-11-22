@@ -42,6 +42,7 @@ export const meSchema = z
     /** Whether they're told when a bot of theirs has a problem (its own app offline, Missing Permissions); named for going offline only. */
     preferredLocale: z.string().nullable().optional(),
     notifyOffline: z.boolean().optional(),
+    sharedActivity: z.boolean().default(false),
     /** Whether they get tips for getting their bots used (a bot's day-3 follow-up, its first user besides them); absent from a server from before it. */
     notifyTips: z.boolean().optional(),
     /** Whether earning free credits sends a DM ("Free credit updates"). */
@@ -552,7 +553,9 @@ export const botAppSchema = z.object({
   /** Its app's Discord Activity entry point command, which camel keeps beside the bot's commands (absent: none). */
   entryPoint: z.string().optional(),
   /** The owner's checklist for showing the bot's dashboard inside Discord (absent from older servers). */
-  activity: z.object({ on: z.boolean(), seen: z.boolean(), clientSecret: z.boolean() }).optional(),
+  activity: z.object({
+    on: z.boolean(), redirect: z.enum(["ours", "other", "none"]).nullable().default(null), clientSecret: z.boolean(), seen: z.boolean(),
+  }).optional(),
 });
 export type BotApp = z.infer<typeof botAppSchema>;
 
@@ -810,7 +813,7 @@ export const appCheckSchema = z.object({
 });
 export type AppCheck = z.infer<typeof appCheckSchema>;
 
-export const appGuildSchema = z.object({ id: z.string(), name: z.string() });
+export const appGuildSchema = z.object({ id: z.string(), name: z.string(), memberCount: z.number().int().optional() });
 export type AppGuild = z.infer<typeof appGuildSchema>;
 
 /** A change to what Discord shows. Images are data: URIs; null removes one. */

@@ -658,18 +658,18 @@ test("an own app's client secret makes Add to Discord one Discord screen for its
   await page.getByRole("tab", { name: "Settings" }).click();
   const panel = page.getByRole("tabpanel");
   // Optional, so its steps on Discord's developer site wait behind Set it up.
-  await expect(panel).toContainText("Optional. Without it, Add to Discord still works: you pick the channel here.");
-  await expect(panel.getByText("/auth/install/callback")).toHaveCount(0);
+  await expect(panel).toContainText("Optional. Without it, Add to Discord still works, and you pick the channel here.");
+  await expect(panel.getByRole("textbox", { name: /\/auth\/install\/callback$/ })).toHaveCount(0);
   await panel.getByRole("button", { name: /^Set it up/ }).click();
-  await expect(panel.getByText("/auth/install/callback")).toBeVisible();
-  await expect(panel.getByRole("link", { name: /page on Discord's developer site/ })).toHaveAttribute("href", /\/oauth2$/);
-  const secret = panel.getByRole("textbox", { name: "Client secret" });
-  await secret.fill("a-wrong-secret-0123456789");
-  await panel.getByRole("button", { name: "Turn on", exact: true }).click();
-  await expect(panel.getByRole("alert")).toContainText("Discord didn't accept that client secret");
+  await expect(panel.getByRole("textbox", { name: /\/auth\/install\/callback$/ })).toBeVisible();
+  await expect(panel.getByRole("link", { name: /'s OAuth2 page \(opens in a new tab\)/ })).toHaveAttribute("href", /\/oauth2$/);
+  const secret = panel.getByLabel(/'s Client Secret$/);
+  await secret.fill("wrong-secret-0123456789");
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(panel.getByRole("alert")).toContainText("Discord didn't accept that secret");
   await secret.fill("the-right-secret-0123456789");
-  await panel.getByRole("button", { name: "Turn on", exact: true }).click();
-  await expect(panel).toContainText("On: Discord's own screen picks the server, then you pick the channel here");
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(panel).toContainText("Discord's own screen picks the server. Then you pick the channel here");
 
   await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
   await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_nimbus/);

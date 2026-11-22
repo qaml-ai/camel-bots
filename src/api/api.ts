@@ -131,6 +131,8 @@ export interface ApiConfig {
   guildAccess?: GuildAccess;
   /** Discord Activities. Without this, /activity/api answers 503. */
   activity?: ActivityConfig;
+  /** Whether Camel's shared app has Activities on, as known now: it never waits on Discord. */
+  sharedActivity?: () => boolean;
   pagesEnabled?: boolean;
   pageImageHost?: string;
   pagePictures?: PagePictures;
@@ -1083,11 +1085,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
   const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
     const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
+    const sharedActivity = config.sharedActivity?.() ?? false;
     if (!config.creators?.covered(user.id)) {
       delete account.creator;
       account.announcements = account.announcements.filter(id => id !== CREATOR_ANNOUNCEMENT);
     }
-    return ok(S.Me, { ...user, ...account, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
+    return ok(S.Me, { ...user, ...account, sharedActivity, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
   };
 
   route("GET", "/api/referrals/invite/:code", async (request, params) => {
@@ -2134,7 +2137,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/credits", summary: "The signed-in user's credit ledger, read from camelRun: paid balance and its lots, today's free pools, spend per pool and resource, the last 30 days, and the history of entries (newest first, paged)", query: { range: "day (default: per hour, the last 24 hours) or week (per day, the last 7)", before: "The previous page's history.next" }, response: S.CreditLedger },
   { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },
   { method: "GET", path: "/api/referrals/invite/{code}", summary: "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute", response: S.ReferralInvite },
-  { method: "GET", path: "/api/me", summary: "The signed-in user", response: S.Me },
+  { method: "GET", path: "/api/me", summary: "The signed-in user and whether Camel's shared app has Discord Activities on", response: S.Me },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals, notifyCreditsLow and preferredLocale (each only when given)", body: S.UpdateMe, response: S.Me },
   {
     method: "POST", path: "/api/me/terms", body: S.AgreeToTerms, response: S.Me,
@@ -2197,10 +2200,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PUT", path: "/api/apps/{appId}/token", summary: "Give the app a new bot token (after a reset in the developer portal); the bot it runs follows its name", body: S.AppToken, response: S.DiscordApp },
   { method: "PUT", path: "/api/apps/{appId}/client-secret", summary: "Set the app's OAuth2 client secret (checked with Discord): Add to Discord is then one Discord screen for its bot, once installRedirectUri is under its OAuth2 Redirects", body: S.AppClientSecret, response: S.DiscordApp },
   { method: "DELETE", path: "/api/apps/{appId}/client-secret", summary: "Remove the app's client secret: its bot's page picks channels itself", response: S.DiscordApp },
-  { method: "POST", path: "/api/apps/{appId}/refresh", summary: "Read the app's profile and intents from Discord again; the bot it runs follows its name", response: S.DiscordApp },
+  { method: "POST", path: "/api/apps/{appId}/refresh", summary: "Read the app's profile, intents, Activity entry point and OAuth2 redirects from Discord again. The bot it runs follows its name", response: S.DiscordApp },
   { method: "POST", path: "/api/apps/{appId}/message-content", summary: "Switch the Message Content intent on (until the app needs Discord's privileged-intent review)", response: S.DiscordApp },
   { method: "POST", path: "/api/apps/{appId}/server-members", summary: "Switch the Server Members intent on (until the app needs Discord's privileged-intent review)", response: S.DiscordApp },
-  { method: "GET", path: "/api/apps/{appId}/guilds", summary: "The servers the app's bot is in", response: S.AppGuild.array() },
+  { method: "GET", path: "/api/apps/{appId}/guilds", summary: "The servers the app's bot is in, with about how many members each has", response: S.AppGuild.array() },
   { method: "DELETE", path: "/api/apps/{appId}", summary: "Remove an app (one deleted on Discord, or one no longer wanted): its commands and endpoint are cleared while its token works, and it no longer counts toward the 5. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history", status: 204 },
   { method: "GET", path: "/api/bots", summary: "The user's bots", response: S.Bot.array() },
   { method: "POST", path: "/api/bots", summary: "Create a bot from the template: on the camel app with `name` (409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own), or with `appId` under one of the user's own Discord apps from the start, named after it (404 not_found; 409 app_unavailable when it needs a new token, conflict when it runs another bot; 502 discord when Discord refuses the app's commands; 503 apps_unavailable when own apps are off)", body: S.CreateBot, response: S.Bot, status: 201 },
@@ -2208,7 +2211,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/bots/{id}/webhooks", summary: "Create a webhook", body: S.NewWebhook, response: S.Webhook },
   { method: "POST", path: "/api/bots/{id}/webhooks/{name}/rotate", summary: "Rotate a webhook URL", response: S.Webhook },
   { method: "DELETE", path: "/api/bots/{id}/webhooks/{name}", summary: "Remove a dynamic webhook", status: 204 },
-  { method: "GET", path: "/api/bots/{id}", summary: "One bot", response: S.Bot },
+  { method: "GET", path: "/api/bots/{id}", summary: "One bot, including its Activity setup checklist when it runs on its own Discord app", response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/hello", summary: "The bot's hello as the success screen offers it now, at its first go-live (src/api/first-users.ts): offer null when there's none to offer here", response: S.Hello },
   {
     method: "POST", path: "/api/bots/{id}/hello", body: S.HelloEvent, response: S.HelloResult,

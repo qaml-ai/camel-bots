@@ -828,7 +828,8 @@ export class Bots {
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
         case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
-        a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point, a.activity_seen_at is not null as app_activity_seen,
+        a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem,
+        a.entry_point_command as app_entry_point, a.oauth_redirect as app_redirect, a.activity_seen_at is not null as app_activity_seen,
         v.handlers as released_handlers, ${DM_CHATS_SQL("d", "v", "b")} as chats_in_dms,
         sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at,
         sh.bot is not null as shared, b.owner, ou.name as owner_name
@@ -891,7 +892,7 @@ export class Bots {
       app: row.app_id ? {
         id: row.app_id, name: row.app_name, avatarUrl: avatarUrl(row.app_user, row.app_avatar), status: row.app_status, oneScreenInstall: row.app_secret === true,
         ...(row.app_entry_point ? { entryPoint: row.app_entry_point } : {}),
-        activity: activityChecklist({ entryPoint: row.app_entry_point ?? null, seen: row.app_activity_seen === true, clientSecret: row.app_secret === true }),
+        activity: activityChecklist({ entryPoint: row.app_entry_point ?? null, redirect: row.app_redirect, clientSecret: row.app_secret === true, seen: row.app_activity_seen === true }),
         ...(typeof row.app_token_minutes === "number" ? { tokenLastedMinutes: row.app_token_minutes } : {}),
         ...appHealth({
           applicationId: row.app_id, name: row.app_name, status: row.app_status, statusDetail: row.app_status_detail,
@@ -1748,7 +1749,7 @@ export class Bots {
     return { bot, madeWith };
   }
 
-  /** Read the app's profile and intents from Discord again. */
+  /** Read the app's profile, intents and Activity setup from Discord again. */
   async refreshApp(user: string, app: string) {
     return this.appNamed(user, await this.apps().refresh(user, app));
   }

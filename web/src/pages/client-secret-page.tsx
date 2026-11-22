@@ -42,8 +42,7 @@ export function ClientSecretPage({ requestId }: { requestId: string }) {
         ) : asked ? (
           <>
             <p className="text-sm text-muted-foreground"><T source={"With it, Add to Discord is Discord's own screen for its bot. It goes straight to camel bots, never into the chat."} /></p>
-            <ClientSecretForm appName={asked.app.name} oauthPortalUrl={asked.oauthPortalUrl} installRedirectUri={asked.installRedirectUri} busy={save.isPending} submitLabel="Save" onSecret={(secret) => save.mutateAsync(secret)} />
-            {save.isError ? <p role="alert" className="text-sm text-dc-red-text">{errorText(save.error)}</p> : null}
+            <ClientSecretForm appName={asked.app.name} oauthPortalUrl={asked.oauthPortalUrl} installRedirectUri={asked.installRedirectUri} busy={save.isPending} onSecret={(secret) => save.mutateAsync(secret)} />
           </>
         ) : null}
         <Button asChild variant="grey" size="sm" className="justify-self-start px-3.5">

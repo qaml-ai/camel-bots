@@ -8,6 +8,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
+import { CommandType } from "../src/discord/api.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -34,6 +35,7 @@ discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: `token-${new URLSearchParams(req.body).get("code")!.split(":")[0]}`, expires_in: 3600 } };
   const signedIn = Object.keys(USERS).find(name => req.headers.authorization === `Bearer token-${name}`);
   if (req.path === "/users/@me" && signedIn) return { body: USERS[signedIn] };
+  if (req.method === "GET" && req.path === `/applications/${APP}/commands`) return { body: [{ type: CommandType.PRIMARY_ENTRY_POINT, name: "Launch" }] };
   if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
   return undefined;
 };
@@ -68,6 +70,8 @@ const cookies: Record<string, string> = Object.fromEntries(await Promise.all(Obj
 
 /** Every /api/me answer a page reads, each kind of email: GET and PATCH. */
 const answers = async () => {
+  // /api/me never waits on Discord for the shared app's Activities: the node's first read answers soon after it starts.
+  for (let tries = 0; tries < 100 && (await call("ana", "GET", "/api/me")).sharedActivity !== true; tries++) await new Promise(resolve => setTimeout(resolve, 20));
   const discord = await call("ana", "GET", "/api/me");
   const none = await call("bo", "GET", "/api/me");
   const unverified = await call("dee", "GET", "/api/me");
@@ -88,7 +92,7 @@ test("on the wire, email is the effective address (a string, or null) and emailS
   // either (tests/terms.test.ts).
   // communityCard and announcements: none of them has a live bot (tests/community-card.test.ts, tests/announcements.test.ts).
   // notifyTips: "Tips for getting my bots used" (src/ops/first-user-notices.ts), on by default.
-  const user = (name: string) => ({ id: USERS[name].id, name: USERS[name].global_name, avatarUrl: null, ops: false, rewards: true, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [], notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null });
+  const user = (name: string) => ({ id: USERS[name].id, name: USERS[name].global_name, avatarUrl: null, ops: false, rewards: true, sharedActivity: true, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [], notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null });
   assert.deepEqual(seen.discord, { ...user("ana"), email: "ana@example.com", emailSource: "discord", notifyOffline: true });
   assert.deepEqual(seen.none, { ...user("bo"), email: null, emailSource: null, notifyOffline: true });
   // Discord's, but not verified: none.
@@ -104,7 +108,8 @@ test("production's page (8654006) reads every answer: email is the address it sh
   for (const [kind, body] of Object.entries(seen)) {
     const read = productionMe.safeParse(body);
     assert.ok(read.success, `${kind}: ${read.error?.message}`);
-    const { emailSource, termsAgreed, termsChanged, communityCard, announcements, notifyTips, notifyReferrals, notifyCreditsLow, preferredLocale, rewards: _rewards, ...before } = body;
+    const { emailSource, termsAgreed, termsChanged, communityCard, announcements, notifyTips, notifyReferrals, notifyCreditsLow, preferredLocale, rewards: _rewards, sharedActivity, ...before } = body;
+    assert.equal(sharedActivity, true, kind);
     assert.equal(notifyTips, true, kind);
     assert.equal(preferredLocale, null, kind);
     assert.ok(emailSource === null || emailSource === "discord" || emailSource === "added", kind);
@@ -140,6 +145,6 @@ test("baseline: production's own answer (email a string, no emailSource) reads w
   // As 8654006's node answers GET /api/me: the new node's answer is the same with emailSource, termsAgreed, termsChanged, communityCard, announcements and notifyTips added.
   const production = { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", notifyOffline: true, ops: false };
   assert.deepEqual(productionMe.parse(production), production);
-  const { emailSource: _, termsAgreed: __, termsChanged: ______, communityCard: ___, announcements: ____, notifyTips: _____, notifyReferrals: _______, notifyCreditsLow: _creditsLow, preferredLocale: _________, rewards: ________, ...now } = seen.discord;
+  const { emailSource: _, termsAgreed: __, termsChanged: ______, communityCard: ___, announcements: ____, notifyTips: _____, notifyReferrals: _______, notifyCreditsLow: _creditsLow, preferredLocale: _________, rewards: ________, sharedActivity: _sharedActivity, ...now } = seen.discord;
   assert.deepEqual(now, production);
 });

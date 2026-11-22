@@ -678,6 +678,8 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
   await audit();
   assert.deepEqual(app.commands.map(c => c.name), ["roll"]);
   assert.equal(await problem(), null);
+  const redirect = async () => (await pg!.db.query("select oauth_redirect from discord_apps where application_id = $1", [app.id])).rows[0].oauth_redirect;
+  assert.equal(await redirect(), "none");
 
   // Server page failures belong to the worker, never the app's global registration problem.
   await pg!.db.query("insert into app_bots (bot, owner) values ('mochi', $1) on conflict do nothing", [ANA]);
@@ -708,7 +710,9 @@ test("each check keeps an app's commands and buttons reaching its bot: an emptie
 
   // Pointed elsewhere by its owner: left alone, and said, with the portal page to fix it on.
   app.endpoint = "https://example.org/hooks/discord";
+  app.redirects = ["https://bots.example.com/auth/install/callback"];
   await audit();
+  assert.equal(await redirect(), "ours");
   assert.equal((await problem())?.kind, "endpoint");
   assert.match((await problem())!.detail, /Interactions Endpoint URL is https:\/\/example\.org\/hooks\/discord, not camel's/);
   assert.equal(app.endpoint, "https://example.org/hooks/discord");

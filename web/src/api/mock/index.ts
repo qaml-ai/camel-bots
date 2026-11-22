@@ -33,7 +33,7 @@ import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
-import { kitPages, mockPages, mockPagesReady } from "./pages";
+import { kitPages, mockPages, mockPagesReady, setActivityExamplePages } from "./pages";
 import { kit5Pictures } from "./pages-kit5";
 import { replayServer, searchReplayPeople, type ReplayServer } from "./pages-replay";
 import { KIT3_PEOPLE, kit3Channels, kit3Roles, searchKit3People, setKit3Lists } from "./pages-kit3-forms";
@@ -135,6 +135,17 @@ import { BOOK_CLUB, botView, camelIn, CHANNELS, countCall, fast, fitsRequest, GU
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
 const state = load();
+setActivityExamplePages(state.bots.some(entry => entry.bot.id === "bot_juniper" && entry.bot.app?.activity));
+const seenSoon = new URLSearchParams(window.location.search).get("mockActivitySeen") === "soon";
+/** Stand in for a successful launch three seconds after the owner starts watching step 4. */
+export function openMockActivity(id: string) {
+  if (!seenSoon) return;
+  window.setTimeout(() => {
+    const activity = state.bots.find(entry => entry.bot.id === id)?.bot.app?.activity;
+    if (activity) { activity.seen = true; save(state); }
+  }, 3000);
+}
+
 // `?mockSignedOut`: this page starts signed out, whatever the scenario (a public bot's dashboard asks to sign in).
 if (new URLSearchParams(window.location.search).has("mockSignedOut")) {
   state.signedIn = false;
@@ -1360,7 +1371,10 @@ export const mockApi: Api = {
   },
   async submitSecretRequest(id, secret) {
     const request = await mockApi.secretRequest(id);
-    if (request.state !== "pending") throw new ApiError(409, "request_closed", "A client secret was added for this already.");
+    // `?mockSecretRequest=closes`: it was answered elsewhere (another tab) after this page loaded.
+    if (request.state !== "pending" || new URLSearchParams(window.location.search).get("mockSecretRequest") === "closes") {
+      throw new ApiError(409, "request_closed", "A client secret was added for this already.");
+    }
     return { app: await apps.setAppClientSecret(request.app.id, secret), answered: false };
   },
   exportUrl: (id) => `data:application/json,${encodeURIComponent(JSON.stringify({ bot: id, testData: find(id).testData }))}`,

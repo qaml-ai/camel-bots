@@ -153,7 +153,7 @@ export function kindOf(description: string): Kind {
 }
 
 /** The signed-in person, as /api/me answers (mock/help.ts puts their email in). */
-export const ME: MeResponse & { username: string } = { username: "rowan", id: "200000000000000001", name: "Rowan", avatarUrl: null, preferredLocale: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false };
+export const ME: MeResponse & { username: string } = { username: "rowan", id: "200000000000000001", name: "Rowan", avatarUrl: null, sharedActivity: true, preferredLocale: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false };
 /** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
 const serverPicture = (fill: string, art: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;
@@ -562,16 +562,18 @@ export function seedState(scenario: string | null): MockState {
       : { blocked: [], unheard: [{ guildId: GUILDS[1].id, channelId: "920000000000000003", channelName: "off-topic", lastAt: new Date(now - 5 * MIN).toISOString() }], voice: [] };
     add(nimbus);
   }
-  // `?mock=activity`: juniper, on its own app, with a page. `&mockActivity=todo|some|done` (load() below) says how far its
-  // owner got with "Show {bot}'s dashboard in Discord" (nothing; Activities on and a secret, never opened; all three).
+  // The activity scenario includes mochi on camelBot and juniper on its own app.
   if (scenario === "activity") {
-    add(seedOwnApp(
+    const juniper = seedOwnApp(
       now,
       { id: "bot_juniper", name: "juniper", emoji: "🌿", description: "Welcomes people to Cozy Corner.", kind: "welcome" },
       { id: "1300000000000000099", name: "Juniper", picture: null, status: "ready" },
       { guild: GUILDS[0], channelId: "910000000000000003", channelName: "memes" },
       true,
-    ));
+    );
+    // As production says it, so the setup's values (and its screenshots) read as they will for owners.
+    juniper.app.app.installRedirectUri = "https://bots.camelai.com/auth/install/callback";
+    add(juniper);
   }
   if (scenario === "apps" || scenario === "book-club") {
     add(seedOwnApp(
@@ -656,6 +658,7 @@ export function fast(): boolean {
 
 export function load(): MockState {
   const params = new URLSearchParams(window.location.search);
+  ME.sharedActivity = params.get("mockSharedActivity") !== "off";
   try {
     if (params.has("fast")) window.sessionStorage.setItem(`${KEY}:fast`, "1");
   } catch {
@@ -668,11 +671,20 @@ export function load(): MockState {
     state.creatorStatus = "offer"; delete state.creator;
     state.announcement = { id: CREATOR_ANNOUNCEMENT, actions: [] }; save(state);
   }
-  // `?mockActivity=todo|some|done`: juniper's "Show {bot}'s dashboard in Discord" checklist (`?mock=activity`).
-  const progress = params.get("mockActivity");
-  const juniper = progress ? state.bots.find((entry) => entry.bot.id === "bot_juniper") : undefined;
-  if (juniper?.bot.app) {
-    juniper.bot.app = { ...juniper.bot.app, activity: progress === "done" ? { on: true, seen: true, clientSecret: true } : progress === "some" ? { on: true, seen: false, clientSecret: true } : { on: false, seen: false, clientSecret: false } };
+  // Activity setup fixtures. "secret" is a secret saved earlier for one-screen installs; "other", Activities on with a
+  // redirect that isn't ours (https://127.0.0.1, as Discord's docs suggest) and no secret yet.
+  if (params.get("mock") === "activity") {
+    const progress = params.get("mockActivity") ?? "todo";
+    const botApp = state.bots.find(entry => entry.bot.id === "bot_juniper")!.bot.app!;
+    const complete = progress === "some" || progress === "done";
+    const clientSecret = complete || progress === "secret";
+    state.apps.find(entry => entry.app.id === botApp.id)!.app.clientSecret = clientSecret;
+    botApp.oneScreenInstall = clientSecret;
+    const redirected = complete || progress === "redirect";
+    botApp.activity = {
+      on: redirected || progress === "on" || progress === "other",
+      redirect: redirected ? "ours" : progress === "other" ? "other" : "none", clientSecret, seen: progress === "done",
+    };
     save(state);
   }
   // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them
