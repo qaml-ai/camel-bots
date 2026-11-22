@@ -116,9 +116,10 @@ export const CLASS_ACTOR_MAX: Readonly<Record<GuardedClass, number>> = {
 /**
  * From half its CLASS_INVALID_MAX, a class with a line here holds first its actors with that many of their own refused
  * or waiting, as a node near its soft line holds bots with OFFENDER_MIN: whoever is filling it stops at its middle, and
- * everyone else goes on to its cap. `user-tokens`: any account can get its own reads refused on purpose (Discord's
- * per-person 429s, by spending its limit with the token from outside), so 30 a person alone would let four accounts
- * fill the class; with 5 past the middle it takes about twelve. Real traffic (19 at most) never reaches the middle.
+ * everyone with fewer of their own goes on to its cap. `user-tokens`: any account can get its own reads refused on
+ * purpose (Discord's per-person 429s, by spending its limit with the token from outside), so 30 a person alone would
+ * let four accounts fill the class; with 5 past the middle it takes about twelve (the same twelve on every process).
+ * Real traffic (19 at most) never reaches the middle; while someone holds it, a real person with 5 is held too.
  */
 export const CLASS_OFFENDER_MIN: Readonly<Partial<Record<GuardedClass, number>>> = { "user-tokens": 5 };
 /** The other nodes' count, unread for this long (the database out), is none: it can't hold every bot after the fact. */
