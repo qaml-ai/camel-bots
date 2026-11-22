@@ -1,0 +1,1827 @@
+// Production Hardened QuickJS-NG WASM Engine for camel-bots on workerd.
+// 100% wire-compatible with sandbox/v8-exec/src/{main.rs,bootstrap.js,glue.js} and src/runtime/{codemode.ts,prelude.js}.
+//
+// Key properties:
+// - Static .wasm import (zero runtime WebAssembly.compile)
+// - Spectre hardening: frozen/coarsened clock (only refreshes when returning from async host calls),
+//   ambient/dangerous globals removed (SharedArrayBuffer, Atomics, WebAssembly, fetch, WebSocket, timers)
+// - Resource limits: 32 MiB default memory cap (configurable up to 64 MiB), 512 KiB stack cap,
+//   calibrated deterministic op-tick + wall-time interrupt handler, immediate AbortSignal cancellation
+// - Exact v8-exec semantics: prepareCode() implicit return, SANDBOX_LIMITS, emit() flags 1/2/4,
+//   outbox flushed only AFTER microtask drain so unawaited tool calls fail cleanly
+// - Web/V8 shims for real camel-bots scripts: Uint8Array.prototype.toBase64 / Uint8Array.fromBase64,
+//   host-bridged Intl.DateTimeFormat & Intl.NumberFormat (default en-US / UTC), TextEncoder/TextDecoder,
+//   atob/btoa, host-bridged URL/URLSearchParams, structuredClone, host-bridged crypto.randomUUID /
+//   crypto.getRandomValues, and sourceURL-preserving Function compilation so Error.stack emits bot.js:LINE:COL
+
+import {
+  newQuickJSWASMModuleFromVariant,
+  newVariant,
+  type QuickJSContext,
+  type QuickJSHandle,
+  type QuickJSRuntime,
+  type QuickJSWASMModule,
+} from "quickjs-emscripten-core";
+import baseVariant from "@jitl/quickjs-ng-wasmfile-release-sync";
+import quickjsWasm from "../node_modules/@jitl/quickjs-ng-wasmfile-release-sync/dist/emscripten-module.wasm";
+
+/** SANDBOX_LIMITS matching sandbox/v8-exec/src/main.rs & src/runtime/codemode.ts. */
+export const SANDBOX_LIMITS = Object.freeze({
+  TOOL_CALLS: 1000,
+  CONCURRENT_TOOLS: 32,
+  ARGUMENT_BYTES: 128 * 1024,
+  RESULT_BYTES: 1024 * 1024,
+  EMIT_CHARS: 128_000,
+  OUTPUT_EVENTS: 1024,
+  DEFAULT_OUTPUT_CHARS: 32_000,
+  MAX_OUTPUT_CHARS: 128_000,
+  DEFAULT_CPU_MS: 2_000,
+  MAX_CPU_MS: 30_000,
+  DEFAULT_TIMEOUT_MS: 30_000,
+  DEFAULT_MEMORY_BYTES: 32 * 1024 * 1024,
+  MAX_MEMORY_BYTES: 64 * 1024 * 1024,
+  MAX_STACK_BYTES: 512 * 1024,
+});
+
+// Calibrated QuickJS interrupt handler tick rate (~0.5ms per tick in QuickJS-NG WASM inside workerd).
+// Because workerd freezes Date.now() during synchronous JS execution, op-ticks guarantee deterministic
+// interruption of `while (true) {}` loops.
+const TICKS_PER_CPU_MS = 2;
+const MIN_INTERRUPT_TICKS = 120;
+
+let sharedWasmModulePromise: Promise<QuickJSWASMModule> | null = null;
+
+export async function getQuickJSModule(): Promise<QuickJSWASMModule> {
+  if (!sharedWasmModulePromise) {
+    const variant = newVariant(baseVariant, { wasmModule: quickjsWasm });
+    sharedWasmModulePromise = newQuickJSWASMModuleFromVariant(variant);
+  }
+  return sharedWasmModulePromise;
+}
+
+export interface ExecuteParams {
+  code: string;
+  tools: string[];
+  maxOutputCharacters?: number;
+  timeoutMs?: number;
+  cpuMs?: number;
+  memoryLimitBytes?: number;
+}
+
+export interface ReturnedMeta {
+  index?: number;
+  json: boolean;
+  truncated: boolean;
+}
+
+export interface ExecuteResult {
+  output: string[];
+  truncated: boolean;
+  returned?: ReturnedMeta;
+  cpuMs: number;
+}
+
+export type WireMessage =
+  | { type: "request"; id: string; method: string; params: Record<string, unknown> }
+  | { type: "response"; id: string; result?: unknown; error?: string }
+  | { type: "event"; event: { type: "output"; text: string } };
+
+/**
+ * Dispatches one tool call from guest -> host (or local DO native handler).
+ * Must resolve to a JSON string (matching codemode.ts:187 and bootstrap.js:75 `parse(await call(...))`)
+ * or throw an Error whose message is delivered back to the guest.
+ */
+export type ToolDispatcher = (
+  id: string,
+  name: string,
+  args: unknown,
+  signal: AbortSignal,
+) => Promise<string>;
+
+export interface RunOptions {
+  params: ExecuteParams;
+  dispatchTool: ToolDispatcher;
+  onOutputEvent?: (text: string) => void;
+  signal?: AbortSignal;
+}
+
+// ============================================================================
+// prepareCode — exact port of sandbox/v8-exec/src/main.rs:291-318
+// ============================================================================
+const PREPARE_KEYWORDS = [
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "default",
+  "do",
+  "else",
+  "export",
+  "finally",
+  "for",
+  "function",
+  "if",
+  "import",
+  "let",
+  "return",
+  "switch",
+  "throw",
+  "try",
+  "var",
+  "while",
+  "with",
+] as const;
+
+function isWordChar(c: string): boolean {
+  const code = c.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95
+  );
+}
+
+function hasWord(text: string, word: string): boolean {
+  let at = 0;
+  while ((at = text.indexOf(word, at)) !== -1) {
+    const before = at === 0 || !isWordChar(text[at - 1]!);
+    const after = at + word.length >= text.length || !isWordChar(text[at + word.length]!);
+    if (before && after) return true;
+    at += word.length;
+  }
+  return false;
+}
+
+/** Code without a `return` returns its last expression (matches v8-exec main.rs:303-318). */
+export function prepareCode(code: string): string {
+  if (!code.trim() || hasWord(code, "return")) return code;
+  const body = code.trimEnd();
+  const trailing = code.slice(body.length);
+  const lines = body.split("\n");
+  let index = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const t = lines[i]!.trim();
+    if (t && !t.startsWith("//")) {
+      index = i;
+      break;
+    }
+  }
+  if (index === -1) return code;
+  const last = lines[index]!;
+  const trimmed = last.trim();
+  const expression = (trimmed.endsWith(";") ? trimmed.slice(0, -1) : trimmed).trim();
+  if (!expression || expression.endsWith("}")) return code;
+  for (const kw of PREPARE_KEYWORDS) {
+    if (
+      expression.startsWith(kw) &&
+      (expression.length === kw.length || !isWordChar(expression[kw.length]!))
+    ) {
+      return code;
+    }
+  }
+  let indentEnd = 0;
+  while (indentEnd < last.length && /\s/.test(last[indentEnd]!)) indentEnd++;
+  const indent = last.slice(0, indentEnd);
+  lines[index] = `${indent}return ${expression};`;
+  return lines.join("\n") + trailing;
+}
+
+// ============================================================================
+// Guest Trusted Bootstrap (Shims + Spectre Hardening + v8-exec bootstrap & glue)
+// ============================================================================
+const GUEST_SETUP_JS = `(function __setup__(
+  sendNative,
+  emitNative,
+  hostNow,
+  hostIntlDate,
+  hostIntlDateParts,
+  hostIntlDateResolved,
+  hostIntlNum,
+  hostIntlNumParts,
+  hostIntlNumResolved,
+  hostRandomBytes,
+  hostRandomUuid,
+  hostUrlParse,
+  hostCompileFn,
+  hostCheckMem
+) {
+  "use strict";
+
+  // Guard large buffer/string allocations before Emscripten WASM grows past memoryLimitBytes
+  // (QuickJS-NG WASM's js_def_malloc_usable_size == 0 misses ArrayBuffer/repeat accounting).
+  const MEM_CHECK_THRESHOLD = 65536;
+  const OrigArrayBuffer = globalThis.ArrayBuffer;
+  function GuardedArrayBuffer(byteLength, options) {
+    if (!new.target) throw new TypeError("Constructor ArrayBuffer requires 'new'");
+    const len = Number(byteLength) || 0;
+    if (len >= MEM_CHECK_THRESHOLD) hostCheckMem(len);
+    return options !== undefined ? new OrigArrayBuffer(byteLength, options) : new OrigArrayBuffer(byteLength);
+  }
+  GuardedArrayBuffer.prototype = OrigArrayBuffer.prototype;
+  GuardedArrayBuffer.isView = OrigArrayBuffer.isView.bind(OrigArrayBuffer);
+  Object.defineProperty(globalThis, "ArrayBuffer", { value: GuardedArrayBuffer, writable: true, configurable: true });
+
+  for (const taName of [
+    "Uint8Array", "Int8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
+    "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"
+  ]) {
+    const OrigTA = globalThis[taName];
+    if (typeof OrigTA !== "function") continue;
+    const bpe = OrigTA.BYTES_PER_ELEMENT || 1;
+    const GuardedTA = new Proxy(OrigTA, {
+      construct(target, args, newTarget) {
+        const first = args[0];
+        if (typeof first === "number" && first * bpe >= MEM_CHECK_THRESHOLD) {
+          hostCheckMem(first * bpe);
+        } else if (Array.isArray(first) && first.length * bpe >= MEM_CHECK_THRESHOLD) {
+          hostCheckMem(first.length * bpe);
+        }
+        return Reflect.construct(target, args, newTarget === GuardedTA ? target : newTarget);
+      }
+    });
+    Object.defineProperty(globalThis, taName, { value: GuardedTA, writable: true, configurable: true });
+  }
+
+  const origRepeat = String.prototype.repeat;
+  Object.defineProperty(String.prototype, "repeat", {
+    value: function repeat(count) {
+      const s = String(this);
+      const n = Number(count) || 0;
+      if (s.length * n >= MEM_CHECK_THRESHOLD) hostCheckMem(s.length * n);
+      return origRepeat.call(s, count);
+    },
+    writable: true,
+    configurable: true,
+  });
+
+  // --------------------------------------------------------------------------
+  // 1. Remove ambient / dangerous / timing-oracle globals
+  // --------------------------------------------------------------------------
+  const FORBIDDEN_GLOBALS = [
+    "SharedArrayBuffer",
+    "Atomics",
+    "WebAssembly",
+    "fetch",
+    "WebSocket",
+    "XMLHttpRequest",
+    "importScripts",
+    "setTimeout",
+    "setInterval",
+    "clearTimeout",
+    "clearInterval"
+  ];
+  const lockdown = () => {
+    for (const name of FORBIDDEN_GLOBALS) {
+      try { delete globalThis[name]; } catch {}
+      if (name in globalThis) {
+        try {
+          Object.defineProperty(globalThis, name, {
+            value: undefined,
+            writable: false,
+            configurable: false
+          });
+        } catch {}
+      }
+    }
+  };
+  lockdown();
+
+  // --------------------------------------------------------------------------
+  // 2. Frozen / coarsened clock (Spectre mitigation)
+  // --------------------------------------------------------------------------
+  const OrigDate = globalThis.Date;
+  const bootNow = hostNow();
+
+  function FrozenDate(...args) {
+    if (!new.target) {
+      return new OrigDate(hostNow()).toString();
+    }
+    if (args.length === 0) {
+      return new OrigDate(hostNow());
+    }
+    return new OrigDate(...args);
+  }
+  FrozenDate.prototype = OrigDate.prototype;
+  try { OrigDate.prototype.constructor = FrozenDate; } catch {}
+  FrozenDate.now = () => hostNow();
+  FrozenDate.parse = OrigDate.parse.bind(OrigDate);
+  FrozenDate.UTC = OrigDate.UTC.bind(OrigDate);
+  Object.defineProperty(FrozenDate, "length", { value: 7, configurable: true });
+  globalThis.Date = FrozenDate;
+
+  globalThis.performance = Object.freeze({
+    now: () => hostNow() - bootNow,
+    timeOrigin: bootNow,
+  });
+
+  // --------------------------------------------------------------------------
+  // 3. Base64 helpers + Uint8Array.prototype.toBase64 / Uint8Array.fromBase64
+  // --------------------------------------------------------------------------
+  const B64_STD = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const B64_URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const CODES_STD = new Int16Array(128).fill(-1);
+  const CODES_URL = new Int16Array(128).fill(-1);
+  for (let i = 0; i < 64; i++) {
+    CODES_STD[B64_STD.charCodeAt(i)] = i;
+    CODES_URL[B64_URL.charCodeAt(i)] = i;
+  }
+
+  function bytesToBase64(bytes, alphabet = "base64", omitPadding = false) {
+    const chars = alphabet === "base64url" ? B64_URL : B64_STD;
+    const parts = [];
+    const len = bytes.length;
+    for (let start = 0; start < len; start += 3072) {
+      const end = Math.min(start + 3072, len);
+      const chunk = [];
+      for (let i = start; i < end; i += 3) {
+        const b0 = bytes[i];
+        const has1 = i + 1 < end;
+        const has2 = i + 2 < end;
+        const b1 = has1 ? bytes[i + 1] : 0;
+        const b2 = has2 ? bytes[i + 2] : 0;
+        const n = (b0 << 16) | (b1 << 8) | b2;
+        chunk.push(chars[(n >> 18) & 63], chars[(n >> 12) & 63]);
+        if (has1) chunk.push(chars[(n >> 6) & 63]);
+        else if (!omitPadding) chunk.push("=");
+        if (has2) chunk.push(chars[n & 63]);
+        else if (!omitPadding) chunk.push("=");
+      }
+      parts.push(chunk.join(""));
+    }
+    return parts.join("");
+  }
+
+  function base64ToBytes(str, alphabet = "base64") {
+    if (typeof str !== "string") throw new TypeError("Base64 input must be a string");
+    const codes = alphabet === "base64url" ? CODES_URL : CODES_STD;
+    const clean = str.replace(/[\\t\\n\\f\\r ]+/g, "");
+    if (clean.length === 0) return new Uint8Array(0);
+    let pad = 0;
+    let body = clean;
+    if (body.endsWith("==")) { pad = 2; body = body.slice(0, -2); }
+    else if (body.endsWith("=")) { pad = 1; body = body.slice(0, -1); }
+    else if (body.length % 4 === 2) { pad = 2; }
+    else if (body.length % 4 === 3) { pad = 1; }
+    else if (body.length % 4 === 1) { throw new SyntaxError("Invalid base64 string length"); }
+
+    const paddedLen = body.length + pad;
+    const outLen = (paddedLen / 4) * 3 - pad;
+    const out = new Uint8Array(outLen);
+    let o = 0;
+    for (let i = 0; i < body.length; i += 4) {
+      const c0 = body.charCodeAt(i);
+      const c1 = body.charCodeAt(i + 1);
+      const v0 = c0 < 128 ? codes[c0] : -1;
+      const v1 = c1 < 128 ? codes[c1] : -1;
+      if (v0 < 0 || v1 < 0) throw new SyntaxError("Invalid base64 character");
+      const has2 = i + 2 < body.length;
+      const has3 = i + 3 < body.length;
+      const v2 = has2 ? (body.charCodeAt(i + 2) < 128 ? codes[body.charCodeAt(i + 2)] : -1) : 0;
+      const v3 = has3 ? (body.charCodeAt(i + 3) < 128 ? codes[body.charCodeAt(i + 3)] : -1) : 0;
+      if (v2 < 0 || v3 < 0) throw new SyntaxError("Invalid base64 character");
+      const n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+      if (o < outLen) out[o++] = (n >> 16) & 255;
+      if (o < outLen) out[o++] = (n >> 8) & 255;
+      if (o < outLen) out[o++] = n & 255;
+    }
+    return out;
+  }
+
+  if (typeof Uint8Array.prototype.toBase64 !== "function") {
+    Object.defineProperty(Uint8Array.prototype, "toBase64", {
+      configurable: true,
+      writable: true,
+      value: function toBase64(options) {
+        if (!(this instanceof Uint8Array)) throw new TypeError("toBase64 requires a Uint8Array");
+        const alphabet = options && options.alphabet === "base64url" ? "base64url" : "base64";
+        const omitPadding = Boolean(options && options.omitPadding);
+        return bytesToBase64(this, alphabet, omitPadding);
+      },
+    });
+  }
+
+  if (typeof Uint8Array.fromBase64 !== "function") {
+    Object.defineProperty(Uint8Array, "fromBase64", {
+      configurable: true,
+      writable: true,
+      value: function fromBase64(str, options) {
+        const alphabet = options && options.alphabet === "base64url" ? "base64url" : "base64";
+        return base64ToBytes(str, alphabet);
+      },
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 4. atob / btoa
+  // --------------------------------------------------------------------------
+  if (typeof globalThis.btoa !== "function") {
+    globalThis.btoa = function btoa(str) {
+      const s = String(str);
+      const bytes = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) {
+        const code = s.charCodeAt(i);
+        if (code > 255) throw new Error("InvalidCharacterError: string contains characters outside Latin1");
+        bytes[i] = code;
+      }
+      return bytesToBase64(bytes);
+    };
+  }
+  if (typeof globalThis.atob !== "function") {
+    globalThis.atob = function atob(str) {
+      const bytes = base64ToBytes(String(str));
+      const parts = [];
+      for (let i = 0; i < bytes.length; i += 8192) {
+        parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(i + 8192, bytes.length))));
+      }
+      return parts.join("");
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 5. TextEncoder / TextDecoder (UTF-8)
+  // --------------------------------------------------------------------------
+  if (typeof globalThis.TextEncoder !== "function") {
+    class TextEncoder {
+      get encoding() { return "utf-8"; }
+      encode(input = "") {
+        const str = String(input);
+        const out = [];
+        for (let i = 0; i < str.length; i++) {
+          let cp = str.charCodeAt(i);
+          if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < str.length) {
+            const next = str.charCodeAt(i + 1);
+            if (next >= 0xdc00 && next <= 0xdfff) {
+              cp = 0x10000 + ((cp - 0xd800) << 10) + (next - 0xdc00);
+              i++;
+            } else {
+              cp = 0xfffd;
+            }
+          } else if (cp >= 0xd800 && cp <= 0xdfff) {
+            cp = 0xfffd;
+          }
+          if (cp < 0x80) {
+            out.push(cp);
+          } else if (cp < 0x800) {
+            out.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+          } else if (cp < 0x10000) {
+            out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+          } else {
+            out.push(
+              0xf0 | (cp >> 18),
+              0x80 | ((cp >> 12) & 0x3f),
+              0x80 | ((cp >> 6) & 0x3f),
+              0x80 | (cp & 0x3f)
+            );
+          }
+        }
+        return new Uint8Array(out);
+      }
+      encodeInto(source, destination) {
+        const bytes = this.encode(source);
+        const written = Math.min(bytes.length, destination.length);
+        destination.set(bytes.subarray(0, written));
+        return { read: source.length, written };
+      }
+    }
+    globalThis.TextEncoder = TextEncoder;
+  }
+
+  if (typeof globalThis.TextDecoder !== "function") {
+    class TextDecoder {
+      constructor(label = "utf-8", options = {}) {
+        const norm = String(label).trim().toLowerCase();
+        if (norm !== "utf-8" && norm !== "utf8" && norm !== "unicode-1-1-utf-8") {
+          throw new RangeError("Unsupported encoding: " + label);
+        }
+        this._fatal = Boolean(options && options.fatal);
+        this._ignoreBOM = Boolean(options && options.ignoreBOM);
+      }
+      get encoding() { return "utf-8"; }
+      get fatal() { return this._fatal; }
+      get ignoreBOM() { return this._ignoreBOM; }
+      decode(input) {
+        if (input === undefined || input === null) return "";
+        const bytes = input instanceof Uint8Array
+          ? input
+          : ArrayBuffer.isView(input)
+            ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+            : input instanceof ArrayBuffer
+              ? new Uint8Array(input)
+              : (() => { throw new TypeError("TextDecoder.decode expects an ArrayBuffer or view"); })();
+        let i = 0;
+        if (!this._ignoreBOM && bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+          i = 3;
+        }
+        const chunks = [];
+        let buf = "";
+        const pushCp = cp => {
+          if (cp <= 0xffff) buf += String.fromCharCode(cp);
+          else {
+            const v = cp - 0x10000;
+            buf += String.fromCharCode(0xd800 | (v >> 10), 0xdc00 | (v & 0x3ff));
+          }
+          if (buf.length >= 4096) { chunks.push(buf); buf = ""; }
+        };
+        const bad = () => {
+          if (this._fatal) throw new TypeError("Invalid UTF-8 byte sequence");
+          pushCp(0xfffd);
+        };
+        while (i < bytes.length) {
+          const b0 = bytes[i++];
+          if (b0 < 0x80) {
+            pushCp(b0);
+          } else if ((b0 & 0xe0) === 0xc0) {
+            if (i >= bytes.length) { bad(); break; }
+            const b1 = bytes[i++];
+            if ((b1 & 0xc0) !== 0x80) { i--; bad(); continue; }
+            const cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
+            if (cp < 0x80) { bad(); continue; }
+            pushCp(cp);
+          } else if ((b0 & 0xf0) === 0xe0) {
+            if (i + 1 >= bytes.length) { bad(); break; }
+            const b1 = bytes[i++], b2 = bytes[i++];
+            if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) { bad(); continue; }
+            const cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
+            if (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff)) { bad(); continue; }
+            pushCp(cp);
+          } else if ((b0 & 0xf8) === 0xf0) {
+            if (i + 2 >= bytes.length) { bad(); break; }
+            const b1 = bytes[i++], b2 = bytes[i++], b3 = bytes[i++];
+            if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) { bad(); continue; }
+            const cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
+            if (cp < 0x10000 || cp > 0x10ffff) { bad(); continue; }
+            pushCp(cp);
+          } else {
+            bad();
+          }
+        }
+        if (buf) chunks.push(buf);
+        return chunks.join("");
+      }
+    }
+    globalThis.TextDecoder = TextDecoder;
+  }
+
+  // --------------------------------------------------------------------------
+  // 6. Host-bridged Intl (default locale "en-US", default timeZone "UTC")
+  // --------------------------------------------------------------------------
+  globalThis.Intl = Object.freeze({
+    DateTimeFormat: class DateTimeFormat {
+      constructor(locales, options) {
+        this._locales = JSON.stringify(locales === undefined ? "en-US" : locales);
+        this._options = JSON.stringify(options === undefined ? {} : options);
+      }
+      format(date) {
+        const ms = date instanceof OrigDate ? date.getTime() : (date === undefined ? hostNow() : Number(date));
+        return hostIntlDate(this._locales, this._options, ms);
+      }
+      formatToParts(date) {
+        const ms = date instanceof OrigDate ? date.getTime() : (date === undefined ? hostNow() : Number(date));
+        return JSON.parse(hostIntlDateParts(this._locales, this._options, ms));
+      }
+      resolvedOptions() {
+        return JSON.parse(hostIntlDateResolved(this._locales, this._options));
+      }
+    },
+    NumberFormat: class NumberFormat {
+      constructor(locales, options) {
+        this._locales = JSON.stringify(locales === undefined ? "en-US" : locales);
+        this._options = JSON.stringify(options === undefined ? {} : options);
+      }
+      format(num) {
+        return hostIntlNum(this._locales, this._options, Number(num));
+      }
+      formatToParts(num) {
+        return JSON.parse(hostIntlNumParts(this._locales, this._options, Number(num)));
+      }
+      resolvedOptions() {
+        return JSON.parse(hostIntlNumResolved(this._locales, this._options));
+      }
+    },
+  });
+
+  // --------------------------------------------------------------------------
+  // 7. URL & URLSearchParams (URL parsing host-bridged to V8 WHATWG URL)
+  // --------------------------------------------------------------------------
+  class URLSearchParams {
+    constructor(init) {
+      this._entries = [];
+      this._onChange = null;
+      if (init === undefined || init === null) return;
+      if (typeof init === "string") {
+        const q = init.startsWith("?") ? init.slice(1) : init;
+        if (q) {
+          for (const part of q.split("&")) {
+            if (part === "") continue;
+            const eq = part.indexOf("=");
+            const rawK = eq >= 0 ? part.slice(0, eq) : part;
+            const rawV = eq >= 0 ? part.slice(eq + 1) : "";
+            const dec = s => { try { return decodeURIComponent(s.replace(/\\+/g, " ")); } catch { return s; } };
+            this._entries.push([dec(rawK), dec(rawV)]);
+          }
+        }
+      } else if (init instanceof URLSearchParams) {
+        for (const [k, v] of init._entries) this._entries.push([k, v]);
+      } else if (typeof init[Symbol.iterator] === "function") {
+        for (const pair of init) {
+          const arr = Array.from(pair);
+          if (arr.length !== 2) throw new TypeError("URLSearchParams pair must have length 2");
+          this._entries.push([String(arr[0]), String(arr[1])]);
+        }
+      } else if (typeof init === "object") {
+        for (const [k, v] of Object.entries(init)) {
+          this._entries.push([String(k), String(v)]);
+        }
+      }
+    }
+    _notify() { if (this._onChange) this._onChange(); }
+    get size() { return this._entries.length; }
+    append(name, value) { this._entries.push([String(name), String(value)]); this._notify(); }
+    delete(name, value) {
+      const k = String(name);
+      const hasVal = value !== undefined;
+      const v = hasVal ? String(value) : "";
+      this._entries = this._entries.filter(([ek, ev]) => ek !== k || (hasVal && ev !== v));
+      this._notify();
+    }
+    get(name) {
+      const k = String(name);
+      for (const [ek, ev] of this._entries) if (ek === k) return ev;
+      return null;
+    }
+    getAll(name) {
+      const k = String(name);
+      return this._entries.filter(([ek]) => ek === k).map(([, ev]) => ev);
+    }
+    has(name, value) {
+      const k = String(name);
+      const hasVal = value !== undefined;
+      const v = hasVal ? String(value) : "";
+      return this._entries.some(([ek, ev]) => ek === k && (!hasVal || ev === v));
+    }
+    set(name, value) {
+      const k = String(name), v = String(value);
+      let replaced = false;
+      const next = [];
+      for (const entry of this._entries) {
+        if (entry[0] === k) {
+          if (!replaced) { next.push([k, v]); replaced = true; }
+        } else {
+          next.push(entry);
+        }
+      }
+      if (!replaced) next.push([k, v]);
+      this._entries = next;
+      this._notify();
+    }
+    sort() {
+      this._entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      this._notify();
+    }
+    entries() { return this._entries[Symbol.iterator](); }
+    keys() { return this._entries.map(([k]) => k)[Symbol.iterator](); }
+    values() { return this._entries.map(([, v]) => v)[Symbol.iterator](); }
+    [Symbol.iterator]() { return this.entries(); }
+    forEach(cb, thisArg) {
+      for (const [k, v] of this._entries) cb.call(thisArg, v, k, this);
+    }
+    toString() {
+      const enc = s => encodeURIComponent(s).replace(/%20/g, "+").replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+      return this._entries.map(([k, v]) => enc(k) + "=" + enc(v)).join("&");
+    }
+  }
+
+  class URL {
+    constructor(input, base) {
+      const parsed = JSON.parse(hostUrlParse(String(input), base === undefined ? "" : String(base)));
+      this._protocol = parsed.protocol;
+      this._username = parsed.username;
+      this._password = parsed.password;
+      this._hostname = parsed.hostname;
+      this._port = parsed.port;
+      this._pathname = parsed.pathname;
+      this._search = parsed.search;
+      this._hash = parsed.hash;
+      this._origin = parsed.origin;
+      this._searchParams = new URLSearchParams(this._search);
+      this._searchParams._onChange = () => {
+        const s = this._searchParams.toString();
+        this._search = s ? "?" + s : "";
+      };
+    }
+    get protocol() { return this._protocol; }
+    set protocol(v) { this._reparse(Object.assign(this._parts(), { protocol: String(v) })); }
+    get username() { return this._username; }
+    set username(v) { this._username = String(v); }
+    get password() { return this._password; }
+    set password(v) { this._password = String(v); }
+    get hostname() { return this._hostname; }
+    set hostname(v) { this._hostname = String(v); }
+    get port() { return this._port; }
+    set port(v) { this._port = String(v); }
+    get host() { return this._port ? this._hostname + ":" + this._port : this._hostname; }
+    set host(v) {
+      const s = String(v);
+      const idx = s.lastIndexOf(":");
+      if (idx >= 0 && !s.endsWith("]")) { this._hostname = s.slice(0, idx); this._port = s.slice(idx + 1); }
+      else { this._hostname = s; this._port = ""; }
+    }
+    get origin() { return this._origin; }
+    get pathname() { return this._pathname; }
+    set pathname(v) { this._pathname = String(v); }
+    get search() { return this._search; }
+    set search(v) {
+      const s = String(v);
+      this._search = s ? (s.startsWith("?") ? s : "?" + s) : "";
+      const next = new URLSearchParams(this._search);
+      this._searchParams._entries = next._entries;
+    }
+    get searchParams() { return this._searchParams; }
+    get hash() { return this._hash; }
+    set hash(v) {
+      const s = String(v);
+      this._hash = s ? (s.startsWith("#") ? s : "#" + s) : "";
+    }
+    _parts() {
+      return {
+        protocol: this._protocol,
+        username: this._username,
+        password: this._password,
+        hostname: this._hostname,
+        port: this._port,
+        pathname: this._pathname,
+        search: this._search,
+        hash: this._hash,
+      };
+    }
+    _reparse(p) {
+      const auth = p.username ? (p.password ? p.username + ":" + p.password + "@" : p.username + "@") : "";
+      const host = p.port ? p.hostname + ":" + p.port : p.hostname;
+      const raw = p.protocol + "//" + auth + host + p.pathname + p.search + p.hash;
+      const parsed = JSON.parse(hostUrlParse(raw, ""));
+      this._protocol = parsed.protocol;
+      this._username = parsed.username;
+      this._password = parsed.password;
+      this._hostname = parsed.hostname;
+      this._port = parsed.port;
+      this._pathname = parsed.pathname;
+      this._search = parsed.search;
+      this._hash = parsed.hash;
+      this._origin = parsed.origin;
+    }
+    get href() {
+      const auth = this._username
+        ? (this._password ? this._username + ":" + this._password + "@" : this._username + "@")
+        : "";
+      const host = this.host;
+      const slashes = host || this._protocol === "http:" || this._protocol === "https:" || this._protocol === "ws:" || this._protocol === "wss:" || this._protocol === "file:" ? "//" : "";
+      return this._protocol + slashes + auth + host + this._pathname + this._search + this._hash;
+    }
+    set href(v) {
+      const parsed = JSON.parse(hostUrlParse(String(v), ""));
+      this._protocol = parsed.protocol;
+      this._username = parsed.username;
+      this._password = parsed.password;
+      this._hostname = parsed.hostname;
+      this._port = parsed.port;
+      this._pathname = parsed.pathname;
+      this._search = parsed.search;
+      this._hash = parsed.hash;
+      this._origin = parsed.origin;
+      const next = new URLSearchParams(this._search);
+      this._searchParams._entries = next._entries;
+    }
+    toString() { return this.href; }
+    toJSON() { return this.href; }
+    static canParse(input, base) {
+      try { new URL(input, base); return true; } catch { return false; }
+    }
+  }
+  globalThis.URL = URL;
+  globalThis.URLSearchParams = URLSearchParams;
+
+  // --------------------------------------------------------------------------
+  // 8. structuredClone
+  // --------------------------------------------------------------------------
+  if (typeof globalThis.structuredClone !== "function") {
+    globalThis.structuredClone = function structuredClone(value) {
+      const seen = new Map();
+      function clone(val) {
+        if (val === null || typeof val !== "object") {
+          if (typeof val === "function" || typeof val === "symbol") {
+            throw new TypeError("DataCloneError: value could not be cloned");
+          }
+          return val;
+        }
+        if (seen.has(val)) return seen.get(val);
+        if (val instanceof OrigDate) return new OrigDate(val.getTime());
+        if (val instanceof RegExp) return new RegExp(val.source, val.flags);
+        if (val instanceof ArrayBuffer) return val.slice(0);
+        if (ArrayBuffer.isView(val)) {
+          const bufCopy = val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength);
+          if (val instanceof DataView) return new DataView(bufCopy);
+          return new val.constructor(bufCopy);
+        }
+        if (val instanceof Map) {
+          const m = new Map();
+          seen.set(val, m);
+          for (const [k, v] of val.entries()) m.set(clone(k), clone(v));
+          return m;
+        }
+        if (val instanceof Set) {
+          const s = new Set();
+          seen.set(val, s);
+          for (const v of val.values()) s.add(clone(v));
+          return s;
+        }
+        if (Array.isArray(val)) {
+          const arr = new Array(val.length);
+          seen.set(val, arr);
+          for (let i = 0; i < val.length; i++) {
+            if (i in val) arr[i] = clone(val[i]);
+          }
+          return arr;
+        }
+        if (val instanceof Error) {
+          const err = new val.constructor(val.message);
+          err.name = val.name;
+          err.stack = val.stack;
+          return err;
+        }
+        const obj = {};
+        seen.set(val, obj);
+        for (const key of Object.keys(val)) {
+          obj[key] = clone(val[key]);
+        }
+        return obj;
+      }
+      return clone(value);
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 9. Host-bridged crypto (randomUUID + getRandomValues)
+  // --------------------------------------------------------------------------
+  globalThis.crypto = Object.freeze({
+    randomUUID: () => hostRandomUuid(),
+    getRandomValues: typedArray => {
+      if (!ArrayBuffer.isView(typedArray) || typedArray instanceof Float32Array || typedArray instanceof Float64Array || typedArray instanceof DataView) {
+        throw new TypeError("getRandomValues requires an integer TypedArray");
+      }
+      if (typedArray.byteLength > 65536) {
+        throw new RangeError("QuotaExceededError: getRandomValues byteLength cannot exceed 65536");
+      }
+      if (typedArray.byteLength === 0) return typedArray;
+      const ab = hostRandomBytes(typedArray.byteLength);
+      const src = new Uint8Array(ab);
+      const dst = new Uint8Array(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength);
+      dst.set(src);
+      return typedArray;
+    },
+  });
+
+  // --------------------------------------------------------------------------
+  // 10. sourceURL-preserving Function wrapper (so prelude.js new Function(..., "//# sourceURL=bot.js")
+  //     produces stack traces with "(bot.js:LINE:COL)" for source-map.ts!)
+  // --------------------------------------------------------------------------
+  const OrigFunction = globalThis.Function;
+  function PatchedFunction(...args) {
+    if (args.length > 0) {
+      const body = String(args[args.length - 1]);
+      const match = body.match(/(?:^|\\n)\\/\\/[#@]\\s*sourceURL=([^\\s\\r\\n]+)\\s*$/);
+      if (match) {
+        const sourceUrl = match[1];
+        const params = args.slice(0, -1).map(String).join(",");
+        return hostCompileFn(params, body, sourceUrl);
+      }
+    }
+    return OrigFunction(...args);
+  }
+  PatchedFunction.prototype = OrigFunction.prototype;
+  Object.defineProperty(PatchedFunction, "length", { value: 1, configurable: true });
+  globalThis.Function = PatchedFunction;
+
+  // --------------------------------------------------------------------------
+  // 11. Exact v8-exec glue.js + bootstrap.js (tools, text, console, fs, finish, formatError)
+  // --------------------------------------------------------------------------
+  const PromiseCtor = Promise;
+  const ErrorCtor = Error;
+  const stringify = JSON.stringify;
+  const parse = JSON.parse;
+  const StringCtor = String;
+  const slice = Function.prototype.call.bind(String.prototype.slice);
+
+  const pending = Object.create(null);
+  let next = 0;
+  const call = (name, json) => new PromiseCtor((resolve, reject) => {
+    const id = ++next;
+    // Throws (the tool call quota, concurrency, sizes) as a rejection of this call.
+    sendNative(id, name, json);
+    pending[id] = [resolve, reject];
+  });
+  const deliver = (id, ok, textVal) => {
+    const entry = pending[id];
+    if (!entry) return;
+    delete pending[id];
+    if (ok) entry[0](textVal);
+    else entry[1](new ErrorCtor(textVal));
+  };
+
+  // emit's flags: 1, cut at 128,000 characters; 2, the value code returned; 4, rendered as JSON.
+  const emitSend = (rendered, flags) => emitNative(slice(rendered, 0, 128000), flags | (rendered.length > 128000 ? 1 : 0));
+  const text = value => emitSend(typeof value === "string" ? value : (stringify(value) ?? StringCtor(value)), 0);
+  const consoleObj = Object.freeze(Object.fromEntries(
+    ["log", "info", "warn", "error", "debug"].map(name => [name, (...values) => { for (const value of values) text(value); }])
+  ));
+
+  const fsCall = async (name, args) => parse(await call("fs." + name, stringify(args)));
+  const fsObj = Object.freeze({
+    readFile: async (path, options) => {
+      const encoding = typeof options === "string" ? options : options && options.encoding;
+      const read = await fsCall("readFile", encoding ? { path, encoding } : { path });
+      return typeof read.text === "string" ? read.text : base64ToBytes(read.data);
+    },
+    writeFile: async (path, data, options) => {
+      const contentType = options && options.contentType;
+      const bytes = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : undefined;
+      if (typeof data !== "string" && !bytes) throw new TypeError("fs.writeFile takes a string or a Uint8Array");
+      const body = typeof data === "string" ? { text: data } : { data: bytesToBase64(bytes) };
+      return fsCall("writeFile", contentType ? { path, ...body, contentType } : { path, ...body });
+    },
+    stat: path => fsCall("stat", { path }),
+    list: path => fsCall("list", { path }),
+    remove: path => fsCall("remove", { path }),
+  });
+
+  Object.defineProperties(globalThis, {
+    text: { value: text },
+    console: { value: consoleObj },
+    fs: { value: fsObj },
+  });
+
+  const install = namesJSON => {
+    const tools = Object.create(null);
+    for (const name of parse(namesJSON)) {
+      tools[name] = async (args = {}) => parse(await call(name, stringify(args)));
+    }
+    tools.search = async (query = "", options) =>
+      parse(await call("tools.search", stringify(options === undefined ? query : { ...(typeof options === "string" ? { namespace: options } : options), query })));
+    tools.describe = async name => parse(await call("tools.describe", stringify(StringCtor(name))));
+    tools.namespaces = async () => parse(await call("tools.namespaces", "null"));
+
+    const names = Object.keys(tools);
+    const LOOKUPS = ["then", "toJSON", "constructor", "valueOf", "toString", "inspect", "prototype", "__proto__"];
+    const notATool = key => {
+      const prefix = key.lastIndexOf("__");
+      const bare = (prefix < 0 ? key : key.slice(prefix + 2)).toLowerCase();
+      const meant = names.filter(name => name.toLowerCase() === key.toLowerCase() || name.toLowerCase().endsWith("__" + bare));
+      return new TypeError(
+        "tools." + key + " is not a tool." +
+        (meant.length ? " Did you mean " + meant.slice(0, 3).map(name => "tools." + name).join(" or ") + "?" : "") +
+        ' tools.search("what it does") finds tools; tools.describe(name) shows one\\'s arguments.'
+      );
+    };
+    const frozen = Object.freeze(tools);
+    const guarded = new Proxy(frozen, {
+      get: (target, key) => {
+        if (typeof key !== "string" || key in target || LOOKUPS.includes(key)) return target[key];
+        throw notATool(key);
+      },
+    });
+    Object.defineProperty(globalThis, "tools", { value: guarded });
+  };
+
+  const formatError = error => {
+    try { return slice(StringCtor(error && error.message || error), 0, 2048); }
+    catch { return "Sandbox execution failed"; }
+  };
+
+  const finish = promise => promise.then(value => {
+    if (value === undefined) return;
+    const json = typeof value === "string" ? undefined : stringify(value);
+    emitSend(json ?? StringCtor(value), json === undefined ? 2 : 6);
+  });
+
+  return [deliver, install, formatError, finish, lockdown];
+})`;
+
+interface OutboxEntry {
+  id: number;
+  name: string;
+  args: unknown;
+}
+
+interface InboxEntry {
+  id: number;
+  ok: boolean;
+  text: string;
+}
+
+type StopReason = null | "cpu" | "memory" | "timeout" | "aborted";
+
+function clampInt(val: unknown, fallback: number, min: number, max: number): number {
+  if (typeof val !== "number" || !Number.isFinite(val)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(val)));
+}
+
+function isOomText(text: string): boolean {
+  return /out of memory/i.test(text);
+}
+
+function makeJsError(vm: QuickJSContext, message: string, isTypeError: boolean): QuickJSHandle {
+  if (isTypeError) {
+    const ctor = vm.getProp(vm.global, "TypeError");
+    const msgH = vm.newString(message);
+    const res = vm.callFunction(ctor, vm.undefined, msgH);
+    ctor.dispose();
+    msgH.dispose();
+    if (!res.error) return res.value;
+    res.error.dispose();
+  }
+  return vm.newError(message);
+}
+
+/**
+ * Execute one `codemode` script in a fresh, isolated, hardened QuickJS-NG WASM runtime.
+ * 100% compatible with `v8-exec` (`sandbox/v8-exec/src/main.rs`) wire & execution semantics.
+ */
+export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResult> {
+  const { params, dispatchTool, onOutputEvent, signal } = options;
+  const code = typeof params.code === "string" ? params.code : "";
+  const toolNames = Array.isArray(params.tools)
+    ? params.tools.filter((t): t is string => typeof t === "string")
+    : [];
+  const maxOutputCharacters = clampInt(
+    params.maxOutputCharacters,
+    SANDBOX_LIMITS.DEFAULT_OUTPUT_CHARS,
+    1,
+    SANDBOX_LIMITS.MAX_OUTPUT_CHARS,
+  );
+  const cpuMs = clampInt(params.cpuMs, SANDBOX_LIMITS.DEFAULT_CPU_MS, 1, SANDBOX_LIMITS.MAX_CPU_MS);
+  const timeoutMs = clampInt(
+    params.timeoutMs,
+    SANDBOX_LIMITS.DEFAULT_TIMEOUT_MS,
+    1,
+    120_000,
+  );
+  const memoryLimitBytes = clampInt(
+    params.memoryLimitBytes,
+    SANDBOX_LIMITS.DEFAULT_MEMORY_BYTES,
+    1024 * 1024,
+    SANDBOX_LIMITS.MAX_MEMORY_BYTES,
+  );
+
+  if (signal?.aborted) {
+    throw new Error("Codemode aborted");
+  }
+
+  const mod = await getQuickJSModule();
+  const rt: QuickJSRuntime = mod.newRuntime();
+  rt.setMemoryLimit(memoryLimitBytes);
+  rt.setMaxStackSize(SANDBOX_LIMITS.MAX_STACK_BYTES);
+  rt.setModuleLoader(() => ({ error: new Error("Module imports are disabled in codemode") }));
+
+  const vm: QuickJSContext = rt.newContext();
+
+  // Execution state
+  let remaining = maxOutputCharacters;
+  let events = 0;
+  const output: string[] = [];
+  let truncated = false;
+  let returned: ReturnedMeta | undefined;
+  let totalCalls = 0;
+  const inflight = new Set<number>();
+  const outbox: OutboxEntry[] = [];
+  const inbox: InboxEntry[] = [];
+
+  // Frozen clock & deterministic CPU / wall-time budgets
+  let frozenNowMs = Date.now();
+  const wallDeadlineMs = frozenNowMs + timeoutMs;
+  const maxTicks = Math.max(MIN_INTERRUPT_TICKS, Math.ceil(cpuMs * TICKS_PER_CPU_MS));
+  let ticks = 0;
+  let cpuElapsedMs = 0;
+  let turnStartMs = Date.now();
+  let stopReason: StopReason = null;
+
+  const execController = new AbortController();
+  const onOuterAbort = () => {
+    stopReason = "aborted";
+    execController.abort(new Error("Codemode aborted"));
+    wake();
+  };
+  signal?.addEventListener("abort", onOuterAbort, { once: true });
+
+  // Wake mechanism for async tool responses & timeout/abort
+  let waiter: (() => void) | null = null;
+  const wake = () => {
+    if (waiter) {
+      const fn = waiter;
+      waiter = null;
+      fn();
+    }
+  };
+
+  // Wall-clock deadline timer for deadlocked promises or slow tool calls
+  const timeoutTimer = setTimeout(() => {
+    if (stopReason === null) {
+      stopReason = "timeout";
+      execController.abort(new Error(`Codemode timed out after ${timeoutMs}ms`));
+      wake();
+    }
+  }, timeoutMs);
+
+  const cpuExceededMsg = () =>
+    `Codemode CPU limit exceeded: the execution kept its thread busy for over ${cpuMs} ms`;
+
+  const limitMessage = (): string => {
+    if (stopReason === "memory") return "Codemode memory limit exceeded";
+    if (stopReason === "timeout") return `Codemode timed out after ${timeoutMs}ms`;
+    if (stopReason === "aborted") return "Codemode aborted";
+    return cpuExceededMsg();
+  };
+
+  // Interrupt handler runs periodically inside QuickJS bytecode loop.
+  // Note: @jitl/quickjs-ng-wasmfile-release-sync@0.32.0 does not reject allocations on
+  // js_def_malloc_usable_size == 0 even when rt.setMemoryLimit() is set, while
+  // computeMemoryUsage().memory_used_size tracks real usage accurately. Checking it here
+  // enforces memoryLimitBytes deterministically with uncatchable interruption.
+  let checkingMemory = false;
+  const checkMemoryExceeded = (extraBytes = 0): boolean => {
+    if (checkingMemory) return false;
+    checkingMemory = true;
+    try {
+      const usageH = rt.computeMemoryUsage();
+      const usedH = vm.getProp(usageH, "memory_used_size");
+      const usedBytes = vm.getNumber(usedH);
+      usedH.dispose();
+      usageH.dispose();
+      if (Number.isFinite(usedBytes) && usedBytes + extraBytes > memoryLimitBytes) {
+        stopReason = "memory";
+        return true;
+      }
+      return false;
+    } catch {
+      stopReason = "memory";
+      return true;
+    } finally {
+      checkingMemory = false;
+    }
+  };
+
+  rt.setInterruptHandler(() => {
+    if (checkingMemory) return false;
+    if (stopReason !== null) return true;
+    if (signal?.aborted || execController.signal.aborted) {
+      if (stopReason === null) stopReason = "aborted";
+      return true;
+    }
+    ticks++;
+    if (ticks > maxTicks) {
+      stopReason = "cpu";
+      return true;
+    }
+    if (checkMemoryExceeded(0)) {
+      return true;
+    }
+    const now = Date.now();
+    if (now > wallDeadlineMs) {
+      stopReason = "timeout";
+      return true;
+    }
+    if (cpuElapsedMs + Math.max(0, now - turnStartMs) > cpuMs) {
+      stopReason = "cpu";
+      return true;
+    }
+    return false;
+  });
+
+  // Helper handles to dispose in finally
+  const handlesToDispose: QuickJSHandle[] = [];
+  const track = <T extends QuickJSHandle>(h: T): T => {
+    handlesToDispose.push(h);
+    return h;
+  };
+
+  try {
+    // 1. Build native host callbacks (passed as arguments to __setup__, NEVER placed on globalThis!)
+    const sendFn = track(
+      vm.newFunction("send", (idH, nameH, jsonH) => {
+        const id = Math.trunc(vm.getNumber(idH));
+        if (vm.typeof(nameH) !== "string" || vm.typeof(jsonH) !== "string") {
+          return { error: makeJsError(vm, "Sandbox bridge expects a string", true) };
+        }
+        const name = vm.getString(nameH);
+        const json = vm.getString(jsonH);
+        if (name.length > 80) {
+          return { error: makeJsError(vm, "Sandbox bridge string exceeds size limit", false) };
+        }
+        const limit = name === "fs.writeFile" ? SANDBOX_LIMITS.RESULT_BYTES : SANDBOX_LIMITS.ARGUMENT_BYTES;
+        if (json.length > limit) {
+          return { error: makeJsError(vm, "Sandbox bridge string exceeds size limit", false) };
+        }
+        totalCalls++;
+        if (totalCalls > SANDBOX_LIMITS.TOOL_CALLS) {
+          return { error: makeJsError(vm, "Codemode tool call limit exceeded", false) };
+        }
+        if (inflight.size >= SANDBOX_LIMITS.CONCURRENT_TOOLS) {
+          return { error: makeJsError(vm, "Too many concurrent tool calls", false) };
+        }
+        let parsedArgs: unknown;
+        try {
+          parsedArgs = JSON.parse(json);
+        } catch {
+          return { error: makeJsError(vm, "Sandbox bridge expects valid JSON", true) };
+        }
+        inflight.add(id);
+        outbox.push({ id, name, args: parsedArgs });
+        return vm.undefined;
+      }),
+    );
+
+    const emitFn = track(
+      vm.newFunction("emit", (textH, flagsH) => {
+        if (vm.typeof(textH) !== "string") {
+          return { error: makeJsError(vm, "Sandbox bridge expects a string", true) };
+        }
+        const rawText = vm.getString(textH);
+        if (rawText.length > SANDBOX_LIMITS.EMIT_CHARS) {
+          return { error: makeJsError(vm, "Sandbox bridge string exceeds size limit", false) };
+        }
+        const flags = Math.trunc(vm.getNumber(flagsH) || 0);
+        const take =
+          events < SANDBOX_LIMITS.OUTPUT_EVENTS ? Math.min(remaining, rawText.length) : 0;
+        const part = take > 0 ? rawText.slice(0, take) : "";
+        const cut = rawText.length > take || (flags & 1) === 1;
+        truncated = truncated || cut;
+        if ((flags & 2) !== 0) {
+          const meta: ReturnedMeta = { json: (flags & 4) === 4, truncated: cut };
+          if (take > 0) meta.index = output.length;
+          returned = meta;
+        }
+        if (take > 0) {
+          events++;
+          remaining -= take;
+          output.push(part);
+          onOutputEvent?.(part);
+        }
+        return vm.undefined;
+      }),
+    );
+
+    const nowFn = track(vm.newFunction("hostNow", () => vm.newNumber(frozenNowMs)));
+
+    const makeDateFmt = (locJson: string, optJson: string) => {
+      const locales = JSON.parse(locJson) as string | string[];
+      const opts = JSON.parse(optJson) as Intl.DateTimeFormatOptions;
+      const effectiveOpts: Intl.DateTimeFormatOptions =
+        opts && opts.timeZone !== undefined ? opts : { ...opts, timeZone: "UTC" };
+      return new Intl.DateTimeFormat(locales, effectiveOpts);
+    };
+
+    const intlDateFn = track(
+      vm.newFunction("hostIntlDate", (locH, optH, msH) => {
+        try {
+          const fmt = makeDateFmt(vm.getString(locH), vm.getString(optH));
+          return vm.newString(fmt.format(new Date(vm.getNumber(msH))));
+        } catch (err) {
+          return { error: makeJsError(vm, err instanceof Error ? err.message : String(err), false) };
+        }
+      }),
+    );
+
+    const intlDatePartsFn = track(
+      vm.newFunction("hostIntlDateParts", (locH, optH, msH) => {
+        try {
+          const fmt = makeDateFmt(vm.getString(locH), vm.getString(optH));
+          return vm.newString(JSON.stringify(fmt.formatToParts(new Date(vm.getNumber(msH)))));
+        } catch (err) {
+          return { error: makeJsError(vm, err instanceof Error ? err.message : String(err), false) };
+        }
+      }),
+    );
+
+    const intlDateResolvedFn = track(
+      vm.newFunction("hostIntlDateResolved", (locH, optH) => {
+        try {
+          const fmt = makeDateFmt(vm.getString(locH), vm.getString(optH));
+          return vm.newString(JSON.stringify(fmt.resolvedOptions()));
+        } catch (err) {
+          return { error: makeJsError(vm, err instanceof Error ? err.message : String(err), false) };
+        }
+      }),
+    );
+
+    const intlNumFn = track(
+      vm.newFunction("hostIntlNum", (locH, optH, numH) => {
+        try {
+          const locales = JSON.parse(vm.getString(locH)) as string | string[];
+          const opts = JSON.parse(vm.getString(optH)) as Intl.NumberFormatOptions;
+          return vm.newString(new Intl.NumberFormat(locales, opts).format(vm.getNumber(numH)));
+        } catch (err) {
+          return { error: makeJsError(vm, err instanceof Error ? err.message : String(err), false) };
+        }
+      }),
+    );
+
+    const intlNumPartsFn = track(
+      vm.newFunction("hostIntlNumParts", (locH, optH, numH) => {
+        try {
+          const locales = JSON.parse(vm.getString(locH)) as string | string[];
+          const opts = JSON.parse(vm.getString(optH)) as Intl.NumberFormatOptions;
+          return vm.newString(
+            JSON.stringify(new Intl.NumberFormat(locales, opts).formatToParts(vm.getNumber(numH))),
+          );
+        } catch (err) {
+          return { error: makeJsError(vm, err instanceof Error ? err.message : String(err), false) };
+        }
+      }),
+    );
+
+    const intlNumResolvedFn = track(
+      vm.newFunction("hostIntlNumResolved", (locH, optH) => {
+        try {
+          const locales = JSON.parse(vm.getString(locH)) as string | string[];
+          const opts = JSON.parse(vm.getString(optH)) as Intl.NumberFormatOptions;
+          return vm.newString(JSON.stringify(new Intl.NumberFormat(locales, opts).resolvedOptions()));
+        } catch (err) {
+          return { error: makeJsError(vm, err instanceof Error ? err.message : String(err), false) };
+        }
+      }),
+    );
+
+    const randomBytesFn = track(
+      vm.newFunction("hostRandomBytes", (lenH) => {
+        const len = Math.trunc(vm.getNumber(lenH));
+        if (!Number.isInteger(len) || len < 0 || len > 65536) {
+          return { error: makeJsError(vm, "Invalid random byte length", false) };
+        }
+        const bytes = new Uint8Array(len);
+        crypto.getRandomValues(bytes);
+        return vm.newArrayBuffer(bytes.buffer);
+      }),
+    );
+
+    const randomUuidFn = track(
+      vm.newFunction("hostRandomUuid", () => vm.newString(crypto.randomUUID())),
+    );
+
+    const urlParseFn = track(
+      vm.newFunction("hostUrlParse", (inputH, baseH) => {
+        try {
+          const input = vm.getString(inputH);
+          const base = vm.getString(baseH);
+          const u = base ? new URL(input, base) : new URL(input);
+          return vm.newString(
+            JSON.stringify({
+              protocol: u.protocol,
+              username: u.username,
+              password: u.password,
+              hostname: u.hostname,
+              port: u.port,
+              pathname: u.pathname,
+              search: u.search,
+              hash: u.hash,
+              origin: u.origin,
+            }),
+          );
+        } catch (err) {
+          return { error: makeJsError(vm, err instanceof Error ? err.message : "Invalid URL", true) };
+        }
+      }),
+    );
+
+    // Compiles `new Function(params, body)` with explicit filename so QuickJS emits `(bot.js:LINE:COL)`
+    // matching V8's SCRIPT_FIRST_LINE = 3 (`function anonymous(console\n) {\n...`).
+    const compileFn = track(
+      vm.newFunction("hostCompileFn", (paramsH, bodyH, sourceUrlH) => {
+        const paramsStr = vm.getString(paramsH);
+        const bodyStr = vm.getString(bodyH);
+        const sourceUrl = vm.getString(sourceUrlH);
+        const fnSrc = `(function anonymous(${paramsStr}\n) {\n${bodyStr}\n})`;
+        const evalRes = vm.evalCode(fnSrc, sourceUrl, { type: "global" });
+        if (evalRes.error) {
+          return { error: evalRes.error };
+        }
+        return evalRes.value;
+      }),
+    );
+
+    const checkMemFn = track(
+      vm.newFunction("hostCheckMem", (bytesH) => {
+        const extra = Math.max(0, Math.trunc(vm.getNumber(bytesH)));
+        if (extra > memoryLimitBytes || checkMemoryExceeded(extra)) {
+          stopReason = "memory";
+          return { error: makeJsError(vm, "Codemode memory limit exceeded", false) };
+        }
+        return vm.undefined;
+      }),
+    );
+
+    // 2. Evaluate trusted setup closure and retrieve [deliver, install, formatError, finish, lockdown]
+    const setupEval = vm.evalCode(GUEST_SETUP_JS, "sandbox-bootstrap.js", { type: "global" });
+    if (setupEval.error) {
+      const dumped = vm.dump(setupEval.error);
+      setupEval.error.dispose();
+      throw new Error(`Sandbox bootstrap failed: ${String(dumped)}`);
+    }
+    const setupFn = track(setupEval.value);
+    const helpersRes = vm.callFunction(
+      setupFn,
+      vm.undefined,
+      sendFn,
+      emitFn,
+      nowFn,
+      intlDateFn,
+      intlDatePartsFn,
+      intlDateResolvedFn,
+      intlNumFn,
+      intlNumPartsFn,
+      intlNumResolvedFn,
+      randomBytesFn,
+      randomUuidFn,
+      urlParseFn,
+      compileFn,
+      checkMemFn,
+    );
+    if (helpersRes.error) {
+      const dumped = vm.dump(helpersRes.error);
+      helpersRes.error.dispose();
+      throw new Error(`Sandbox glue init failed: ${String(dumped)}`);
+    }
+    const helpersArr = track(helpersRes.value);
+    const deliverFn = track(vm.getProp(helpersArr, 0));
+    const installFn = track(vm.getProp(helpersArr, 1));
+    const formatErrorFn = track(vm.getProp(helpersArr, 2));
+    const finishFn = track(vm.getProp(helpersArr, 3));
+    const lockdownFn = track(vm.getProp(helpersArr, 4));
+
+    const formatGuestError = (errHandle: QuickJSHandle | null): string => {
+      if (stopReason !== null) return limitMessage();
+      if (!errHandle) return "Sandbox execution failed (memory or execution limit)";
+      // Inspect raw dump first to reliably detect QuickJS OOM even when heap is exhausted.
+      let rawText = "";
+      try {
+        const dumped = vm.dump(errHandle) as { name?: string; message?: string } | string;
+        if (typeof dumped === "string") rawText = dumped;
+        else if (dumped && typeof dumped === "object") {
+          rawText = dumped.message ? String(dumped.message) : JSON.stringify(dumped);
+        }
+      } catch {
+        // Heap may be too tight to dump
+      }
+      if (isOomText(rawText)) {
+        stopReason = "memory";
+        return "Codemode memory limit exceeded";
+      }
+      const fmtRes = vm.callFunction(formatErrorFn, vm.undefined, errHandle);
+      if (fmtRes.error) {
+        let fmtErrStr = "";
+        try {
+          fmtErrStr = String(vm.dump(fmtRes.error));
+        } catch {}
+        fmtRes.error.dispose();
+        if (stopReason !== null) return limitMessage();
+        if (isOomText(fmtErrStr)) {
+          stopReason = "memory";
+          return "Codemode memory limit exceeded";
+        }
+        return rawText ? rawText.slice(0, 2048) : "Sandbox execution failed (memory or execution limit)";
+      }
+      const formatted = vm.typeof(fmtRes.value) === "string" ? vm.getString(fmtRes.value) : rawText;
+      fmtRes.value.dispose();
+      if (isOomText(formatted)) {
+        stopReason = "memory";
+        return "Codemode memory limit exceeded";
+      }
+      return formatted.slice(0, 2048);
+    };
+
+    // 3. Install tools proxy for this execution
+    const toolsJsonH = vm.newString(JSON.stringify(toolNames));
+    const installRes = vm.callFunction(installFn, vm.undefined, toolsJsonH);
+    toolsJsonH.dispose();
+    if (installRes.error) {
+      const msg = formatGuestError(installRes.error);
+      installRes.error.dispose();
+      throw new Error(msg);
+    }
+    installRes.value.dispose();
+
+    // 4. Final lockdown right before guest code runs
+    const lockRes = vm.callFunction(lockdownFn, vm.undefined);
+    if (lockRes.error) {
+      lockRes.error.dispose();
+    } else {
+      lockRes.value.dispose();
+    }
+
+    // 5. Compile and start guest script wrapped in async IIFE (matching v8-exec main.rs:539)
+    const wrapped = `(async function() { "use strict";\n${prepareCode(code)}\n})()`;
+    turnStartMs = Date.now();
+    const evalRes = vm.evalCode(wrapped, "codemode.js", { type: "global" });
+    cpuElapsedMs += Math.max(0, Date.now() - turnStartMs);
+    if (evalRes.error) {
+      const msg = formatGuestError(evalRes.error);
+      evalRes.error.dispose();
+      throw new Error(msg);
+    }
+    const guestPromise = track(evalRes.value);
+
+    const finishRes = vm.callFunction(finishFn, vm.undefined, guestPromise);
+    if (finishRes.error) {
+      const msg = formatGuestError(finishRes.error);
+      finishRes.error.dispose();
+      throw new Error(msg);
+    }
+    const resultPromise = track(finishRes.value);
+
+    const drainMicrotasks = () => {
+      turnStartMs = Date.now();
+      try {
+        while (rt.hasPendingJob()) {
+          const jobRes = rt.executePendingJobs(64);
+          if (jobRes.error) {
+            const msg = formatGuestError(jobRes.error);
+            jobRes.error.dispose();
+            throw new Error(msg);
+          }
+          if (stopReason !== null) {
+            throw new Error(limitMessage());
+          }
+        }
+      } finally {
+        cpuElapsedMs += Math.max(0, Date.now() - turnStartMs);
+      }
+    };
+
+    drainMicrotasks();
+
+    // 6. Main event pump: mirrors sandbox/v8-exec/src/main.rs:464-498
+    while (true) {
+      if (stopReason !== null) {
+        throw new Error(limitMessage());
+      }
+
+      const state = vm.getPromiseState(resultPromise);
+      if (state.type === "fulfilled") {
+        state.value.dispose();
+        if (inflight.size > 0) {
+          throw new Error("Unawaited tool calls: await all tool promises before returning");
+        }
+        break;
+      }
+      if (state.type === "rejected") {
+        const msg = formatGuestError(state.error);
+        state.error.dispose();
+        throw new Error(msg);
+      }
+
+      // Flush outbox AFTER microtasks drained and we confirmed the script is still pending.
+      if (outbox.length > 0) {
+        const batch = outbox.splice(0, outbox.length);
+        for (const entry of batch) {
+          dispatchTool(String(entry.id), entry.name, entry.args, execController.signal).then(
+            (jsonResult) => {
+              inbox.push({ id: entry.id, ok: true, text: jsonResult });
+              wake();
+            },
+            (err) => {
+              const errMsg = (err instanceof Error ? err.message : String(err)).slice(0, 2048);
+              inbox.push({ id: entry.id, ok: false, text: errMsg });
+              wake();
+            },
+          );
+        }
+      }
+
+      // Wait for at least one tool response, timeout, or external abort.
+      if (inbox.length === 0) {
+        await new Promise<void>((resolve) => {
+          waiter = resolve;
+        });
+      }
+
+      if (stopReason !== null) {
+        throw new Error(limitMessage());
+      }
+
+      // Deliver all ready responses, refreshing the frozen clock at this async boundary.
+      if (inbox.length > 0) {
+        frozenNowMs = Date.now();
+        const ready = inbox.splice(0, inbox.length);
+        for (const item of ready) {
+          if (!inflight.delete(item.id)) continue;
+          const idH = vm.newNumber(item.id);
+          const okH = item.ok ? vm.true : vm.false;
+          const textH = vm.newString(item.text);
+          const delRes = vm.callFunction(deliverFn, vm.undefined, idH, okH, textH);
+          idH.dispose();
+          textH.dispose();
+          if (delRes.error) {
+            const msg = formatGuestError(delRes.error);
+            delRes.error.dispose();
+            throw new Error(msg);
+          }
+          delRes.value.dispose();
+        }
+        drainMicrotasks();
+      }
+    }
+
+    // Approximate CPU ms: combine measured wall CPU and calibrated tick estimate (since workerd freezes Date.now during sync JS).
+    const estimatedTickMs = Math.round(ticks / TICKS_PER_CPU_MS);
+    const reportedCpuMs = Math.max(0, Math.round(Math.max(cpuElapsedMs, estimatedTickMs)));
+
+    return {
+      output,
+      truncated,
+      ...(returned ? { returned } : {}),
+      cpuMs: reportedCpuMs,
+    };
+  } finally {
+    clearTimeout(timeoutTimer);
+    signal?.removeEventListener("abort", onOuterAbort);
+    execController.abort(new Error("Codemode completed"));
+    for (let i = handlesToDispose.length - 1; i >= 0; i--) {
+      try {
+        handlesToDispose[i]!.dispose();
+      } catch {
+        // ignore during teardown
+      }
+    }
+    try {
+      vm.dispose();
+    } catch {
+      // ignore during teardown
+    }
+    try {
+      rt.dispose();
+    } catch {
+      // ignore during teardown
+    }
+  }
+}
+
+/**
+ * Serves one `v8-exec`-compatible execution over a WebSocket (used in both stateless Worker mode
+ * and `BotShardDO` mode, with an optional local tool interceptor for native SQLite / images).
+ */
+export function attachExecWebSocket(
+  ws: WebSocket,
+  options: {
+    interceptTool?: (
+      name: string,
+      args: unknown,
+      signal: AbortSignal,
+    ) => Promise<unknown> | undefined;
+    onCleanup?: () => Promise<void> | void;
+    memoryLimitBytes?: number;
+  } = {},
+): void {
+  ws.accept();
+
+  const controller = new AbortController();
+  const pendingHostCalls = new Map<
+    string,
+    { resolve: (jsonStr: string) => void; reject: (err: Error) => void }
+  >();
+  let started = false;
+  let closed = false;
+
+  const sendJson = (msg: WireMessage) => {
+    if (closed) return;
+    try {
+      ws.send(JSON.stringify(msg));
+    } catch {
+      // socket already closed
+    }
+  };
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    controller.abort(new Error("WebSocket closed"));
+    for (const entry of pendingHostCalls.values()) {
+      entry.reject(new Error("WebSocket closed"));
+    }
+    pendingHostCalls.clear();
+  };
+
+  ws.addEventListener("close", cleanup);
+  ws.addEventListener("error", cleanup);
+
+  ws.addEventListener("message", (evt) => {
+    let msg: WireMessage;
+    try {
+      msg = JSON.parse(typeof evt.data === "string" ? evt.data : new TextDecoder().decode(evt.data as ArrayBuffer)) as WireMessage;
+    } catch {
+      return;
+    }
+
+    if (msg.type === "response" && typeof msg.id === "string") {
+      const entry = pendingHostCalls.get(msg.id);
+      if (!entry) return;
+      pendingHostCalls.delete(msg.id);
+      if (msg.error !== undefined) {
+        entry.reject(new Error(typeof msg.error === "string" ? msg.error : "Tool call failed"));
+      } else {
+        const resultStr =
+          typeof msg.result === "string" ? msg.result : JSON.stringify(msg.result ?? null);
+        entry.resolve(resultStr);
+      }
+      return;
+    }
+
+    if (msg.type === "request" && msg.method === "execute" && typeof msg.id === "string") {
+      if (started) {
+        sendJson({ type: "response", id: msg.id, error: "workerd-exec takes one execute request" });
+        return;
+      }
+      started = true;
+      const execId = msg.id;
+      const reqParams = (msg.params ?? {}) as Partial<ExecuteParams>;
+
+      const dispatchTool: ToolDispatcher = async (id, name, args, sig) => {
+        if (options.interceptTool) {
+          const localPromise = options.interceptTool(name, args, sig);
+          if (localPromise !== undefined) {
+            const val = await localPromise;
+            const json = JSON.stringify(val ?? null);
+            if (json === undefined || json.length > SANDBOX_LIMITS.RESULT_BYTES) {
+              throw new Error("Tool result exceeds JSON size limit");
+            }
+            return json;
+          }
+        }
+        return await new Promise<string>((resolve, reject) => {
+          if (closed || sig.aborted) {
+            reject(new Error("Execution aborted"));
+            return;
+          }
+          const onAbort = () => {
+            pendingHostCalls.delete(id);
+            reject(new Error("Execution aborted"));
+          };
+          sig.addEventListener("abort", onAbort, { once: true });
+          pendingHostCalls.set(id, {
+            resolve: (val) => {
+              sig.removeEventListener("abort", onAbort);
+              resolve(val);
+            },
+            reject: (err) => {
+              sig.removeEventListener("abort", onAbort);
+              reject(err);
+            },
+          });
+          sendJson({
+            type: "request",
+            id,
+            method: "tool",
+            params: { name, args },
+          });
+        });
+      };
+
+      void executeInQuickJS({
+        params: {
+          code: String(reqParams.code ?? ""),
+          tools: Array.isArray(reqParams.tools) ? reqParams.tools : [],
+          maxOutputCharacters: reqParams.maxOutputCharacters,
+          timeoutMs: reqParams.timeoutMs,
+          cpuMs: reqParams.cpuMs,
+          memoryLimitBytes: reqParams.memoryLimitBytes ?? options.memoryLimitBytes,
+        },
+        dispatchTool,
+        onOutputEvent: (text) => {
+          sendJson({ type: "event", event: { type: "output", text } });
+        },
+        signal: controller.signal,
+      })
+        .then(
+          async (result) => {
+            await options.onCleanup?.();
+            sendJson({ type: "response", id: execId, result });
+          },
+          async (error) => {
+            await options.onCleanup?.();
+            const message = error instanceof Error ? error.message : String(error);
+            sendJson({ type: "response", id: execId, error: message.slice(0, 4096) });
+          },
+        )
+        .finally(() => {
+          if (!closed) {
+            closed = true;
+            try {
+              ws.close(1000, "done");
+            } catch {
+              // ignore
+            }
+          }
+        });
+    }
+  });
+}

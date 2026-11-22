@@ -72,6 +72,7 @@ locals {
     var.inject_twitch ? { for name in local.twitch_secrets : name => aws_secretsmanager_secret.optional[name].arn } : {},
     var.builder_canary_secret_arn != "" ? { BUILDER_V2_CANARY = var.builder_canary_secret_arn } : {},
     var.builder_v2_tenant_secret_arn != "" ? { BUILDER_V2_TENANT = var.builder_v2_tenant_secret_arn } : {},
+    local.workerd_app_secrets,
   )
 }
 

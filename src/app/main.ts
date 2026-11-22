@@ -22,6 +22,7 @@ import { autoUpdatesFromEnv, autoUpdatesBatchFromEnv } from "../templates/update
 import { healMode } from "../ops/heal-verdict.ts";
 import { productionOpsAccess } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
+import { WorkerdExec, safeWorkerdUrl, workerdSettings } from "../runtime/index.ts";
 import { createNode } from "./node.ts";
 import { parseCreditSkus } from "./credit-skus.ts";
 import { twitchFromEnv } from "./twitch.ts";
@@ -176,6 +177,24 @@ const heal = { mode: healMode(env.HEAL_MODE) };
 // Unset or empty, they are off and nothing changes; a malformed value stops the node.
 const creditSkus = parseCreditSkus(env.CREDIT_SKUS);
 if (creditSkus) console.log(JSON.stringify({ type: "paid_credits_on", skus: creditSkus.sku }));
+// Self-hosted workerd Phase 1 canary routing (docs/operations/workerd-phase1.md): off when WORKERD_URL is unset.
+const workerdConfig = workerdSettings(env);
+const workerdPool = workerdConfig.url
+  ? new WorkerdExec({
+    url: workerdConfig.url,
+    ...(workerdConfig.authToken ? { authToken: workerdConfig.authToken } : {}),
+    max: workerdConfig.max,
+  })
+  : undefined;
+if (workerdPool && workerdConfig.url) {
+  console.log(JSON.stringify({
+    type: "workerd_exec_configured",
+    url: safeWorkerdUrl(workerdConfig.url),
+    loadScript: workerdConfig.loadScript,
+    previews: workerdConfig.previews,
+    botsCount: workerdConfig.bots === "*" ? "*" : workerdConfig.bots.size,
+  }));
+}
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
   ...(ecsAz ? { az: ecsAz } : {}),
@@ -264,6 +283,7 @@ const node = await createNode({
   ...("off" in twitch ? {} : { twitch }),
   heal,
   ...(creditSkus ? { paid: { skus: creditSkus } } : {}),
+  ...(workerdPool ? { workerd: { pool: workerdPool, loadScript: workerdConfig.loadScript, previews: workerdConfig.previews, bots: workerdConfig.bots } } : {}),
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));
 
@@ -275,9 +295,11 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     console.log(JSON.stringify({ type: "draining", signal }));
     const started = Date.now();
     node.drain().then(() => {
+      workerdPool?.close();
       console.log(JSON.stringify({ type: "drained", ms: Date.now() - started }));
       process.exit(0);
     }, error => {
+      workerdPool?.close();
       console.error(JSON.stringify({ type: "drain_failed", ms: Date.now() - started, error: (error as Error).message }));
       process.exit(1);
     });

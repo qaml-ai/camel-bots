@@ -1,0 +1,485 @@
+// End-to-end integration test: real camel-bots runtime (bundleBot, loadScript, runEvent, PRELUDE,
+// WorkerdExec, WorkerdClient) talking to a real upstream cloudflare/workerd process running workerd/.
+// Skips cleanly when neither WORKERD_BIN nor the local PoC workerd binary is present (CI does not
+// require the 160 MB native workerd binary for unit tests).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import {
+  bundleBot,
+  loadScript,
+  runEvent,
+  WorkerdClient,
+  WorkerdExec,
+  WorkerdHttpError,
+} from "../src/runtime/index.ts";
+import type { BotEvent, BotHost, BotVersion, SqlRow, SqlValue } from "../src/types.ts";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const WORKERD_DIST = join(ROOT, "workerd", "dist");
+const AUTH_TOKEN = "phase1-e2e-test-token-7f9a3e";
+
+function findWorkerdBinary(): string | null {
+  const candidates = [
+    process.env.WORKERD_BIN,
+    "/tmp/camel-bots-workerd-quickjs-poc/bin/workerd",
+    "/usr/local/bin/workerd",
+  ].filter((x): x is string => Boolean(x));
+  for (const c of candidates) {
+    if (existsSync(c)) return c;
+  }
+  return null;
+}
+
+const workerdBin = findWorkerdBinary();
+const skip = !workerdBin || !existsSync(join(WORKERD_DIST, "worker.js"))
+  ? "workerd binary or workerd/dist/worker.js not present"
+  : false;
+
+async function freePort(): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const s = createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const addr = s.address();
+      if (!addr || typeof addr === "string") return reject(new Error("no port"));
+      const port = addr.port;
+      s.close(err => err ? reject(err) : resolve(port));
+    });
+  });
+}
+
+function makeFakeHost() {
+  const db = new DatabaseSync(":memory:");
+  let txDepth = 0;
+  const replies: unknown[] = [];
+  const sent: unknown[] = [];
+  const fetches: unknown[] = [];
+  const host: BotHost = {
+    sql: {
+      exec: async (sql: string, params: SqlValue[]) => {
+        const { changes, lastInsertRowid } = db.prepare(sql).run(...params);
+        return { changes: Number(changes), lastInsertRowid: Number(lastInsertRowid) };
+      },
+      query: async (sql: string, params: SqlValue[]) => db.prepare(sql).all(...params) as SqlRow[],
+      begin: async () => {
+        txDepth++;
+        db.exec(txDepth === 1 ? "BEGIN" : `SAVEPOINT sp_${txDepth}`);
+        return txDepth;
+      },
+      commit: async (depth?: number) => {
+        const d = depth ?? txDepth;
+        db.exec(d === 1 ? "COMMIT" : `RELEASE SAVEPOINT sp_${d}`);
+        txDepth = Math.max(0, d - 1);
+      },
+      rollback: async (depth?: number) => {
+        const d = depth ?? txDepth;
+        db.exec(d === 1 ? "ROLLBACK" : `ROLLBACK TO SAVEPOINT sp_${d}; RELEASE SAVEPOINT sp_${d}`);
+        txDepth = Math.max(0, d - 1);
+      },
+    },
+    discord: {
+      reply: async (_event: BotEvent, message: unknown) => { replies.push(message); return { id: "r1" }; },
+      send: async (channel: string, message: unknown) => { sent.push({ channel, message }); return { id: "s1" }; },
+    } as unknown as BotHost["discord"],
+    fetch: async (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
+      fetches.push({ url, init });
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ echoed: url, authHeader: init?.headers?.["authorization"] ?? null }),
+      };
+    },
+    secrets: {
+      names: async () => ["API_KEY"],
+      values: async () => ({ API_KEY: "super-secret-token-never-in-guest" }),
+      load: async () => ({
+        API_KEY: { value: "super-secret-token-never-in-guest", hosts: ["api.example.com"], inBody: false, shared: true },
+      }),
+    },
+    ai: async (request: { prompt: string }) => ({ text: `AI:${request.prompt}` }),
+    log: () => {},
+  } as unknown as BotHost;
+  return { host, db, replies, sent, fetches };
+}
+
+test("Phase 1 E2E: real camel-bots runtime over self-hosted workerd + QuickJS-NG WASM", { skip }, async t => {
+  const port = await freePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const tmpDir = mkdtempSync(join(tmpdir(), "camel-workerd-e2e-"));
+  const capnpPath = join(WORKERD_DIST, `.e2e-${port}.capnp`);
+  const storageDir = join(tmpDir, "do-storage");
+  mkdirSync(storageDir, { recursive: true });
+  const capnp = `using Workerd = import "/workerd/workerd.capnp";
+
+const config :Workerd.Config = (
+  services = [
+    (name = "main", worker = .mainWorker),
+    (name = "do-storage", disk = (path = "${storageDir}", writable = true)),
+  ],
+  sockets = [
+    (name = "http", address = "127.0.0.1:${port}", http = (), service = "main"),
+  ],
+);
+
+const mainWorker :Workerd.Worker = (
+  modules = [
+    (name = "worker.js", esModule = embed "worker.js"),
+    (name = "quickjs.wasm", wasm = embed "quickjs.wasm"),
+    (name = "resvg.wasm", wasm = embed "resvg.wasm"),
+  ],
+  compatibilityDate = "2026-04-01",
+  durableObjectNamespaces = [
+    (className = "BotShardDO", uniqueKey = "e2e-bot-shard-do", enableSql = true),
+  ],
+  durableObjectStorage = (localDisk = "do-storage"),
+  bindings = [
+    (name = "BOT_SHARD_DO", durableObjectNamespace = "BotShardDO"),
+    (name = "WORKERD_AUTH_TOKEN", text = "${AUTH_TOKEN}"),
+  ],
+);
+`;
+  writeFileSync(capnpPath, capnp);
+
+  let proc: ChildProcess | undefined;
+  const stderrChunks: string[] = [];
+  const pool = new WorkerdExec({ url: baseUrl, authToken: AUTH_TOKEN, max: 16 });
+  const client = new WorkerdClient({ url: baseUrl, authToken: AUTH_TOKEN });
+
+  t.after(() => {
+    pool.close();
+    proc?.kill("SIGTERM");
+    try { rmSync(capnpPath, { force: true }); } catch {}
+    try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  });
+
+  proc = spawn(workerdBin!, ["serve", capnpPath], {
+    cwd: WORKERD_DIST,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  proc.stderr?.on("data", chunk => stderrChunks.push(String(chunk)));
+
+  const deadline = Date.now() + 10_000;
+  let ready = false;
+  while (Date.now() < deadline) {
+    try {
+      const r = await client.ready();
+      if (r.ready) { ready = true; break; }
+    } catch {}
+    await new Promise(r => setTimeout(r, 100));
+  }
+  assert.equal(ready, true, `workerd did not become ready. stderr: ${stderrChunks.join("")}`);
+
+  await t.test("health, ready, and Bearer auth enforcement", async () => {
+    const h = await client.health();
+    assert.equal(h.ok, true);
+    assert.equal(h.runtime, "workerd-quickjs");
+
+    const badClient = new WorkerdClient({ url: baseUrl, authToken: "wrong-token" });
+    await assert.rejects(() => badClient.shardInfo("auth-check"), (err: unknown) => {
+      return err instanceof WorkerdHttpError && err.status === 401;
+    });
+  });
+
+  await t.test("bundleBot + loadScript + runEvent (PRELUDE, SQL, KV, tx commit/rollback, secrets, Intl, Base64, source-map stack)", async () => {
+    const botSource = `
+      export const manifest = {
+        commands: [{ name: "bank", description: "Bank ops" }],
+        migrations: [
+          "CREATE TABLE IF NOT EXISTS accounts (user_id TEXT PRIMARY KEY, coins INTEGER NOT NULL, badge BLOB)",
+        ],
+      };
+
+      export default {
+        async command(event: any, ctx: any) {
+          const action = event.options?.action ?? "deposit";
+          if (action === "deposit") {
+            await ctx.sql.exec(
+              "INSERT INTO accounts (user_id, coins, badge) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET coins = coins + excluded.coins",
+              event.user.id,
+              100,
+              new Uint8Array([1, 2, 3, 4]),
+            );
+            // Inner rollback inside outer commit
+            await ctx.sql.transaction(async (sql: any) => {
+              await sql.exec("UPDATE accounts SET coins = coins + 50 WHERE user_id = ?", event.user.id);
+              try {
+                await sql.transaction(async (inner: any) => {
+                  await inner.exec("UPDATE accounts SET coins = 999999 WHERE user_id = ?", event.user.id);
+                  throw new Error("inner abort");
+                });
+              } catch {}
+            });
+            await ctx.kv.set("last_user", { id: event.user.id, formatted: new Intl.NumberFormat("en-US").format(1500) });
+            const rows = await ctx.sql.query("SELECT coins, badge FROM accounts WHERE user_id = ?", event.user.id);
+            const kvVal = await ctx.kv.get("last_user");
+            const fetched = await ctx.fetch("https://api.example.com/check", {
+              headers: { authorization: "Bearer " + ctx.secrets.API_KEY },
+            });
+            const b64 = (rows[0].badge as Uint8Array).toBase64();
+            const parsed = JSON.parse(fetched.body);
+            await ctx.reply({
+              content: JSON.stringify({
+                coins: rows[0].coins,
+                b64,
+                kvVal,
+                secretExposedInGuest: ctx.secrets.API_KEY === "super-secret-token-never-in-guest",
+                guestSawRedactedEcho: parsed.authHeader === "Bearer [hidden: secret API_KEY]",
+                dateText: new Intl.DateTimeFormat("en-US", { timeZone: "UTC", year: "numeric" }).format(new Date(Date.UTC(2026, 10, 22))),
+              }),
+            });
+            return;
+          }
+          if (action === "boom") {
+            throw new Error("intentional bot crash");
+          }
+          if (action === "spectre") {
+            const t0 = Date.now();
+            const p0 = performance.now();
+            let acc = 0;
+            for (let i = 0; i < 20_000; i++) acc += i;
+            await ctx.reply({
+              content: JSON.stringify({
+                acc,
+                dateDelta: Date.now() - t0,
+                perfDelta: performance.now() - p0,
+                sab: typeof (globalThis as any).SharedArrayBuffer,
+                wasm: typeof (globalThis as any).WebAssembly,
+                rawFetch: typeof (globalThis as any).fetch,
+              }),
+            });
+            return;
+          }
+          if (action === "loop") {
+            while (true) {}
+          }
+          if (action === "oom") {
+            const arr: Uint8Array[] = [];
+            for (let i = 0; i < 200; i++) arr.push(new Uint8Array(1024 * 1024).fill(i));
+            return;
+          }
+        },
+      };
+    `;
+
+    const bundled = await bundleBot({ "bot.ts": botSource }, "bot.ts", { pool });
+    assert.equal(bundled.manifest.commands?.[0]?.name, "bank");
+    assert.deepEqual(bundled.handlers, ["command"]);
+
+    const loaded = await loadScript(bundled.script, { pool, sourceMap: bundled.sourceMap });
+    assert.equal(loaded.manifest.commands?.[0]?.name, "bank");
+
+    const { host, replies, fetches } = makeFakeHost();
+    for (const mig of bundled.manifest.migrations ?? []) {
+      await host.sql.exec(mig, []);
+    }
+
+    const version: BotVersion = {
+      bot: "bot-e2e",
+      version: 1,
+      script: bundled.script,
+      sourceMap: bundled.sourceMap,
+      manifest: bundled.manifest,
+      createdAt: Date.now(),
+    };
+
+    const depositEvent: BotEvent = {
+      kind: "command",
+      bot: "bot-e2e",
+      guild: "g1",
+      channel: "c1",
+      user: { id: "u1", name: "ada" },
+      at: Date.now(),
+      name: "bank",
+      options: { action: "deposit" },
+      interaction: { id: "i1", token: "secret-interaction-token" },
+    };
+    const outcome = await runEvent({ version, event: depositEvent, host, pool });
+    assert.equal(outcome.ok, true, `deposit failed: ${outcome.error}`);
+    assert.equal(replies.length, 1);
+    const payload = JSON.parse((replies[0] as { content: string }).content);
+    assert.equal(payload.coins, 150);
+    assert.equal(payload.b64, Buffer.from([1, 2, 3, 4]).toString("base64"));
+    assert.deepEqual(payload.kvVal, { id: "u1", formatted: "1,500" });
+    assert.equal(payload.secretExposedInGuest, false);
+    assert.equal(payload.guestSawRedactedEcho, true);
+    assert.equal((fetches[0] as { init?: { headers?: Record<string, string> } }).init?.headers?.["authorization"], "Bearer super-secret-token-never-in-guest");
+    assert.equal(payload.dateText, "2026");
+
+    const boomOutcome = await runEvent({
+      version,
+      event: { ...depositEvent, options: { action: "boom" } },
+      host,
+      pool,
+    });
+    assert.equal(boomOutcome.ok, false);
+    assert.match(boomOutcome.error ?? "", /intentional bot crash/);
+    assert.match(boomOutcome.error ?? "", /bot\.ts:/);
+
+    replies.length = 0;
+    const spectreOutcome = await runEvent({
+      version,
+      event: { ...depositEvent, options: { action: "spectre" } },
+      host,
+      pool,
+    });
+    assert.equal(spectreOutcome.ok, true, `spectre test failed: ${spectreOutcome.error}`);
+    const spectre = JSON.parse((replies[0] as { content: string }).content);
+    assert.equal(spectre.dateDelta, 0);
+    assert.equal(spectre.perfDelta, 0);
+    assert.equal(spectre.sab, "undefined");
+    assert.equal(spectre.wasm, "undefined");
+    assert.equal(spectre.rawFetch, "undefined");
+
+    const loopOutcome = await runEvent({
+      version,
+      event: { ...depositEvent, options: { action: "loop" } },
+      host,
+      pool,
+      limits: { cpuMs: 250, wallMs: 5_000 },
+    });
+    assert.equal(loopOutcome.ok, false);
+    assert.match(loopOutcome.error ?? "", /CPU limit|timed out/i);
+
+    const oomOutcome = await runEvent({
+      version,
+      event: { ...depositEvent, options: { action: "oom" } },
+      host,
+      pool,
+    });
+    assert.equal(oomOutcome.ok, false, `expected OOM failure, got: ${JSON.stringify(oomOutcome)}`);
+    assert.match(oomOutcome.error ?? "", /memory limit|out of memory/i);
+
+    const recovery = await runEvent({
+      version,
+      event: { ...depositEvent, options: { action: "spectre" } },
+      host,
+      pool,
+    });
+    assert.equal(recovery.ok, true, `workerd failed to recover: ${recovery.error}`);
+  });
+
+  await t.test("BotShardDO native SQLite preview mode + nested tx + instant wipe", async () => {
+    const shardId = "preview:e2e-bot:1";
+    const shardPool = pool.scoped({ shard: shardId, nativeSql: true });
+
+    await client.shardSql(shardId, [
+      { sql: "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)" },
+    ]);
+
+    const botSource = `
+      export const manifest = {
+        commands: [{ name: "note", description: "Save a note" }],
+      };
+      export default {
+        async command(event: any, ctx: any) {
+          await ctx.sql.transaction(async (sql: any) => {
+            await sql.exec("INSERT INTO notes (body) VALUES (?)", event.options.text);
+            try {
+              await sql.transaction(async (inner: any) => {
+                await inner.exec("INSERT INTO notes (body) VALUES (?)", "rolled-back");
+                throw new Error("rollback inner");
+              });
+            } catch {}
+          });
+          const rows = await ctx.sql.query("SELECT body FROM notes ORDER BY id");
+          await ctx.reply({ content: JSON.stringify(rows.map((r: any) => r.body)) });
+        },
+      };
+    `;
+    const bundled = await bundleBot({ "bot.ts": botSource }, "bot.ts", { pool });
+    const { host, replies } = makeFakeHost();
+    const version: BotVersion = {
+      bot: "e2e-bot",
+      version: 1,
+      script: bundled.script,
+      sourceMap: bundled.sourceMap,
+      manifest: bundled.manifest,
+      createdAt: Date.now(),
+    };
+
+    const ev: BotEvent = {
+      kind: "command",
+      bot: "e2e-bot",
+      guild: "g1",
+      channel: "c1",
+      user: { id: "u1", name: "ada" },
+      at: Date.now(),
+      name: "note",
+      options: { text: "hello from DO sqlite" },
+      interaction: { id: "i2", token: "secret" },
+    };
+    const out1 = await runEvent({ version, event: ev, host, pool: shardPool });
+    assert.equal(out1.ok, true, `nativeSql run failed: ${out1.error}`);
+    assert.deepEqual(JSON.parse((replies[0] as { content: string }).content), ["hello from DO sqlite"]);
+
+    const info = await client.shardInfo(shardId);
+    assert.equal(info.shardId, shardId);
+    assert.ok(info.databaseSizeBytes > 0);
+
+    const wiped = await client.wipeShard(shardId);
+    assert.equal(wiped.wiped, true);
+
+    const afterWipe = await client.shardSql(shardId, [
+      { sql: "SELECT name FROM sqlite_master WHERE type='table' AND name='notes'" },
+    ]);
+    assert.deepEqual(afterWipe.results?.[0]?.rows, []);
+  });
+
+  await t.test("Real camel-bots renderSvg + encodePng via WorkerdExec + host", async () => {
+    const src = `
+      export const manifest = { commands: [{ name: "card", description: "Draw card" }] };
+      export default {
+        async command(_event: any, ctx: any) {
+          const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="#1e293b"/><text x="10" y="25" fill="#fff">Hi</text></svg>';
+          const img = await ctx.images.renderSvg(svg, { name: "hi.png" });
+          const px = new Uint8Array(4 * 4 * 4).fill(255);
+          const sprite = await ctx.images.encodePng({ width: 4, height: 4, rgba: px, name: "dot.png" });
+          await ctx.reply({ content: JSON.stringify({ svgName: img.name, spriteName: sprite.name }), files: [img, sprite] });
+        },
+      };
+    `;
+    const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
+    const { host, replies } = makeFakeHost();
+    const version: BotVersion = {
+      bot: "bot-svg",
+      version: 1,
+      script: bundled.script,
+      sourceMap: bundled.sourceMap,
+      manifest: bundled.manifest,
+      createdAt: Date.now(),
+    };
+    const ev: BotEvent = {
+      kind: "command",
+      bot: "bot-svg",
+      guild: "g1",
+      channel: "c1",
+      user: { id: "u1", name: "ada" },
+      at: Date.now(),
+      name: "card",
+      options: {},
+      interaction: { id: "i3", token: "secret" },
+    };
+    const out = await runEvent({ version, event: ev, host, pool });
+    assert.equal(out.ok, true, `renderSvg/encodePng failed: ${out.error}`);
+    const r = replies[0] as { content: string; files?: Array<{ name: string; data: Uint8Array }> };
+    assert.deepEqual(JSON.parse(r.content), { svgName: "hi.png", spriteName: "dot.png" });
+    assert.equal(r.files?.length, 2);
+    // PNG magic bytes 89 50 4e 47
+    assert.deepEqual([...r.files![0]!.data.slice(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+    assert.deepEqual([...r.files![1]!.data.slice(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+  });
+
+  await t.test("Real camel-bots templates bundle cleanly via WorkerdExec loadScript", async () => {
+    const templatePath = join(ROOT, "templates", "welcome", "bot.ts");
+    if (!existsSync(templatePath)) return;
+    const src = readFileSync(templatePath, "utf8");
+    const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
+    assert.ok(bundled.handlers.length > 0);
+  });
+});
