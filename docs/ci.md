@@ -263,6 +263,18 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/src/api/mock/pages-replay.test.ts (shard 1's web checks on the pool, 2 of 4 full runs on 2026-11-21): every
+  test passed, then its vitest worker died with "Ineffective mark-compacts near heap limit" (SIGABRT). Not the
+  recordings: web/src/api/mock/index.ts opened a listening BroadcastChannel when it loaded and never closed it. An
+  open channel is a GC root, and its handler held that copy of the mock: its state and every module it imported. The
+  test loads a fresh mock for each of its 487 tests (`vi.resetModules()`, then `import`), so every copy stayed. After
+  a forced GC at each test the heap grew by about 4 MB a test, from 209 MB to 1,648 MB by test 377, where it crashed.
+  A sprite's 8 GB gives a worker a 2,096 MB heap: a passing run on main peaked at 2,035 MB (2.2 GB RSS). GitHub's web
+  runner has 32 GB, so twice the heap, and passed. A new copy of the mock now closes the one before it (kept under
+  `Symbol.for("camel-bots:mock-installs")`; each browser tab has its own, so adds across tabs are unchanged). After a
+  forced GC the heap stays at 210 MB through all 487 tests. Without one it peaked at 675 to 724 MB (0.80 to 0.88 GB
+  RSS) in three runs, all passing. The heap limit is unchanged.
+
 - tests/app-units.test.ts, the scheduler wake test (2026-11-17). An alarm was observed 539 ms late on a loaded
   pool machine. The 500 ms assertion included time waiting for the test process and Postgres. The test now advances
   the timer and database clocks together. With the next poll a minute away, it checks that each alarm wakes the

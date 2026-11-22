@@ -1459,8 +1459,17 @@ export function announceMockAdd(botId: string | undefined, guildId: string, chan
     // No BroadcastChannel: only this tab knows.
   }
 }
+// One listener a page. An open channel is never collected, and it holds this copy of the mock (its state and every
+// module it imported). Loading the mock again in the same page (a test's vi.resetModules, a hot reload) closes the one
+// before, so the old copy can go and its stale state no longer takes adds. pages-replay.test.ts loads the mock for
+// each of its 487 tests: with every copy kept, its worker reached its 2 GB heap and crashed (docs/ci.md, "Flaky tests
+// fixed").
+const LISTENING: unique symbol = Symbol.for(CHANNEL);
 try {
-  new BroadcastChannel(CHANNEL).onmessage = (event: MessageEvent<{ botId?: string; guildId: string; channelId?: string }>) => {
+  const page = globalThis as { [LISTENING]?: BroadcastChannel };
+  page[LISTENING]?.close();
+  const listening = page[LISTENING] = new BroadcastChannel(CHANNEL);
+  listening.onmessage = (event: MessageEvent<{ botId?: string; guildId: string; channelId?: string }>) => {
     const { botId, guildId, channelId } = event.data;
     // camelBot alone, added to a server (the test channel's picker): no bot goes in.
     if (!botId) return mockInstall(guildId);
