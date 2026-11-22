@@ -5,7 +5,8 @@ import type { CreatorStatus } from "../shared/creators.ts";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Db } from "../db.ts";
 import { isSnowflake } from "../discord/api.ts";
-import { DiscordHeldError, guardedFetch } from "../discord/invalid-requests.ts";
+import { DiscordHeldError, guardedFetch, type GuardedClass } from "../discord/invalid-requests.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 import { clientNetwork } from "./client-limit.ts";
 import type { BotJourney } from "../journey/journey.ts";
 import { emailOf, type MeEmail } from "./contact-email.ts";
@@ -128,10 +129,23 @@ const startCookieName = (state: string | null) => state && /^[A-Za-z0-9_-]{32}$/
 /** Who signed in, as Discord's GET /users/@me answers: the fields a sign-in keeps (`locale`: their Discord app's language). */
 type DiscordMe = { id: string; username: string; global_name?: string | null; avatar?: string | null; email?: string | null; verified?: boolean; locale?: string | null };
 /**
- * `actor`: whose token it is, so their refused reads hold them alone (invalid-requests.ts CLASS_ACTOR_MAX). `issued`: a
- * token Discord has just issued, read right after its exchange (guardedFetch's `issued`).
+ * `actor`: whose token it is, so their refused reads hold them alone (invalid-requests.ts CLASS_ACTOR_MAX), and their
+ * reads of a path take turns (USER_READS_WAITING). `issued`: a token Discord has just issued, read right after its
+ * exchange, counted for that exchange's class and actor (guardedFetch's `issued`) instead of as `user-tokens`.
  */
-type DiscordReadOptions = { actor?: string; issued?: boolean };
+type DiscordReadOptions = { actor?: string; issued?: { who: GuardedClass; actor?: string | null } };
+/**
+ * One person's reads of one path (their server lists) take turns, each sent once Discord's limit on it has reopened
+ * (its X-RateLimit-Remaining and Reset-After, or a 429's wait): sooner, Discord answers its per-person 429, which counts
+ * toward the address. Those were 19,600 of people's 20,800 refused reads in the two weeks to 2026-11-22, every wait
+ * 1.25 s or less. A read waits up to USER_READ_WAIT_MS for its turn's limit to reopen, and at most USER_READS_WAITING
+ * of a person's (the one at Discord included) wait at once: past either, it answers 429 with the wait, sent nowhere.
+ */
+const USER_READ_WAIT_MS = 3_000;
+const USER_READS_WAITING = 4;
+type Turn = { last: Promise<void>; waiting: number; opensAt: number };
+const userRateLimited = (seconds: number) =>
+  new DiscordAnswerError(429, "rate_limited", `Discord is rate limiting this; try again in ${seconds} s`, {}, seconds);
 /** A sign-in's row (oauth_states) once Discord sent the person back: what saving it needs. */
 type Begun = { referral_code: string | null; next: string | null; idea_prompt: string | null; idea_ref: string | null; journey_visitor_id: string | null; terms_version: string | null };
 
@@ -225,6 +239,8 @@ export class Auth {
   private readonly tokenSessions = new Map<string, { id: string; version: string }>();
   /** Discord calls under way, by token and path. */
   private readonly asking = new Map<string, Promise<unknown>>();
+  /** Each person's reads of a path, taking turns (USER_READS_WAITING), by person and path. */
+  private readonly turns = new Map<string, Turn>();
   /** New accounts' servers being read now (signupContext), by user, on this node: signupContextRead waits for one. */
   private readonly signingUp = new Map<string, Promise<void>>();
   readonly redirectUri: string;
@@ -375,8 +391,9 @@ export class Auth {
       const tokens = await this.token({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, code_verifier: verifier }, this.config,
         { who: "web-signin", actor: clientNetwork(request) });
       stage = "me";
-      // A flood of dead tokens must leave people able to sign in: a code exchanged is never left unread for the class.
-      const me = await this.discord<DiscordMe>(tokens.access, "/users/@me", { issued: true });
+      // A flood of dead tokens must leave people able to sign in: a code exchanged is never left unread for a class. Its
+      // refusals count for the exchange's network, so they hold that network's next sign-in, before another code is spent.
+      const me = await this.discord<DiscordMe>(tokens.access, "/users/@me", { issued: { who: "web-signin", actor: clientNetwork(request) } });
       stage = "save";
       // A banned Discord id (src/app/bans.ts), with an account or not yet: no account, session or held sign-in.
       await assertAccountNotBanned(this.config.db, me.id);
@@ -737,8 +754,9 @@ export class Auth {
 
   /**
    * GET a Discord API path as the user. A user's routes have tight limits (/users/@me/guilds: about one call a second),
-   * so the same call asked again while one is under way (two tabs, a page and its retry) shares that one's answer; a
-   * short wait (up to 3 s) is waited out once, and a longer one comes back as 429 with its Retry-After. Discord failing
+   * so the same call asked again while one is under way (two tabs, a page and its retry) shares that one's answer, and
+   * a person's reads of a path take turns, each once Discord's limit has reopened (USER_READS_WAITING); a short wait
+   * (up to 3 s) is waited out, and a longer one comes back as 429 with its Retry-After. Discord failing
    * (a 5xx, no answer) is a 503 to ask again shortly; any other answer a 502. Each failure is logged as
    * `discord_user_failed`, with Discord's status, error code, message and wait, never the token.
    */
@@ -746,13 +764,40 @@ export class Auth {
     const key = `${accessToken}\n${path}`;
     const pending = this.asking.get(key);
     if (pending) return await pending as T;
-    const asked = this.askDiscord<T>(accessToken, path, options);
+    const asked = options.actor ? this.inTurn(options.actor, path, turn => this.askDiscord<T>(accessToken, path, options, turn))
+      : this.askDiscord<T>(accessToken, path, options, null);
     this.asking.set(key, asked);
     try { return await asked; }
     finally { if (this.asking.get(key) === asked) this.asking.delete(key); }
   }
 
-  private async askDiscord<T>(accessToken: string, path: string, options: DiscordReadOptions, attempt = 1): Promise<T> {
+  /** `read` in `person`'s turn for `path`: after their read before it, never two of theirs at Discord at once. */
+  private async inTurn<T>(person: string, path: string, read: (turn: Turn) => Promise<T>): Promise<T> {
+    const key = `${person}\n${path}`, now = Date.now();
+    let turn = this.turns.get(key);
+    if (!turn) {
+      if (this.turns.size >= 10_000) for (const [old, idle] of this.turns) if (!idle.waiting && idle.opensAt <= now) this.turns.delete(old);
+      this.turns.set(key, turn = { last: Promise.resolve(), waiting: 0, opensAt: 0 });
+    }
+    if (turn.waiting >= USER_READS_WAITING) {
+      limitHit("discord_user_reads", null, person, USER_READS_WAITING, now);
+      throw userRateLimited(Math.max(1, Math.ceil((turn.opensAt - now) / 1000)));
+    }
+    turn.waiting++;
+    const before = turn.last;
+    let done!: () => void;
+    turn.last = new Promise(resolve => { done = resolve; });
+    try {
+      await before;
+      return await read(turn);
+    } finally {
+      done();
+      turn.waiting--;
+      if (!turn.waiting && turn.opensAt <= Date.now() && this.turns.get(key) === turn) this.turns.delete(key);
+    }
+  }
+
+  private async askDiscord<T>(accessToken: string, path: string, options: DiscordReadOptions, turn: Turn | null, attempt = 1): Promise<T> {
     const started = Date.now(), route = `GET ${path}`;
     const failed = (status: number | null, answer: { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null, extra: Record<string, unknown> = {}) =>
       console.error(JSON.stringify({
@@ -760,17 +805,33 @@ export class Auth {
         code: typeof answer?.code === "number" ? answer.code : null, message: typeof answer?.message === "string" ? clip(answer.message, 120) : null,
         ...(answer?.retry_after !== undefined ? { retryAfter: Number(answer.retry_after) } : {}), ...(answer?.global === true ? { global: true } : {}), ...extra,
       }));
+    if (turn) {
+      // Discord said its limit on this person's reads of the path is spent: wait for it, or answer 429 without asking.
+      const wait = turn.opensAt - Date.now();
+      if (wait > USER_READ_WAIT_MS) {
+        limitHit("discord_user_reads", null, options.actor ?? null, USER_READ_WAIT_MS);
+        throw userRateLimited(Math.ceil(wait / 1000));
+      }
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    }
     let response: Response;
     try {
       // Through the guard as `user-tokens` (invalid-requests.ts guardedFetch): one person's dead token is held at their
-      // CLASS_ACTOR_MAX, and the class at its CLASS_INVALID_MAX, below the node's soft line, so the bots go on.
-      response = await guardedFetch({ who: "user-tokens", route, actor: options.actor, issued: options.issued },
-        `${this.apiBase}${path}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) });
+      // CLASS_ACTOR_MAX, and the class at its CLASS_INVALID_MAX, below the node's soft line, so the bots go on. A read
+      // just issued counts for its exchange's class instead.
+      const guard = options.issued ? { who: options.issued.who, actor: options.issued.actor, route, issued: true }
+        : { who: "user-tokens" as const, route, actor: options.actor };
+      response = await guardedFetch(guard, `${this.apiBase}${path}`,
+        { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000) });
     } catch (error) {
       failed(null, null, { error: (error as Error).name, ...(error instanceof DiscordHeldError ? { held: true } : {}) });
       throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again", undefined, DISCORD_RETRY_AFTER_S);
     }
     const scope = response.headers.get("x-ratelimit-scope");
+    const resetAfter = Number(response.headers.get("x-ratelimit-reset-after"));
+    if (turn && response.headers.get("x-ratelimit-remaining") === "0" && resetAfter > 0) {
+      turn.opensAt = Math.max(turn.opensAt, Date.now() + Math.min(resetAfter, 60) * 1000);
+    }
     if (response.ok) return await response.json() as T;
     // Discord's JSON error (code, message; a 429's retry_after and global), or null when it isn't JSON (a proxy's page).
     const answer = await response.json().catch(() => null) as { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null;
@@ -790,9 +851,11 @@ export class Auth {
     }
     if (response.status === 429) {
       const wait = Math.max(0, Number(answer?.retry_after ?? response.headers.get("retry-after") ?? 1) * 1000) || 1000;
+      if (turn) turn.opensAt = Math.max(turn.opensAt, Date.now() + Math.min(wait, 60_000));
       if (attempt === 1 && wait <= 3000) {
-        await new Promise(resolve => setTimeout(resolve, wait));
-        return this.askDiscord<T>(accessToken, path, options, attempt + 1);
+        // In a turn, the next attempt waits for the limit to reopen before it is sent (above).
+        if (!turn) await new Promise(resolve => setTimeout(resolve, wait));
+        return this.askDiscord<T>(accessToken, path, options, turn, attempt + 1);
       }
       const seconds = Math.max(1, Math.ceil(wait / 1000));
       throw new DiscordAnswerError(429, "rate_limited", `Discord is rate limiting this; try again in ${seconds} s`, { status: 429 }, seconds);

@@ -216,9 +216,30 @@ test("user tokens: sign-in can read an issued token when the class is full", asy
   flood("user-tokens", "GET /users/@me/guilds");
   await assert.rejects(auth.discord("fresh", "/users/@me"), { status: 503, code: "discord_unavailable" });
   assert.equal(send.mock.callCount(), 0);
-  assert.deepEqual(await auth.discord("fresh", "/users/@me", { issued: true }), profile);
+  flood("web-signin");
+  assert.deepEqual(await auth.discord("fresh", "/users/@me", { issued: { who: "web-signin", actor: "203.0.113.1" } }), profile);
   assert.equal(send.mock.callCount(), 1);
   botsGoOn();
+});
+
+test("web sign-in: refused issued reads hold the next exchange from their network", async t => {
+  t.mock.method(console, "error", () => {});
+  const { auth } = signinAuth(fake.url);
+  const network = "203.0.113.1", cap = CLASS_ACTOR_MAX["web-signin"];
+  let status = 401;
+  const send = t.mock.method(globalThis, "fetch", async () => new Response(null, { status }));
+  const read = (i: number) => auth.discord(`issued-${i}`, "/users/@me", { issued: { who: "web-signin", actor: network } });
+  const exchange = (actor: string) => guardedFetch({ who: "web-signin", route: "POST /oauth2/token", actor }, `${fake.url}/oauth2/token`, { method: "POST" });
+  const refused = { status: 401, code: "unauthenticated" };
+  for (let i = 0; i < cap; i++) await assert.rejects(read(i), refused);
+  await assert.rejects(exchange(network), DiscordHeldError);
+  assert.equal(send.mock.callCount(), cap, "the network's exchange was held before sending");
+
+  await assert.rejects(read(cap), refused);
+  assert.equal(send.mock.callCount(), cap + 1, "the issued read still went to Discord");
+  status = 200;
+  assert.equal((await exchange("203.0.113.2")).status, 200);
+  assert.equal(send.mock.callCount(), cap + 2);
 });
 
 const installOk = (r: { path: string; body: unknown }) => r.path === "/oauth2/token"

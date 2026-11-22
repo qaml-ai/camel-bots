@@ -91,11 +91,12 @@ export type GuardedClass = (typeof GUARDED_CLASSES)[number];
  * weeks to 2026-11-22 (526, one bot's burst of refused channel creations) and a bot's OFFENDER_MIN, 986, under
  * NODE_INVALID_SOFT. Measured over those two weeks (CloudWatch):
  * - `user-tokens` (Auth.askDiscord, people's own reads: their server lists): at most 19 refused on one process in 10
- *   minutes, almost all Discord's per-person 429s on GET /users/@me/guilds. 100 leaves room for five times that, and for
- *   the Activity's reads, which had no traffic yet.
+ *   minutes, almost all Discord's per-person 429s on GET /users/@me/guilds (which a person's reads taking turns now
+ *   avoids). 100 leaves room for five times that, and for the Activity's reads, which had no traffic yet.
  * - `activity-exchange` (the Activity's code exchange): none refused yet. 40 is ACTIVITY_EXCHANGES_IN_FLIGHT's 20
  *   waiting, and a burst of 20 that Discord's token endpoint answers 429 (which holds every exchange for its wait).
- * - The rest: none refused on POST /oauth2/token in those two weeks, at most 3 a minute on the other routes.
+ * - The rest: about six refused in all in those two weeks, from their own failure logs (two installs' 429s, three
+ *   Roblox links' 401s, one sign-in).
  */
 export const CLASS_INVALID_MAX: Readonly<Record<GuardedClass, number>> = {
   "web-signin": 30, "web-refresh": 30, install: 30, "public-install": 30, "bot-authorizations": 30, "authorization-revokes": 30,
@@ -103,12 +104,14 @@ export const CLASS_INVALID_MAX: Readonly<Record<GuardedClass, number>> = {
 };
 /**
  * The same for one actor of a class, so no one person, network or bot holds it alone. `user-tokens`: a person, 30, half
- * again the busiest process's whole 10 minutes. `activity-exchange` sends none: its codes come through Discord's proxy,
- * which sends many people's from one address (its per-address limit is ACTIVITY_REFUSED_CODES_PER_MINUTE).
+ * again the busiest process's whole 10 minutes. `activity-exchange`: an own app, 10, so a secret reset in Discord's
+ * portal holds that app's sign-ins alone (each exchange in flight reads the old secret until the first 401 drops it);
+ * the shared app's count by no one, as Discord's proxy sends many people's codes from one address (its per-address
+ * limit is ACTIVITY_REFUSED_CODES_PER_MINUTE).
  */
 export const CLASS_ACTOR_MAX: Readonly<Record<GuardedClass, number>> = {
   "web-signin": 10, "web-refresh": 10, install: 10, "public-install": 10, "bot-authorizations": 10, "authorization-revokes": 10,
-  "app-secrets": 10, "app-lookups": 10, "roblox-link": 10, "user-tokens": 30, "activity-exchange": 40,
+  "app-secrets": 10, "app-lookups": 10, "roblox-link": 10, "user-tokens": 30, "activity-exchange": 10,
 };
 /** The other nodes' count, unread for this long (the database out), is none: it can't hold every bot after the fact. */
 const PEERS_FRESH_MS = 3 * 60_000;
@@ -352,7 +355,8 @@ export function takeDiscordResponses(): DiscordResponses {
  * sending on its behalf.
  * `issued`: a read with a token Discord has just issued (its exchange passed the guard): only the node's and the
  * address's ceilings hold it, so a hold between the two never leaves a code spent and its answer unread; it waits
- * among the class's and its actor's as any other.
+ * among the class's and its actor's as any other. Give it its exchange's class and actor: its refusals then hold the
+ * next exchange, before another code is spent, so these reads stay within that class's cap.
  */
 export async function guardedFetch(guard: { who: GuardedClass; route: string; actor?: string | null; target?: string | null; issued?: boolean }, url: string, init: RequestInit, send: typeof fetch = globalThis.fetch): Promise<Response> {
   const { who, route, issued = false } = guard, actor = guard.actor || undefined, target = guard.target || undefined, now = Date.now();

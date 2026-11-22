@@ -13,7 +13,7 @@ import { createActivityLaunch } from "../src/discord/activity-launch.ts";
 import { CommandType, InteractionType, type RawInteraction } from "../src/discord/api.ts";
 import { AppUnavailable, DiscordApps } from "../src/discord/apps.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
-import { CLASS_INVALID_MAX, discordRoom, noteDiscordResponse, resetDiscordGuard, takeDiscordResponses } from "../src/discord/invalid-requests.ts";
+import { CLASS_ACTOR_MAX, CLASS_INVALID_MAX, discordRoom, noteDiscordResponse, resetDiscordGuard, takeDiscordResponses } from "../src/discord/invalid-requests.ts";
 import { DiscordApiError, type DiscordRest } from "../src/discord/rest.ts";
 import { LocalTokenVault } from "../src/discord/vault.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
@@ -164,11 +164,13 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const auth = Object.assign(new Auth({ db, publicUrl: origin, clientId: APP, clientSecret: secret, sessionSecret: secret, apiBase }), {
       session: async () => { state.cookies++; return { id: "web-session", user: { id: MEMBER, name: people[0].name, avatarUrl: null } }; },
       accessToken: async () => people[0].token,
-      discord: async (token: string, path: string, options?: { actor?: string; issued?: boolean }) => {
+      discord: async (token: string, path: string, options?: Parameters<Auth["discord"]>[2]) => {
         const person = people.find(p => p.token === token);
         assert.ok(person);
         if (path === "/users/@me") {
-          assert.deepEqual(options, { issued: true });
+          assert.ok(options?.issued);
+          assert.equal(options.issued.who, "activity-exchange");
+          assert.ok(options.issued.actor === null || options.issued.actor === OWN);
           state.meReads++;
           return { id: person.id, username: "username", global_name: person.name, avatar: "person-avatar", locale: "fr" };
         }
@@ -953,6 +955,43 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     for (let i = 0; i < 20; i++) badCode(await attempt(held));
     assert.equal(f.state.exchanges, 41);
   });
+  await t.test("an own app's in-flight exchanges hold that app while the shared app goes on", async t => {
+    t.mock.method(console, "log", () => {});
+    const f = fixture(), cap = CLASS_ACTOR_MAX["activity-exchange"];
+    let release!: () => void, ownObserved!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const ownReady = new Promise<void>(resolve => { ownObserved = resolve; });
+    let observed = 0;
+    // Each own start either reaches the gate or answers before Discord is called.
+    const observe = () => { if (++observed === cap + 1) ownObserved(); };
+    const reply = async () => {
+      await gate;
+      return new Response(null, { status: 400 });
+    };
+    f.state.exchangeReply = () => { observe(); return reply(); };
+    const attempt = (app: string, code: string, i: number) => f.request("/session", { app, code, instance: "voice:1" }, undefined,
+      { "cf-connecting-ip": `2001:db8:0:${i}::1` });
+    const early: Answer[] = [];
+    const attempts = Array.from({ length: cap + 1 }, (_, i) => attempt(OWN, f.people[0].ownCode, i)
+      .then(answer => { early.push(answer); return answer; }).finally(observe));
+    const ownSettled = Promise.allSettled(attempts);
+    try {
+      await ownReady;
+      assert.equal(f.state.exchanges, cap);
+      assert.equal(early.length, 1);
+      fails(early[0], 429, "activity_busy");
+
+      f.state.exchangeReply = () => new Response(null, { status: 400 });
+      badCode(await attempt(APP, f.people[0].code, cap + 1));
+      assert.equal(f.state.exchanges, cap + 1);
+    } finally {
+      release();
+      await ownSettled;
+    }
+    const answers = await Promise.all(attempts);
+    assert.equal(answers.filter(answer => answer.status === 429).length, 1);
+    for (const answer of answers) if (answer.status !== 429) badCode(answer);
+  });
   await t.test("the exchange guard holds sign-ins before fetch and refunds the reservation", async t => {
     t.mock.method(console, "log", () => {});
     const f = fixture(), route = "POST /oauth2/token";
@@ -974,6 +1013,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     for (let i = 0; i < addressCap; i++) badCode(await attempt(ip));
     fails(await attempt(ip), 429, "activity_busy", "Lots of people are opening this right now. Try again shortly.");
     assert.equal(f.state.exchanges, addressCap);
+    assert.equal(takeDiscordResponses().unauthorized, f.state.exchanges);
     // Those real answers count toward the class too, so a different address is held once the class fills.
     for (let i = addressCap; i < classCap; i++) noteDiscordResponse(401, null, route, "activity-exchange");
     classHeld(await attempt("203.0.113.2"));

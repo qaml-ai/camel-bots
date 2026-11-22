@@ -117,6 +117,9 @@ export const ACTIVITY_EXCHANGES_IN_FLIGHT = 20;
 export const ACTIVITY_CHOICES_PER_MINUTE = 10;
 const MAX_REFUSED_ADDRESSES = 10_000;
 
+/** Whose an exchange is for the guard (CLASS_ACTOR_MAX): an own app's, or the shared app's (no one's). */
+const exchangeActor = (app: string, shared: string) => app === shared ? null : app;
+
 function addressNetwork(address: string) {
   // IPv6 hosts can change their address within the same /64.
   return isIPv6(address) ? Buffer.from(addressBytes(address)!).toString("hex", 0, 8) + "/64" : address;
@@ -212,8 +215,9 @@ export class Activities {
       this.exchangesInFlight++;
       sent = true;
       // Through the guard as `activity-exchange` (invalid-requests.ts guardedFetch), held at its CLASS_INVALID_MAX before
-      // the node's soft line, so the bots go on. No actor: Discord's proxy sends many people's codes from one address.
-      response = await guardedFetch({ who: "activity-exchange", route: "POST /oauth2/token" }, `${discord.apiBase ?? DEFAULT_API_BASE}/oauth2/token`, {
+      // the node's soft line, so the bots go on. An own app's count by the app (a reset secret holds that app alone); the
+      // shared app's by no one, as Discord's proxy sends many people's codes from one address.
+      response = await guardedFetch({ who: "activity-exchange", route: "POST /oauth2/token", actor: exchangeActor(app, discord.clientId) }, `${discord.apiBase ?? DEFAULT_API_BASE}/oauth2/token`, {
         method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, redirect: "error", signal: AbortSignal.timeout(10_000),
         body: new URLSearchParams({ client_id: app, client_secret: secret, grant_type: "authorization_code", code }),
       }, this.options.fetch);
@@ -458,8 +462,10 @@ export class Activities {
       stage = "exchange";
       const token = await this.exchange(app, input.code, network, reservedAt);
       stage = "user";
-      // The token was just issued: a full class never leaves its code spent and unread (guardedFetch's `issued`).
-      const profile = discordUser.safeParse(await auth.discord(token.access_token, "/users/@me", { issued: true }));
+      // The token was just issued: a full class never leaves its code spent and unread (guardedFetch's `issued`), and its
+      // refusals count for the exchange, so they hold the next one before another code is spent.
+      const profile = discordUser.safeParse(await auth.discord(token.access_token, "/users/@me",
+        { issued: { who: "activity-exchange", actor: exchangeActor(app, discord.clientId) } }));
       if (!profile.success) throw discordUnavailable();
       const me = profile.data;
       // A banned account can't sign in on the web either (Auth.finish); a ban deletes these sessions too (src/app/bans.ts).
