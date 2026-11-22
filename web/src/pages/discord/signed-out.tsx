@@ -7,7 +7,8 @@ import type { FrontDoorSource } from "@shared/front-door";
 import { frontDoorVisit } from "@/lib/front-door";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "@/lib/legal";
-import { LanguagePicker, useI18n } from "@/i18n";
+import { useI18n } from "@/i18n";
+import { LanguagePicker } from "@/i18n/language-picker";
 
 import { T } from "@/i18n";
 

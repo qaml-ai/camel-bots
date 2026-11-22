@@ -1,10 +1,9 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ChevronRight, CircleAlert } from "lucide-react";
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { SearchField, Switch } from "@/components/discord/controls";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { ApiError } from "@/api";
 import { appStatus, count, nextSort, sortRows, type Sort } from "@/lib/ops";
 import { cn } from "@/lib/utils";
@@ -271,9 +270,9 @@ export function Table<T extends { id: string }>(props: {
       {props.above}
       {props.search ? (
         <div className="mb-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-2">
-          <Input
-            type="search" value={state.query} onChange={(event) => setState({ ...state, query: event.target.value })} placeholder={props.search} aria-label={props.search}
-            className="h-8 max-w-sm min-w-0 flex-1 basis-56 text-sm"
+          <SearchField
+            size="sm" value={state.query} onChange={(query) => setState({ ...state, query })} placeholder={props.search} aria-label={props.search}
+            className="max-w-sm flex-1 basis-56"
           />
           {props.teamLabel ? <Toggle id={switchId} label={props.teamLabel} checked={state.team} onChange={(team) => setState({ ...state, team })} /> : null}
           <span aria-live="polite" className="text-xs text-muted-foreground tabular-nums">{count(found.length)} {props.more ? "found" : "shown"}</span>

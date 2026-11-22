@@ -235,7 +235,7 @@ function RailItem({ tip, sub, active, dot, card, badge, children }: { tip: strin
             sideOffset={18}
             arrow={false}
             collisionPadding={8}
-            className="w-[min(344px,calc(100vw-96px))] rounded-lg border border-input bg-popover px-3.5 py-3 text-sm text-pretty text-dc-text shadow-[0_8px_24px_rgb(0_0_0/0.5)]"
+            className="w-[min(344px,calc(100vw-96px))] rounded-lg border border-input bg-popover px-3.5 py-3 text-sm font-normal text-pretty text-dc-text shadow-[0_8px_24px_rgb(0_0_0/0.5)]"
           >
             {card}
           </TooltipContent>

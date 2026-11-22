@@ -6,7 +6,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot, type BotSecret, type BotSecrets } from "@/api";
 import { errorText, keys, useBotSecrets } from "@/api/queries";
+import { Checkbox, fieldLabel } from "@/components/discord/controls";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { normalizeSecretHosts, unboundSecret } from "@shared/secret-hosts";
 import { secretName } from "@/lib/secrets";
 import { ago } from "@/lib/time";
@@ -14,7 +16,8 @@ import { small } from "./problems";
 
 import {T, useI18n} from "@/i18n";
 
-const field = "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand disabled:text-muted-foreground";
+// The app's small text field (index.css, `.dc-field`): 32px, 40px on a touch screen.
+const field = "dc-field is-sm";
 
 /** The Secrets row's id: the add-editor dialog's "Secrets" link scrolls to it. */
 export const SECRETS_ROW_ID = "secrets";
@@ -59,9 +62,11 @@ export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; 
         secrets.data ? <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} preserveUnboundHosts={list.some(secret => secret.name === editing.name && secret.hosts === null) && !(editing.requested && askedHosts !== undefined)} initialInBody={(editing.requested ? askedInBody : undefined) ?? list.find(secret => secret.name === editing.name)?.inBody ?? false} initialHosts={(editing.requested ? askedHosts : undefined) ?? list.find(secret => secret.name === editing.name)?.hosts?.join(", ") ?? ""} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} /> : null
       ) : (
         <div>
-          <Button variant="grey" className={small} disabled={!secrets.data || full} title={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max }) : undefined} onClick={() => setEditing({ name: "", fixed: false })}>
-            <Plus aria-hidden />
-             <T source={"Add a secret"} /></Button>
+          <Tip text={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max }) : null}>
+            <Button variant="grey" className={small} disabled={!secrets.data || full} onClick={() => setEditing({ name: "", fixed: false })}>
+              <Plus aria-hidden />
+               <T source={"Add a secret"} /></Button>
+          </Tip>
         </div>
       )}
       <p className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
@@ -117,6 +122,9 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
   const [hostText, setHostText] = useState(initialHosts);
   const hostsId = useId();
   const [inBody, setInBody] = useState(initialInBody);
+  // "Allow in request body" shows only where ctx.fetch can send it: with hosts, or an older secret's (none set, which go
+  // anywhere). Hidden, it isn't sent ticked.
+  const bodyShown = !!hostText.trim() || preserveUnboundHosts;
   let hosts: string[] = [];
   let hostError = "";
   try { hosts = normalizeSecretHosts(hostText.trim() ? hostText.split(",") : []); } catch { hostError = t("Use a public hostname like api.stripe.com or *.example.com, not a public suffix or private address"); }
@@ -124,7 +132,7 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => (fixed ? valueRef.current : nameRef.current)?.focus(), [fixed]);
   const save = useMutation({
-    mutationFn: () => api.setBotSecret(bot.id, name, value || undefined, preserveUnboundHosts && !hostText.trim() ? undefined : hosts, inBody),
+    mutationFn: () => api.setBotSecret(bot.id, name, value || undefined, preserveUnboundHosts && !hostText.trim() ? undefined : hosts, inBody && bodyShown),
     onSuccess: (saved) => {
       void client.invalidateQueries({ queryKey: keys.secrets(bot.id) });
       setValue("");
@@ -141,8 +149,8 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
         if (name && (value.trim() || replacing) && !hostError) save.mutate();
       }}
     >
-      <div className="grid gap-1">
-        <label htmlFor={nameId} className="text-xs font-semibold text-muted-foreground uppercase">
+      <div className="grid gap-2">
+        <label htmlFor={nameId} className={fieldLabel}>
            <T source={"Name"} /></label>
         <input
           ref={nameRef}
@@ -156,8 +164,8 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
           onChange={(event) => setName(secretName(event.target.value))}
         />
       </div>
-      <div className="grid gap-1">
-        <label htmlFor={valueId} className="text-xs font-semibold text-muted-foreground uppercase">
+      <div className="grid gap-2">
+        <label htmlFor={valueId} className={fieldLabel}>
           {replacing ? translateMessage("New value") : translateMessage("Value")}
         </label>
         <input
@@ -170,16 +178,17 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
           autoComplete="new-password"
           spellCheck={false}
           placeholder={t("Paste the key or token")}
+          aria-describedby={replacing ? `${valueId}-keep` : undefined}
           onChange={(event) => setValue(event.target.value)}
         />
+        {replacing ? <p id={`${valueId}-keep`} className="text-xs text-muted-foreground"><T source={"Leave the value blank to keep it"} /></p> : null}
       </div>
-      <div className="grid gap-1">
-        <label htmlFor={hostsId} className="text-xs font-semibold text-muted-foreground"><T source={"Hosts (comma-separated)"} /></label>
+      <div className="grid gap-2">
+        <label htmlFor={hostsId} className={fieldLabel}><T source={"Hosts (comma-separated)"} /></label>
         <input id={hostsId} className={field} value={hostText} onChange={event => setHostText(event.target.value)} placeholder="api.stripe.com, *.example.com" aria-invalid={!!hostError} aria-describedby={`${hostsId}-help`} />
-        <p id={`${hostsId}-help`} className="text-xs text-muted-foreground"><T source={"Leave hosts empty for HMAC or platform-only secrets; ctx.fetch cannot send them."} /></p>
+        <p id={`${hostsId}-help`} className="text-xs text-muted-foreground">{t("The sites this key may be sent to. Leave empty for a key only used for signing.")}</p>
         {hostError ? <p role="alert" className="text-xs text-dc-red-text">{hostError}</p> : null}
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={inBody} onChange={event => setInBody(event.target.checked)} /><T source={"Allow in request body"} /></label>
-        {replacing ? <p className="text-xs text-muted-foreground"><T source={"Leave the value blank to keep it"} /></p> : null}
+        {bodyShown ? <Checkbox className="mt-1 text-sm" label={<T source={"Allow in request body"} />} checked={inBody} onCheckedChange={setInBody} /> : null}
       </div>
       {save.isError ? (
         <p role="alert" className="text-[13px] text-dc-red-text">

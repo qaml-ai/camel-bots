@@ -62,6 +62,14 @@ test("Share: other servers are searchable and paged; Remove asks first; Replace 
   const off = page.getByRole("alertdialog", { name: "Turn off mochi's link?" });
   await expect(off).toContainText("The 119 other servers keep mochi.");
   await expect(off.getByRole("checkbox", { name: "Also take it out of those servers" })).not.toBeChecked();
+  // Ticked, the words and the button say what it does; called off, it's unticked again next time.
+  await off.getByRole("checkbox", { name: "Also take it out of those servers" }).check();
+  await expect(off).toContainText("The link stops working now, and mochi leaves the 119 other servers.");
+  await expect(off.getByRole("button", { name: "Turn off and remove" })).toBeVisible();
+  await off.getByRole("button", { name: "Cancel" }).click();
+  await row.getByRole("switch", { name: "Anyone can add mochi" }).click();
+  await expect(off.getByRole("checkbox", { name: "Also take it out of those servers" })).not.toBeChecked();
+  await expect(off.getByRole("button", { name: "Turn off", exact: true })).toBeVisible();
 });
 
 test("Share: a bot without per-server storage says so, and Ask camel-builder opens the chat", async ({ page }) => {

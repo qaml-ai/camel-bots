@@ -485,6 +485,21 @@ const mockCamelInstall = createRoute({
   },
 });
 
+// Mock mode only: every Discord control in every state (components/discord/controls.tsx), for design reviews.
+const MockControls =
+  import.meta.env.VITE_API === "mock"
+    ? lazy(() => import("@/pages/mock-controls").then((module) => ({ default: module.MockControls })))
+    : () => null;
+const mockControls = createRoute({
+  getParentRoute: () => root,
+  path: "/mock-discord/controls",
+  component: () => (
+    <Suspense>
+      <MockControls />
+    </Suspense>
+  ),
+});
+
 const freeCredits = createRoute({
   getParentRoute: () => root, path: "/free-credits", staticData: { shell: true },
   component: () => <RequireMe>{() => <FreeCreditsPage />}</RequireMe>,
@@ -521,7 +536,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, publicTerms, publicPrivacy, publicDashboard, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, publicTerms, publicPrivacy, publicDashboard, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, publicTerms, publicPrivacy, publicDashboard, ops, mockInstall, mockAppInstall, mockCamelInstall, mockControls] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, publicTerms, publicPrivacy, publicDashboard, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

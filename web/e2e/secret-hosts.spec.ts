@@ -44,6 +44,13 @@ test("unbound secrets warn in Secrets and in the add-editor dialog", async ({ pa
 
 test("custom HMAC secrets can be saved without hosts", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=settings&secret=CUSTOM_HMAC");
+  // With no hosts ctx.fetch can't send it, so whether it may go in a request body isn't asked, until a host is typed.
+  const body = page.getByRole("checkbox", { name: "Allow in request body" });
+  await expect(body).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Hosts (comma-separated)" }).fill("api.example.com");
+  await expect(body).not.toBeChecked();
+  await page.getByRole("textbox", { name: "Hosts (comma-separated)" }).fill("");
+  await expect(body).toHaveCount(0);
   await page.getByLabel("Value", { exact: true }).fill("private-signing-key");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const item = page.locator("li").filter({ has: page.locator("code", { hasText: "CUSTOM_HMAC" }) });

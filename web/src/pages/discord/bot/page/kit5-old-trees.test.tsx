@@ -44,9 +44,14 @@ function dataOf(tree: PageTree): Record<number, DataState> {
  * The markup with what changes from run to run taken out: React's ids, and times of day. And the deliberate changes of
  * kit 5's §5 (the lead's, round 2): a FieldList whose words have a `max` is marked `is-sized`, its cells sized by it;
  * and of round 3 (critic 1, items 2 and 6): its stacked cells wrap, each sized by what it holds once the list is
- * measured, in place of a grid of columns (none is measured here).
+ * measured, in place of a grid of columns (none is measured here). And of the Discord controls (wave 1): a select's
+ * closed field is the app's shared Select (components/discord/controls.tsx), with its own classes and markup, so a
+ * select is compared by its names, its state and what it shows.
  */
+const selectField = (_: string, attrs: string, inner: string) =>
+  `<select-field ${[...attrs.matchAll(/\s(id|aria-[a-z]+|data-state|disabled)="[^"]*"/g)].map(match => match[0].trim()).sort().join(" ")}>${inner.replace(/<[^>]+>/g, "")}</select-field>`;
 const steady = (markup: string) => markup
+  .replace(/<button type="button" role="combobox"([^>]*\bdash-select\b[^>]*)>(.*?)<\/button>/g, selectField)
   .replace(/ is-sized"/g, '"')
   .replace(/ style="grid-template-columns:repeat\(1, minmax\(0, 1fr\)\)"/g, "")
   .replace(/_r_[0-9a-z]+_|«r[0-9a-z]+»|:r[0-9a-z]+:/gi, "ID")

@@ -16,8 +16,8 @@ import { useNewToken } from "./use-token";
 
 import {T, useI18n} from "@/i18n";
 
-/** A notice's small button, like the prototype's. */
-export const small = "h-7 gap-1.5 px-2.5 text-[13px]";
+/** A row's small button (Discord's small button: 32px, 14px words), a thumb's 40px on a touch screen. */
+export const small = "h-8 gap-1.5 px-3 text-sm pointer-coarse:h-10 pointer-coarse:px-3.5";
 
 /** Said to screen readers after a link that opens a new tab. */
 const NewTab = () => <span className="sr-only">  <T source={"(opens in a new tab)"} /></span>;

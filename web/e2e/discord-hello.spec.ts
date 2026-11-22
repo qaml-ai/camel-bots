@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseServer } from "./mock-discord";
 
 /**
  * A bot's hello at its first go-live (src/api/first-users.ts), on the "added to Discord" screen: the bot offers to say
@@ -16,7 +17,7 @@ const told = (page: Page) =>
 async function goLive(page: Page) {
   await page.goto("/bots/bot_penny?mock=seeded&fast");
   await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
-  await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
+  await chooseServer(page, "Dice Goblins");
   await page.getByRole("button", { name: "Authorize" }).click();
   await page.getByRole("dialog", { name: "Where should penny work?" }).getByRole("button", { name: "Add penny to #tavern" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: /penny is live in #tavern/ })).toBeVisible();

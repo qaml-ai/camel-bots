@@ -3,7 +3,7 @@ import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
-import type { BotConfigView, ConfigOption } from "@shared/bot-config";
+import { COMMON_TIME_ZONES, TIME_ZONE_OPTIONS, type BotConfigView, type ConfigOption } from "@shared/bot-config";
 import type { ConfigForm } from "../config";
 import type { ConfigEdit } from "../config-pickers";
 import type { PickerTargets } from "../config-picker-fields";
@@ -60,7 +60,8 @@ const buttonNamed = (out: string, words: string) => {
   const end = [`${words}</button>`, `>${words}</span>`].map(text => out.indexOf(text)).find(at => at >= 0) ?? -1;
   return end < 0 ? "" : out.slice(out.lastIndexOf("<button", end), end);
 };
-const resets = (out: string) => [...out.matchAll(/aria-label="Reset ([^"]*)"/g)].map(match => match[1]);
+/** The rows with a way back to the default: "Reset" at the bot's defaults, "Use bot default" in a server. */
+const resets = (out: string) => [...out.matchAll(/aria-label="(?:Reset|Use bot default for) ([^"]*)"/g)].map(match => match[1]);
 const CONFLICT = "These settings changed somewhere else. Load them again, then make your changes again.";
 
 describe("the rows", () => {
@@ -113,15 +114,20 @@ describe("the rows", () => {
     expect(rowOf(out, "Results channel")!.control).toContain('<span class="dash-pick-none">Where the command ran</span>');
     expect(rowOf(out, "Watched channels")!.control).toContain('<span class="dash-pick-none">None</span>');
     expect(out).not.toContain('role="listbox"');
-    // A time is typed and read back; a time zone is typed with suggestions and says its clock.
+    // A time is typed and read back; a time zone is typed into Discord's searchable drop-down (never the browser's
+    // suggestions) and says its clock.
     const every = tag(out, ID("every"));
     for (const part of ["<input", 'type="text"', 'value="1h"']) expect(every).toContain(part);
-    expect(out).toContain(`<p id="${ID("every")}-hint" class="dash-setting-hint">Reads as 1h. From 1m to 1w.</p>`);
+    // "1h" reads as what was typed, so only its range shows; "90m" says how it reads.
+    expect(out).toContain(`<p id="${ID("every")}-hint" class="dash-setting-hint">From 1m to 1w.</p>`);
     expect(every).toContain(`aria-describedby="${ID("every")}-hint"`);
+    const data = view();
+    expect(draw(data, after(data, typed("every", "90m")))).toContain(`<p id="${ID("every")}-hint" class="dash-setting-hint">Reads as 1h 30m. From 1m to 1w.</p>`);
     const zone = tag(out, ID("zone"));
-    for (const part of ["<input", 'value="UTC"', `list="${ID("zone")}-zones"`]) expect(zone).toContain(part);
-    expect(out).toContain(`<datalist id="${ID("zone")}-zones">`);
-    expect(rowOf(out, "Time zone")!.control).toMatch(/\d there now\.|[AP]M there now\./);
+    for (const part of ["<input", 'value="UTC"', 'role="combobox"', 'aria-autocomplete="list"', `aria-describedby="${ID("zone")}-hint"`]) expect(zone).toContain(part);
+    expect(out).not.toContain("<datalist");
+    expect(out).not.toMatch(/\slist="/);
+    expect(out).toMatch(new RegExp(`<p id="${ID("zone")}-hint" class="dash-setting-hint">[^<]*(\\d|[AP]M) there now\\.</p>`));
   });
   it("names a chosen channel with its # and a chosen role as a pill in the role's colour", () => {
     const out = draw(view({ results: C1, watched: [C1, C2], master: R1, pings: [R2, R1] }));
@@ -140,7 +146,7 @@ describe("the rows", () => {
   it("never says the old form's words, and has no box to tick before a row can be changed", () => {
     const data = view();
     for (const out of [draw(data), draw(view({ cooldown: 90, results: C1 })), draw(view({ note: "x" }, { guild: null })), draw(data, after(data, typed("note", "x"), chose("enabled", false)))]) {
-      for (const old of ["Override", "override", "Inherited", "inherited", "built-in", "Use bot default for", "Save settings", "Reset all settings", "schema"]) expect(out).not.toContain(old);
+      for (const old of ["Override", "override", "Inherited", "inherited", "built-in", "Save settings", "Reset all settings", "schema"]) expect(out).not.toContain(old);
       expect(count(out, 'type="checkbox"')).toBe(count(out, 'role="switch"'));
       expect(out).not.toMatch(/\sdisabled(?:=""|\s|>)/);
     }
@@ -200,7 +206,7 @@ describe("changing rows", () => {
     const draft = after(data, typed("note", "Bring snacks"));
     const out = draw(data, draft);
     expect(tag(out, ID("note"))).toContain('value="Bring snacks"');
-    expect(out).toContain('<p class="dash-save-text" role="status"><span class="dash-save-long">You have unsaved changes.</span><span class="dash-save-short">Unsaved changes.</span></p>');
+    expect(out).toContain('<p class="dash-save-text" role="status"><span class="dash-save-long"><span>You have unsaved changes.</span></span><span class="dash-save-short">Unsaved changes.</span></p>');
     expect(out).toContain('<button type="button" class="dash-save-reset dash-focus">Reset</button>');
     // "Save changes" sends the rows' own form, so Enter in a field saves too.
     expect(tag(out, "the-form")).toMatch(/^<form\b/);
@@ -243,7 +249,8 @@ describe("changing rows", () => {
     for (const part of ['type="button"', 'aria-disabled="true"', 'aria-busy="true"', "bg-dc-green"]) expect(save).toContain(part);
     expect(save).not.toContain('type="submit"');
     // The words keep their room (hidden, not gone), so the button keeps its width; the dots sit over them. No ring.
-    expect(out).toContain('<span class="opacity-0">Save changes</span>');
+    // Its words: "Save changes" with room, "Save" on a phone.
+    expect(out).toContain('<span class="opacity-0"><span class="dash-save-long">Save changes</span><span class="dash-save-short">Save</span></span>');
     expect(out.slice(out.indexOf(">Save changes</span>")).split("</button>")[0]).toContain("dc-dots");
     expect(out).not.toContain("animate-spin");
     expect(out).toContain('<button type="button" class="dash-save-reset dash-focus" disabled="">Reset</button>');
@@ -255,7 +262,8 @@ describe("a row's Reset", () => {
     const data = view({ cooldown: 90 });
     const out = draw(data);
     expect(resets(out)).toEqual(["Cooldown"]);
-    expect(rowOf(out, "Cooldown")!.before).toContain('<button type="button" class="dash-setting-reset dash-focus" aria-label="Reset Cooldown">Reset</button>');
+    // In a server its way back is to the bot's value, in Configuration's words.
+    expect(rowOf(out, "Cooldown")!.before).toContain('<button type="button" class="dash-setting-reset dash-focus" aria-label="Use bot default for Cooldown">Use bot default</button>');
     expect(tag(out, ID("cooldown"))).toContain('value="90"');
     expect(resets(draw(view()))).toEqual([]);
     // A change not saved yet makes the row differ too.
@@ -420,7 +428,7 @@ describe("the keyboard", () => {
     expect(out).not.toMatch(/<(div|span|p|a)\b[^>]*\srole="button"/);
     expect(out).not.toMatch(/<(div|span|p)\b[^>]*\stabindex=/);
     // The order someone tabbing meets them: a row's Reset just before its control, the bar last.
-    const at = [`aria-label="Reset Cooldown"`, ` id="${ID("cooldown")}"`, ` id="${ID("note")}"`, ` id="${ID("zone")}"`, "Use bot defaults for all settings", "dash-save-reset", "Save changes"].map(text => out.indexOf(text));
+    const at = [`aria-label="Use bot default for Cooldown"`, ` id="${ID("cooldown")}"`, ` id="${ID("note")}"`, ` id="${ID("zone")}"`, "Use bot defaults for all settings", "dash-save-reset", "Save changes"].map(text => out.indexOf(text));
     expect(at.every(index => index >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
@@ -474,5 +482,14 @@ describe("SettingsRows", () => {
 describe("the unsaved changes bar on its own", () => {
   it("has a place of its own in the frame, after everything on the page", () => {
     expect(renderToStaticMarkup(createElement(UnsavedBarRoom, null, createElement("p", null, "the page")))).toBe('<p>the page</p><div class="dash-save-slot"></div>');
+  });
+});
+
+describe("the time zone's list", () => {
+  it("has the common zones, each with the places it is known by, unless its name already says them", () => {
+    const detail = (zone: string) => TIME_ZONE_OPTIONS.find(option => option.value === zone)!.detail;
+    expect(TIME_ZONE_OPTIONS.map(option => option.value)).toEqual(COMMON_TIME_ZONES.map(([zone]) => zone));
+    expect(["UTC", "America/Chicago", "America/New_York", "America/Argentina/Buenos_Aires"].map(detail)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(["Europe/London", "Asia/Kolkata", "America/Sao_Paulo"].map(detail)).toEqual(["London and Lisbon", "India", "São Paulo and Brasília"]);
   });
 });

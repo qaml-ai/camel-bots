@@ -178,7 +178,11 @@ test("in the test channel you can talk as someone else, in #general, reply to th
   await field.fill("/mochi feedback");
   await field.press("Enter");
   const form = page.getByRole("dialog", { name: "Feedback" });
-  await expect(form.getByRole("button", { name: "Submit" })).toBeDisabled();
+  await expect(form).toHaveAccessibleDescription("/mochi feedback opens this form in Discord.");
+  // Submit is on; with the box empty it says so there, and sends nothing.
+  await form.getByRole("button", { name: "Submit" }).click();
+  await expect(form.getByText("This field is required")).toBeVisible();
+  await expect(form.getByLabel(/What's on your mind/)).toBeFocused();
   await form.getByLabel(/What's on your mind/).fill("love it");
   await form.getByRole("button", { name: "Submit" }).click();
   await expect(form).toHaveCount(0);
@@ -212,12 +216,14 @@ test("the test channel's replies come from who Discord shows: the bot's look onc
   // A look with a name and a picture, set in Settings: its replies show them, as in its servers.
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
   await page.getByRole("tab", { name: "Settings" }).click();
-  const look = page.getByRole("tabpanel").getByRole("region", { name: "Look in Discord" });
   await page.getByRole("tabpanel").locator("input[name=picture]").setInputFiles({ name: "mochi.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") });
   await expect(page.getByText("mochi's picture is saved, in Camel")).toBeVisible();
+  await page.getByRole("tabpanel").getByRole("button", { name: "Look in Discord", exact: true }).click();
+  const look = page.getByRole("dialog", { name: "Look in Discord" });
   await look.getByLabel("Name people see in its servers").fill("Mochi the Dice Goblin");
-  await look.getByRole("button", { name: "Save" }).click();
+  await look.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("mochi's look is saved")).toBeVisible();
+  await look.getByRole("button", { name: "Close window" }).click();
   await page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^camel-builder/ }).click();
   await message(page).fill("@mochi ");
   const channel = panel(page, "mochi");

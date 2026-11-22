@@ -12,6 +12,7 @@ import { openPaywall } from "@/lib/paywall";
 import { errorText } from "@/api/queries";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { Markdown } from "@/components/markdown";
 import { UserAvatar } from "@/components/user-menu";
 import { type Block, chatRows, type Row } from "@/lib/chat-rows";
@@ -20,7 +21,7 @@ import { findMentions } from "@/lib/mentions";
 import { splitUserMessage, type TeamNote } from "@/lib/preview-news";
 import { liveLine, rowStepLabel, workLine } from "@/lib/steps";
 import { managerBriefId, workerLine } from "@/lib/workers";
-import { discordTime } from "@/lib/time";
+import { discordTime, fullTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { releaseAnchors } from "@/lib/release-cards";
 import { CARDS } from "./cards";
@@ -34,9 +35,11 @@ import { useI18n } from "@/i18n";
 
 const initial = "text-[0.42em] font-bold text-white";
 
-/** Text with the person's bots' @mentions as pills: clicking one opens it for building. */
-function withMentions(bots: readonly Bot[], onMention: (bot: Bot) => void) {
-  const { t: translateMessage } = useMessageTranslation();
+/**
+ * Text with the person's bots' @mentions as pills: clicking one opens it for building. Made in a useMemo, so it is
+ * handed the translation rather than calling a hook itself.
+ */
+function withMentions(bots: readonly Bot[], onMention: (bot: Bot) => void, translateMessage: ReturnType<typeof useMessageTranslation>["t"]) {
   const names = bots.map((bot) => bot.name);
   return (text: string, key: string): ReactNode => {
     const mentions = findMentions(text, names);
@@ -81,7 +84,7 @@ function Message({ who, avatar, at, grouped, children, label }: { who: string; a
     <article aria-label={label} className={cn("group grid grid-cols-[72px_minmax(0,1fr)] py-0.5 pr-12 hover:bg-white/[0.025] max-md:pr-4", grouped ? "mt-0" : "mt-[17px]")}>
       <div className="flex justify-center pt-0.5">
         {grouped ? (
-          <time className="invisible text-[11px] leading-[22px] text-muted-foreground group-hover:visible">{date(at, { hour: "numeric", minute: "2-digit" })}</time>
+          <Tip text={fullTime(at, locale)} delay={300}><time className="invisible text-[11px] leading-[22px] text-muted-foreground group-hover:visible">{date(at, { hour: "numeric", minute: "2-digit" })}</time></Tip>
         ) : (
           avatar
         )}
@@ -90,7 +93,7 @@ function Message({ who, avatar, at, grouped, children, label }: { who: string; a
         {grouped ? null : (
           <p className="flex flex-wrap items-baseline gap-x-1.5 leading-[22px]">
             <span className="font-medium text-dc-strong">{who}</span>
-            <time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at, Date.now(), locale)}</time>
+            <Tip text={fullTime(at, locale)} delay={300}><time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at, Date.now(), locale)}</time></Tip>
           </p>
         )}
         {children}
@@ -105,6 +108,9 @@ export function TemplateStartMessage({ card, at, actions }: { card: TemplateStar
     <TemplateStartCardBody card={card} actions={actions} />
   </Message>;
 }
+
+/** A fold in the chat ("Updated mochi", "camel-builder saw what you tried"): the chevron, then its words. */
+const FOLD = "flex max-w-full items-center gap-1.5 rounded-sm text-left enabled:hover:text-dc-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /** How long each run of steps this page watched took (by its row's key): from its start to when it stopped being live. */
 const WORK_TIMES = new Map<string, { start: number; ms?: number }>();
@@ -137,7 +143,7 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
         <Wrench className="size-4" />
       </span>
       <div className="min-w-0">
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex max-w-full items-center gap-1.5 rounded-sm text-left hover:text-dc-text focus-visible:outline-2 focus-visible:outline-ring">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={FOLD}>
           <ChevronRight aria-hidden className={cn("size-3.5 flex-none transition-transform", open && "rotate-90")} />
           {live ? <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin" /> : null}
           <span className="min-w-0">
@@ -257,7 +263,7 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
       </span>
       <div className="min-w-0">
         <div className="flex max-w-full flex-wrap items-center gap-x-2">
-          <button type="button" aria-expanded={open} disabled={!detail} onClick={() => setOpen(!open)} className="flex max-w-full items-center gap-1.5 rounded-sm text-left enabled:hover:text-dc-text focus-visible:outline-2 focus-visible:outline-ring">
+          <button type="button" aria-expanded={open} disabled={!detail} onClick={() => setOpen(!open)} className={FOLD}>
             <ChevronRight aria-hidden className={cn("size-3.5 flex-none transition-transform", open && "rotate-90", !detail && "invisible")} />
             {live ? <LoaderCircle aria-hidden className="size-3.5 flex-none animate-spin" /> : null}
             <span className="min-w-0">{live && stopping ? translateMessage("Stopping {value1}…", { value1: name }) : line.text}</span>
@@ -323,7 +329,7 @@ export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
         <p className="flex flex-wrap items-baseline gap-x-1.5 leading-[22px]">
           <span className="font-medium text-dc-strong"><T source={"camel team"} /></span>
           <span className="rounded-[3px] bg-brand px-1 text-[10px] leading-4 font-semibold tracking-wide text-white uppercase"><T source={"Team"} /></span>
-          <time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at, Date.now(), locale)}</time>
+          <Tip text={fullTime(at, locale)} delay={300}><time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at, Date.now(), locale)}</time></Tip>
         </p>
         <div className="mt-0.5 max-w-[640px] rounded-md border border-l-4 border-input border-l-brand bg-dc-embed px-3 py-2">
           {note.report ? (
@@ -339,6 +345,21 @@ export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
   );
 }
 
+/** What the person tried in a test channel, sent along with their words for camel-builder: folded away under them. */
+function NewsFold({ news }: { news: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-0.5 text-xs text-muted-foreground">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={FOLD}>
+        <ChevronRight aria-hidden className={cn("size-3.5 flex-none transition-transform", open && "rotate-90")} />
+        <FlaskConical aria-hidden className="size-3.5 flex-none" />
+        <span className="min-w-0"><T source={"camel-builder saw what you tried in the test channel"} /></span>
+      </button>
+      {open ? <pre className="mt-1 max-w-[640px] overflow-x-auto rounded-md border border-input bg-dc-embed p-2 font-mono text-[12px] leading-snug whitespace-pre-wrap">{news}</pre> : null}
+    </div>
+  );
+}
+
 function UserText({ message, mentions, onRetry }: { message: UserChatMessage; mentions: ReturnType<typeof withMentions>; onRetry: () => void }) {
   const { t } = useI18n();
   // What the person tried in a test channel went along with it, for camel-builder: folded away under their words.
@@ -351,21 +372,14 @@ function UserText({ message, mentions, onRetry }: { message: UserChatMessage; me
           {files.map((file) => (
             <li key={file.path} className="flex max-w-[240px] items-center gap-1.5 rounded-md border border-input bg-dc-embed px-2 py-1 text-xs text-dc-text">
               <Paperclip aria-hidden className="size-3.5 shrink-0 text-dc-muted" />
-              <span className="truncate" title={file.name}>
-                {file.name}
-              </span>
+              <Tip text={file.name} cut>
+                <span className="truncate">{file.name}</span>
+              </Tip>
             </li>
           ))}
         </ul>
       ) : null}
-      {news ? (
-        <details className="group mt-0.5 text-xs text-muted-foreground">
-          <summary className="w-fit cursor-pointer list-none rounded-sm hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-ring">
-            <FlaskConical aria-hidden className="mr-1 inline size-3.5 align-[-2px]" />
-             <T source={"camel-builder saw what you tried in the test channel"} /></summary>
-          <pre className="mt-1 max-w-[640px] overflow-x-auto rounded-md border border-input bg-dc-embed p-2 font-mono text-[12px] leading-snug whitespace-pre-wrap">{news}</pre>
-        </details>
-      ) : null}
+      {news ? <NewsFold news={news} /> : null}
       {message.status === "failed" ? (
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-dc-red-text">
            <T source={"Didn't send."} />{message.error?.message ? ` ${message.error.message}` : ""}
@@ -441,7 +455,7 @@ export function ChatLog({ messages, chat, bots, me, working, onMention, onOpenPa
   const { date } = useI18n();
   const credits = me.credits;
   const rows = useMemo(() => chatRows(messages, bots, credits), [messages, bots, credits]);
-  const mentions = useMemo(() => withMentions(bots, onMention), [bots, onMention]);
+  const mentions = useMemo(() => withMentions(bots, onMention, t), [bots, onMention, t]);
   const anchors = useMemo(() => releaseAnchors(messages, bots), [messages, bots]);
   const opens = useMemo(() => pageButtons(rows, turnPages(messages, bots, working)), [rows, messages, bots, working]);
   /** The app's own parts after a row: the pages its turn changed, then the card for a bot's newest save or release. */

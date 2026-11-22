@@ -7,6 +7,7 @@ import { api, ApiError } from "@/api";
 import { PUBLIC_REPORT_REASONS, type PublicBot, type PublicDashboard, type PublicReportReason, type PublicTextKind } from "@/api/types";
 import { errorText, useMe } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { fieldLabel, RadioGroup } from "@/components/discord/controls";
 import { modalBody, modalContent, modalFooter } from "@/components/discord/modal";
 import { modalHead } from "@/components/discord/modal-x";
 import { ModalX } from "@/pages/discord/bot/people";
@@ -424,21 +425,18 @@ export function ReportDialog({ code, name, page, open, onClose }: { code: string
           <DialogDescription className="mt-1.5 text-sm text-pretty wrap-anywhere text-muted-foreground">{t("Reports go to the camelBots team, not {name}'s maker.", { name })}</DialogDescription>
         </div>
         <div className={modalBody}>
-          <fieldset className="grid gap-1.5">
-            <legend className="mb-1.5 text-xs font-bold tracking-[0.02em] text-dc-subtle uppercase">{t("What's wrong?")}</legend>
-            {PUBLIC_REPORT_REASONS.map((value) => (
-              <label
-                key={value}
-                className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md border border-border bg-white/[3%] px-3 py-[9px] text-sm text-dc-text transition-colors hover:bg-white/[5%] has-checked:border-input has-checked:bg-white/[7%] has-checked:text-dc-strong has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
-              >
-                <input type="radio" name={group} value={value} checked={reason === value} onChange={() => setReason(value)} className="peer sr-only" />
-                <span aria-hidden className="size-5 flex-none rounded-full border-2 border-muted-foreground peer-checked:border-0 peer-checked:bg-[radial-gradient(circle,#fff_0_3.5px,var(--brand)_4.5px)]" />
-                {reasons[value]}
-              </label>
-            ))}
-          </fieldset>
-          <label className="grid gap-1.5">
-            <span className="text-xs font-bold tracking-[0.02em] text-dc-subtle uppercase">{t("Tell us more (optional)")}</span>
+          <div className="grid gap-2">
+            <p id={`${group}-label`} className={fieldLabel}>{t("What's wrong?")}</p>
+            <RadioGroup
+              aria-labelledby={`${group}-label`}
+              name={group}
+              value={reason ?? ""}
+              choices={PUBLIC_REPORT_REASONS.map((value) => ({ value, label: reasons[value] }))}
+              onChange={(value) => setReason(value as PublicReportReason)}
+            />
+          </div>
+          <label className="grid gap-2">
+            <span className={fieldLabel}>{t("Tell us more (optional)")}</span>
             <Textarea value={detail} maxLength={1000} onChange={(event) => setDetail(event.target.value)} className="min-h-20 resize-none rounded-[8px] bg-dc-field dark:bg-dc-field" />
           </label>
           {send.isError ? <p role="alert" className="text-[13px] text-dc-red-text">{errorText(send.error)}</p> : null}

@@ -1,10 +1,12 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
-import { Download, ExternalLink, Mic, Paperclip } from "lucide-react";
+import { Download, ExternalLink, Paperclip } from "lucide-react";
+import { useId, useState } from "react";
 import type { MessageButton, MessagePicker, MessageSelect, OutgoingMessage } from "@/api";
 import { Markdown } from "@/components/markdown";
+import { Select } from "@/components/discord/controls";
 import { DiscordMarkdown } from "./discord-text";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { AudioPlayer, VideoPlayer, VoicePlayer } from "./media-player";
 import { cn } from "@/lib/utils";
 
 import { useI18n } from "@/i18n";
@@ -63,11 +65,11 @@ function EmbedImage({ url, thumbnail, files }: { url: string; thumbnail?: boolea
 
 const size = (bytes: number) => (bytes >= 1024 * 1024 ? translateText("{value1} MB", { value1: String((bytes / 1024 / 1024).toFixed(1)) }) : bytes >= 1024 ? translateText("{value1} KB", { value1: String(Math.round(bytes / 1024)) }) : translateText("{value1} bytes", { value1: String(bytes) }));
 
-const clockOf = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
-
-/** A message's files: images shown, audio (a voice message too) playable, the rest by name, to download once kept. */
+/**
+ * A message's files: images shown; audio, a voice message and video in Discord's own players (media-player.tsx); the
+ * rest by name, to download once kept.
+ */
 export function FilesView({ files }: { files: readonly File[] }) {
-  const { t: translateMessage } = useMessageTranslation();
   return (
     <div className="mt-1 flex flex-col items-start gap-2">
       {files.map((file, index) => {
@@ -79,15 +81,13 @@ export function FilesView({ files }: { files: readonly File[] }) {
           );
         }
         if (file.url && file.contentType.startsWith("audio/")) {
-          return (
-            <div key={index} className="flex max-w-[432px] flex-col gap-1 rounded-lg border border-dc-muted/20 bg-dc-embed px-3 py-2 text-sm">
-              <span className="flex items-center gap-1.5 text-dc-text">
-                {file.voice ? <Mic aria-hidden className="size-4 text-dc-muted" /> : <Paperclip aria-hidden className="size-4 text-dc-muted" />}
-                {file.voice ? translateMessage("Voice message · {value1}", { value1: clockOf(file.voice.seconds) }) : file.name}
-              </span>
-              <audio controls preload="none" src={file.url} aria-label={file.voice ? translateMessage("Voice message") : file.name} className="h-8 w-[280px]" />
-            </div>
-          );
+          // A voice message's waveform is made up from the file (no waveform is kept): its size tells two apart.
+          return file.voice
+            ? <VoicePlayer key={index} src={file.url} seconds={file.voice.seconds} seed={`${file.name}:${file.size}`} />
+            : <AudioPlayer key={index} src={file.url} name={file.name} size={size(file.size)} />;
+        }
+        if (file.url && file.contentType.startsWith("video/")) {
+          return <VideoPlayer key={index} src={file.url} label={file.name} file={{ name: file.name, size: size(file.size) }} />;
         }
         return (
           <div key={index} className="flex max-w-[432px] items-center gap-2 rounded-md border border-dc-muted/20 bg-dc-embed px-3 py-2 text-sm">
@@ -141,7 +141,7 @@ export function ComponentsView({ rows, onClick, disabled, flush }: {
             ) : (
               <SelectView
                 key={i}
-                select={{ type: "select", customId: component.customId, placeholder: component.placeholder, options: TEST_SERVER_PICKS[component.type] }}
+                select={{ type: "select", customId: component.customId, placeholder: component.placeholder, options: TEST_SERVER_PICKS[component.type], min: component.min, max: component.max }}
                 onClick={onClick}
                 disabled={disabled || component.disabled}
               />
@@ -190,28 +190,67 @@ export function ButtonView({ button, onClick, disabled }: { button: MessageButto
   );
 }
 
+/**
+ * A select in a message, as Discord draws one: its placeholder until something is chosen (or the choices the message
+ * marks `default`), each choice's emoji before its label and its words under it. One choice is sent as it's picked. A
+ * select of several (`max` over 1) ticks its choices in the list and sends them as the list closes, when there are at
+ * least `min` (1 unless it says) and they differ from what it opened with, as Discord's does. Once sent, it shows its
+ * placeholder (or its defaults) again, as Discord's does after the bot answers, so the same choice can be tried twice.
+ * Closed with too few ticked, nothing is sent, the ticks go back, and a line under it says how many it needs until it
+ * opens again. `disabled` on the select greys it, as on Discord.
+ */
 function SelectView({ select, onClick, disabled }: { select: MessageSelect; onClick: ComponentClick; disabled?: boolean }) {
   const { t: translateMessage } = useMessageTranslation();
-  const defaultValue = select.options.find((option) => option.default)?.value;
+  // What the message chose to start with (`default`): the field shows it, and shows it again once a pick is sent.
+  const defaults = select.options.filter((option) => option.default).map((option) => option.value);
+  const [ticked, setTicked] = useState<string[]>(defaults);
+  const [short, setShort] = useState(false);
+  const shortId = useId();
+  const placeholder = select.placeholder ?? translateMessage("Make a selection");
+  const choices = select.options.map((option) => ({
+    value: option.value, label: option.label, description: option.description,
+    icon: option.emoji ? <EmojiView emoji={option.emoji} /> : undefined,
+  }));
+  const labelOf = (value: string) => select.options.find((option) => option.value === value)?.label ?? value;
+  const least = select.min ?? 1;
+  const off = disabled || select.disabled;
+  if ((select.max ?? 1) > 1) {
+    return (
+      // A press on it (opening the list, or in the list) takes the line away; closing short brings it back.
+      <div className="grid w-full max-w-[400px] gap-1" onClickCapture={() => setShort(false)}>
+        <Select
+          multiple
+          value={ticked}
+          choices={choices}
+          max={select.max}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          disabled={off}
+          invalid={short}
+          describedBy={short ? shortId : undefined}
+          onChange={setTicked}
+          onClose={() => {
+            const values = select.options.map((option) => option.value).filter((value) => ticked.includes(value));
+            setTicked(defaults);
+            // Closed as it opened (nothing ticked, or its defaults as they were): nothing to send.
+            if (values.length === defaults.length && values.every((value) => defaults.includes(value))) return;
+            if (values.length < least) setShort(true);
+            else onClick(select.customId, values.map(labelOf).join(", "), values, select.modal);
+          }}
+        />
+        {short ? <p id={shortId} className="text-sm text-dc-red-text">{translateMessage("Pick at least {count}.", { count: least })}</p> : null}
+      </div>
+    );
+  }
   return (
     <Select
-      defaultValue={defaultValue}
-      disabled={disabled || select.disabled}
-      onValueChange={(value) => onClick(select.customId, select.options.find((option) => option.value === value)?.label ?? value, [value], select.modal)}
-    >
-      <SelectTrigger className="w-full max-w-[400px] rounded-[4px] border-none bg-dc-input text-dc-text">
-        <SelectValue placeholder={select.placeholder ?? translateMessage("Make a selection")} />
-      </SelectTrigger>
-      <SelectContent>
-        {select.options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            <span className="inline-flex items-center gap-1.5">
-              {option.emoji ? <EmojiView emoji={option.emoji} /> : null}
-              <span>{option.label}</span>
-            </span>
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+      value={defaults[0] ?? ""}
+      choices={choices}
+      placeholder={placeholder}
+      aria-label={placeholder}
+      disabled={off}
+      className="max-w-[400px]"
+      onChange={(value) => onClick(select.customId, labelOf(value), [value], select.modal)}
+    />
   );
 }

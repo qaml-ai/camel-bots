@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
 const languages = ["es", "pt-BR", "fr", "de", "ja", "hi"];
@@ -7,6 +7,13 @@ const catalog = (language: string): Record<string, string> => JSON.parse(
 );
 
 test.use({ viewport: { width: 390, height: 844 } });
+
+/** The header's language drop-down (its name is in the language it shows), and a pick from it by the language's own name. */
+const picker = (page: Page) => page.locator("main header").getByRole("combobox");
+async function pick(page: Page, name: string) {
+  await picker(page).click();
+  await page.getByRole("listbox").getByRole("option", { name, exact: true }).click();
+}
 
 for (const language of languages) {
   test(`${language}: the landing-page handoff loads translated copy before the draft`, async ({ page }) => {
@@ -22,8 +29,7 @@ for (const language of languages) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const customDraft = "My own draft: keep {tokens}, /commands and 日本語 exactly.";
     await draft.fill(customDraft);
-    const picker = page.locator('select:has(option[value="hi"]):visible');
-    await picker.selectOption("en");
+    await pick(page, "English");
     await expect(heading).toHaveText("What should your ticket bot do?");
     await expect(draft).toHaveValue(customDraft);
     await expect(page).toHaveURL(/for=ticket/);
@@ -47,13 +53,12 @@ test("a delayed language load keeps the current copy and cannot overwrite a newe
   await page.goto("/new?mock=empty&fast&for=ticket&lang=es");
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toHaveText(catalog("es")["What should your ticket bot do?"]);
-  const picker = page.locator('select:has(option[value="hi"]):visible');
-  await picker.selectOption("pt-BR");
+  await pick(page, "Português (Brasil)");
   await requestSeen;
   try {
     await expect(page.locator("html")).toHaveAttribute("lang", "es");
     await expect(heading).toHaveText(catalog("es")["What should your ticket bot do?"]);
-    await picker.selectOption("fr");
+    await pick(page, "Français");
     await expect(page.locator("html")).toHaveAttribute("lang", "fr");
     await expect(heading).toHaveText(catalog("fr")["What should your ticket bot do?"]);
   } finally {
@@ -61,5 +66,5 @@ test("a delayed language load keeps the current copy and cannot overwrite a newe
   }
   await page.waitForLoadState("networkidle");
   await expect(page).toHaveURL(/lang=fr/);
-  await expect(picker).toHaveValue("fr");
+  await expect(picker(page)).toHaveText("Français");
 });

@@ -2,9 +2,9 @@ import { configValueProblem, configVisible, sameConfigValue, type BotConfigView,
 import { valueOf, type ConfigEdit } from "../config-pickers";
 
 /**
- * What the dashboard's Settings holds while someone changes rows, and what a save sends for it. Kept apart from the
- * rows so the rules can be tested without a page: the patch is the one ConfigForm (../config.tsx) sends for the same
- * changes, with `null` for a row put back to the bot's default.
+ * What the dashboard's Settings holds while someone changes rows, and what a save sends for it, with `null` for a row
+ * put back to the bot's default. The Settings tab's Configuration window (../config.tsx, ConfigForm) uses the same
+ * rules, so the two never differ. Kept apart from both so the rules can be tested without a page.
  */
 export type SettingsEdits = Readonly<Record<string, ConfigEdit | null>>;
 export interface SettingsDraft {

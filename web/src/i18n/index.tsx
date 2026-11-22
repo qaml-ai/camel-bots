@@ -143,16 +143,6 @@ export function useI18n(): I18n {
   return context;
 }
 
-export function LanguagePicker({ className = "" }: { className?: string }) {
-  const { locale, setLocale, t } = useI18n();
-  return <label className={`inline-flex items-center gap-2 text-xs text-muted-foreground ${className}`}>
-    <span>{t("Language")}</span>
-    <select aria-label={t("Language")} value={locale} onChange={event => setLocale(event.target.value as Locale)} className="rounded-md border border-input bg-background px-2 py-1 text-foreground">
-      {locales.map(code => <option key={code} value={code}>{localeNames[code]}</option>)}
-    </select>
-  </label>;
-}
-
 /** Translate static UI copy while leaving names, user content, and runtime data outside the catalog. */
 export function T({ source }: { source: string }) {
   const { t } = useI18n();

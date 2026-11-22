@@ -1,7 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { PAGE_LIMITS, resolvePath, type PageFormat } from "@shared/pages";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { dateFormat, formatPageValue, keyPath, numberFormat, plain } from "./format";
+import { TIP } from "./tip";
 
 /**
  * A Chart (docs/design/pages.md §1): a line or bar SVG drawn here, so there is no chart dependency. Colours are the
@@ -9,6 +11,12 @@ import { dateFormat, formatPageValue, keyPath, numberFormat, plain } from "./for
  * and the preview window alike. Kit 3: `stacked` bars (each bar the sum of its series, the first at the foot), and x
  * labels that stay readable: dates written short in the viewer's language, a name too long for its bar cut with "…"
  * (whole in its tip), and labels thinned evenly, first and last kept, only when even a cut one has no room.
+ *
+ * Pointing anywhere over a column (a bar's slot, or a line's nearest point, its label under it included) lights it and
+ * opens one tip over the chart: the column's whole label and each series' value, a stacked bar's total last. It is the
+ * dashboard's own tip (tip.tsx), never the browser's, and it is for a mouse or a pen: a tap opens nothing, so nothing
+ * is left on a phone's screen (there, roomy bars keep their numbers over them). A screen reader hears the chart's name;
+ * each column's words are on its shapes too, as the browser's titles were.
  */
 
 const SERIES_COLORS = ["var(--brand)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"] as const;
@@ -195,6 +203,8 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   plot?: number;
 }) {
   const [ref, width] = useWidth();
+  // The column pointed at, and whether its tip shows: the tip keeps its column while it fades out.
+  const [hover, setHover] = useState<{ i: number; open: boolean }>({ i: 0, open: false });
   // The soft fill under a line fades to nothing at the foot: its gradient's id is the chart's own.
   const fade = `dash-fade-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const keys = (Array.isArray(y) ? y : [y]).filter((key): key is string => typeof key === "string").slice(0, PAGE_LIMITS.series);
@@ -247,9 +257,32 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   // With one bar a slot and room over each bar for its number, a touch screen shows the numbers (nothing there can
   // point at a bar). index.css turns them on where there is no pointer.
   const roomy = kind === "bar" && (keys.length === 1 || stack) && slot >= Math.max(32, Math.max(0, ...all.map(value => textWidth(show(value)))) + 6);
+  // The column under a point across the chart: a bar's slot, or a line's nearest point. None over the side's numbers.
+  const columnAt = (px: number): number | null => {
+    if (n === 0 || px < gutter || px > w) return null;
+    const at = kind === "bar" ? Math.floor((px - left) / slot) : n === 1 ? 0 : Math.round(((px - left) / plotW) * (n - 1));
+    return Math.min(n - 1, Math.max(0, at));
+  };
+  const point = (event: React.PointerEvent<SVGSVGElement>) => {
+    // A finger has nothing to point with: a tap opens no tip, so none is ever left on a phone's screen.
+    if (event.pointerType === "touch") return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const i = columnAt(((event.clientX - box.left) / Math.max(1, box.width)) * w);
+    setHover(was => (i === null ? (was.open ? { ...was, open: false } : was) : was.open && was.i === i ? was : { i, open: true }));
+  };
+  const leave = () => setHover(was => (was.open ? { ...was, open: false } : was));
+  const at = hover.i < n ? hover.i : null;
+  const lit = hover.open && at !== null ? at : null;
+  // A lit column's band: its bars and a little room each side, in its slot (a line's: its point).
+  const band = kind === "bar" ? Math.min(slot, (stack ? barW : barW * keys.length) + 12) : 12;
+  /** A column's words for a screen reader, as its title said: its label and value, or each series' and the total. */
+  const said = (i: number) => [full[i], ...keys.map((key, s) => `${nameOf(key)}: ${show(series[s]![i]!)}`), `${totalLabel}: ${show(sums[i]!)}`].join(", ");
+  /** A bar's number over it hides while its column's tip shows: the tip says it. */
+  const quiet = (i: number) => (lit === i ? { visibility: "hidden" as const } : undefined);
   return <div className="dash-chart">
-    <div ref={ref}>
-      <svg role="img" aria-label={name} className={roomy ? "is-roomy" : undefined} width={w} height={plotH + BELOW} viewBox={`0 0 ${w} ${plotH + BELOW}`}>
+    <div ref={ref} className="relative">
+      <svg role="img" aria-label={name} className={roomy ? "is-roomy" : undefined} width={w} height={plotH + BELOW} viewBox={`0 0 ${w} ${plotH + BELOW}`}
+        onPointerMove={point} onPointerLeave={leave}>
         {Array.from({ length: STEPS + 1 }, (_, k) => {
           const tick = base + step * k;
           return <g key={k}>
@@ -257,18 +290,21 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
             <text className="dash-chart-tick" x={gutter - 10} y={yAt(tick)} textAnchor="end" dominantBaseline="central">{ticks[k]}</text>
           </g>;
         })}
-        {short.map((_, i) => shown.has(i) ? <text key={i} className="dash-chart-tick" x={labelX(i)} y={plotH + 20} textAnchor="middle">
-          {words(i)}{words(i) !== full[i] ? <title>{full[i]}</title> : null}
-        </text> : null)}
+        {/* The column pointed at: a soft band behind its bars, as the donut's legend lights its line, or a hairline down
+            to a line's point. */}
+        {lit === null ? null : kind === "bar"
+          ? <rect x={xAt(lit) - band / 2} y={0} width={band} height={plotH} rx={4} fill="var(--dc-text)" fillOpacity={0.06} pointerEvents="none" />
+          : <line x1={Math.round(xAt(lit)) + 0.5} x2={Math.round(xAt(lit)) + 0.5} y1={0} y2={plotH} stroke="var(--chart-axis)" pointerEvents="none" />}
+        {/* A cut name is whole in its column's tip, and to a screen reader, as its title said it. */}
+        {short.map((_, i) => shown.has(i) ? <text key={i} className="dash-chart-tick" x={labelX(i)} y={plotH + 20} textAnchor="middle" aria-label={words(i) !== full[i] ? full[i] : undefined}>{words(i)}</text> : null)}
         {stack
           ? points.map((_, i) => {
             // On whole pixels, so a bar's edges are sharp, never a blurred seam.
             const barX = Math.round(xAt(i) - barW / 2), bw = Math.max(1, Math.round(barW));
             const last = series.reduce((found, values, s) => (values[i]! > 0 ? s : found), -1);
             let below = 0;
-            const tip = [full[i], ...keys.map((key, s) => `${nameOf(key)}: ${show(series[s]![i]!)}`), `${totalLabel}: ${show(sums[i]!)}`].join("\n");
             return <g key={i} className="dash-chart-bar">
-              <path d={`M${xAt(i) - slot / 2},0H${xAt(i) + slot / 2}V${plotH}H${xAt(i) - slot / 2}Z`} fill="transparent"><title>{tip}</title></path>
+              <path d={`M${xAt(i) - slot / 2},0H${xAt(i) + slot / 2}V${plotH}H${xAt(i) - slot / 2}Z`} fill="transparent" aria-label={said(i)} />
               {series.map((values, s) => {
                 const value = Math.max(0, values[i]!);
                 if (!value) return null;
@@ -276,20 +312,21 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
                 const foot = Math.round(yAt(below)) - (below > 0 ? 2 : 0), head = Math.round(yAt(below + value));
                 below += value;
                 if (foot - head < 1) return null;
-                return <path key={s} data-series={s} d={s === last ? barPath(barX, head, bw, foot) : blockPath(barX, head, bw, foot)} fill={SERIES_COLORS[s]}><title>{tip}</title></path>;
+                return <path key={s} data-series={s} d={s === last ? barPath(barX, head, bw, foot) : blockPath(barX, head, bw, foot)} fill={SERIES_COLORS[s]} />;
               })}
-              <text className="dash-chart-value" x={barX + barW / 2} y={yAt(sums[i]!) - 6} textAnchor="middle" aria-hidden="true">{show(sums[i]!)}</text>
+              <text className="dash-chart-value" x={barX + barW / 2} y={yAt(sums[i]!) - 6} textAnchor="middle" aria-hidden="true" style={quiet(i)}>{show(sums[i]!)}</text>
             </g>;
           })
           : kind === "bar"
             ? series.map((values, s) => values.map((value, i) => {
               const barX = xAt(i) - (barW * keys.length) / 2 + s * barW;
-              // Pointing anywhere in a bar's column shows its value, as on the boards. Side by side, only its own strip.
+              // A tap anywhere in a bar's column shows its value over it, as on the boards (a mouse gets the column's tip
+              // instead). Side by side, only its own strip.
               const reach = keys.length === 1 ? slot / 2 : barW / 2, mid = barX + barW / 2;
               return <g key={`${s}-${i}`} className="dash-chart-bar">
                 <path d={`M${mid - reach},0H${mid + reach}V${plotH}H${mid - reach}Z`} fill="transparent" />
-                <path data-series={s} d={barPath(Math.round(barX), Math.round(yAt(value)), Math.max(1, Math.round(barW)), plotH)} fill={SERIES_COLORS[s]}><title>{`${full[i]}: ${show(value)}`}</title></path>
-                <text className="dash-chart-value" x={barX + barW / 2} y={yAt(value) - 6} textAnchor="middle" aria-hidden="true">{show(value)}</text>
+                <path data-series={s} d={barPath(Math.round(barX), Math.round(yAt(value)), Math.max(1, Math.round(barW)), plotH)} fill={SERIES_COLORS[s]} aria-label={`${full[i]}: ${show(value)}`} />
+                <text className="dash-chart-value" x={barX + barW / 2} y={yAt(value) - 6} textAnchor="middle" aria-hidden="true" style={quiet(i)}>{show(value)}</text>
               </g>;
             }))
             : series.map((values, s) => {
@@ -301,10 +338,38 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
                   <polygon className="dash-chart-area" points={`${xAt(0)},${plotH} ${line} ${xAt(n - 1)},${plotH}`} fill={`url(#${fade})`} />
                 </> : null}
                 <polyline fill="none" stroke={SERIES_COLORS[s]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" points={line} />
-                {values.map((value, i) => <circle key={i} className="dash-chart-dot" cx={xAt(i)} cy={yAt(value)} r={3} fill={SERIES_COLORS[s]}><title>{`${full[i]}: ${show(value)}`}</title></circle>)}
+                {values.map((value, i) => <circle key={i} className="dash-chart-dot" cx={xAt(i)} cy={yAt(value)} r={3} fill={SERIES_COLORS[s]} aria-label={`${full[i]}: ${show(value)}`} />)}
               </g>;
             })}
+        {/* A line's points in the lit column, ringed in the card's colour so they stand off the line. */}
+        {lit !== null && kind === "line" ? series.map((values, s) => <circle key={s} cx={xAt(lit)} cy={yAt(values[lit]!)} r={4} fill={SERIES_COLORS[s]} stroke="var(--card)" strokeWidth={2} pointerEvents="none" />) : null}
       </svg>
+      {/* The tip opens over the chart, above the lit column (under it where the window has no room above), so it covers
+          neither the column nor the pointer. It follows the column: its place is measured again each frame it shows. */}
+      <Tooltip open={lit !== null} onOpenChange={next => { if (!next) leave(); }} disableHoverableContent>
+        <TooltipTrigger asChild>
+          <span aria-hidden="true" className="pointer-events-none absolute top-0" style={{ left: `${(((at === null ? 0 : xAt(at)) - band / 2) / w) * 100}%`, width: `${(band / w) * 100}%`, height: plotH + BELOW }} />
+        </TooltipTrigger>
+        <TooltipContent side="top" sideOffset={8} collisionPadding={8} arrow={false} updatePositionStrategy="always" className={cn(TIP, "pointer-events-none")}>
+          {at === null ? null : <>
+            {full[at] ? <span className="block">{full[at]}</span> : null}
+            {keys.length === 1
+              ? <span className="block text-xs leading-4 tabular-nums">{show(series[0]![at]!)}</span>
+              : <span className="mt-0.5 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 text-xs leading-4">
+                {keys.map((key, s) => <Fragment key={`${s}-${key}`}>
+                  <span aria-hidden="true" className="size-2 rounded-[2px]" style={{ background: SERIES_COLORS[s] }} />
+                  <span className="font-normal text-muted-foreground">{nameOf(key)}</span>
+                  <span className="pl-2 text-right tabular-nums">{show(series[s]![at]!)}</span>
+                </Fragment>)}
+                {stack ? <>
+                  <span />
+                  <span className="font-normal text-muted-foreground">{totalLabel}</span>
+                  <span className="pl-2 text-right tabular-nums">{show(sums[at]!)}</span>
+                </> : null}
+              </span>}
+          </>}
+        </TooltipContent>
+      </Tooltip>
     </div>
     {keys.length > 1 ? <ul className="dash-chart-legend" style={{ marginLeft: gutter }}>
       {keys.map((key, s) => <li key={`${s}-${key}`}><span aria-hidden="true" className="dash-chart-key" style={{ background: SERIES_COLORS[s] }} />{nameOf(key)}</li>)}

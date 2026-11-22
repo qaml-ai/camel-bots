@@ -4,12 +4,13 @@ import { toast } from "sonner";
 import type { Bot, DiscordApp } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 import { useI18n } from "@/i18n";
 
 /** A row's small button, as problems.tsx's `small` (not imported: this file stays light for its test). */
-const small = "h-7 gap-1.5 px-2.5 text-[13px]";
+const small = "h-8 gap-1.5 px-3 text-sm pointer-coarse:h-10 pointer-coarse:px-3.5";
 
 /** The use row's id: Editors' "Let people use it" and the Dashboard tab's "Open Share" scroll to it. */
 export const USE_ROW_ID = "let-people-use";
@@ -190,14 +191,17 @@ export function LinkField({ url, label, copyText, copyLabel, follow = false, kee
   return (
     <div className="@container min-w-0">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[8px] border border-input bg-dc-field pr-1 pl-3 has-[input:focus]:border-ring @max-[300px]:contents">
-          <div className="flex min-w-0 flex-1 items-center gap-2 @max-[300px]:h-10 @max-[300px]:basis-full @max-[300px]:rounded-[8px] @max-[300px]:border @max-[300px]:border-input @max-[300px]:bg-dc-field @max-[300px]:px-3 @max-[300px]:has-[input:focus]:border-ring">
+        <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[8px] border border-input bg-dc-field pr-1 pl-3 has-[input:focus]:border-brand @max-[300px]:contents">
+          <div className="flex min-w-0 flex-1 items-center gap-2 @max-[300px]:h-10 @max-[300px]:basis-full @max-[300px]:rounded-[8px] @max-[300px]:border @max-[300px]:border-input @max-[300px]:bg-dc-field @max-[300px]:px-3 @max-[300px]:has-[input:focus]:border-brand">
             {icon}
             {follow ? (
-              <a href={url} target="_blank" rel="noreferrer" onClick={onOpen} title={url} aria-label={label} className="min-w-0 flex-1 truncate rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                {/* Shown without its https://, as Discord shows invite links: more of what tells it apart fits. */}
-                {shown}
-              </a>
+              <Tip text={url} cut>
+                <a href={url} target="_blank" rel="noreferrer" onClick={onOpen} aria-label={label} className="min-w-0 flex-1 truncate rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  {/* Shown without its https://, as Discord shows invite links: more of what tells it apart fits. The
+                      whole link is its tip while it is cut short. */}
+                  {shown}
+                </a>
+              </Tip>
             ) : (
               // Shown without its https:// too. A copy by hand still takes the whole link, so Discord makes it a link.
               <input

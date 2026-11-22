@@ -11,7 +11,7 @@ import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { commandText } from "@/lib/commands";
 import { slugName } from "@/lib/naming";
 import { failedCopyLine, lockText, welcomeCopyLine } from "@/lib/server-copy";
@@ -270,14 +270,11 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
             <Plug />
              <T source={"Add to Discord"} /></Button>
         ) : null}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={translateMessage("Ask camel-builder to change {value1}", { value1: bot.name })} onClick={phone ? () => guard.leave(onBuild) : onBuild} className="text-muted-foreground hover:text-dc-strong">
-              <Pencil />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent><T source={"Ask camel-builder to change"} /> {bot.name}</TooltipContent>
-        </Tooltip>
+        <Tip text={translateMessage("Ask camel-builder to change {value1}", { value1: bot.name })}>
+          <Button variant="ghost" size="icon-sm" aria-label={translateMessage("Ask camel-builder to change {value1}", { value1: bot.name })} onClick={phone ? () => guard.leave(onBuild) : onBuild} className="text-muted-foreground hover:text-dc-strong">
+            <Pencil />
+          </Button>
+        </Tip>
         <Button asChild variant="grey" size="sm" className="px-2.5">
           <Link
             to="/bots/$botId"
@@ -345,14 +342,11 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
               ) : null}
             </span>
             {listens ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" aria-label={t("Voice channel Lounge")} aria-pressed={voiceOpen} onClick={() => setVoiceOpen(!voiceOpen)} className={cn("text-muted-foreground hover:text-dc-strong", voiceOpen && "text-dc-strong")}>
-                    <Headphones />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent><T source={"Try it in a voice call"} /></TooltipContent>
-              </Tooltip>
+              <Tip text={t("Try it in a voice call")}>
+                <Button variant="ghost" size="icon-sm" aria-label={t("Voice channel Lounge")} aria-pressed={voiceOpen} onClick={() => setVoiceOpen(!voiceOpen)} className={cn("text-muted-foreground hover:text-dc-strong", voiceOpen && "text-dc-strong")}>
+                  <Headphones />
+                </Button>
+              </Tip>
             ) : null}
             <SimulateMenu botName={bot.name} me={me.name} members={hears.members} rows={timers} live={live} onMember={(action, as) => void preview.member(action, as)} onFire={(name) => void preview.fire(name)} />
             <DropdownMenu>

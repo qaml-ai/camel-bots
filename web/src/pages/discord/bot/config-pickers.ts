@@ -24,17 +24,20 @@ export function valueOf(option: ConfigOption, edit: ConfigEdit): ConfigValue {
   return edit;
 }
 
-/** A setting's choices: the channels of the kinds it takes, or the roles; each with what tells it apart (its category, its kind). */
+/** A setting's choices: the channels of the kinds it takes, or the roles; a channel with its kind and its category. */
 export function targetsFor(option: ConfigOption, channels: ConfigChannel[] | undefined, roles: ConfigRole[] | undefined): PickerTarget[] | undefined {
   if (option.type === "channel" || option.type === "channels") return channelTargets(channels, option.channelTypes);
   if (option.type === "role" || option.type === "roles") return roleTargets(roles);
   return undefined;
 }
-/** A server's channels as a picker offers them: of the given kinds (every kind when none are given), with category and kind. */
+/**
+ * A server's channels as a picker offers them, as Discord's own lists them: of the given kinds (every kind when none
+ * are given), each by its name alone (its kind is drawn as its mark, never a "#" or a word) with its category as the
+ * grey word at the line's end.
+ */
 export function channelTargets(channels: ConfigChannel[] | undefined, kinds?: readonly string[]): PickerTarget[] | undefined {
   return channels?.filter(channel => !kinds || kinds.includes(channel.kind))
-    .map(channel => ({ id: channel.id, name: channel.kind === "category" ? channel.name : `#${channel.name}`, detail: channel.category, kind: channel.kind }))
-    .map(({ kind, ...target }) => ({ ...target, detail: [target.detail, kind === "text" ? null : kind].filter(Boolean).join(" · ") || null }));
+    .map(channel => ({ id: channel.id, name: channel.name, detail: channel.category, kind: channel.kind }));
 }
 /**
  * A server's channels as a page's channel field offers them (kit 3): of the given kinds, each with its kind (drawn as

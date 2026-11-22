@@ -28,7 +28,9 @@
   --destructive: oklch(0.56 0.23 27.325);
   --border: oklch(0.92 0.004 286.32);
   --input: oklch(0.9 0.004 286.32);
-  --ring: oklch(0.585 0.2 277);
+  /* The keyboard's focus ring, in every theme: Discord's focus blue, apart from the brand so it shows on a blurple
+     button too. It is only ever a focus colour (a field typed into takes the brand edge instead). */
+  --ring: #00a8fc;
   --brand: oklch(0.56 0.2 277);
   --brand-foreground: oklch(0.99 0 0);
   --brand-soft: oklch(0.95 0.03 277);
@@ -85,7 +87,7 @@
   --destructive: oklch(0.68 0.19 22.216);
   --border: oklch(1 0 0 / 9%);
   --input: oklch(1 0 0 / 13%);
-  --ring: oklch(0.68 0.17 277);
+  --ring: #00a8fc;
   --brand: oklch(0.6 0.2 277);
   --brand-foreground: oklch(0.99 0 0);
   --brand-soft: oklch(0.3 0.08 277);
@@ -134,7 +136,7 @@
   --destructive: #da373c;
   --border: #222226;
   --input: #2e2e34;
-  --ring: #5865f2;
+  --ring: #00a8fc;
   --brand: #5865f2;
   --brand-foreground: #fff;
   --brand-soft: rgb(88 101 242 / 30%);
@@ -172,6 +174,11 @@
   /* Red words on a dark surface (out of credits). */
   --dc-red-soft: #fa777c;
 }
+
+/* The scroll bars' thumb (the base layer's rule): Discord's soft grey, in each theme. */
+:root { --scrollbar-thumb: oklch(0.82 0.004 286); }
+.dark { --scrollbar-thumb: oklch(0.34 0.006 286); }
+.discord { --scrollbar-thumb: #34353b; }
 
 /*
  * Your credits (lib/usage.ts): gold means the credits you hold, and nothing else (never a warning). The ring around a
@@ -302,6 +309,37 @@
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv11", "ss01";
   }
+  /* Nothing in the computer's own look (docs/discord-ui.md). Scroll bars are Discord's: thin, a soft rounded thumb on
+     no track. A box that hides its own (`scrollbar-width: none`) still does: every other layer wins over this one. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+  /* A number is typed: no arrows to step it. A search box has no clear button of the browser's (SearchField draws
+     Discord's cross). */
+  input[type="number"] { appearance: textfield; }
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button { margin: 0; appearance: none; }
+  input[type="search"] { appearance: none; }
+  input[type="search"]::-webkit-search-cancel-button,
+  input[type="search"]::-webkit-search-decoration { display: none; appearance: none; }
+  /* A fold (details > summary) has no browser triangle: Discord's chevron before its words, pointing right while shut
+     and down while open. A summary that brings its own icon (a chevron, a mark) keeps it and gets none. */
+  summary { list-style: none; cursor: pointer; }
+  summary::-webkit-details-marker { display: none; }
+  summary:not(:has(> svg))::before {
+    content: "";
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    margin-right: 0.25em;
+    vertical-align: -0.15em;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    transform: rotate(-90deg);
+    transition: transform 0.15s;
+  }
+  details[open] > summary::before { transform: none; }
   /* Japanese (the app sets <html lang> to the language it shows, i18n/index.tsx). Inter has no Japanese letters, so
      the next fonts in the list draw them: Japanese system fonts with real bold weights (macOS's, Linux's Noto,
      Windows'), so a label or a button keeps its weight. Lines break between phrases, never inside a word
@@ -357,6 +395,354 @@
   }
 }
 
+/* ==== Discord's controls (components/discord/controls.tsx, confirm.tsx) ====
+ * One look for the app's own fields, in every theme: Select, Combobox, Checkbox, RadioGroup, Switch (the dashboard's
+ * `.dash-switch`, below) and SearchField. In the `components` layer: a utility class on one wins over these, and the
+ * dashboard's own rules (layer dash) win over both. A ring is the keyboard's only, 2px clear of what it rings, in
+ * Discord's focus blue (`--dash-ring`, the dashboard's and the switch's). Hover tints only where there is a pointer
+ * that hovers: on a touch screen a tap would leave them lit.
+ */
+@layer components {
+  /* A field: Select's and Combobox's closed box, and SearchField's. 40px, 16px words; `is-sm` 32px, 14px words.
+     Its words start 13px in (its 1px edge and 12px), where an open list's words start too. A plain `<input>` or
+     `<textarea>` with the class is a text field of the same look (a textarea keeps the height its class gives it). */
+  .dc-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    padding: 8px 12px;
+    border: 1px solid var(--input);
+    border-radius: 8px;
+    background: var(--dc-field);
+    color: var(--foreground);
+    font-size: 16px;
+    line-height: 20px;
+    text-align: left;
+    transition: border-color 0.12s;
+  }
+  .dc-field.is-sm { min-height: 32px; padding: 5px 10px; font-size: 14px; }
+  .dc-field.is-off { opacity: 0.5; cursor: not-allowed; }
+  :is(input, textarea).dc-field { display: block; outline: none; }
+  textarea.dc-field { resize: none; }
+  :is(input, textarea).dc-field::placeholder { color: var(--muted-foreground); opacity: 1; }
+  :is(input, textarea).dc-field:disabled { opacity: 0.5; cursor: not-allowed; }
+  .dc-field[aria-invalid="true"], .dc-field[data-invalid] { border-color: var(--dc-red-text); }
+  /* A field typed into has the blurple edge while it's typed in; a select has it while its list is open. On a phone a
+     combobox's box is read-only (its sheet does the typing): like a select, blurple only while open. */
+  :is(.dc-combo, .dc-search):focus-within:not([data-invalid], :has(input[readonly])),
+  .dc-combo.is-open:not([data-invalid]),
+  :is(input, textarea).dc-field:focus:not([aria-invalid="true"]),
+  .dc-select[data-state="open"]:not([aria-invalid="true"]) { border-color: var(--brand); }
+  @media (hover: hover) {
+    /* The dashboard's select keeps the edge of the dashboard's other fields, which don't change under the pointer. */
+    .dc-field:hover:not(:focus-within, [data-state="open"], :disabled, .is-off, [aria-invalid="true"], [data-invalid], .dash-select) {
+      border-color: color-mix(in oklab, var(--foreground) 22%, transparent);
+    }
+  }
+  :is(.dc-field, .dc-combo-body) > input {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-overflow: ellipsis;
+    appearance: none;
+  }
+  :is(.dc-field, .dc-combo-body) > input::placeholder { color: var(--muted-foreground); opacity: 1; }
+  :is(.dc-field, .dc-combo-body) > input:disabled { cursor: not-allowed; }
+
+  /* The select's field is a button; pressed with a mouse or a finger it shows no ring as its list closes (data-pointer,
+     controls.tsx). Its caret, Discord's (20px, 18px in a small field), turns over while the list is open. */
+  .dc-select { justify-content: space-between; white-space: nowrap; cursor: pointer; }
+  .dc-select:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
+  .dc-select[data-pointer] { outline: none; }
+  .dc-select:disabled { opacity: 0.5; cursor: not-allowed; }
+  .dc-select > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dc-select-empty { color: var(--muted-foreground); }
+  /* A chosen choice's icon (a status, a role's colour), before its words. */
+  .dc-field-icon { display: inline-flex; margin-right: 8px; vertical-align: -1px; }
+  .dc-select-arrow { flex: none; width: 20px; height: 20px; margin-right: -2px; color: var(--dc-subtle); pointer-events: none; transition: transform 0.15s; }
+  .dc-field.is-sm > .dc-select-arrow { width: 18px; height: 18px; }
+  /* The dashboard's select and time zone keep the caret of the dashboard's other fields (its channel and role pickers). */
+  :is(.dc-select, .dc-combo).dash-select > .dc-select-arrow { width: 16px; height: 16px; margin-right: 0; color: var(--muted-foreground); stroke-width: 2; }
+  :is(.dc-select[data-state="open"], .dc-combo.is-open) > .dc-select-arrow { transform: rotate(180deg); }
+  .dc-combo { cursor: text; }
+  .dc-combo > .dc-select-arrow { cursor: pointer; }
+
+  /* Several picks (Combobox `multiple`): Discord's small chips in the field, each with its cross, then the box to
+     type in. The chips wrap; the caret stays at the right, in the middle. */
+  .dc-combo-body { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+  .dc-combo-body > input { flex: 1 0 40px; }
+  .dc-combo.has-chips { padding-block: 5px; padding-left: 6px; }
+  .dc-combo.has-chips.is-sm { padding-block: 4px; padding-left: 4px; }
+  .dc-combo.has-chips .dc-combo-body > input { padding-left: 4px; }
+  /* The chips' list adds no box of its own: its chips and the box to type in share the lines. */
+  .dc-chips { display: contents; }
+  .dc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    height: 28px;
+    padding: 0 2px 0 8px;
+    border-radius: 6px;
+    background: color-mix(in oklab, var(--foreground) 10%, transparent);
+    color: var(--dc-strong);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+  }
+  .dc-combo.is-sm .dc-chip { height: 22px; gap: 4px; padding-left: 6px; font-size: 13px; line-height: 16px; }
+  .dc-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dc-chip-x { position: relative; display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 4px; color: var(--dc-subtle); cursor: pointer; }
+  .dc-combo.is-sm .dc-chip-x { width: 18px; height: 18px; }
+  .dc-chip-x::before { content: ""; position: absolute; inset: -4px; }
+  .dc-chip-x > svg { width: 14px; height: 14px; }
+  .dc-chip-x:disabled { cursor: not-allowed; }
+  @media (hover: hover) {
+    .dc-chip-x:hover:not(:disabled) { color: var(--dc-strong); }
+  }
+  /* A role's colour, as a dot before its name (in a list and on a chip). */
+  .dc-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--dot, var(--muted-foreground)); }
+
+  /* An open list (Select's and Combobox's): 4px under its field and as wide as it (a narrow field's list may grow to
+     240px for its words), a lifted surface with an edge and a soft shadow. A long one scrolls inside, 360px at most. */
+  .dc-list {
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    min-width: var(--radix-select-trigger-width, var(--radix-popover-trigger-width));
+    max-width: max(var(--radix-select-trigger-width, var(--radix-popover-trigger-width)), min(240px, calc(100vw - 16px)));
+    max-height: min(360px, var(--radix-select-content-available-height, var(--radix-popover-content-available-height)));
+    overflow: hidden;
+    border: 1px solid var(--dc-window-border);
+    border-radius: 8px;
+    outline: none;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: var(--dc-pop-shadow);
+  }
+  /* An open list lifts off the card or the window under it: the dark theme's a lighter grey, the black theme's
+     Discord's own list grey. */
+  .dark:not(.discord) .dc-list { background: oklch(0.235 0.006 286); }
+  .discord .dc-list { background: #232428; }
+  .dc-combo-list { width: var(--radix-popover-trigger-width); }
+  .dc-list .dc-list-scroll { position: relative; flex: 1 1 auto; min-height: 0; padding: 6px; overflow-y: auto; scrollbar-width: thin; }
+  .dc-list.is-sm .dc-list-scroll { padding: 4px; }
+  .dc-list-note { padding: 6px 6px; color: var(--muted-foreground); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+  /* Select `multiple`'s list takes the keyboard itself: its lit line shows where it is, not a ring. */
+  .dc-list-box { outline: none; }
+  /* A thin line setting lines apart (SelectSeparator), the list's edge colour. */
+  .dc-separator { height: 1px; margin: 4px 6px; background: var(--dc-window-border); }
+  /* A line. With no size, the dashboard's approved compact line: 32px of 14px words (40px on a touch screen), as `sm`.
+     `md` and `lg` (Select's and Combobox's own): 40px of the field's own 16px words, medium, as Discord's lists.
+     The chosen line is a little lighter and ends on Discord's mark, a filled blurple circle with a white tick; the line
+     the keyboard or the pointer is on is grey. */
+  .dc-option {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 6px 32px 6px 6px;
+    border-radius: 4px;
+    outline: none;
+    font-size: 14px;
+    line-height: 18px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .dc-option:is(.is-md, .is-lg) { min-height: 40px; padding-block: 10px; padding-right: 36px; font-size: 16px; line-height: 20px; font-weight: 500; }
+  @media (pointer: coarse) {
+    .dc-option { min-height: 40px; }
+  }
+  .dc-option:is([data-state="checked"], [aria-selected="true"]) { background: color-mix(in oklab, var(--foreground) 6%, transparent); color: var(--dc-strong); }
+  /* A list of several picks: its check boxes say which are chosen, so a chosen line isn't shaded too. */
+  [aria-multiselectable="true"] .dc-option[aria-selected="true"]:not([data-active]) { background: none; }
+  .dc-option:is([data-highlighted], [data-active]) { background: var(--accent); color: var(--dc-strong); }
+  .dc-option[data-disabled] { opacity: 0.5; cursor: not-allowed; }
+  .dc-option-icon { display: flex; flex: none; align-items: center; }
+  .dc-option-words { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+  .dc-option-note { color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 400; }
+  .dc-option:is(.is-md, .is-lg) .dc-option-note { font-size: 14px; line-height: 18px; }
+  /* A line's grey detail gives way to its label on a narrow screen: the label keeps its line, the detail is cut. */
+  .dc-option:has(> .dc-option-detail) > .dc-option-words { flex: 1 0 auto; max-width: 100%; }
+  .dc-option-detail { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+  .dc-option:is(.is-md, .is-lg) > .dc-option-detail { font-size: 14px; line-height: 18px; }
+  .dc-tick { position: absolute; top: 50%; right: 7px; width: 18px; height: 18px; translate: 0 -50%; }
+  .dc-option:is(.is-md, .is-lg) > .dc-tick { right: 8px; width: 20px; height: 20px; }
+  .dc-tick > circle { fill: var(--brand); }
+  .dc-tick > path { fill: none; stroke: var(--brand-foreground); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  /* Select `multiple`: each line ends on a check box where a chosen line has the tick, 20px whatever the screen (the
+     line is what's pressed). */
+  .dc-option > .dc-checkbox { --dc-box: 20px; position: absolute; top: 50%; right: 7px; translate: 0 -50%; pointer-events: none; }
+  .dc-option:is(.is-md, .is-lg) > .dc-checkbox { right: 8px; }
+
+  /* Check boxes and radios: 20px (24px on a touch screen: --dc-box, on the root, so what lines up with a box can read
+     it), a muted 2px edge when off; on, blurple with a white tick or a white dot. Their words are to the right, a grey
+     line under them, and the whole row takes the press. */
+  .dc-checkbox, .dc-radio {
+    flex: none;
+    width: var(--dc-box);
+    height: var(--dc-box);
+    margin: 0;
+    border: 2px solid var(--dc-check-edge);
+    background: transparent no-repeat center / calc(var(--dc-box) - 6px);
+    appearance: none;
+    cursor: pointer;
+    transition: background-color 0.12s, border-color 0.12s;
+  }
+  .dc-checkbox { border-radius: 6px; }
+  .dc-radio { border-radius: 50%; }
+  @media (hover: hover) {
+    :is(.dc-checkbox, .dc-radio):hover:not(:checked, :disabled) { border-color: var(--dc-check-hover); }
+  }
+  :is(.dc-checkbox, .dc-radio):checked { border-color: var(--brand); background-color: var(--brand); }
+  .dc-checkbox:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.4l3 3L12.5 5'/%3E%3C/svg%3E");
+  }
+  .dc-radio:checked { background-image: radial-gradient(circle closest-side, var(--brand-foreground) 0 44%, transparent 50%); background-size: 100%; }
+  :is(.dc-checkbox, .dc-radio):focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
+  :is(.dc-checkbox, .dc-radio):disabled { cursor: not-allowed; }
+  :is(.dc-checkbox, .dc-radio)[aria-invalid="true"]:not(:checked) { border-color: var(--dc-red-text); }
+  /* Unlabelled, a box sits on its line's middle. */
+  .dc-checkbox:not(.dc-check-row > *) { vertical-align: middle; }
+
+  .dc-check-row, .dc-radio-row, .dc-switch-row { display: flex; align-items: flex-start; min-width: 0; cursor: pointer; }
+  .dc-check-row { gap: 8px; color: var(--foreground); }
+  /* The box on the middle of the words' first line, whatever their size. */
+  .dc-check-row > .dc-checkbox, :is(.dc-radio-row, .dc-radio-pick) > .dc-radio { margin-block: calc((1lh - var(--dc-box)) / 2); }
+  /* Off: the words fade, and the box or the switch fades by itself (a switch's own rule is the dashboard's); a radio
+     row fades whole, its background with it. */
+  :is(.dc-check-row, .dc-radio-row, .dc-switch-row).is-off { cursor: not-allowed; }
+  :is(.dc-check-row, .dc-switch-row).is-off > .dc-choice-words { opacity: 0.5; }
+  .dc-checkbox:disabled { opacity: 0.5; }
+  .dc-radio-row.is-off { opacity: 0.5; }
+  .dc-choice-words { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+  .dc-choice-note { color: var(--muted-foreground); font-size: 14px; line-height: 18px; }
+
+  /* A radio group, Discord's settings list: each choice a row with a quiet background (a little darker than what it
+     sits on, as Discord's settings rows are: --dc-row), lighter under the pointer, the chosen one lighter still. The
+     keyboard's ring goes round the row. `is-compact`: the circles and their words alone. `is-boxed`: Discord's modals'
+     rows, below. */
+  .dc-radios { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .dc-radio-row {
+    --row-y: 10px;
+    --row-x: 12px;
+    gap: 12px;
+    padding: var(--row-y) var(--row-x);
+    border-radius: 8px;
+    background: var(--dc-row);
+    color: var(--foreground);
+    font-size: 16px;
+    line-height: 20px;
+    transition: background-color 0.12s;
+  }
+  @media (hover: hover) {
+    .dc-radio-row:hover:not(.is-off) { background: var(--dc-row-hover); }
+  }
+  .dc-radio-row:has(.dc-radio:checked) { background: var(--dc-row-chosen); color: var(--dc-strong); }
+  .dc-radio-row .dc-radio:focus-visible { outline: none; }
+  .dc-radio-row:has(.dc-radio:focus-visible) { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
+  .dc-radio-row .dc-choice-label { font-weight: 500; }
+  /* A row with an end (RadioChoice `end`, a Play button): the label takes the row's room up to it, so a press anywhere
+     but the end picks. */
+  .dc-radio-row.has-end { align-items: center; padding: 0; }
+  .dc-radio-pick { display: flex; flex: 1 1 auto; align-items: flex-start; gap: inherit; min-width: 0; padding: var(--row-y) 0 var(--row-y) var(--row-x); cursor: inherit; }
+  .dc-radio-end { display: flex; flex: none; align-items: center; padding-right: max(0px, var(--row-x) - 6px); }
+  .dc-radios.is-compact { gap: 12px; }
+  .dc-radios.is-compact > .dc-radio-row { --row-y: 0px; --row-x: 0px; gap: 8px; background: none; font-size: inherit; line-height: 20px; }
+  .dc-radios.is-compact > .dc-radio-row .dc-radio:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
+  .dc-radios.is-compact > .dc-radio-row:has(.dc-radio:focus-visible) { outline: none; }
+  .dc-radios.is-compact .dc-choice-label { font-weight: inherit; }
+
+  /* A group of check boxes (CheckboxGroup): its rows 12px apart. */
+  .dc-checks { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  /* Discord's modals' choices (RadioGroup and CheckboxGroup `boxed`): rows in the field's fill, 4px apart, 8px by 10px
+     inside, the circle or box 12px from 16px words; the circle or the tick says which are chosen, the row stays as it
+     is. On the light theme the field is as white as the window, so the rows take Discord's light grey (--dc-boxed). */
+  :is(.dc-radios, .dc-checks).is-boxed { gap: 4px; }
+  :is(.dc-radios, .dc-checks).is-boxed > :is(.dc-radio-row, .dc-check-row) {
+    --row-y: 8px;
+    --row-x: 10px;
+    gap: 12px;
+    padding: var(--row-y) var(--row-x);
+    border-radius: 8px;
+    background: var(--dc-boxed);
+    font-size: 16px;
+    line-height: 20px;
+  }
+  :is(.dc-radios, .dc-checks).is-boxed > .dc-radio-row.has-end { padding: 0; }
+  :is(.dc-radios, .dc-checks).is-boxed .dc-choice-label { font-weight: 500; }
+  @media (hover: hover) {
+    :is(.dc-radios, .dc-checks).is-boxed > :is(.dc-radio-row, .dc-check-row):hover:not(.is-off) { background: color-mix(in oklab, var(--dc-boxed), var(--foreground) 5%); }
+  }
+  .dc-checks.is-boxed > .dc-check-row:has(> .dc-checkbox:focus-visible) { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
+  .dc-checks.is-boxed > .dc-check-row > .dc-checkbox:focus-visible { outline: none; }
+  /* A thumb's room on a touch screen: check rows and small radio rows 40px or more. */
+  @media (pointer: coarse) {
+    .dc-check-row, .dc-radios.is-compact > .dc-radio-row { padding-block: 10px; }
+    .dc-radios.is-compact { gap: 0; }
+    .dc-field.is-sm { min-height: 40px; }
+  }
+
+  /* A switch with its words: the words on the left, the switch on the right, as Discord's settings rows. */
+  .dc-switch-row { align-items: center; gap: 16px; color: var(--dc-strong); font-size: 16px; line-height: 20px; }
+  .dc-switch-row:has(.dc-choice-note) { align-items: flex-start; }
+  .dc-switch-row .dc-choice-label { font-weight: 500; }
+  .dc-switch-row.is-off > .dash-switch { cursor: not-allowed; }
+
+  /* Discord's search box: its magnifier at the right end, a cross there once something is typed. */
+  .dc-search { color: var(--muted-foreground); cursor: text; }
+  .dc-search > input { color: var(--foreground); }
+  .dc-search-icon { flex: none; width: 16px; height: 16px; pointer-events: none; }
+  .dc-clear { position: relative; display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin: -2px -4px -2px 0; border-radius: 50%; color: var(--muted-foreground); cursor: pointer; }
+  /* A 36px place to press. */
+  .dc-clear::before { content: ""; position: absolute; inset: -8px; }
+  @media (hover: hover) {
+    .dc-clear:hover { color: var(--dc-strong); }
+  }
+  .dc-clear:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
+  .dc-clear > svg { width: 16px; height: 16px; }
+
+  /* Words are 16px on a touch screen, whatever the field's size: a phone zooms into a field with smaller ones, and a
+     small select beside it keeps the same size. */
+  @media (pointer: coarse) {
+    .dc-field.is-sm { font-size: 16px; }
+  }
+}
+/* Radix hides its select list's scroll bar with a style of its own, outside the layers: this one, outside them too,
+   shows it thin, as Discord's list does. */
+.dc-select-list [data-radix-select-viewport] { scrollbar-width: thin; }
+/* A check box's and a radio's edge while off, and under the pointer; an open list's shadow (soft on the light theme);
+   a modal's choice rows (light grey where the field is white); a settings radio row, darker than its surface, lighter
+   under the pointer and when chosen; the dim behind a confirm, lighter on the light theme as Discord's is, still a
+   clear dim. */
+:root { --dc-check-edge: oklch(0.72 0.01 286); --dc-check-hover: oklch(0.55 0.012 286); --dc-pop-shadow: 0 8px 24px rgb(0 0 0 / 14%); --dc-boxed: var(--dc-input); --dc-dim: rgb(0 0 0 / 50%);
+  --dc-row: color-mix(in oklab, var(--foreground) 4%, transparent); --dc-row-hover: color-mix(in oklab, var(--foreground) 7%, transparent); --dc-row-chosen: color-mix(in oklab, var(--foreground) 11%, transparent); }
+.dark { --dc-check-edge: oklch(0.5 0.012 286); --dc-check-hover: oklch(0.7 0.012 286); --dc-pop-shadow: 0 8px 24px rgb(0 0 0 / 55%); --dc-boxed: var(--dc-field); --dc-dim: rgb(0 0 0 / 85%);
+  --dc-row: rgb(0 0 0 / 28%); --dc-row-hover: color-mix(in oklab, var(--foreground) 5%, transparent); --dc-row-chosen: color-mix(in oklab, var(--foreground) 10%, transparent); }
+.discord { --dc-check-edge: #6d6f78; --dc-check-hover: #949ba4; }
+/* A check box's and a radio's size, and what lines up with one (the create flow's look fields): 24px on a touch screen. */
+:root { --dc-box: 20px; }
+@media (pointer: coarse) {
+  :root { --dc-box: 24px; }
+}
+/* Chrome's autofill paints a field it fills pale blue (yellow in Safari) with its own word colour, with !important. A
+   field keeps its own colours instead: a change of colour waits a week, and a transition wins over any rule. Outside
+   the layers, so a field's own transition list can't drop it. */
+:is(input, textarea, select):-webkit-autofill {
+  transition: background-color 0s 604800s, color 0s 604800s;
+}
+/* ==== end Discord's controls ==== */
+
 /* ==== Bot dashboards (pages/discord/bot/page) ====
  * The frame around a bot's page and the page's own components, as in the approved boards.
  * Everything here lays out by its container's width, never the window's. `dash-frame` is the frame's own box:
@@ -401,10 +787,10 @@
     min-height: 0;
   }
   /* The keyboard's ring (kit 5, round 3: critic 1, item 10): one colour for every ring, Discord's own light blue,
-     apart from the brand so it shows on a blurple button too, 2px clear of what it rings. The app's own controls in a
-     dashboard (its buttons, selects) take it as their `--ring`. Shown for the keyboard only (`:focus-visible`). */
+     apart from the brand so it shows on a blurple button too, 2px clear of what it rings. The app's `--ring` is the
+     same blue, so its own controls in a dashboard (its buttons, selects) match. Shown for the keyboard only
+     (`:focus-visible`). */
   :root { --dash-ring: #00a8fc; }
-  :is(.dash-frame, .dash-page, .dash-window, .dash-modal, .dash-menu, .dash-sheet, .dash-pick-menu, .dash-cal) { --ring: var(--dash-ring); }
   .dash-focus:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
   .dash-focus-in:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: -2px; }
 
@@ -1154,7 +1540,8 @@
   .dash-select { min-height: 40px; color: var(--foreground); }
   .dash-field-switch { display: flex; align-items: center; gap: 16px; min-height: 40px; cursor: pointer; }
   .dash-field-switch > .dash-label { flex: 1 1 0; min-width: 0; margin-bottom: 0; }
-  /* Discord's own measure: 48 by 24, a white 16px knob 4px from the edges. */
+  /* Discord's own measure: 48 by 24, a white 16px knob 4px from the edges. The knob carries Discord's small cross while
+     off and tick while on, cut out of it, so they are the track's own colour in every theme. */
   .dash-switch {
     flex: none;
     width: 48px;
@@ -1164,7 +1551,7 @@
     border: 0;
     border-radius: 12px;
     background-color: var(--dc-faint);
-    background-image: radial-gradient(circle at center, var(--brand-foreground) 0, var(--brand-foreground) 7.5px, transparent 8px);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='white'/%3E%3Cpath d='M5.25 5.25l5.5 5.5m0-5.5l-5.5 5.5' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/mask%3E%3Ccircle cx='8' cy='8' r='8' fill='white' mask='url(%23m)'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: 4px 4px;
     background-size: 16px 16px;
@@ -1173,7 +1560,7 @@
     cursor: pointer;
   }
   /* On is the app's own switch colour, so the dashboard agrees with the rest of the app. */
-  .dash-switch:checked { background-color: var(--brand); background-position: 28px 4px; }
+  .dash-switch:checked { background-color: var(--brand); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='white'/%3E%3Cpath d='M4.75 8.25l2.25 2.25 4.5-5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Ccircle cx='8' cy='8' r='8' fill='white' mask='url(%23m)'/%3E%3C/svg%3E"); background-position: 28px 4px; }
   .dash-switch:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
   .dash-switch:disabled { opacity: 0.5; cursor: default; }
 
@@ -1327,6 +1714,8 @@
   /* More than one bar: 8px between them, and no shadow of a lower bar over the one above. */
   .dash-save-slot > .dash-save + .dash-save { margin-top: 8px; }
   .dash-save-slot > .dash-save + .dash-save .dash-save-box { box-shadow: none; }
+  /* The Settings tab's dock (unsaved-tabs.tsx) stacks its bars the same way, 8px apart (its own gap). */
+  .dc-unsaved-dock > .dash-save + .dash-save .dash-save-box { box-shadow: none; }
   /* A field the keyboard brings into view stops above the bar, never under it: the bar with its buttons under its
      sentence (94px, 54px while they share a line: nothing here can tell which), its 16 or 20px from the bottom and
      16px of air, and more when the bar carries a note. The room is asked for by the fields, not by what scrolls, so
@@ -1470,9 +1859,10 @@
   /* A title can hold a name (kit 2): two lines at most, then "…". The whole title stays the window's spoken name. */
   .dash-modal-title { display: -webkit-box; padding-right: 28px; overflow: hidden; color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   /* A last line of one word takes another with it (the boards' `.m-win-text`). */
-  .dash-modal-text { margin-top: 8px; color: var(--muted-foreground); font-size: 16px; line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; }
-  /* Two equal buttons. When the action's words need more than half the line, nothing shrinks: the two stack at full
-     width, the action on top (wrap-reverse; Cancel stays first for the keyboard). */
+  .dash-modal-text { margin-top: 8px; color: var(--dc-text); font-size: 16px; line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; }
+  /* Cancel, then the one that acts on its right, as Discord's footers: from 560px wide both sit at the right end at
+     their own widths (96px at least); on a phone they stack at full width, the action on top (below). Words too long
+     for the line wrap the action above Cancel (wrap-reverse; Cancel stays first for the keyboard). */
   .dash-modal-foot { display: flex; flex-wrap: wrap-reverse; gap: 8px; margin-top: 24px; }
   /* Cancel is dark grey with a lighter edge. The one that acts is blurple, or red when it can't be taken back. A button
      is never narrower than its words (`fit-content`: as wide as them, the whole line at most), so a name too long for
@@ -1498,29 +1888,39 @@
     overflow-wrap: anywhere;
     cursor: pointer;
   }
-  .dash-modal-btn:hover { background: var(--secondary); }
-  /* A filled button's edge: 1px of white at 8% inside it, as Discord's has. */
+  /* A filled button's edge: 1px of white at 8% inside it, as Discord's has. The red is Discord's own in every theme
+     (white words on it read in all three). Hover tints only where a pointer hovers. */
   .dash-modal-btn:is(.is-action, .is-danger) { border-color: rgb(255 255 255 / 8%); color: var(--brand-foreground); }
   .dash-modal-btn.is-action { background: var(--brand); }
-  .dash-modal-btn.is-action:hover { background: var(--dc-blurple-hover); }
-  .dash-modal-btn.is-danger { background: var(--destructive); }
-  .dash-modal-btn.is-danger:hover { background: var(--dc-red-hover); }
+  .dash-modal-btn.is-danger { background: #da373c; }
+  @media (hover: hover) {
+    .dash-modal-btn:hover { background: var(--secondary); }
+    .dash-modal-btn.is-action:hover { background: var(--dc-blurple-hover); }
+    .dash-modal-btn.is-danger:hover { background: var(--dc-red-hover); }
+  }
   :is(.dash-modal-btn, .dash-modal-close)[aria-disabled="true"] { pointer-events: none; }
-  /* The cross: 32px to press, drawn 15px across, its middle 29px from the window's top and right edges. */
+  /* The cross, the app's one close cross (ModalX's): Discord's softer grey, brighter under the pointer, 32px to press,
+     drawn 18px, its middle on the title's first line (36px down, under 24px of padding) and 28px from the right edge. */
   .dash-modal-close {
     position: absolute;
-    top: 12px;
+    top: 20px;
     right: 12px;
     display: grid;
     place-items: center;
     width: 32px;
     height: 32px;
     border-radius: 8px;
-    color: var(--muted-foreground);
+    color: var(--dc-subtle);
     cursor: pointer;
+    transition: color 0.12s;
   }
   .dash-modal-close:hover { color: var(--dc-strong); }
-  .dash-modal-close svg { width: 16px; height: 16px; }
+  .dash-modal-close svg { width: 18px; height: 18px; }
+  @media (min-width: 560px) {
+    .dash-modal-foot { justify-content: flex-end; }
+    /* At their own widths; one wider than the whole line (a long name) shrinks to it on a line of its own, and wraps. */
+    .dash-modal-btn { flex: 0 1 auto; min-width: 96px; }
+  }
   @media (max-width: 559.98px) {
     /* A phone: the buttons stacked at full width, a thumb tall, the one that acts on top. */
     .dash-modal-foot { flex-direction: column-reverse; }
@@ -2095,7 +2495,8 @@
   @media (pointer: coarse) {
     .dash-window .dash-btn { min-height: 40px; }
   }
-  .dash-window-x { top: 12px; right: 12px; }
+  /* On the title's first line, as the confirm's cross is. */
+  .dash-window-x { top: 20px; right: 12px; }
   /* One dim, however many windows: on a computer the row's window is not seen while a confirm is over it, and the
      confirm adds no second dim. It is see-through, not hidden, so focus can go back into it as the confirm closes. A
      phone keeps the window (it is the whole screen) and the confirm dims it. */

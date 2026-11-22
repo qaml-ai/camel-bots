@@ -28,6 +28,7 @@ import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockHelp, mockMe, mockMeResponse } from "./help";
 import { mockOps, onTeam } from "./ops";
 import { mockRuns, snowflake } from "./preview";
+import { MOCK_MEDIA, mockMediaReplies } from "./media";
 import { mockServerCopy } from "./server-copy";
 import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
@@ -493,6 +494,11 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
   }
   if (asked.kind === "webhook") return finish({ outcome: { ok: false, error: "Webhook handlers are not available in this mock", wallMs: 0, logs: [] }, actions: [] });
   if (asked.kind === "feed") return finish({ outcome: { ok: false, error: "Feed fetching is unavailable in the demo preview", reason: "request", wallMs: 0, logs: [] }, actions: [] });
+  // `?mockMedia`: a message that mentions it gets a voice message, a song and a video back (mock/media.ts).
+  if (MOCK_MEDIA !== null && addressed) {
+    const replies = await mockMediaReplies();
+    return finish(runPreview(entry, () => replies));
+  }
   const greeting = entry.kind === "welcome" && /\b(hi|hello|hey)\b/i.test(asked.content);
   const messageId = started.request?.messageId;
   return finish(runPreview(entry, (ctx) => {

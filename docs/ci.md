@@ -263,6 +263,12 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/e2e/discord-bot-page.spec.ts, "kit 2: keyboard only, a row's window…" (2026-11-22, on the dev server on a
+  Mac): the Case window's record comes one mock call after it opens (30 ms with `fast`, about 90 ms there), and until
+  then its cross is its only stop, so Radix's focus trap keeps Tab on it. The test's thirty Tabs took 66 ms and all
+  landed before the footer did. The same on main: with the mock's wait made 300 ms, all thirty Tabs (about 170 ms) stay on the cross on both.
+  The test now waits for the footer before it tabs to it.
+
 - web/src/api/mock/pages-replay.test.ts (shard 1's web checks on the pool, 2 of 4 full runs on 2026-11-21): every
   test passed, then its vitest worker died with "Ineffective mark-compacts near heap limit" (SIGABRT). Not the
   recordings: web/src/api/mock/index.ts opened a listening BroadcastChannel when it loaded and never closed it. An

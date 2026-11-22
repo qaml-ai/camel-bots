@@ -22,6 +22,14 @@ export function discordTime(at: number, now = Date.now(), locale = "en"): string
   return day === yesterday.toDateString() ? translateText("Yesterday at {value1}", { value1: String(time) }) : `${new Date(at).toLocaleDateString("en-US")} ${time}`;
 }
 
+/**
+ * "Saturday, November 22, 2026 at 3:04 PM": the whole date and time, as Discord's tooltip on a message's time.
+ * `seconds` adds them ("3:04:05 PM"), where two things a moment apart need telling apart.
+ */
+export function fullTime(at: number | Date, locale = "en-US", seconds = false): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: seconds ? "medium" : "short" }).format(at);
+}
+
 export function clock(at: number, locale = "en-US"): string {
   return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", second: "2-digit" }).format(at);
 }

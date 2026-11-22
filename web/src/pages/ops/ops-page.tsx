@@ -113,7 +113,8 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
         <div className="min-w-0">
           <Link to="/" className="text-xs text-muted-foreground hover:text-foreground hover:underline">Camel</Link>
           <h1 className="text-2xl font-semibold text-dc-strong">camelBots ops</h1>
-          <p className="mt-1 max-w-[75ch] text-sm text-foreground" aria-live="polite">
+          {/* A div, not a p: while it loads it holds the skeleton's div. */}
+          <div className="mt-1 max-w-[75ch] text-sm text-foreground" aria-live="polite">
             {figures ? (
               <>
                 {takeaway(figures, false)}
@@ -136,7 +137,7 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
                 ) : null}
               </>
             ) : users.isError || bots.isError ? "Failed to load" : <Skeleton className="h-4 w-80 max-w-full" />}
-          </p>
+          </div>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
           {updated ? <span>Updated {new Date(updated).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span> : null}

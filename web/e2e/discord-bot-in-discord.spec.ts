@@ -107,9 +107,12 @@ test("turning off a secret used by the dashboard requires confirmation", async (
   const confirm = page.getByRole("alertdialog");
   await expect(confirm).toContainText("Turning this off also stops juniper's dashboard opening in Discord.");
   await confirm.getByRole("button", { name: "Keep it" }).click();
+  // Kept: the focus is back on the button that asked.
+  await expect(off).toBeFocused();
   expect(await calls(page)).toBe(0);
   await off.click();
   await confirm.getByRole("button", { name: "Turn off", exact: true }).click();
-  await expect(page.getByRole("button", { name: /Set it up.*Add to Discord/ })).toBeVisible();
+  // Off: the row that opens its steps in a window is back.
+  await expect(page.getByRole("tabpanel").getByRole("button", { name: "Add to Discord in one screen", exact: true })).toBeVisible();
   expect(await calls(page)).toBe(1);
 });

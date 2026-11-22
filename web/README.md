@@ -21,8 +21,12 @@ shadcn/ui, TanStack Query and Router, zod. `npm run build` writes `../dist/web`,
   `?mockCredits=<n>` gives the account n credits and product links; `?mockCredits=plan` adds camelBot Plus; `?mockBuyArrives` has a click on a product give its credits, as a purchase would.
   `?mockBudget=<fraction>` uses that fraction of a $1 builder day; `?mockOutOfAi` refuses chat sends with `free_ai_used`.
   `?mockTimers=more` gives mochi's test channel a reminder due in 4 minutes, beside its daily roll.
+  `?mockMedia` has a bot answer a message that mentions it with a voice message, a song and a video, in the test
+  channel's own players (`src/pages/bot/preview/media-player.tsx`); `?mockMedia=fail` sends files that can't be played.
   In every seeded state, Dice Goblins also has another person's camel bot (goblin-gm) with a look of its own, so a
   bot's Settings show a shared server's identity (Look in Discord).
+  `/mock-discord/controls` (mock mode only) shows every Discord control (`src/components/discord/controls.tsx`) in each
+  state, `?theme=light`, `dark` or `discord`.
   "Use your own Discord app" offers a sample
   token in mock mode, and adding that app to a server goes through a pretend Discord page in a new tab.
 - **Against a local node:** `npm run dev:web-api` at the repo root runs the real node (Postgres from `DATABASE_URL`,

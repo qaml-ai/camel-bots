@@ -9,8 +9,8 @@ const rail = (page: Page) => page.getByRole("navigation", { name: "camel-builder
 const avatar = (page: Page) => page.getByRole("button", { name: /your account$/ });
 const panel = (page: Page) => page.getByRole("region", { name: "mochi's test channel" });
 
-/** A box-shadow ring: no offset, no blur, a spread. */
-const GLOW = /0px 0px 0px [1-9]/;
+/** A box-shadow ring: no offset, no blur, a spread, outside (Discord's switch has a resting 1px edge inside it). */
+const GLOW = /0px 0px 0px [1-9]\d*px(?! inset)/;
 
 async function expectRing(target: Locator) {
   await expect(target).toBeFocused();
@@ -185,10 +185,10 @@ test("Get help's select rings for the keyboard, not after picking with the mouse
   await page.keyboard.press("Shift+Tab");
   await expectRing(topic);
 
-  // A text box: no ring, its border turns the ring colour.
+  // A text box: no ring, its border turns blurple, as every field typed into does (the ring's blue is the keyboard's).
   const text = dialog.getByRole("textbox", { name: "What's going on?" });
   const resting = await text.evaluate((element) => getComputedStyle(element).borderTopColor);
-  const blue = await colorOf(text, "var(--ring)");
+  const blue = await colorOf(text, "var(--brand)");
   expect(blue).not.toBe(resting);
   await tabTo(page, text);
   await expect(text).toBeFocused();

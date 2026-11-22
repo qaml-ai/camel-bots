@@ -447,7 +447,7 @@ function AddEditorSteps({ bot, start, secrets, onMade, onDone, onSecrets }: { bo
       <div className={modalBody}>
         <div className="grid gap-2">
           <label htmlFor={`${id}-name`} className="text-xs font-bold tracking-[0.02em] text-muted-foreground uppercase">{t("Their Discord username")}</label>
-          <div className="flex h-10 items-center rounded-[8px] border border-input bg-dc-field focus-within:border-ring has-[[aria-invalid=true]]:border-dc-red-text">
+          <div className="flex h-10 items-center rounded-[8px] border border-input bg-dc-field focus-within:border-brand has-[[aria-invalid=true]]:border-dc-red-text">
             <span aria-hidden className="pl-3 text-base text-dc-faint">@</span>
             <input
               id={`${id}-name`}

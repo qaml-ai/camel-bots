@@ -8,9 +8,10 @@ import { modalContent } from "@/components/discord/modal";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tip } from "@/components/ui/tooltip";
 import { useI18n } from "@/i18n";
 import { byDay, historyEntries, personName, viaText, type HistoryEntry, type Part } from "@/lib/bot-history";
+import { fullTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { AppTag, Pill } from "../create/discord-bits";
 import { Face, ModalX } from "./people";
@@ -205,15 +206,10 @@ function Row({ entry }: { entry: HistoryEntry }) {
           </p>
         ) : null}
         <p className={cn("text-xs leading-4 font-medium text-muted-foreground [overflow-wrap:anywhere]", entry.note ? "mt-1" : "mt-0.5")}>
-          {/* Discord's black tooltip with the full date, as on a message's time (the day's section names it too). */}
-          <Tooltip delayDuration={300}>
-            <TooltipTrigger asChild>
-              <time dateTime={change.at}>{time}</time>
-            </TooltipTrigger>
-            <TooltipContent className="rounded-lg bg-[#111214] px-3 py-2 text-sm font-medium text-dc-strong [&_svg]:bg-[#111214] [&_svg]:fill-[#111214]">
-              {new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(at)}
-            </TooltipContent>
-          </Tooltip>
+          {/* Discord's tooltip with the full date, as on a message's time (the day's section names it too). */}
+          <Tip text={fullTime(at, locale)} delay={300}>
+            <time dateTime={change.at}>{time}</time>
+          </Tip>
           {handle ? <> · {handle}</> : null}
           {how ? <> · {how}</> : null}
         </p>

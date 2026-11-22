@@ -13,6 +13,7 @@ import { TokenField } from "@/components/discord/token-field";
 import { setupFailed } from "@/lib/app-setup";
 import { allChannelsWarning } from "@/lib/binding";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
 import { otherLooks, otherLooksOnceSet, sharesAServer } from "@/lib/look-shown";
 import { appBot, botById, choiceOptions, findBot, helloParts, pickServerChoice, pickServerText } from "@/lib/cards";
@@ -134,24 +135,24 @@ function QuestionCard({ part, chat, bots, onMention }: CardProps) {
             const bot = findBot(bots, option.label);
             const mine = busy && picked === option.label;
             return (
-              <Button
-                key={option.label}
-                variant="grey"
-                size="sm"
-                title={option.description}
-                disabled={busy && !mine}
-                aria-disabled={mine || undefined}
-                onClick={() => {
-                  if (busy) return;
-                  setPicked(option.label);
-                  void answer(input, option.label);
-                }}
-                className="px-3"
-              >
-                {bot ? <BotPicture {...faceOf(bot)} className="size-5 text-[20px]" /> : null}
-                {option.label}
-                {mine ? <Dots /> : null}
-              </Button>
+              <Tip key={option.label} text={busy ? null : option.description}>
+                <Button
+                  variant="grey"
+                  size="sm"
+                  disabled={busy && !mine}
+                  aria-disabled={mine || undefined}
+                  onClick={() => {
+                    if (busy) return;
+                    setPicked(option.label);
+                    void answer(input, option.label);
+                  }}
+                  className="px-3"
+                >
+                  {bot ? <BotPicture {...faceOf(bot)} className="size-5 text-[20px]" /> : null}
+                  {option.label}
+                  {mine ? <Dots /> : null}
+                </Button>
+              </Tip>
             );
           })}
         </div>

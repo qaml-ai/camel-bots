@@ -10,6 +10,11 @@ const open = async (page: Page, bot: string, scenario: string, tab: string) => {
   return page.getByRole("tabpanel");
 };
 const picker = (page: Page, bot: string) => page.getByRole("dialog", { name: `Switch ${bot}'s app` });
+/** A Settings row that opens a window (Look in Discord, More profile options…), opened: its window. */
+const openRow = async (page: Page, name: string) => {
+  await page.getByRole("tabpanel").getByRole("button", { name, exact: true }).click();
+  return page.getByRole("dialog", { name, exact: true });
+};
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
 test("a clicked tab shows only its underline; the focus ring is for the keyboard, and doesn't resize the tab", async ({ page }) => {
@@ -351,24 +356,25 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   await expect(panel).not.toContainText("upload it under Look in Discord");
   await expect(panel.getByRole("button", { name: /^More for/ })).toHaveCount(0);
 
-  // Match the name form exactly: Configuration has its own Save settings button.
-  // Name: Save only once it changed; the rules only when one is broken.
+  // Name: the unsaved changes bar once it changed; the rules only when one is broken.
   const name = panel.getByLabel("Name", { exact: true });
-  await expect(panel.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  const save = panel.getByRole("button", { name: "Save changes", exact: true });
+  await expect(save).toHaveCount(0);
   await name.fill("quizzy");
   await expect(panel.getByRole("alert")).toHaveText("You already have a bot called quizzy.");
-  await expect(panel.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
   await name.fill("Help");
   await expect(panel.getByRole("alert")).toHaveText("help is one of Camel's own words. Pick another name.");
-  // A popular bot's name: Discord's rules don't allow it. Save is off, and the command keeps the name it has.
+  // A popular bot's name: Discord's rules don't allow it. Its Save sends nothing, and the command keeps the name it has.
   await name.fill("MEE6");
   await expect(panel.getByRole("alert")).toHaveText("mee6 is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
-  await expect(panel.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await save.click();
+  await expect(name).toBeFocused();
   await expect(panel).toContainText("Used in its commands (/mochi roll) and here in Camel.");
   await name.fill("Mochi Two");
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(panel).toContainText("Used in its commands (/mochi-two roll) and here in Camel.");
-  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await save.click();
   await expect(page.getByText("Renamed to mochi-two")).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "mochi-two" })).toBeVisible();
 
@@ -385,15 +391,16 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
   // Without a look in Discord, only Camel changes: no look is made.
   expect(await page.evaluate(async () => (await (window as unknown as MockWindow).api.serverProfile("bot_mochi")).profile)).toBeNull();
 
-  // Pause, download or delete.
-  await panel.getByRole("button", { name: "Pause, download or delete" }).click();
+  // Pause, download or delete: a row that opens a window, each acting at once.
+  const more = await openRow(page, "Pause, download or delete");
   // The file is named by the response: its .sqlite, or a .zip with per-server storage.
-  await expect(panel.getByRole("link", { name: "Download" })).toHaveAttribute("download", "");
-  await panel.getByRole("switch", { name: "Pause" }).click();
+  await expect(more.getByRole("link", { name: "Download" })).toHaveAttribute("download", "");
+  await more.getByRole("switch", { name: "Pause" }).click();
   await expect(page.getByText("mochi-two is paused", { exact: true })).toBeVisible();
   await expect(page.getByText("mochi-two is paused. It ignores messages and commands until you resume it.")).toBeVisible();
+  await expect(more.locator(".dash-save")).toHaveCount(0);
 
-  await panel.getByRole("button", { name: "Delete", exact: true }).click();
+  await more.getByRole("button", { name: "Delete", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Delete mochi-two?" });
   await expect(dialog.getByRole("link", { name: "Download a copy first" })).toHaveAttribute("download", "");
   const remove = dialog.getByRole("button", { name: "Delete mochi-two" });
@@ -411,7 +418,9 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
 
 test("Look in Discord on Camel's app: a name, picture and bio for its servers, and whose look a shared server shows and why", async ({ page }) => {
   const panel = await open(page, "bot_mochi", "seeded", "Settings");
-  const look = panel.getByRole("region", { name: "Look in Discord" });
+  // On the tab, one row that says how it shows; the rest is in its window.
+  await expect(panel.getByRole("button", { name: "Look in Discord", exact: true })).toHaveAccessibleDescription("Shows as camelBot in its servers");
+  const look = await openRow(page, "Look in Discord");
   // No look yet: it shows as camelBot, where camelBot always shows, and, only because Dice Goblins shows another
   // person's bot's look, the way out.
   await expect(look).toContainText(
@@ -433,26 +442,32 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(server).not.toContainText("(added");
   // Nothing to pick (the rule is automatic): the one button opens Switch app, for its own Discord app.
   await expect(server.getByRole("button")).toHaveCount(1);
+  // It closes the window first.
   await server.getByRole("button", { name: "connect your own Discord app for mochi" }).click();
   await expect(picker(page, "mochi")).toBeVisible();
+  await expect(look).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(picker(page, "mochi")).toHaveCount(0);
+  await openRow(page, "Look in Discord");
 
-  // Its picture has one place, Picture above: Look in Discord has no picture buttons, and says so.
-  await expect(look).toContainText("Uses its picture from above.");
+  // Its picture has one place, Settings' Picture: Look in Discord has no picture buttons, and says so.
+  await expect(look).toContainText("Uses the picture you picked under Picture.");
   await expect(look.getByRole("button", { name: /Upload a picture|picture$|emoji instead/ })).toHaveCount(0);
   const lookPicture = () => page.evaluate(async () => (await (window as unknown as MockWindow).api.serverProfile("bot_mochi")).profile?.avatarUrl ?? null);
   // Blank: its own name.
   await expect(look.getByLabel("Name people see in its servers")).toHaveAccessibleDescription("Leave blank to use mochi.");
-  // A known name is said right under the field, with Save off, and the preview never shows it.
+  // A known name is said right under the field, and the preview never shows it. The unsaved changes bar's Save sends
+  // nothing then: the field that says why takes the focus.
+  const saveLook = look.getByRole("button", { name: "Save changes", exact: true });
   await look.getByLabel("Name people see in its servers").fill("Camel");
   await look.getByLabel("About me").fill("Rolls dice for the table.");
   await expect(look.getByRole("alert")).toHaveText("Camel is a name Camel uses for itself. Pick another.");
-  await expect(look.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await saveLook.click();
+  await expect(look.getByLabel("Name people see in its servers")).toBeFocused();
   await look.getByLabel("Name people see in its servers").fill("Dank Memer");
   await expect(look.getByRole("alert")).toHaveText("Dank Memer is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
   await expect(look.getByLabel("Name people see in its servers")).toHaveAttribute("aria-invalid", "true");
-  await expect(look.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await saveLook.click();
   await expect(look.getByLabel("Preview")).not.toContainText("Dank Memer");
   // Refused: no look made.
   expect(await page.evaluate(async () => (await (window as unknown as MockWindow).api.serverProfile("bot_mochi")).profile)).toBeNull();
@@ -466,7 +481,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // The preview follows the About me as it's typed, before Save, with the line under it.
   await expect(look.getByLabel("Preview")).toContainText(/Rolls dice for the table\.\s+Made with camelAI/);
   await expect(look.getByRole("alert")).toHaveCount(0);
-  await look.getByRole("button", { name: "Save", exact: true }).click();
+  await saveLook.click();
   await expect(page.getByText("mochi's look is saved")).toBeVisible();
   await expect(look.getByLabel("Preview")).toContainText("Mochi the Dice Goblin");
   await expect(look.getByLabel("Preview")).toContainText("Rolls dice for the table.");
@@ -481,7 +496,7 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   // A look made here takes its picture from above (its emoji, drawn on its colour).
   await expect.poll(lookPicture).toMatch(/^data:image\/png;base64,/);
   await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
-  await expect(look.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  await expect(saveLook).toHaveCount(0);
   // Saved: what people see, except where another bot's look shows.
   await expect(look).toContainText(
     "In its servers, people see Mochi the Dice Goblin instead of camelBot. DMs and Discord's add screen always show camelBot. Dice Goblins shows goblin-gm's look instead. If you want to show your custom look, use your own app.",
@@ -489,6 +504,10 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
 
   // A look of its own doesn't change whose shows there: goblin-gm was added first.
   await expect(server).toContainText("Dice Goblins: mochi shows as goblin-gm, someone else's bot, because goblin-gm was added here first.");
+  // Saved, the focus is on the window; closed, the row says how it shows now.
+  await expect(look).toBeFocused();
+  await look.getByRole("button", { name: "Close window" }).click();
+  await expect(panel.getByRole("button", { name: "Look in Discord", exact: true })).toHaveAccessibleDescription(/^Shows as Mochi the Dice Goblin in its servers/);
 
   // An uploaded picture, in Picture, is its picture everywhere: the rail, Picture, and its look in Discord.
   const rail = page.getByRole("navigation", { name: "camel-builder and your bots" }).getByRole("link", { name: /^mochi,/ });
@@ -507,33 +526,42 @@ test("Look in Discord on Camel's app: a name, picture and bio for its servers, a
   await expect(rail.locator("img")).toHaveCount(0);
   await expect.poll(lookPicture).not.toBe(uploaded);
   expect(await lookPicture()).toMatch(/^data:image\/png;base64,/);
+  await openRow(page, "Look in Discord");
   await expect(look.getByLabel("Preview").locator("img")).toHaveAttribute("src", (await lookPicture())!);
+  await look.getByRole("button", { name: "Close window" }).click();
   await panel.getByRole("radio", { name: "Picture 🎲" }).locator("xpath=following-sibling::span").click();
   await expect(rail).toHaveText("🎲");
   await upload();
   await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
 
   // Back to camelBot's look in Discord: its picture in Camel stays.
+  await openRow(page, "Look in Discord");
   await look.getByRole("button", { name: "Remove mochi's look" }).click();
   // Dice Goblins has goblin-gm too, with a look of its own: camelBot shows there only if goblin-gm's goes too.
   await expect(page.getByText("mochi's look is removed: it shows as camelBot in its servers, unless another Camel bot there has a look")).toBeVisible();
   await expect(look.getByLabel("Preview")).not.toContainText("Mochi the Dice Goblin");
+  await look.getByRole("button", { name: "Close window" }).click();
   await expect(rail.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
   await expect(panel.getByRole("radio", { name: "The picture you uploaded" })).toBeChecked();
 
   // A server where no camel bot has a look: camel's own, and why.
-  const quizzy = (await open(page, "bot_quizzy", "seeded", "Settings")).getByRole("region", { name: "Look in Discord" });
+  await open(page, "bot_quizzy", "seeded", "Settings");
+  const quizzy = await openRow(page, "Look in Discord");
   await expect(quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" })).toContainText("Cozy Corner: camelBot's own look shows here. No bot here has a look yet.");
 
   // A bot in no server yet: where its look will show, rather than no list at all.
-  const penny = (await open(page, "bot_penny", "seeded", "Settings")).getByRole("region", { name: "Look in Discord" });
+  await open(page, "bot_penny", "seeded", "Settings");
+  const penny = await openRow(page, "Look in Discord");
   await expect(penny).toContainText("In its servers");
   await expect(penny).toContainText("penny isn't in a server yet. Its look shows once you add it to one.");
   await expect(penny.getByRole("listitem")).toHaveCount(0);
 });
 
 test("Look in Discord: no dates, the bots that show as this one, and a server where only the name didn't change", async ({ page }) => {
-  const look = (await open(page, "bot_mochi", "looks", "Settings")).getByRole("region", { name: "Look in Discord" });
+  // A server where its name didn't update: the row says so.
+  const row = (await open(page, "bot_mochi", "looks", "Settings")).getByRole("button", { name: "Look in Discord", exact: true });
+  await expect(row).toHaveAccessibleDescription(/^Shows as Mochi the Dice Goblin in its servers\s+Not updated everywhere$/);
+  const look = await openRow(page, "Look in Discord");
   const line = (name: string) => look.getByRole("listitem").filter({ hasText: name });
   // No date, known or not (whose date it was wasn't clear): "added here first" says it.
   await expect(line("Dice Goblins")).toContainText("Dice Goblins: mochi shows as goblin-gm, someone else's bot, because goblin-gm was added here first.");
@@ -552,7 +580,8 @@ test("Look in Discord: no dates, the bots that show as this one, and a server wh
   await expect(line("Cozy Corner").getByRole("link")).toHaveCount(0);
 
   // On quizzy's page, mochi (another of Rowan's) shows in Cozy Corner: removing mochi's look changes mochi everywhere.
-  const quizzy = (await open(page, "bot_quizzy", "looks", "Settings")).getByRole("region", { name: "Look in Discord" });
+  await open(page, "bot_quizzy", "looks", "Settings");
+  const quizzy = await openRow(page, "Look in Discord");
   const cozy = quizzy.getByRole("listitem").filter({ hasText: "Cozy Corner" });
   await expect(cozy).toContainText("Cozy Corner: quizzy shows as mochi, your other bot, because mochi was added here first.");
   await expect(cozy).toContainText(
@@ -561,8 +590,8 @@ test("Look in Discord: no dates, the bots that show as this one, and a server wh
 });
 
 test("About me stops at its limit, with a quiet count near it; an own app's written longer in Discord gets the line once it fits", async ({ page }) => {
-  const panel = await open(page, "bot_mochi", "seeded", "Settings");
-  const look = panel.getByRole("region", { name: "Look in Discord" });
+  await open(page, "bot_mochi", "seeded", "Settings");
+  const look = await openRow(page, "Look in Discord");
   const about = look.getByLabel("About me");
   // No count until its last 20 characters.
   await about.fill("x".repeat(100));
@@ -588,16 +617,22 @@ test("About me stops at its limit, with a quiet count near it; an own app's writ
   }, long);
   await page.goto("/bots/bot_juniper");
   await page.getByRole("tab", { name: "Settings" }).click();
-  const own = page.getByRole("tabpanel");
-  await own.getByRole("button", { name: "More profile options" }).click();
+  const own = await openRow(page, "More profile options");
   await expect(own.getByLabel("About me")).toHaveValue(long);
   await expect(own.getByLabel("About me")).toHaveAccessibleDescription(
     `Too long: ${long.length} of 360 characters. Cut ${long.length - 360} to save. Camel adds “Made with camelAI · bots.camelai.com” after your text.`);
-  // Save shows, off, until it fits.
-  await expect(own.getByRole("button", { name: "Save to Discord" })).toBeDisabled();
+  // Nothing changed yet: no unsaved changes bar. Shorter but still too long, its Save sends nothing: the About me takes
+  // the focus, and says how much to cut.
+  const saveProfile = own.getByRole("button", { name: "Save changes", exact: true });
+  await expect(saveProfile).toHaveCount(0);
+  await own.getByLabel("About me").evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(field.value.length, field.value.length));
+  await own.getByLabel("About me").press("Backspace");
+  await saveProfile.click();
+  await expect(own.getByLabel("About me")).toBeFocused();
+  await expect(own.getByLabel("About me")).toHaveAccessibleDescription(/^Too long: /);
   await own.getByLabel("About me").fill("Says hi to new members.");
   await expect(own.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelAI · bots.camelai.com” at the end of every bot's About me.");
-  await expect(own.getByRole("button", { name: "Save to Discord" })).toBeEnabled();
+  await expect(saveProfile).toBeEnabled();
 });
 
 test("Settings on its own app: the ⋯ menu, Message Content, a name and picture in Discord, more profile options", async ({ page }) => {
@@ -628,20 +663,30 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
 
   // Its name is its app's, changed in Discord too; the bot's name follows. Discord allows about two an hour.
   const name = panel.getByLabel("Name");
-  // Not a popular bot's name: said before anything is sent, with Save off.
+  const saveName = panel.getByRole("button", { name: "Save changes", exact: true });
+  await expect(panel).toContainText("Changes it in Discord too. Discord allows about two name changes an hour.");
+  // Not a popular bot's name: said before anything is sent, and the bar's Save sends nothing.
   await name.fill("Dyno");
   await expect(panel.getByRole("alert")).toHaveText("Dyno is already a well-known Discord bot. Discord's rules don't allow using another bot's name. Pick a different one.");
-  await expect(panel.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await saveName.click();
+  await expect(name).toBeFocused();
+  // Too short: the same.
+  await name.fill("J");
+  await expect(panel.getByRole("alert")).toHaveText("Use at least 2 characters.");
   await name.fill("Juniper Two");
-  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await saveName.click();
   await expect(page.getByText("Renamed to Juniper Two, in Discord too")).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "juniper-two" })).toBeVisible();
   await name.fill("Juniper Three");
-  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await name.press("Enter");
   await expect(page.getByText("Renamed to Juniper Three, in Discord too")).toBeVisible();
+  // The row starts again with the new name, and its field keeps the focus.
+  await expect(name).toBeFocused();
   await name.fill("Juniper Four");
-  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await saveName.click();
   await expect(panel.getByRole("alert")).toContainText(/Try again in \d+ minutes?/);
+  await panel.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(name).toHaveValue("Juniper Three");
 
   // A picture, uploaded to Discord.
   await panel.locator("input[name=picture]").setInputFiles({ name: "juniper.png", mimeType: "image/png", buffer: PNG });
@@ -659,31 +704,42 @@ test("Settings on its own app: the ⋯ menu, Message Content, a name and picture
   await expect(panel.getByRole("button", { name: "Add a banner" })).toBeVisible();
   expect(await bannerOf()).toBeNull();
 
-  // About me and custom status, one click away.
-  await panel.getByRole("button", { name: "More profile options" }).click();
-  await expect(panel.getByRole("button", { name: "Save to Discord" })).toHaveCount(0);
-  await panel.getByLabel("About me").fill("I welcome people.");
+  // About me and custom status, one row away, in a window.
+  await expect(panel.getByRole("button", { name: "More profile options", exact: true })).toHaveAccessibleDescription("About me, status and activity");
+  const profile = await openRow(page, "More profile options");
+  // Nothing changed yet: no unsaved changes bar.
+  const saveProfile = profile.getByRole("button", { name: "Save changes", exact: true });
+  await expect(saveProfile).toHaveCount(0);
+  await profile.getByLabel("About me").fill("I welcome people.");
   // 360 characters, plus the made-with line Camel adds at the end, as the hint says.
-  await expect(panel.getByLabel("About me")).toHaveAttribute("maxlength", "360");
-  await expect(panel.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelAI · bots.camelai.com” at the end of every bot's About me.");
-  await panel.getByLabel("Custom status").fill("👋 Saying hi");
-  await panel.getByRole("button", { name: "Save to Discord" }).click();
+  await expect(profile.getByLabel("About me")).toHaveAttribute("maxlength", "360");
+  await expect(profile.getByLabel("About me")).toHaveAccessibleDescription("Camel adds “Made with camelAI · bots.camelai.com” at the end of every bot's About me.");
+  await profile.getByLabel("Custom status").fill("👋 Saying hi");
+  // Closing with unsaved changes: held back, the bar turns red.
+  await page.keyboard.press("Escape");
+  await expect(profile.locator(".dash-save-box")).toHaveAttribute("data-asked", "");
+  await saveProfile.click();
   await expect(page.getByText("Juniper Three's profile is updated in Discord")).toBeVisible();
+  await expect(profile).toBeFocused();
 
   // Its presence: a status, and Streaming with its link (shown for Streaming only, and needed).
-  await expect(panel.getByLabel("Stream link")).toHaveCount(0);
-  await panel.getByRole("combobox", { name: "Status" }).click();
+  await expect(profile.getByLabel("Stream link")).toHaveCount(0);
+  await profile.getByRole("combobox", { name: "Status" }).click();
   await page.getByRole("option", { name: "Do Not Disturb" }).click();
-  await panel.getByRole("combobox", { name: "Activity" }).click();
+  await profile.getByRole("combobox", { name: "Activity" }).click();
   await page.getByRole("option", { name: "Streaming" }).click();
-  await panel.getByLabel("Activity text").fill("Speedruns");
-  await expect(panel.getByText("On Discord: Streaming Speedruns")).toBeVisible();
-  await expect(panel.getByText("Streaming needs its stream's link.")).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Save to Discord" })).toBeDisabled();
-  await panel.getByLabel("Stream link").fill("https://twitch.tv/juniper");
-  await panel.getByRole("button", { name: "Save to Discord" }).click();
+  await profile.getByLabel("Activity text").fill("Speedruns");
+  await expect(profile.getByText("On Discord: Streaming Speedruns")).toBeVisible();
+  await expect(profile.getByText("Streaming needs its stream's link.")).toBeVisible();
+  // Its Save sends nothing without the link: the link's field takes the focus.
+  await saveProfile.click();
+  await expect(profile.getByLabel("Stream link")).toBeFocused();
+  await profile.getByLabel("Stream link").fill("https://twitch.tv/juniper");
+  await saveProfile.click();
   await expect(page.getByText("Juniper Three's profile is updated in Discord").first()).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Save to Discord" })).toHaveCount(0);
+  await expect(saveProfile).toHaveCount(0);
+  await profile.getByRole("button", { name: "Close window" }).click();
+  await expect(profile).toHaveCount(0);
 });
 
 test("Settings on a server without people's own apps: no Change, Camel's app is the only one", async ({ page }) => {
@@ -952,11 +1008,12 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
 
 test("Switch app with a look: it's kept on its own app, and used again back on Camel's app", async ({ page }) => {
   const panel = await open(page, "bot_mochi", "apps", "Settings");
-  // A look: a name, with its picture from above.
-  const look = panel.getByRole("region", { name: "Look in Discord" });
+  // A look: a name, with its picture from Settings' Picture.
+  const look = await openRow(page, "Look in Discord");
   await look.getByLabel("Name people see in its servers").fill("Mochi the Dice Goblin");
-  await look.getByRole("button", { name: "Save", exact: true }).click();
+  await look.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(page.getByText("mochi's look is saved")).toBeVisible();
+  await look.getByRole("button", { name: "Close window" }).click();
   await panel.getByRole("button", { name: "Change" }).click();
   let dialog = picker(page, "mochi");
   await dialog.getByRole("radio", { name: /^Pebble/ }).click();
@@ -968,7 +1025,7 @@ test("Switch app with a look: it's kept on its own app, and used again back on C
   await expect(dialog.getByText("Done. It now uses your own app, Pebble. The bot is called pebble now. It keeps its channels. Its look on Camel's app stays saved.")).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
   // On its own app there's no look to set.
-  await expect(panel.getByRole("region", { name: "Look in Discord" })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Look in Discord", exact: true })).toHaveCount(0);
 
   await panel.getByRole("button", { name: "Change" }).click();
   dialog = picker(page, "pebble");

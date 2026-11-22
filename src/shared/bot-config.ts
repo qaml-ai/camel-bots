@@ -119,6 +119,13 @@ export const COMMON_TIME_ZONES: ReadonlyArray<readonly [string, string]> = [
   ["Asia/Riyadh", "Riyadh"], ["Asia/Dubai", "Dubai"], ["Asia/Karachi", "Karachi"], ["Asia/Kolkata", "India"], ["Asia/Bangkok", "Bangkok and Jakarta"],
   ["Asia/Shanghai", "China, Singapore and Manila"], ["Asia/Tokyo", "Tokyo and Seoul"], ["Australia/Sydney", "Sydney"], ["Pacific/Auckland", "Auckland"],
 ];
+/** The common zones as a time zone picker's options, for both of a bot's Settings (its page's and its dashboard's): the
+ * zone's name, and the places it is known by beside it, unless the name already says them (no "America/Chicago ·
+ * Chicago"). */
+export const TIME_ZONE_OPTIONS: ReadonlyArray<{ value: string; label: string; detail?: string }> = COMMON_TIME_ZONES.map(([value, places]) => {
+  const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[\s_/-]+/g, " ");
+  return plain(value).includes(plain(places)) ? { value, label: value } : { value, label: value, detail: places };
+});
 
 const DURATION_UNITS: ReadonlyArray<readonly [string, number]> = [["w", 604_800_000], ["d", 86_400_000], ["h", 3_600_000], ["m", 60_000], ["s", 1_000]];
 const DURATION_WORDS: Readonly<Record<string, number>> = {
