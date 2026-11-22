@@ -256,3 +256,20 @@ test("the one-time pool migration includes uncovered creators, then respects the
   await f.round.round();
   assert.equal(f.writes.length, 1);
 });
+
+test("team accounts receive $1,000/day allowances on configure and round without repeated writes", async () => {
+  const f = fixture();
+  const teamId = "770463394590490624";
+  const credits = new EndUserCredits({ ...f.credits.options, team: [teamId] });
+  const round = new FreeTierAllowances(credits, undefined, () => third);
+  await person(teamId, new Date("2026-11-01Z"));
+  await credits.configure();
+  assert.deepEqual(f.writes.at(-1), {
+    owner: teamId,
+    allowances: { builder: microUsd(1_000), "bot:*": null, "decide:*": microUsd(1_000) },
+    sharedAllowances: { "bot:*": microUsd(1_000) },
+  });
+  const countAfterConfigure = f.writes.length;
+  await round.round();
+  assert.equal(f.writes.length, countAfterConfigure, "team allowances stay converged across free-tier rounds");
+});

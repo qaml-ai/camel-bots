@@ -423,3 +423,39 @@ test("local credits: remaining settles an ended run, reads the balance again, th
   await credits.remaining(owner, botBucket("b1"));
   assert.equal(fakeFetch.mock.callCount(), calls);
 });
+
+test("local credits: team accounts automatically get $1,000/day allowances even with null ai_daily_usd or after resets", async () => {
+  const adminInDb = "team-admin-db";
+  const adminFresh = "team-admin-fresh";
+  const regular = "regular-user-cap";
+  await db.query("insert into users (id, name, ai_daily_usd) values ($1, 'Admin', null), ($2, 'Regular', null) on conflict (id) do nothing", [adminInDb, regular]);
+
+  const credits = makeCredits({ team: [adminInDb, adminFresh] });
+  await credits.configure();
+
+  // Both DB-backed and fresh team accounts get $1,000/day overrides on configure.
+  for (const admin of [adminInDb, adminFresh]) {
+    const view = await credits.get(admin, [BUILDER_BUCKET, botBucket("b1"), decideBucket("b1")]);
+    assert.equal(view.overrides.allowances[BUILDER_BUCKET], microUsd(1_000));
+    assert.equal(view.overrides.allowances["decide:*"], microUsd(1_000));
+    assert.equal(view.overrides.sharedAllowances["bot:*"], microUsd(1_000));
+    assert.equal((await credits.remaining(admin, BUILDER_BUCKET)).rawUsd, 1_000);
+    assert.equal((await credits.remaining(admin, botBucket("b1"))).rawUsd, 1_000);
+    assert.equal((await credits.remaining(admin, decideBucket("b1"))).rawUsd, 1_000);
+  }
+
+  // Re-applying allowances (e.g. after ops/budget reset or free-tier sync) preserves the $1,000/day floor.
+  await credits.applyAllowances(adminInDb);
+  assert.equal((await credits.remaining(adminInDb, BUILDER_BUCKET)).rawUsd, 1_000);
+  assert.equal((await credits.remaining(adminInDb, botBucket("b1"))).rawUsd, 1_000);
+
+  // Even if end_users overrides are wiped manually, LocalEndUserCredits still protects team accounts.
+  await db.query("delete from end_users where id = $1", [adminFresh]);
+  assert.equal((await credits.remaining(adminFresh, BUILDER_BUCKET)).rawUsd, 1_000);
+  assert.equal((await credits.remaining(adminFresh, botBucket("b1"))).rawUsd, 1_000);
+  assert.equal((await credits.remaining(adminFresh, decideBucket("b1"))).rawUsd, 1_000);
+
+  // Regular users remain capped at normal daily allowances.
+  assert.equal((await credits.remaining(regular, BUILDER_BUCKET)).rawUsd, 0.6);
+  assert.equal((await credits.remaining(regular, botBucket("b1"))).rawUsd, 0.45);
+});

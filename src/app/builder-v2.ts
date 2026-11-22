@@ -191,13 +191,17 @@ interface V2Read {
   base64: string | null;
 }
 
+function spendLimitOf(error: { code?: unknown } | null | undefined): "run" | "credit" | null {
+  if (error?.code === "spend_limit_exceeded" || error?.code === "run_spend_limit_exceeded") return "run";
+  if (error?.code === "insufficient_credits") return "credit";
+  return null;
+}
+
 export function v2RecordFromRun(run: V2Run, id = run.idempotencyKey ?? run.id): RequestRecord {
   const status = run.status;
   const state = status === "queued" || status === "running" ? "running" : "completed";
-  const errCode = run.error?.code;
-  const isRunSpend = errCode === "spend_limit_exceeded" || errCode === "run_spend_limit_exceeded";
-  const isTenantSpend = errCode === "insufficient_credits";
-  const stopped = isRunSpend || isTenantSpend ? "spend_limit"
+  const spendLimit = spendLimitOf(run.error);
+  const stopped = spendLimit ? "spend_limit"
     : status === "input_required" || status === "cancelled" ? status : undefined;
   return {
     id, state, method: "prompt", startedAt: run.startedAt,
@@ -208,8 +212,7 @@ export function v2RecordFromRun(run: V2Run, id = run.idempotencyKey ?? run.id): 
     ...(state === "completed" ? { outcome: { result: {
       reply: run.text, output: run.output, usage: run.usage,
       ...(stopped ? { stopped } : {}),
-      ...(isRunSpend ? { code: "spend_limit", limit: "run", error: run.error!.message }
-        : isTenantSpend ? { code: "spend_limit", limit: "credit", error: run.error!.message }
+      ...(spendLimit ? { code: "spend_limit", limit: spendLimit, error: run.error!.message }
         : run.error ? { code: run.error.code, error: run.error.message } : {}),
     } } } : {}),
   };
@@ -543,12 +546,20 @@ export class BuilderV2 {
               .then(run => this.settleRun(run), () => {});
           }
         }
+        const runError = event.type === "run_failed"
+          ? (event.data.error as { code?: string; message?: string } | undefined)
+          : undefined;
+        const spendLimit = spendLimitOf(runError);
+        const outcome = event.type !== "run_failed" ? undefined
+          : spendLimit
+            ? { result: { stopped: "spend_limit", code: "spend_limit", limit: spendLimit, ...(runError?.message ? { error: runError.message } : {}) } }
+            : { error: runError?.message };
         return [
           { id: "", data: { type: "snapshot" } },
-          ...(event.type === "run_failed" ? [failureFrame(requestId)] : []),
+          ...(event.type === "run_failed" && !spendLimit ? [failureFrame(requestId)] : []),
           { id, data: {
             type: "response", id: requestId,
-            ...(event.type === "run_failed" ? { outcome: { error: (event.data.error as { message?: string } | undefined)?.message } } : {}),
+            ...(outcome ? { outcome } : {}),
           } },
         ];
       }
@@ -590,7 +601,7 @@ export class BuilderV2 {
     if (last && !active && last.status !== "queued") {
       this.settleRun(last);
       const result = record(last, this.remember(last));
-      if (last.status === "failed") events.push(failureFrame(result.id));
+      if (last.status === "failed" && result.stopped !== "spend_limit") events.push(failureFrame(result.id));
       events.push({ id: cursor, data: { type: "response", id: result.id, outcome: result.outcome } });
     }
     return { cursor, events };

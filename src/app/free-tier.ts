@@ -1,5 +1,5 @@
 import { dailyAllowanceSql } from "./creator-sql.ts";
-import type { EndUserCredits } from "./credits.ts";
+import { TEAM_DAILY_USD, type EndUserCredits } from "./credits.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "../ops/events.ts";
 
@@ -25,20 +25,22 @@ export class FreeTierAllowances {
     const counts = { selected: 0, applied: 0, failed: 0, backedOff: now.getTime() < this.retryAt };
     try {
       if (this.stopping || counts.backedOff) return;
+      const teamIds = [...this.credits.team];
       const { rows } = await db.query(`with desired as (
-        select u.id, round((${dailyAllowanceSql("u", "$1", "builder", "$3")}) * 1000000)::bigint as builder,
-          round((${dailyAllowanceSql("u", "$2", "bot", "$3")}) * 1000000)::bigint as bot,
+        select u.id,
+          round((case when u.id = any($5::text[]) then greatest(${dailyAllowanceSql("u", "$1", "builder", "$3")}, ${TEAM_DAILY_USD}) else ${dailyAllowanceSql("u", "$1", "builder", "$3")} end) * 1000000)::bigint as builder,
+          round((case when u.id = any($5::text[]) then greatest(${dailyAllowanceSql("u", "$2", "bot", "$3")}, ${TEAM_DAILY_USD}) else ${dailyAllowanceSql("u", "$2", "bot", "$3")} end) * 1000000)::bigint as bot,
           a.builder as old_builder, a.bot as old_bot, a.dirty, a.applied_at, a.pool_version,
           exists(select 1 from creators c where c.user_id=u.id) as creator
         from users u left join credit_allowances a on a.user_id=u.id
       ) select id, creator, pool_version from desired where pool_version is distinct from 1 or dirty or builder is distinct from old_builder or bot is distinct from old_bot
-        order by applied_at nulls first, id limit $4`, [builderDailyUsd, botDailyUsd, now, FREE_TIER_WRITES]);
+        order by applied_at nulls first, id limit $4`, [builderDailyUsd, botDailyUsd, now, FREE_TIER_WRITES, teamIds]);
       counts.selected = rows.length;
       for (const row of rows) {
         if (this.stopping) break;
         if (this.ownership && (!this.lease || !this.ownership.holds(this.lease))) break;
         // Everyone must clear the old ordinary override once, including creators outside the current rollout.
-        if (row.pool_version === 1 && row.creator && this.credits.options.creatorCovered?.(row.id) === false) continue;
+        if (row.pool_version === 1 && row.creator && this.credits.options.creatorCovered?.(row.id) === false && !this.credits.team.has(row.id)) continue;
         try { await this.credits.applyAllowances(row.id, now); counts.applied++; }
         catch (error) {
           counts.failed++;

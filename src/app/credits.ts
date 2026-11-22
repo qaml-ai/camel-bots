@@ -32,12 +32,12 @@ import { createHash } from "node:crypto";
 import type pg from "pg";
 import { AgentError, Agents, endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
 import { CamelRun, CamelRunError, type CamelRunConfig, type EndUserLot, type EndUserUsage } from "./camelrun.ts";
-import { LocalCreditError, LocalEndUserCredits, creditError } from "./local-end-user-credits.ts";
+import { LOCAL_CREDIT_TENANT, LocalCreditError, LocalEndUserCredits, TEAM_DAILY_USD, creditError } from "./local-end-user-credits.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
 import { CREDIT_MARKUP_BPS } from "./credit-skus.ts";
 
-export { LocalCreditError, LocalEndUserCredits, creditError };
+export { LocalCreditError, LocalEndUserCredits, TEAM_DAILY_USD, creditError };
 
 export const BUILDER_BUCKET = "builder";
 export const botBucket = (bot: string) => `bot:${bot}`;
@@ -117,6 +117,8 @@ export interface CreditsOptions {
   creatorCovered?: (owner: string) => boolean;
   /** Keep end-user credits directly in camel-bots Postgres instead of calling camelRun /v1/end-user*. */
   local?: boolean;
+  /** Team/admin Discord user IDs (OPS_MCP_USERS) that always receive generous daily allowances ($1,000/day). */
+  team?: readonly string[];
 }
 
 /** An entry of ours, with `description`: our words for it in the person's credit history (camelRun takes it; the SDK passes it on, untyped in 0.22.1). */
@@ -141,15 +143,17 @@ type V2RunRead =
 
 export class EndUserCredits {
   readonly options: CreditsOptions;
+  readonly team: ReadonlySet<string>;
   readonly camelRun: CamelRun;
   readonly endUsers: EndUsers;
   readonly local?: LocalEndUserCredits;
   private v2Runtime?: V2Runtime;
   constructor(options: CreditsOptions) {
     this.options = options;
+    this.team = new Set(options.team ?? []);
     this.camelRun = new CamelRun(options.camelRun);
     if (options.local) {
-      const local = new LocalEndUserCredits(options.db);
+      const local = new LocalEndUserCredits(options.db, LOCAL_CREDIT_TENANT, this.team);
       this.local = local;
       this.endUsers = {
         settings: () => local.settings() as any,
@@ -203,15 +207,24 @@ export class EndUserCredits {
     const body = { ...(paused ? {} : { enabled: true }), allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), ...(paid ? this.paidSettings() : {}) };
     if (this.local) await this.local.setSettings(body);
     else await this.camelRun.endUserSettings(body);
-    const { rows } = await this.options.db.query("select id, (select pool_version from credit_allowances a where a.user_id=users.id) as pool_version, exists(select 1 from creators c where c.user_id=users.id) as creator from users where ai_daily_usd is not null or exists(select 1 from creators c where c.user_id=users.id and c.limits_on) order by id");
+    const teamIds = [...this.team];
+    const { rows } = await this.options.db.query(
+      "select id, (select pool_version from credit_allowances a where a.user_id=users.id) as pool_version, exists(select 1 from creators c where c.user_id=users.id) as creator from users where ai_daily_usd is not null or id = any($1::text[]) or exists(select 1 from creators c where c.user_id=users.id and c.limits_on) order by id",
+      [teamIds],
+    );
+    const applied = new Set<string>();
     for (const row of rows) {
-      if (row.pool_version === 1 && row.creator && this.options.creatorCovered?.(row.id) === false) continue;
+      if (row.pool_version === 1 && row.creator && this.options.creatorCovered?.(row.id) === false && !this.team.has(row.id)) continue;
       await this.applyAllowances(row.id);
+      applied.add(row.id);
+    }
+    for (const id of this.team) {
+      if (!applied.has(id)) await this.applyAllowances(id);
     }
     // The tenant's allowances may have changed: bots marked out of credit try again.
     await creditResumed(this.options.db, "*");
     if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off: no daily budgets hold" }));
-    console.log(JSON.stringify({ type: "end_user_credits_configured", local: this.isLocal, allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), own: rows.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
+    console.log(JSON.stringify({ type: "end_user_credits_configured", local: this.isLocal, allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), own: rows.length, team: teamIds.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
     return { paused };
   }
 
@@ -227,22 +240,28 @@ export class EndUserCredits {
         await sql.query("select id from users where id=$1 for key share", [owner]);
         await sql.query("select user_id from creators where user_id=$1 for update", [owner]);
         await change?.(sql);
-        const { builderDailyUsd, botDailyUsd } = this.options;
+        const isTeam = this.team.has(owner);
+        const { builderDailyUsd, botDailyUsd, decideDailyUsd = 0.25 } = this.options;
         const { rows: [row] } = await sql.query(`select
           ${dailyAllowanceSql("u", "$2", "builder", "$4")} as builder,
           ${dailyAllowanceSql("u", "$3", "bot", "$4")} as bot,
           ${creatorActiveSql("u.id", "$4")} as active from users u where u.id=$1`, [owner, builderDailyUsd, botDailyUsd, now]);
-        if (!row) return;
-        const allowances = {
-          [BUILDER_BUCKET]: Number(row.builder) !== builderDailyUsd ? microUsd(Number(row.builder)) : null,
+        if (!row && !isTeam) return;
+        const builderUsd = isTeam ? Math.max(Number(row?.builder ?? builderDailyUsd), TEAM_DAILY_USD) : Number(row.builder);
+        const botUsd = isTeam ? Math.max(Number(row?.bot ?? botDailyUsd), TEAM_DAILY_USD) : Number(row.bot);
+        const allowances: Record<string, number | null> = {
+          [BUILDER_BUCKET]: builderUsd !== builderDailyUsd ? microUsd(builderUsd) : null,
           "bot:*": null,
+          ...(isTeam ? { "decide:*": microUsd(Math.max(decideDailyUsd, TEAM_DAILY_USD)) } : {}),
         };
-        const sharedAllowances = { "bot:*": Number(row.bot) !== botDailyUsd ? microUsd(Number(row.bot)) : null };
+        const sharedAllowances = { "bot:*": botUsd !== botDailyUsd ? microUsd(botUsd) : null };
         if (this.local) await this.local.update(owner, { allowances, sharedAllowances }, sql);
         else await this.camelRun.endUserAllowances(owner, allowances, sharedAllowances);
-        await sql.query(`update credit_allowances set builder=$2, bot=$3, applied_at=$4, dirty=false, pool_version=1 where user_id=$1`,
-          [owner, microUsd(Number(row.builder)), microUsd(Number(row.bot)), now]);
-        await sql.query("update creators set limits_on=$2, limits_dirty=false where user_id=$1", [owner, row.active]);
+        if (row) {
+          await sql.query(`update credit_allowances set builder=$2, bot=$3, applied_at=$4, dirty=false, pool_version=1 where user_id=$1`,
+            [owner, microUsd(builderUsd), microUsd(botUsd), now]);
+          await sql.query("update creators set limits_on=$2, limits_dirty=false where user_id=$1", [owner, row.active]);
+        }
       });
     } catch (error) {
       // Another writer may have cleared our earlier mark while we waited for the allowance lock. Keep an ambiguous

@@ -559,7 +559,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
   // End-user credits keep every daily budget (src/app/credits.ts), configured in the background (startCredits).
-  const credits: EndUserCredits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, decideDailyUsd: config.camelRun.decideDailyUsd ?? 0.25, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined, creatorCovered: user => creators.covered(user), ...(config.localCredits ? { local: true } : {}) });
+  const credits: EndUserCredits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, decideDailyUsd: config.camelRun.decideDailyUsd ?? 0.25, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined, creatorCovered: user => creators.covered(user), team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.localCredits ? { local: true } : {}) });
   if (credits.isLocal && config.builderV2Tenant) credits.useV2Runtime(BUILDER_V2_RUNTIME, config.builderV2Tenant.apiKey, config.camelRun.fetch);
   const referrals = new Referrals({ db, credits, ownership, mode: config.referrals?.mode ?? "off",
     monthlyUsd: config.referrals?.monthlyUsd ?? DEFAULT_REFERRALS.monthlyUsd, team: config.ops?.mcpUsers ?? OPS_MCP_USERS,

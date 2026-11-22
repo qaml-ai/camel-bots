@@ -546,6 +546,65 @@ test("the v2 browser bridge starts a streaming reply and signals a failed run", 
   assert.deepEqual(events.at(-2)?.data.event, { type: "builder_run_failed", requestId });
 });
 
+test("the v2 browser bridge omits builder_run_failed on spend-limit stops and reports structured outcome", async () => {
+  const cases = [
+    { code: "spend_limit_exceeded", limit: "run", message: "Run spend limit exceeded" },
+    { code: "run_spend_limit_exceeded", limit: "run", message: "Run spend limit exceeded" },
+    { code: "insufficient_credits", limit: "credit", message: "Insufficient credits" },
+  ] as const;
+
+  for (const c of cases) {
+    const runId = `run_${c.code}`;
+    const requestId = `cm_${c.code}`;
+    const failedRun = {
+      id: runId, idempotencyKey: requestId, startedAt: 1000, status: "failed",
+      text: "", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0.2 },
+      error: { code: c.code, message: c.message },
+    };
+    const v2 = new BuilderV2(config, async input => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/runs/" + runId)) return Response.json(failedRun);
+      if (url.pathname.endsWith("/" + config.agentId)) return Response.json({ id: config.agentId, repoId: null, branch: "main", activeRunId: null, lastRun: failedRun });
+      assert.ok(url.pathname.endsWith("/events"));
+      if (url.searchParams.get("after") === "latest") return Response.json({ nextAfter: 5, events: [] });
+      return Response.json({ nextAfter: 6, events: [
+        { seq: 6, runId, type: "run_failed", createdAt: 1004, data: { error: { code: c.code, message: c.message } } },
+      ] });
+    });
+
+    // Live run_failed event: no builder_run_failed toast frame, structured spend_limit response outcome.
+    const live = await v2.events("5", 0);
+    assert.deepEqual(live.events.map(({ data }) => data.event?.type ?? data.type), ["snapshot", "response"]);
+    assert.deepEqual(live.events.at(-1)?.data, {
+      type: "response",
+      id: requestId,
+      outcome: { result: { stopped: "spend_limit", code: "spend_limit", limit: c.limit, error: c.message } },
+    });
+
+    // Initial snapshot (firstEvents) with lastRun failed for spend limit: no builder_run_failed frame either.
+    const initial = await v2.events(null, 0);
+    assert.deepEqual(initial.events.map(({ data }) => data.event?.type ?? data.type), ["snapshot", "response"]);
+    assert.equal(initial.events.at(-1)?.data.outcome?.result?.stopped, "spend_limit");
+    assert.equal(initial.events.at(-1)?.data.outcome?.result?.code, "spend_limit");
+    assert.equal(initial.events.at(-1)?.data.outcome?.result?.limit, c.limit);
+  }
+
+  // Initial snapshot with a generic run failure still emits builder_run_failed.
+  const genericRun = {
+    id: "run_generic", idempotencyKey: "cm_generic", startedAt: 1000, status: "failed",
+    text: "", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0.01 },
+    error: { code: "provider_error", message: "Upstream 500" },
+  };
+  const v2Generic = new BuilderV2(config, async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/" + config.agentId)) return Response.json({ id: config.agentId, repoId: null, branch: "main", activeRunId: null, lastRun: genericRun });
+    return Response.json({ nextAfter: 9, events: [] });
+  });
+  const genericInitial = await v2Generic.events(null, 0);
+  assert.deepEqual(genericInitial.events.map(({ data }) => data.event?.type ?? data.type), ["snapshot", "builder_run_failed", "response"]);
+  assert.deepEqual(genericInitial.events[1]?.data.event, { type: "builder_run_failed", requestId: "cm_generic" });
+});
+
 
 const eventsUrl = BUILDER_V2_CHAT_ORIGIN + "/v1/agents/" + config.agentId + "/events";
 const streamEncoder = new TextEncoder();
