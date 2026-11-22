@@ -181,7 +181,8 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
     auth: {} as never,
     credits,
     publicUrl: PUBLIC_URL,
-    v2Model: "azure/gpt-6.2-sol",
+    v2Model: "azure/gpt-6.1-terra",
+    thinking: "high",
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,
   });
@@ -204,7 +205,10 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   assert.equal(definitionsUpserted[0]!.slug, managerDefinitionKey(PUBLIC_URL));
   assert.deepEqual(definitionsUpserted[0]!.body.builtins, ["files", "human", "web_search", "web_fetch"]);
   assert.equal(definitionsUpserted[0]!.body.mcpServers[0].url, managerToolsUrl);
-  assert.equal(definitionsUpserted[0]!.body.model, "azure/gpt-6.2-sol");
+  assert.equal(definitionsUpserted[0]!.body.model, "azure/gpt-6.1-terra");
+  assert.equal(definitionsUpserted[0]!.body.thinking, undefined);
+  assert.equal(definitionsUpserted[0]!.body.thinkingLevel, undefined);
+  assert.equal(definitionsUpserted[0]!.body.reasoning, undefined);
 
   // Verified v2 manager agent bound directly to bot's CamelFS repoId and stored in bot_managers.v2_agent.
   assert.equal(agentsUpserted.length, 1);
@@ -312,7 +316,7 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   // Deploy 1: model A, with paidCredits (includes creditsNote).
   const deploy1 = new Builder({
     db, bots: {} as never, auth: {} as never, credits: { options: { allowances: { builder: 2, "bot:*": 1 } } } as never,
-    publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.2-sol",
+    publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.1-terra", thinking: "high",
     paidCredits: { applicationId: "123456789012345678" } as never,
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT, v2New: true,
@@ -322,8 +326,18 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   assert.equal(defCalls[0]!.slug, definitionKey(PUBLIC_URL));
   assert.match(defCalls[0]!.body.instructions, /work_on_bot/);
   assert.match(defCalls[0]!.body.instructions, /Credits are bought in Discord/);
+  assert.equal(defCalls[0]!.body.thinking, undefined);
+  assert.equal(defCalls[0]!.body.thinkingLevel, undefined);
+  assert.equal(defCalls[0]!.body.reasoning, undefined);
   assert.equal(agentCalls.length, 1);
   assert.equal(agentCalls[0]!.body.definition, definitionKey(PUBLIC_URL));
+  assert.equal(agentCalls[0]!.body.model, "azure/gpt-6.1-terra");
+
+  // Migrated v2 builder with empty setup ('') also syncs automatically on next ensureAgent!
+  await db.query("update builder_agents set setup = '' where owner = $1", [OWNER]);
+  await deploy1.ensureAgent(OWNER);
+  assert.equal(agentCalls.length, 2);
+  assert.equal(agentCalls[1]!.body.model, "azure/gpt-6.1-terra");
 
   // Deploy 2: model changed -> existing v2 agent is synced automatically on next ensureAgent!
   const deploy2 = new Builder({
@@ -336,6 +350,6 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   await deploy2.ensureAgent(OWNER);
   assert.equal(defCalls.length, 2);
   assert.equal(defCalls[1]!.body.model, "openai/gpt-5");
-  assert.equal(agentCalls.length, 2);
-  assert.equal(agentCalls[1]!.body.model, "openai/gpt-5");
+  assert.equal(agentCalls.length, 3);
+  assert.equal(agentCalls[2]!.body.model, "openai/gpt-5");
 });

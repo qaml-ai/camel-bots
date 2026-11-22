@@ -868,7 +868,7 @@ export class Builder {
         row = await this.prepareNewV2(owner, this.config.v2Tenant);
       } else if (row.runtime === "v2" && row.v2_agent) {
         const expectedSetup = this.v2BuilderDefinitionSpec().setup;
-        if (row.setup && row.setup.startsWith("v2:") && row.setup !== expectedSetup) {
+        if (row.setup !== expectedSetup) {
           row = await this.syncV2AgentDefinition(owner, this.config.v2Tenant, row);
         }
       }
@@ -881,11 +881,15 @@ export class Builder {
     try {
       const { slug, setup } = await this.ensureV2Definition(tenant);
       const { body } = this.v2BuilderDefinitionSpec();
-      await BuilderV2.upsertAgent(tenant, userAgentKey(this.config.publicUrl, owner), {
+      const payload = {
         definition: slug,
         ...body,
         toolIdentity: { subject: owner, context: { builder: "user" } },
-      }, this.config.camelRun.fetch);
+      };
+      const synced = await BuilderV2.upsertAgent(tenant, userAgentKey(this.config.publicUrl, owner), payload, this.config.camelRun.fetch);
+      if (row.v2_agent && synced.id !== row.v2_agent) {
+        await BuilderV2.upsertAgent(tenant, row.v2_agent, payload, this.config.camelRun.fetch);
+      }
       await this.config.db.query("update builder_agents set setup = $2, updated_at = now() where owner = $1 and runtime = 'v2'", [owner, setup]);
       return { ...row, setup };
     } catch (error) {

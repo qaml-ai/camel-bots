@@ -203,14 +203,14 @@ on `BUILDER_MODEL` at `BUILDER_THINKING` while a new camel-builder runs on `BUIL
 one `builderModel`, so `MANAGER_MODEL` and `MANAGER_THINKING` set the manager's definition alone:
 
 ```sh
-SHARED=1 TASKS=tournament MODEL=azure/gpt-6.2-sol \
+SHARED=1 TASKS=tournament MODEL=azure/gpt-6.1-terra \
   MANAGER_MODEL=openrouter/meta/muse-ember MANAGER_THINKING=high …
 ```
 
 **Production's builder.** A new camel-builder is a native v2 builder (`BUILDER_V2_NEW`, its own camelRun tenant and
-key) on `azure/gpt-6.2-sol` at camelRun's default reasoning for it (low), with no `BUILDER_THINKING`. The harness's
+key) on `azure/gpt-6.1-terra` at camelRun's default reasoning for it (low), with no `BUILDER_THINKING`. The harness's
 node creates the legacy v1 builder, as it always has: the eval tenant's key is refused by the v2 runtime (401), and
-the harness follows v1's agent API. So an Activity run uses `MODEL=azure/gpt-6.2-sol` with no `BUILDER_THINKING`:
+the harness follows v1's agent API. So an Activity run uses `MODEL=azure/gpt-6.1-terra` with no `BUILDER_THINKING`:
 the same model, prompt (`full`), guides and tools, on v1's runtime. Say so when reading its results.
 
 ### Variants

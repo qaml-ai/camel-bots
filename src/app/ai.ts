@@ -150,7 +150,7 @@ export interface AiOptions {
   /** How long a run may take (within an event's wall time): camelRun ends it then. */
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
-  /** The shared v2 tenant. When enabled, eligible live Azure Sol text calls use it. */
+  /** The shared v2 tenant. When enabled, eligible live Azure Terra text calls use it. */
   nativeTextApiKey?: string;
   /** Shared CamelRun v2 tenant for native v2 decisions/media calls. */
   v2Tenant?: BuilderV2Tenant;
@@ -200,7 +200,7 @@ export class AiCallStats {
 
 /** JSON mode: any object. */
 const ANY_OBJECT = { type: "object", additionalProperties: true } as const;
-const NATIVE_TEXT_MODEL = "azure/gpt-6.2-sol";
+const NATIVE_TEXT_MODEL = "azure/gpt-6.1-terra";
 type NativeTextRun = {
   text: string;
   output?: unknown;

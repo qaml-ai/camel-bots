@@ -176,9 +176,9 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 
 | Variable | Production | What |
 |---|---|---|
-| `BOT_MODEL` | `azure/gpt-6.2-sol` | Every bot's AI: `ctx.ai`, its agents, live and in previews. CamelRun defaults this model to low reasoning |
+| `BOT_MODEL` | `azure/gpt-6.1-terra` | Every bot's AI: `ctx.ai`, its agents, live and in previews. CamelRun defaults this model to low reasoning |
 | `BOT_MODEL_FALLBACK` | `azure/gpt-6-luna` | What `ctx.ai` retries on once when the bots' model fails a run for credit, a rate limit or a 5xx. Agents have no fallback |
-| `BUILDER_V2_MODEL` | `azure/gpt-6.2-sol` | Model for new native v2 builders. Defaults to `BUILDER_MODEL` when unset. CamelRun uses low reasoning for GPT-6.2 Sol |
+| `BUILDER_V2_MODEL` | `azure/gpt-6.1-terra` | Model for native v2 builders and bot managers. Defaults to `BUILDER_MODEL` when unset. CamelRun uses low reasoning for GPT-6.1 Terra |
 | `BUILDER_MODEL` | `openrouter/meta/muse-ember` | The legacy builder's and its workers' model |
 | `BUILDER_THINKING` | `high` | The legacy builder's and its workers' thinking level. Accepted values are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` |
 | `BUILDER_WEB` | unset (on) | camelRun's `web_search` and `web_fetch` for camel-builder (not its workers), and the prompt's line on them; `off` takes both out (a new definition revision, applied to live builders at once): the kill switch, set in `var.app_env` |
@@ -204,9 +204,9 @@ Camel Bots sets `BUILDER_V2_MODEL` when it creates a native v2 builder. An idle 
 builders and picks up builders after their v1 handoff. Legacy definitions keep their current model and thinking while
 v1 turns drain, including turns waiting for input.
 
-Deploy CamelRun's GPT-6.2 Sol support before applying these settings. To roll this model change back,
-restore `BOT_MODEL=openrouter/meta/muse-ember` and `BUILDER_V2_MODEL=openrouter/meta/muse-ember`, then update existing v2
-builders as they become idle.
+Deploy CamelRun's GPT-6.1 Terra support before applying these settings. To roll this model change back,
+restore `BOT_MODEL=azure/gpt-6.2-sol` and `BUILDER_V2_MODEL=azure/gpt-6.2-sol`, and existing v2
+builders, managers, and bot agents will pick up the model on their next turn.
 
 **Roll back** by the same steps with the old value: revert the PR, apply, roll. Between the apply and the roll nothing
 has changed in production, so a mistaken apply is undone by applying the previous value.

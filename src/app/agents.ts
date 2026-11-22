@@ -323,7 +323,7 @@ export class BotAgents {
     const instructions = extraInstructions ? `${baseInstructions}\n\n${extraInstructions}` : baseInstructions;
     return {
       instructions,
-      model: this.model || "azure/gpt-6.2-sol",
+      model: this.model || "azure/gpt-6.1-terra",
       spendLimitUsd: 0,
       builtins: v2Builtins,
       mcpServers: tools.length && this.options.publicUrl && this.options.v2Tenant ? [{
@@ -519,10 +519,16 @@ export class BotAgents {
   private async followModel(bot: string, manifest: BotManifest) {
     const { db } = this.options;
     const names = Object.keys(manifest.agents ?? {});
+    if (!names.length) return;
+    const v2 = Boolean(this.options.v2Agents && this.options.v2Tenant);
     const { rowCount } = await db.query(`
       select 1 from bot_agent_definitions where bot = $1 and name = any($2) and model is distinct from $3
-        and not (model_failed is not distinct from $3 and model_failed_at > now() - $4 * interval '1 millisecond') limit 1`,
-      [bot, names, this.model, FOLLOW_RETRY_MS]);
+        and not (model_failed is not distinct from $3 and model_failed_at > now() - $4 * interval '1 millisecond')
+      union all
+      select 1 from bot_agents a where $5 and a.bot = $1 and a.name = any($2) and a.agent_id like 'agt_%'
+        and not exists (select 1 from bot_agent_definitions d where d.bot = a.bot and d.name = a.name)
+      limit 1`,
+      [bot, names, this.model, FOLLOW_RETRY_MS, v2]);
     if (!rowCount) return;
     try {
       const profile = await db.query("select name from discord_bots where bot = $1", [bot]);
@@ -834,6 +840,7 @@ export class BotAgents {
       const version = await this.options.versions.releasedManifest(bot);
       return pickAgent(version?.manifest ?? {}, Object.keys(version?.manifest?.agents ?? {})[0] ?? null);
     });
+    await this.followModel(bot, manifest);
     const agentId = await this.agentFor(bot, name, SMOKE_KEY, manifest);
     const id = `smoke_${randomBytes(12).toString("hex")}`;
     try {

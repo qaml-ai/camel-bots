@@ -145,7 +145,7 @@ test("changing the native builder model leaves the legacy definition identical",
   const legacy = { model: "openrouter/meta/muse-ember", thinking: "high" } as const;
   const before = camelRun.bodies.length;
   await builder(legacy).definitionId();
-  await builder({ ...legacy, v2Model: "azure/gpt-6.2-sol" }).definitionId();
+  await builder({ ...legacy, v2Model: "azure/gpt-6.1-terra" }).definitionId();
   const [previous, current] = camelRun.bodies.slice(before);
   assert.deepEqual(current, previous);
   assert.equal(current.model, legacy.model);

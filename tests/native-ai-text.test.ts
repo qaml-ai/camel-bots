@@ -28,7 +28,7 @@ test("ctx.ai moves only eligible text to v2, meters it, and never replays failed
     return Response.json({ id: "run_fixture", status: "completed", text: "old", usage: { costUsd: 0.05 }, error: null });
   };
   const options = { db, url: "https://legacy.invalid", apiKey: "legacy-key", dailyUsd: 1,
-    nativeTextApiKey: "native-key", model: "azure/gpt-6.2-sol", fallbackModel: "azure/gpt-6-luna",
+    nativeTextApiKey: "native-key", model: "azure/gpt-6.1-terra", fallbackModel: "azure/gpt-6-luna",
     fetch: retryHandoffs(fetcher, { baseMs: 1 }) };
   const ai = new CamelRunAi(options);
   assert.deepEqual(await ai.run("bot", { messages: [
@@ -67,7 +67,7 @@ test("ctx.ai bounds a native request and its response body by the original deadl
   let sent = 0;
   const ai = new CamelRunAi({
     db, url: "https://legacy.invalid", apiKey: "legacy-key", dailyUsd: 1, nativeTextApiKey: "native-key",
-    model: "azure/gpt-6.2-sol", fallbackModel: "azure/gpt-6-luna",
+    model: "azure/gpt-6.1-terra", fallbackModel: "azure/gpt-6-luna",
     fetch: async input => {
       assert.ok(input instanceof Request);
       assert.equal(new URL(input.url).pathname, "/v2/runs/text");

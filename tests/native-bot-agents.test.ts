@@ -57,7 +57,7 @@ test("BotAgents with v2Agents skips v1 definitions and runs live turns, aborts, 
     node: "node-1",
     dailyUsd: 1,
     publicUrl: "https://bots.camelai.com",
-    model: "azure/gpt-6.2-sol",
+    model: "azure/gpt-6.1-terra",
     v2Tenant: { tenantId: "tnt_v2", apiKey: "cr_live_v2_key" },
     v2Agents: true,
   });
@@ -84,6 +84,10 @@ test("BotAgents with v2Agents skips v1 definitions and runs live turns, aborts, 
     "POST /v2/agents/agt_1234567890abcdef/runs",
   ]);
   assert.equal(calls[0]!.auth, "Bearer cr_live_v2_key");
+  assert.equal(calls[0]!.body.model, "azure/gpt-6.1-terra");
+  assert.equal(calls[0]!.body.thinking, undefined);
+  assert.equal(calls[0]!.body.thinkingLevel, undefined);
+  assert.equal(calls[0]!.body.reasoning, undefined);
   assert.deepEqual(calls[0]!.body.builtins, ["web_search", "web_fetch", "files"]);
   assert.equal(calls[0]!.body.mcpServers[0].url, "https://bots.camelai.com/agents/mcp/bot1");
   assert.deepEqual(calls[0]!.body.toolIdentity, { subject: "owner1", context: { bot: "bot1", agent: "helper", key: "conv-1" } });
@@ -91,10 +95,39 @@ test("BotAgents with v2Agents skips v1 definitions and runs live turns, aborts, 
   const { rows: stored } = await db.query("select agent_id from bot_agents where bot = 'bot1'");
   assert.equal(stored[0].agent_id, "agt_1234567890abcdef");
 
+  // 2b. Changing BOT_MODEL re-provisions existing v2 agents via followModel on next send.
+  const upgraded = new BotAgents({
+    db,
+    camelRun: { url: "https://legacy.invalid", apiKey: "legacy-key", fetch: fetcher },
+    versions,
+    node: "node-1",
+    dailyUsd: 1,
+    publicUrl: "https://bots.camelai.com",
+    model: "azure/gpt-6.1-terra-next",
+    v2Tenant: { tenantId: "tnt_v2", apiKey: "cr_live_v2_key" },
+    v2Agents: true,
+  });
+  const beforeUpgrade = calls.length;
+  await upgraded.send({
+    bot: "bot1",
+    event: { kind: "message", bot: "bot1", at: Date.now(), guild: "g1", channel: "c1", user: { id: "u1", name: "User" }, message: { id: "m2", content: "hi again" } } as any,
+    name: "helper",
+    key: "conv-1",
+    text: "Hello again!",
+    options: {},
+  });
+  assert.deepEqual(calls.slice(beforeUpgrade).map(c => `${c.method} ${c.path}`), [
+    `PUT /v2/agents/${agents.agentKey("bot1", "helper", "conv-1")}`,
+    "PUT /v2/agents/agt_1234567890abcdef/repo",
+    "POST /v2/agents/agt_1234567890abcdef/runs",
+  ]);
+  assert.equal(calls[beforeUpgrade]!.body.model, "azure/gpt-6.1-terra-next");
+
   // 3. Stop and reset route through v2 abort and delete.
+  const beforeStop = calls.length;
   await agents.stop("bot1", "helper", "conv-1");
   await agents.reset("bot1", "helper", "conv-1");
-  assert.deepEqual(calls.slice(3).map(c => `${c.method} ${c.path}`), [
+  assert.deepEqual(calls.slice(beforeStop).map(c => `${c.method} ${c.path}`), [
     "POST /v2/agents/agt_1234567890abcdef/abort",
     "DELETE /v2/agents/agt_1234567890abcdef",
   ]);
