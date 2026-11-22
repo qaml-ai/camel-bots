@@ -907,22 +907,29 @@ export class LocalEndUserCredits {
       const settings = await this.settings(sql);
       const left = await room(sql, this.tenant, user, settings, bucket, day);
       const covered = Math.min(raw, left.allowanceLeft);
-      const charged = marked(raw - covered, settings.markupBps);
+      const uncovered = raw - covered;
+      const charged = marked(uncovered, settings.markupBps);
+      const paid = Math.min(charged, Math.max(0, left.paidRoom));
+      const paidRaw = paid >= charged
+        ? uncovered
+        : Number(BigInt(paid) * 10_000n / BigInt(10_000 + settings.markupBps));
+      const writtenOff = Math.max(0, uncovered - paidRaw);
       await sql.query(`
         insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
-        values ($1, $2, $3, $4, $5, $6, 0)
+        values ($1, $2, $3, $4, $5, $6, $7)
         on conflict (tenant, end_user, day, bucket) do update set
           allowance_spent = end_user_days.allowance_spent + excluded.allowance_spent,
-          paid_spent = end_user_days.paid_spent + excluded.paid_spent`,
-      [this.tenant, endUser, day, bucket, covered, charged]);
+          paid_spent = end_user_days.paid_spent + excluded.paid_spent,
+          written_off = end_user_days.written_off + excluded.written_off`,
+      [this.tenant, endUser, day, bucket, covered, paid, writtenOff]);
       await appendEntry(sql, {
         tenant: this.tenant,
         endUser,
         kind: "usage",
-        amount: -charged,
+        amount: paid > 0 ? -paid : 0,
         raw,
         allowance: covered,
-        writtenOff: 0,
+        writtenOff,
         bucket,
         key,
         metadata: { ...metadata, day, ...(settings.markupBps ? { markupBps: settings.markupBps } : {}) },

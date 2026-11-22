@@ -121,3 +121,146 @@ test("local credits: configure, shared bot pool, markup, lots, expiry, remaining
   const usage = await credits.usage(owner, { from: now - 3_600_000, to: now + 3_600_000, step: "hour" });
   assert.ok(usage.rows.length >= 1);
 });
+
+test("local credits: debit never pushes free-tier balance negative and accumulates written_off", async () => {
+  const credits = makeCredits();
+  await credits.configure();
+
+  const owner = "local-free-overshoot";
+  const now = Date.now();
+  const bucket = botBucket("b-free");
+
+  // Free user (balance 0, $0.45 shared bot allowance) overshoots with a $0.60 raw turn.
+  await credits.debit(owner, bucket, 0.6, "turn:free:1", { call: "response" }, now);
+
+  const afterFirst = await credits.get(owner, [bucket]);
+  assert.equal(afterFirst.balance, 0);
+  const dayFirst = afterFirst.today.buckets.find(b => b.bucket === bucket);
+  assert.ok(dayFirst);
+  assert.equal(dayFirst.allowanceSpent, microUsd(0.45));
+  assert.equal(dayFirst.paidSpent, 0);
+  assert.equal(dayFirst.writtenOff, microUsd(0.15));
+
+  // Second overshoot on the same UTC day accumulates written_off (exercises ON CONFLICT DO UPDATE).
+  await credits.debit(owner, bucket, 0.1, "turn:free:2", { call: "response" }, now);
+
+  const afterSecond = await credits.get(owner, [bucket]);
+  assert.equal(afterSecond.balance, 0);
+  const daySecond = afterSecond.today.buckets.find(b => b.bucket === bucket);
+  assert.ok(daySecond);
+  assert.equal(daySecond.allowanceSpent, microUsd(0.45));
+  assert.equal(daySecond.paidSpent, 0);
+  assert.equal(daySecond.writtenOff, microUsd(0.25));
+
+  const ledger = await credits.local!.ledger(owner, { kinds: ["usage"], limit: 10 });
+  assert.equal(ledger.entries.length, 2);
+  assert.equal(ledger.entries[0].amount, 0);
+  assert.equal(ledger.entries[0].balanceAfter, 0);
+  assert.equal(ledger.entries[0].writtenOff, microUsd(0.1));
+  assert.equal(ledger.entries[1].amount, 0);
+  assert.equal(ledger.entries[1].balanceAfter, 0);
+  assert.equal(ledger.entries[1].writtenOff, microUsd(0.15));
+
+  const days = await credits.days(owner);
+  assert.equal(days.days[0].freeRaw, microUsd(0.45));
+  assert.equal(days.days[0].paidCharged, 0);
+  assert.equal(days.days[0].writtenOff, microUsd(0.25));
+
+  const usage = await credits.usage(owner, { from: now - 3_600_000, to: now + 3_600_000, step: "hour" });
+  assert.equal(usage.rows.length, 1);
+  assert.equal(usage.rows[0].paid, 0);
+  assert.equal(usage.rows[0].writtenOff, microUsd(0.25));
+});
+
+test("local credits: paid user overshoot floors balance at 0, consumes only available lot, and writes off raw remainder", async () => {
+  const credits = makeCredits();
+  await credits.configure();
+
+  const owner = "local-paid-overshoot";
+  const now = Date.now();
+  const bucket = botBucket("b-paid");
+  const expAt = now + 86_400_000;
+
+  // Grant $0.05 (50,000 charged micros) as an expiring lot.
+  await credits.grant(owner, { amount: microUsd(0.05), key: "grant:small-lot", expiresAt: expAt });
+
+  // Debit $0.65 raw: $0.45 covered by free allowance, $0.20 raw uncovered ($0.35 charged at +75% markup).
+  // Only $0.05 charged is available -> balance drops to 0, lot consumed by $0.05, remainder written off in raw micro-USD.
+  await credits.debit(owner, bucket, 0.65, "turn:paid:1", { call: "response" }, now);
+
+  const expectedPaidRaw = Math.floor((microUsd(0.05) * 10_000) / 17_500); // 28_571
+  const expectedWrittenOff = microUsd(0.2) - expectedPaidRaw; // 171_429
+
+  const user = await credits.get(owner, [bucket]);
+  assert.equal(user.balance, 0);
+  const bDay = user.today.buckets.find(b => b.bucket === bucket);
+  assert.ok(bDay);
+  assert.equal(bDay.allowanceSpent, microUsd(0.45));
+  assert.equal(bDay.paidSpent, microUsd(0.05));
+  assert.equal(bDay.writtenOff, expectedWrittenOff);
+
+  const { rows: lots } = await db.query(
+    "select amount, remaining from end_user_lots where end_user = $1",
+    [owner],
+  );
+  assert.equal(lots.length, 1);
+  assert.equal(Number(lots[0].amount), microUsd(0.05));
+  assert.equal(Number(lots[0].remaining), 0);
+
+  const ledger = await credits.local!.ledger(owner, { kinds: ["usage"], limit: 5 });
+  assert.equal(ledger.entries.length, 1);
+  assert.equal(ledger.entries[0].amount, -microUsd(0.05));
+  assert.equal(ledger.entries[0].balanceAfter, 0);
+  assert.equal(ledger.entries[0].raw, microUsd(0.65));
+  assert.equal(ledger.entries[0].allowance, microUsd(0.45));
+  assert.equal(ledger.entries[0].writtenOff, expectedWrittenOff);
+});
+
+test("local credits: decide:* bucket never debits paid balance and dailyLimit caps paid spend", async () => {
+  const credits = makeCredits();
+  await credits.configure();
+
+  const owner = "local-decide-and-limit";
+  const now = Date.now();
+  const expAt = now + 86_400_000;
+
+  // Give the user $1.00 paid credit in an expiring lot.
+  await credits.grant(owner, { amount: microUsd(1.0), key: "grant:decide-lot", expiresAt: expAt });
+
+  // decide:* has $0.25 free allowance and bucketLimit = 0 -> overshoot must NOT touch paid balance or lots.
+  const decide = decideBucket("b-dec");
+  await credits.debit(owner, decide, 0.4, "turn:decide:1", { call: "decision" }, now);
+
+  const afterDecide = await credits.get(owner, [decide]);
+  assert.equal(afterDecide.balance, microUsd(1.0));
+  const decideDay = afterDecide.today.buckets.find(b => b.bucket === decide);
+  assert.ok(decideDay);
+  assert.equal(decideDay.allowanceSpent, microUsd(0.25));
+  assert.equal(decideDay.paidSpent, 0);
+  assert.equal(decideDay.writtenOff, microUsd(0.15));
+
+  const { rows: lotsAfterDecide } = await db.query(
+    "select remaining from end_user_lots where end_user = $1",
+    [owner],
+  );
+  assert.equal(Number(lotsAfterDecide[0].remaining), microUsd(1.0));
+
+  // Set per-user dailyLimit = $0.10 charged: overshoot on builder must cap paid spend at $0.10.
+  await credits.local!.update(owner, { dailyLimit: microUsd(0.1) });
+  // Builder allowance is $0.60; debit $0.80 raw -> $0.20 raw uncovered ($0.35 charged), capped at $0.10 paid.
+  await credits.debit(owner, BUILDER_BUCKET, 0.8, "turn:builder:limit", { call: "response" }, now);
+
+  const afterLimit = await credits.get(owner, [BUILDER_BUCKET]);
+  assert.equal(afterLimit.balance, microUsd(0.9));
+  const builderDay = afterLimit.today.buckets.find(b => b.bucket === BUILDER_BUCKET);
+  assert.ok(builderDay);
+  assert.equal(builderDay.allowanceSpent, microUsd(0.6));
+  assert.equal(builderDay.paidSpent, microUsd(0.1));
+  assert.equal(builderDay.writtenOff, microUsd(0.2) - Math.floor((microUsd(0.1) * 10_000) / 17_500));
+
+  // Explicit negative adjustment still works as intended, and subsequent debits do not push it further negative.
+  const adj = await credits.local!.post(owner, { kind: "adjustment", amount: -microUsd(1.0), key: "adj:neg" });
+  assert.equal(adj.entry.balanceAfter, -microUsd(0.1));
+  await credits.debit(owner, BUILDER_BUCKET, 0.05, "turn:builder:after-neg", { call: "response" }, now);
+  assert.equal((await credits.get(owner)).balance, -microUsd(0.1));
+});
