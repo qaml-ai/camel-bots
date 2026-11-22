@@ -29,6 +29,7 @@ import { useLive } from "../../bot/dashboard/use-live";
 import { usePending, useRelease } from "../../bot/use-publish";
 import { buildInChat } from "../chat/chat-store";
 import { ActivityPanel } from "./activity";
+import type { Setup } from "./page/in-discord/logic";
 import { PageTab } from "./page/page-tab";
 import { ChannelsPanel } from "./channels";
 import { BotProblems } from "./problems";
@@ -58,7 +59,8 @@ export function DiscordBotPage({ botId }: { botId: string }) {
   const { t: translateMessage } = useMessageTranslation();
   const bot = useBot(botId);
   const navigate = useNavigate();
-  if (bot.isError) {
+  // Keep the open setup sheet during a transient background check. Access errors still close the page.
+  if (bot.isError && (!bot.data || (bot.error instanceof ApiError && bot.error.status < 500))) {
     const missing = bot.error instanceof ApiError && bot.error.status === 404;
     return (
       <div className="grid min-h-dvh place-items-center p-6 text-center">
@@ -84,10 +86,10 @@ export function DiscordBotPage({ botId }: { botId: string }) {
         </div>
       </div>
     );
-  return <Page key={bot.data.id} bot={bot.data} />;
+  return <Page key={bot.data.id} bot={bot.data} loaded={!bot.isPlaceholderData} />;
 }
 
-function Page({ bot }: { bot: Bot }) {
+function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
   const { t: translateMessage } = useMessageTranslation();
   const { t, locale } = useI18n();
   useLive(bot.id);
@@ -113,16 +115,23 @@ function Page({ bot }: { bot: Bot }) {
     void navigate({ to: "/", replace: true });
   }, [search.ask, bot.id, bot.name, navigate]);
   const [switching, setSwitching] = useState(false);
+  const [setup, setSetup] = useState<Setup | null>(null);
   const [section, setSection] = useState<Section>(search.tab ? sectionOf(search.tab) : "activity");
   // A link to another tab followed while this page is open (`?tab=editors`) switches to it too.
   useEffect(() => {
-    if (search.tab) setSection(sectionOf(search.tab));
-  }, [search.tab]);
+    if (search.setup) setSection("dashboard");
+    else if (search.tab) setSection(sectionOf(search.tab));
+  }, [search.tab, search.setup]);
+  const setupLink = useCallback((hasPages: boolean) => {
+    if (hasPages && bot.app && !collaborates(bot)) setSetup({});
+    void navigate({ search: prev => ({ ...prev, tab: "dashboard", setup: undefined }), replace: true });
+  }, [bot, navigate]);
   // A press on a tab that leaves the one the address names takes `tab` out of the address in the same step (no new
   // history entry). Left in, a link to that tab again (Channels' "Open Share") would lead to the address the
   // page is already at, and nothing would happen.
   const press = (next: Section) => {
     setSection(next);
+    setSetup(null);
     if (search.tab && sectionOf(search.tab) !== next) void navigate({ search: (prev) => ({ ...prev, tab: undefined }), replace: true });
   };
   // Its editors (the Editors tab's list): the tab counts them once anyone besides its owner has access.
@@ -252,8 +261,8 @@ function Page({ bot }: { bot: Bot }) {
               bot={bot}
               // Its link card's "Open Share": the row that turns the link on.
               onUse={bot.banned ? undefined : showShare}
-              // Its Activity card's client secret step: the Settings tab's row.
-              onSecret={() => press("settings")}
+              setup={setup} onSetup={setSetup} sharedActivity={me?.sharedActivity}
+              setupLink={loaded && search.setup === "discord" ? setupLink : undefined}
             />
           </TabsContent>
           <TabsContent value="channels">

@@ -783,7 +783,6 @@ function SecretRequestCard({ part }: CardProps) {
   const id = secretRequestId(input?.detail.url);
   const request = useQuery({ queryKey: ["builder", "secret-requests", id], queryFn: () => api.secretRequest(id!), enabled: !!id, retry: false });
   const [saved, setSaved] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const outcome = inputOutcome(part);
   const data = part.result?.data as { done?: boolean; app?: { name?: string } } | undefined;
@@ -818,24 +817,18 @@ function SecretRequestCard({ part }: CardProps) {
           oauthPortalUrl={asked.oauthPortalUrl}
           installRedirectUri={asked.installRedirectUri}
           busy={busy}
-          submitLabel="Save"
           onSecret={async (secret) => {
             setBusy(true);
-            setProblem(null);
             try {
               const answer = await api.submitSecretRequest(asked.id, secret);
               storeApp(client, answer.app);
               setSaved(true);
-            } catch (error) {
-              setProblem(errorText(error));
-              throw error;
             } finally {
               setBusy(false);
             }
           }}
         />
       ) : null}
-      {problem ? <p role="alert" className="text-sm text-dc-red-text">{problem}</p> : null}
     </Embed>
   );
 }

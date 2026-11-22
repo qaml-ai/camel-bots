@@ -1,0 +1,29 @@
+import { ChevronRight } from "lucide-react";
+import type { Bot } from "@/api/types";
+import { Markdown } from "@/components/markdown";
+import { useI18n } from "@/i18n";
+import { mapping, portal, redirectUri, type OwnApp, type Setup, type Step } from "./logic";
+import { External, Tick, Window } from "./parts";
+
+export function SetupDetails({ bot, app, owner, onStep, onClose }: {
+  bot: Bot; app: OwnApp; owner: boolean; onStep: (setup: Setup) => void; onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const rows: [Step, string, string][] = [
+    [1, t("camelBots' link"), mapping], [2, t("Activities"), t("On")],
+    [3, t("Redirect"), app.activity?.redirect === "ours" ? redirectUri.replace("https://", "") : app.activity?.redirect === "other" ? t("Different redirect") : app.activity?.redirect === "none" ? t("None") : t("Unknown")],
+    [3, t("Client Secret"), t("Saved. Discord accepted it.")], [4, t("Opened in Discord"), t("It opened once, so it works.")],
+  ];
+  return <Window bot={bot} title={t("Setup details")} description={owner
+    ? t("How {bot}'s dashboard opens in Discord, as {App}. Press a row to see its step again.", { bot: bot.name, App: app.name })
+    : t("How {bot}'s dashboard opens in Discord, as {App}.", { bot: bot.name, App: app.name })} onClose={onClose}
+    footer={<><External href={portal(app.id)} tone="tile">{t("Open Developer Portal")}</External><button className="btn blurple" onClick={onClose}>{t("Done")}</button></>}>
+    <div className="dl">{rows.map(([step, label, value], i) => <div className="dl-entry" key={label}>
+      <button type="button" className="dl-row" disabled={!owner} onClick={() => onStep({ step })}><Tick /><span className="k">{label}</span><span className="v">{value}</span>
+        {owner && <ChevronRight className="go" size={16} />}</button>
+      {owner && i === 3 && <button type="button" className="replace" onClick={() => onStep({ step, replace: true })}>{t("Replace")}</button>}
+    </div>)}</div>
+    <div className="dnote"><p>{t("The same Client Secret makes Add to Discord one screen. Removing it in Settings stops this too.")}</p>
+      <p><Markdown text={t("To turn it off, turn off **Enable Activities** in the Developer Portal.")} /></p></div>
+  </Window>;
+}

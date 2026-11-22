@@ -562,8 +562,7 @@ export function seedState(scenario: string | null): MockState {
       : { blocked: [], unheard: [{ guildId: GUILDS[1].id, channelId: "920000000000000003", channelName: "off-topic", lastAt: new Date(now - 5 * MIN).toISOString() }], voice: [] };
     add(nimbus);
   }
-  // `?mock=activity`: juniper, on its own app, with a page. `&mockActivity=todo|some|done` (load() below) says how far its
-  // owner got with "Show {bot}'s dashboard in Discord" (nothing; Activities on and a secret, never opened; all three).
+  // The activity scenario includes mochi on camelBot and juniper on its own app.
   if (scenario === "activity") {
     add(seedOwnApp(
       now,
@@ -669,15 +668,15 @@ export function load(): MockState {
     state.creatorStatus = "offer"; delete state.creator;
     state.announcement = { id: CREATOR_ANNOUNCEMENT, actions: [] }; save(state);
   }
-  // `?mockActivity=todo|some|done`: juniper's "Show {bot}'s dashboard in Discord" checklist (`?mock=activity`).
-  const progress = params.get("mockActivity");
-  const botApp = progress ? state.bots.find((entry) => entry.bot.id === "bot_juniper")?.bot.app : undefined;
-  if (botApp) {
-    const on = progress === "some" || progress === "done";
-    const app = state.apps.find(entry => entry.app.id === botApp.id);
-    if (app) app.app.clientSecret = on;
-    botApp.oneScreenInstall = on;
-    botApp.activity = { on, redirect: on ? "ours" : "none", clientSecret: on, seen: progress === "done" };
+  // Activity setup fixtures. "secret" is a secret saved earlier for one-screen installs.
+  if (params.get("mock") === "activity") {
+    const progress = params.get("mockActivity") ?? "todo";
+    const botApp = state.bots.find(entry => entry.bot.id === "bot_juniper")!.bot.app!;
+    const complete = progress === "some" || progress === "done";
+    const clientSecret = complete || progress === "secret";
+    state.apps.find(entry => entry.app.id === botApp.id)!.app.clientSecret = clientSecret;
+    botApp.oneScreenInstall = clientSecret;
+    botApp.activity = { on: complete || progress === "on", redirect: complete ? "ours" : "none", clientSecret, seen: progress === "done" };
     save(state);
   }
   // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them

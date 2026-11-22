@@ -649,18 +649,45 @@ too, so the two look the same. The open page is React state, not the address.
 - Switch bot sits where the server menu would. A tree newer than the shell asks the person to close it and open it
   again (web/src/pages/discord/bot/page/render.tsx:157).
 
-**D10. Own apps.** The Dashboard tab's "Show it in Discord" card (web/src/pages/discord/bot/page/activity-card.tsx:15)
-lists the owner's portal steps. Each is ticked from what we can see, `bot.app.activity` (src/api/apps.ts:39):
-1. Turn on Activities: `on`, from the entry point command.
-2. Point it at camelBots: the URL mapping `/` → `bots.camelai.com/activity`, and the OAuth2 redirect
-   `https://127.0.0.1`. `seen` ticks it once a session has started (`activity_seen_at`).
-3. Give camelBots the app's client secret: `clientSecret`.
+**D10. Setting it up (redesigned 2026-11-22).** The first card, built in #879, listed every portal step at once and
+sent the client secret to the Settings tab. In the live test the owner couldn't find where the secret goes (they
+opened the bot's Secrets form), mixed up Client ID and Client Secret, and didn't know what was being set up. So it is
+now one card plus a focused window, with progressive disclosure: only the next step shows, and details are a layer
+deeper. The code is web/src/pages/discord/bot/page/in-discord/.
 
-The API also sends `redirect` from the app's last known OAuth2 redirects. `ours` means the install callback is there,
-`other` means another redirect is there, and `none` means the list was empty. Until Discord shows the list it is null.
-The app refresh, the five-minute app check and the install redirect check record it.
+- **The card** is second on the Dashboard tab, under the bot's link, whenever the bot has a page. It shows a picture
+  of Discord built from the bot's real names (the App Launcher listing the app, then the dashboard opening), one line
+  saying what this is, and **Set it up**. Halfway through it says what's next ("2 of 4 done. Next, add the Client
+  Secret."). Once done, it shrinks to two rows (from the App Launcher; from a button the bot posts, with **Add an Open
+  button**, which asks camel-builder), the unverified-app note folded behind More, and Setup details (a dialog).
+- **Shared-app bots** get the same picture with camelBot and nothing to set up, while `me.sharedActivity` is true
+  (Camel's app has Activities on; on since 2026-11-22). After the owner tries it or asks for a button, the card
+  settles to the rows (remembered in the browser).
+- **The window** shows one portal page per step, each with a drawn sketch of that page (lettered rings on the exact
+  control), a button to that exact page, the value to copy, and a live check where we can check. The order is the
+  portal's: **Enable Activities stays locked until a URL mapping is saved**.
+  1. URL Mappings: `/` → `bots.camelai.com/activity`. We can't see it; the browser remembers the owner did it, and
+     `seen` checks it.
+  2. Activities → Settings: Enable Activities (Discord asks to create the Launch command: Confirm, then Save
+     Changes), and tick iOS and Android. `on`, from the entry point command. **Check now**, and coming back to the
+     tab, call POST /api/apps/{id}/refresh, which reads the app's commands at once.
+  3. OAuth2: one redirect, and the Client Secret pasted right in the window. We ask for our install callback rather
+     than `https://127.0.0.1`: Discord needs any one redirect for the Activity, and the secret also makes Add to
+     Discord one screen, which needs ours. `redirect` (below) folds that line once Discord shows it. The browser
+     catches a pasted Client ID (all digits) or bot token and never sends it; Discord checks the secret on paste.
+     When camelBots already has the secret, this half starts ticked.
+  4. Open it once in Discord, in a server under 25 members (the app's server list carries Discord's member counts,
+     and the smallest one under 25 is offered). The window polls `seen` and says "It works".
+- **The link in Discord.** An owner or editor who presses an Activity button while Activities are off gets a link to
+  `/bots/<id>?tab=dashboard&setup=discord`, which opens the window at the first step not done (editors see the card:
+  only the owner can save the secret).
+- **Settings.** The "Add to Discord in one screen" row keeps its form, with the same secret box, and says the secret
+  also opens the dashboard in Discord. Turning it off asks first while Activities are set up.
 
-Then the note on unverified apps (above). Shared-app bots get no card.
+`bot.app.activity` is `{ on, redirect, clientSecret, seen }` (src/api/apps.ts `activityChecklist`). `redirect` comes
+from the app's last known OAuth2 redirects: `ours` means the install callback is there, `other` means another redirect
+is there, and `none` means the list was empty. Until Discord shows the list it is null. The app refresh, the
+five-minute app check and the install redirect check record it.
 
 **D11. No new live updates.** The shell refetches the way the web does: after a call, and with the 5 second stale
 time. A page with `refresh: "live"` (the default) refetches its data every 15 seconds while it is visible

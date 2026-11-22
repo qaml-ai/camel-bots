@@ -279,6 +279,7 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
  * optional, and its steps on Discord's developer site stay behind Set it up.
  */
 function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
+  const [confirm, setConfirm] = useState(false);
   const { t } = useI18n();
   const client = useQueryClient();
   const save = useMutation({
@@ -290,15 +291,20 @@ function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
       toast.success(fresh.clientSecret ? translateText("Add to Discord is one screen for {value1} now", { value1: String(app.name) }) : translateText("{value1}'s client secret is removed", { value1: String(app.name) }));
     },
   });
+  const hint = t("The same secret lets {bot}'s dashboard open inside Discord.", { bot: bot.name });
   if (app.clientSecret)
     return (
-      <Row title={t("Add to Discord in one screen")} hint={`On: Discord's own screen picks the server, then you pick the channel here for ${bot.name}.`} error={save.isError ? errorText(save.error) : null}>
-        <Button variant="grey" className={small} disabled={save.isPending} onClick={() => save.mutate(null)}>
+      <Row title={t("Add to Discord in one screen")} hint={<>{t("On: Discord's own screen picks the server, then you pick the channel here for {bot}.", { bot: bot.name })} {hint}</>} error={save.isError ? errorText(save.error) : null}>
+        <Button variant="grey" className={small} disabled={save.isPending} onClick={() => bot.app?.activity?.on || bot.app?.activity?.seen ? setConfirm(true) : save.mutate(null)}>
            <T source={"Turn off"} /></Button>
+        <AlertDialog open={confirm} onOpenChange={setConfirm}><AlertDialogContent className="border-input bg-popover">
+          <AlertDialogHeader><AlertDialogTitle>{t("Turn off")}</AlertDialogTitle><AlertDialogDescription>{t("Turning this off also stops {bot}'s dashboard opening in Discord.", { bot: bot.name })}</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>{t("Keep it")}</AlertDialogCancel><Button variant="danger" onClick={() => { setConfirm(false); save.mutate(null); }}>{t("Turn off")}</Button></AlertDialogFooter>
+        </AlertDialogContent></AlertDialog>
       </Row>
     );
   return (
-    <Row column title={t("Add to Discord in one screen")} hint="Optional. Without it, Add to Discord still works: you pick the channel here." error={save.isError ? errorText(save.error) : null}>
+    <Row column title={t("Add to Discord in one screen")} hint={<>{t("Optional. Without it, Add to Discord still works: you pick the channel here.")} {hint}</>}>
       <Collapsible>
         <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
            <T source={"Set it up"} /><span className="sr-only">  <T source={"(Add to Discord in one screen)"} /></span>

@@ -173,6 +173,7 @@ const create = createRoute({
 });
 
 const botSearch = z.object({
+  setup: z.enum(["discord"]).optional().catch(undefined),
   /** Back from installing the app in a server (`installed=1&guildId=…`): "Add to Discord" opens on it, to pick the channel. */
   installed: z.string().optional(),
   /** With `installed`: the server's system channel (Discord's token response), a channel to suggest. */

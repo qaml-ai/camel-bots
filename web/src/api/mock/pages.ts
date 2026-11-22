@@ -170,8 +170,23 @@ const FOLLOW_UPS: PageTree = {
   ] },
 };
 
+// The activity fixture uses real page rows for the preview and for the pages they open.
+let activityExamples = false;
+export function setActivityExamplePages(enabled: boolean) { activityExamples = enabled; }
+const memberGiveaways: PageTree = {
+  ...SETTINGS_ONLY, id: "giveaways", title: { lit: "Giveaways" }, access: "member", sourceHash: "mock-member-giveaways",
+  root: { t: "Page", p: { title: { lit: "Giveaways" } }, c: [{ t: "Text", p: {}, c: [{ lit: "No giveaways yet." }] }] },
+};
+
 /** The pages a bot has: its live ones, or (`preview`) its draft's. */
 function pagesOf(bot: string, preview = false): Array<{ id: string; title: string; tree: PageTree }> {
+  if (activityExamples && (bot === "bot_juniper" || bot === "bot_mochi")) {
+    return [
+      { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
+      ...(bot === "bot_mochi" ? [{ id: "giveaways", title: "Giveaways", tree: memberGiveaways }] : []),
+      { id: "settings", title: "Settings", tree: SETTINGS_ONLY },
+    ];
+  }
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   const kit = kitPages();
   const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : kit === "kit3" ? [GIVEAWAYS_TREE, ...KIT3_TREES]

@@ -6,10 +6,10 @@ test("the client secret page: the redirect to add, the secret checked, then save
   await expect(page.getByRole("heading", { name: /'s client secret$/ })).toBeVisible();
   await expect(page.getByText("/auth/install/callback")).toBeVisible();
   await expect(page.getByRole("link", { name: /page on Discord's developer site/ })).toHaveAttribute("href", /\/oauth2$/);
-  const field = page.getByRole("textbox", { name: "Client secret" });
-  await field.fill("a-wrong-secret-0123456789");
+  const field = page.getByLabel(/'s Client Secret$/);
+  await field.fill("wrong-secret-0123456789");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Discord didn't accept that client secret");
+  await expect(page.getByRole("alert")).toContainText("Discord didn't accept that secret");
   await field.fill("the-right-secret-0123456789");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("camel-builder never saw it");
