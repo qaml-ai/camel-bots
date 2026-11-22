@@ -757,7 +757,10 @@ export const ServerProfile = z.object({
   servers: z.array(ServerIdentity).describe("Each server it's in on the camel app"),
 }).meta({ id: "ServerProfile" });
 
-export const AppGuild = z.object({ id: snowflake, name: z.string() }).meta({ id: "AppGuild" });
+export const AppGuild = z.object({
+  id: snowflake, name: z.string(),
+  memberCount: z.number().int().optional().describe("About how many members it has, as Discord counts them (absent when Discord didn't say)"),
+}).meta({ id: "AppGuild" });
 export const SetBotApp = z.object({ appId: snowflake.nullable().describe("null: back to the shared camel app") }).meta({ id: "SetBotApp" });
 
 export const TokenRequest = z.object({

@@ -1177,11 +1177,12 @@ export class DiscordApps {
   }
 
   /** The servers the app's bot is in, as Discord says now (up to 200). */
-  async botGuilds(owner: string, applicationId: Snowflake): Promise<Array<{ id: Snowflake; name: string }>> {
+  async botGuilds(owner: string, applicationId: Snowflake): Promise<Array<{ id: Snowflake; name: string; memberCount?: number }>> {
     const { rest } = await this.#ownedClient(owner, applicationId);
     try {
-      const guilds = await rest.get<Array<{ id: Snowflake; name: string }>>("/users/@me/guilds", { query: { limit: 200 } });
-      return guilds.map((guild) => ({ id: guild.id, name: guild.name }));
+      // With Discord's approximate member counts: an Activity on an unverified app opens only in servers under 25.
+      const guilds = await rest.get<Array<{ id: Snowflake; name: string; approximate_member_count?: number }>>("/users/@me/guilds", { query: { limit: 200, with_counts: true } });
+      return guilds.map((guild) => ({ id: guild.id, name: guild.name, ...(typeof guild.approximate_member_count === "number" ? { memberCount: guild.approximate_member_count } : {}) }));
     } catch (error) {
       throw new AppError("discord", 502, discordFailure("Discord couldn't list the bot's servers", error, applicationId));
     }

@@ -767,7 +767,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The servers the app's bot is in */
+        /** The servers the app's bot is in, with about how many members each has */
         get: operations["getApiAppsBy_appIdGuilds"];
         put?: never;
         post?: never;
@@ -4498,6 +4498,8 @@ export interface components {
         AppGuild: {
             id: string;
             name: string;
+            /** @description About how many members it has, as Discord counts them (absent when Discord didn't say) */
+            memberCount?: number;
         };
         SetBotApp: {
             /** @description null: back to the shared camel app */

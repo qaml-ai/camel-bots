@@ -813,7 +813,7 @@ export const appCheckSchema = z.object({
 });
 export type AppCheck = z.infer<typeof appCheckSchema>;
 
-export const appGuildSchema = z.object({ id: z.string(), name: z.string() });
+export const appGuildSchema = z.object({ id: z.string(), name: z.string(), memberCount: z.number().int().optional() });
 export type AppGuild = z.infer<typeof appGuildSchema>;
 
 /** A change to what Discord shows. Images are data: URIs; null removes one. */

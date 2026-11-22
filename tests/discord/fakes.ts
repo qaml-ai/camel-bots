@@ -264,7 +264,7 @@ export interface FakeApp {
   /** Its global commands, as Discord keeps them. */
   commands: any[];
   /** Guilds the bot is in. */
-  guilds: Array<{ id: string; name: string }>;
+  guilds: Array<{ id: string; name: string; approximate_member_count?: number }>;
   /** Its OAuth2 redirects, which only its owner can change (in the portal): a PATCH ignores them, as Discord does. */
   redirects?: string[];
   /**

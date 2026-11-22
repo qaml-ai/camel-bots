@@ -1193,6 +1193,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(discord.requests.slice(before).find(request => request.path === `/guilds/${GUILD}/channels`)!.headers.authorization, `Bot ${own.token}`);
   assert.equal((await call(bo, "GET", `/api/guilds/${GUILD}/channels?bot=${bot.id}`)).status, 404);
   assert.deepEqual((await call(ana, "GET", `/api/apps/${own.id}/guilds`)).body, [{ id: GUILD, name: "Test server" }]);
+  // With Discord's member count when it gives one (the Activity's setup suggests a server under 25), asked for each time.
+  own.guilds[0]!.approximate_member_count = 12;
+  const counted = discord.requests.length;
+  assert.deepEqual((await call(ana, "GET", `/api/apps/${own.id}/guilds`)).body, [{ id: GUILD, name: "Test server", memberCount: 12 }]);
+  assert.match(discord.requests.slice(counted).find(request => request.path.startsWith("/users/@me/guilds"))?.path ?? "", /[?&]with_counts=true(&|$)/);
+  delete own.guilds[0]!.approximate_member_count;
   // Where messages can't reach it (src/discord/reach.ts), as its own app sees it: a channel it's added to that its
   // role can't see or read the history of, and the channels its owner wrote in today that it isn't added to.
   const toGeneral = await call(ana, "POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: CHANNEL });

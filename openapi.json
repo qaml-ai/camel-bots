@@ -2113,7 +2113,7 @@
     },
     "/api/apps/{appId}/guilds": {
       "get": {
-        "summary": "The servers the app's bot is in",
+        "summary": "The servers the app's bot is in, with about how many members each has",
         "operationId": "getApiAppsBy_appIdGuilds",
         "parameters": [
           {
@@ -14581,6 +14581,12 @@
           },
           "name": {
             "type": "string"
+          },
+          "memberCount": {
+            "description": "About how many members it has, as Discord counts them (absent when Discord didn't say)",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [

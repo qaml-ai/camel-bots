@@ -6,6 +6,9 @@ import type { Api } from "../contract";
 import { ApiError, type AppCheck, type DiscordApp } from "../types";
 import { appPicture, botView, countCall, fitsRequest, GUILDS, oauthFields, readInstalls, seedInstalls, type MockApp, type MockBot, type MockState, save } from "./db";
 
+/** The mock servers' member counts (an app's server list): one small, the rest large. */
+const MEMBER_COUNTS: Record<string, number> = { "900000000000000001": 12 };
+
 /**
  * Bring your own Discord app, imitated: a pasted token stands for an application whose id is the token's first part
  * (as in real tokens: the bot's id in base64). A token with "reset" in it is one Discord no longer accepts. Adding the
@@ -237,7 +240,8 @@ export function mockApps(state: MockState, latency: () => Promise<unknown>, find
       countCall("appGuilds");
       await latency();
       const ids = installs()[get(appId).app.id] ?? [];
-      return GUILDS.filter((guild) => ids.includes(guild.id)).map((guild) => ({ id: guild.id, name: guild.name }));
+      // Member counts as Discord gives them: Cozy Corner is small enough for an unverified app's Activity (under 25).
+      return GUILDS.filter((guild) => ids.includes(guild.id)).map((guild) => ({ id: guild.id, name: guild.name, memberCount: MEMBER_COUNTS[guild.id] ?? 340 }));
     },
     async appInstallUrl(app, guildId) {
       return `/mock-discord/app-install?app=${encodeURIComponent(app.id)}&name=${encodeURIComponent(app.name)}${guildId ? `&guildId=${encodeURIComponent(guildId)}` : ""}`;
