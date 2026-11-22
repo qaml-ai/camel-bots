@@ -582,8 +582,8 @@ export class CamelRun {
     return (await this.voiceV2Call<VoiceCallSession>("PATCH", `/voice/calls/${encodeURIComponent(id)}`, { body }))!;
   }
 
-  async endVoiceCall(id: string, reason: string): Promise<void> {
-    await this.voiceV2Call("POST", `/voice/calls/${encodeURIComponent(id)}/end`, { body: { reason }, ok404: true });
+  async endVoiceCall(id: string, reason: string): Promise<VoiceCallSession | null> {
+    return this.voiceV2Call<VoiceCallSession>("POST", `/voice/calls/${encodeURIComponent(id)}/end`, { body: { reason }, ok404: true });
   }
 
   async voiceTranscript(id: string, body: { speaker: string; text: string; startedAt?: number; endedAt?: number }): Promise<void> {
@@ -598,12 +598,20 @@ export interface LibraryVoice {
 }
 export interface VoiceCallSession {
   id: string;
+  state?: string;
   provider?: string;
   status?: string;
+  startedAt?: number | null;
+  endedAt?: number | null;
+  reason?: string | null;
+  turns?: number;
+  asks?: number;
+  audioSeconds?: number;
+  costUsd?: number;
+  spendLimitUsd?: number | null;
   clientSecret?: string;
   signedUrl?: string;
   conversationId?: string;
-  costUsd?: number;
   connect?: { signedUrl?: string; sdpAnswer?: string; [key: string]: unknown } | null;
   [key: string]: unknown;
 }

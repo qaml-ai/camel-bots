@@ -500,24 +500,8 @@ export class VoiceCalls {
     const body = await request.text();
     if (!verifyWebhook(body, request.headers, this.#options.webhookSecret)) return new Response("bad signature", { status: 400 });
     const event = JSON.parse(body) as { id: string; type: string; created?: number; data: Record<string, any> };
-    if (await this.v2?.webhook(event)) {
-      if (event.type === "voice.session.ended" && typeof event.data.metadata?.botId === "string") {
-        await this.#spentRest(event.data.metadata.botId, event.data.session, Number(event.data.costUsd));
-      }
-    }
+    await this.v2?.webhook(event);
     return new Response(null, { status: 204 });
-  }
-
-  async #spentRest(bot: string, session: string, total: number): Promise<void> {
-    if (!(total > 0)) return;
-    await this.#options.db.query(`
-      with ended as (
-        insert into voice_session_spend as s (session, bot, total_usd) values ($2, $1, $3::numeric)
-        on conflict (session) do update set total_usd = excluded.total_usd, updated_at = now() where s.total_usd is null
-        returning s.bot, greatest(s.total_usd - s.counted_usd, 0) as rest
-      )
-      insert into bot_ai_spend (bot, day, usd) select bot, (now() at time zone 'utc')::date, rest from ended where rest > 0
-      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, session, total]);
   }
 
   async released(bot: string, manifest: { listen?: boolean; speak?: boolean; wakeWords?: string[]; recordVoice?: boolean }): Promise<void> {

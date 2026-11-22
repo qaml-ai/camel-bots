@@ -183,12 +183,28 @@ export class VoiceService {
     const provider = (typeof voice === "object" ? voice.provider : undefined) ?? "openai";
     if (provider !== "openai" && provider !== "elevenlabs") throw new HostError("Voice v2 currently supports OpenAI and ElevenLabs voices");
     const selectedVoice = provider === "elevenlabs" && typeof voice === "object" ? voice.id : callVoice(typeof voice === "string" ? voice : voice.id);
+    let spendLimitUsd: number | undefined;
     if (this.deps.credits?.isLocal && request.subject && request.bucket) {
-      const refused = await this.deps.credits.refusal(request.subject, request.bucket);
-      if (refused) {
-        if (request.since !== undefined) await noteCreditRefusal(this.db, bot, request.since, creditError(refused));
+      const rem = await this.deps.credits.remaining(request.subject, request.bucket);
+      if (!rem.allowed) {
+        if (request.since !== undefined) await noteCreditRefusal(this.db, bot, request.since, creditError(rem.refusal!));
         limitHit("ai_budget", bot, null);
         throw new HostError("This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.", "day");
+      }
+      if (rem.enabled) {
+        const { rows: [active] } = await this.db.query<{ n: number }>(
+          "select count(*)::int as n from voice_calls c join app_bots b using (bot) where b.owner = $1 and c.v2",
+          [request.subject],
+        );
+        const share = Math.floor((rem.rawUsd / ((active?.n ?? 0) + 1)) * 1_000_000) / 1_000_000;
+        if (share < 0.01) {
+          if (request.since !== undefined) {
+            await noteCreditRefusal(this.db, bot, request.since, creditError({ reason: "balance", endUser: request.subject, bucket: request.bucket, message: "Out of credit" }));
+          }
+          limitHit("ai_budget", bot, null);
+          throw new HostError("This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.", "day");
+        }
+        spendLimitUsd = share;
       }
     }
     const claimed = await transaction(this.db, async sql => {
@@ -258,9 +274,11 @@ export class VoiceService {
       const body = {
         agent, subject: request.subject, bucket: request.bucket, context: { bot },
         metadata: { botId: bot, app, guild }, speakers: people.speakers, instructions: request.realtime?.instructions, language: options.language, voice: selectedVoice,
+        maxMinutes: 30,
+        ...(spendLimitUsd !== undefined ? { spendLimitUsd } : {}),
       };
       const created = provider === "elevenlabs"
-        ? await this.deps.camelRun.createVoiceCall({ ...body, provider, maxMinutes: 30 })
+        ? await this.deps.camelRun.createVoiceCall({ ...body, provider })
         : await this.deps.camelRun.createVoiceCall({ ...body, provider, interruptResponse: false, sdp: await worker.send<string>({ op: "offer" }) });
       call.session = created.id;
       await worker.send({ op: "identify", session: created.id, provider });
@@ -424,10 +442,141 @@ export class VoiceService {
     const [endedCall, closed] = await Promise.allSettled([endCall, closeWorker]);
     if (endedCall.status === "rejected") throw endedCall.reason;
     held.endedSession = submitted;
+    if (submitted && endedCall.value && typeof endedCall.value === "object") {
+      const info = endedCall.value;
+      const costUsd = typeof info.costUsd === "number" && Number.isFinite(info.costUsd) ? info.costUsd : 0;
+      const endReason = String(info.reason ?? reason);
+      await this.settleVoiceSession({
+        bot: call.bot, guild: call.guild, session: submitted,
+        provider: typeof call.options.voice === "object" && call.options.voice.provider === "elevenlabs" ? "elevenlabs" : "openai",
+        reason: endReason, costUsd, startedAt: info.startedAt ?? call.created_at.getTime(), endedAt: info.endedAt ?? Date.now(),
+        turns: info.turns ?? 0, audioSeconds: info.audioSeconds ?? 0,
+      }).catch(error => this.failed("voice_v2_settle_failed", call, error));
+    }
     if (closed.status === "rejected") throw closed.reason;
     await this.db.query("delete from voice_calls where app = $1 and guild = $2 and v2 and node = $3", [call.app, call.guild, this.deps.node]);
     this.calls.delete(keyOf(call.app, call.guild));
     return { left: true };
+  }
+
+  /** Atomically apply incremental mid-call voice spend (from `usage.recorded`) to bot_ai_spend + end_user_ledger. */
+  private async recordVoiceTurnSpend(bot: string, session: string, turnUsd: number, eventId: string): Promise<void> {
+    if (!(turnUsd > 0) || !Number.isFinite(turnUsd)) return;
+    const applied = await transaction(this.db, async sql => {
+      await sql.query(
+        "insert into voice_session_spend (session, bot, counted_usd) values ($1, $2, 0) on conflict (session) do nothing",
+        [session, bot],
+      );
+      const { rows: [row] } = await sql.query<{ counted_usd: string; total_usd: string | null }>(
+        "select counted_usd, total_usd from voice_session_spend where session = $1 for update",
+        [session],
+      );
+      if (!row || row.total_usd !== null) return false;
+      await sql.query(
+        "update voice_session_spend set counted_usd = counted_usd + $2::numeric, updated_at = now() where session = $1",
+        [session, turnUsd],
+      );
+      await sql.query(
+        `insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2::numeric)
+         on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`,
+        [bot, turnUsd],
+      );
+      return true;
+    });
+    if (!applied || !this.deps.credits?.isLocal) return;
+    const credit = await botCredit(this.db, bot);
+    await this.deps.credits.debit(credit.subject, credit.bucket, turnUsd, `voice_turn:${eventId}`, { call: "voice_realtime", session }).catch(error => {
+      console.error(JSON.stringify({ type: "local_credit_debit_failed", bot, call: "voice_realtime", session, error: (error as Error).message }));
+    });
+    const refused = await this.deps.credits.refusal(credit.subject, credit.bucket).catch(() => undefined);
+    if (refused) {
+      await noteCreditRefusal(this.db, bot, Date.now(), creditError(refused)).catch(() => {});
+      limitHit("ai_budget", bot, null);
+      await this.deps.camelRun.endVoiceCall(session, "budget").catch(() => {});
+    }
+  }
+
+  /**
+   * Idempotently settle a voice session's total cost (from `endVoiceCall` or `voice.session.ended` webhook).
+   * Safe even if `voice_calls` row was already deleted or called multiple times: only debits the unsettled delta
+   * (`total_usd - counted_usd`), records `voice_sessions_ended` for `/ops/voice`, and marks budget exhaustion.
+   */
+  private async settleVoiceSession(input: {
+    bot: string; guild?: string | null; session: string; provider: "openai" | "elevenlabs";
+    reason: string; costUsd: number; startedAt?: number | null; endedAt?: number | null;
+    turns?: number | null; audioSeconds?: number | null;
+  }): Promise<void> {
+    const costUsd = Number.isFinite(input.costUsd) && input.costUsd > 0 ? input.costUsd : 0;
+    const delta = costUsd > 0 ? await transaction(this.db, async sql => {
+      await sql.query(
+        "insert into voice_session_spend (session, bot, counted_usd) values ($1, $2, 0) on conflict (session) do nothing",
+        [input.session, input.bot],
+      );
+      const { rows: [row] } = await sql.query<{ counted_usd: string; total_usd: string | null }>(
+        "select counted_usd, total_usd from voice_session_spend where session = $1 for update",
+        [input.session],
+      );
+      const prevCounted = Number(row?.counted_usd ?? 0);
+      const prevTotal = Number(row?.total_usd ?? 0);
+      const nextTotal = Math.max(prevTotal, costUsd);
+      const rest = Math.max(0, Math.round((nextTotal - prevCounted) * 1_000_000) / 1_000_000);
+      const nextCounted = prevCounted + rest;
+      await sql.query(
+        "update voice_session_spend set counted_usd = $2::numeric, total_usd = $3::numeric, updated_at = now() where session = $1",
+        [input.session, nextCounted, nextTotal],
+      );
+      if (rest > 0) {
+        await sql.query(
+          `insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2::numeric)
+           on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`,
+          [input.bot, rest],
+        );
+      }
+      return { rest, nextTotal };
+    }) : { rest: 0, nextTotal: 0 };
+
+    if (delta.rest > 0 && this.deps.credits?.isLocal) {
+      const credit = await botCredit(this.db, input.bot);
+      const key = `voice:${input.session}:${Math.round(delta.nextTotal * 1_000_000)}`;
+      await this.deps.credits.debit(credit.subject, credit.bucket, delta.rest, key, { call: "voice_realtime", session: input.session }).catch(error => {
+        console.error(JSON.stringify({ type: "local_credit_debit_failed", bot: input.bot, call: "voice_realtime", session: input.session, error: (error as Error).message }));
+      });
+    }
+
+    if (input.guild) {
+      await this.db.query(
+        `insert into voice_sessions_ended (session, bot, guild, reason, started_at, ended_at, utterances, speech_seconds, cost_usd)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9::numeric)
+         on conflict (session) do update set
+           reason = excluded.reason,
+           started_at = coalesce(voice_sessions_ended.started_at, excluded.started_at),
+           ended_at = greatest(voice_sessions_ended.ended_at, excluded.ended_at),
+           utterances = greatest(voice_sessions_ended.utterances, excluded.utterances),
+           speech_seconds = greatest(voice_sessions_ended.speech_seconds, excluded.speech_seconds),
+           cost_usd = greatest(voice_sessions_ended.cost_usd, excluded.cost_usd)`,
+        [
+          input.session,
+          input.bot,
+          input.guild,
+          input.reason,
+          input.startedAt ? new Date(input.startedAt) : null,
+          new Date(input.endedAt ?? Date.now()),
+          Math.max(0, Math.round(Number(input.turns ?? 0))),
+          Math.max(0, Number(input.audioSeconds ?? 0)),
+          costUsd,
+        ],
+      ).catch(error => {
+        console.error(JSON.stringify({ type: "voice_sessions_ended_write_failed", bot: input.bot, session: input.session, error: (error as Error).message }));
+      });
+    }
+
+    if (input.reason === "budget") {
+      const credit = await botCredit(this.db, input.bot).catch(() => null);
+      if (credit) {
+        await noteCreditRefusal(this.db, input.bot, Date.now(), creditError({ reason: "balance", endUser: credit.subject, bucket: credit.bucket, message: "Voice call reached its spend limit" })).catch(() => {});
+      }
+      limitHit("ai_budget", input.bot, null);
+    }
   }
 
   async sweepRecordings() {
@@ -511,24 +660,55 @@ export class VoiceService {
 
   async webhook(event: Webhook): Promise<boolean> {
     const data = event.data;
+    const session = typeof data?.session === "string" ? data.session
+      : typeof data?.context?.voiceCall === "string" ? data.context.voiceCall : null;
     const elevenlabs = data?.provider === "elevenlabs";
-    if ((!elevenlabs && data?.provider !== "openai") || typeof data.session !== "string" || !data.session.startsWith("vc_")) return false;
-    const { rows: [call] } = await this.db.query<Call>("select * from voice_calls where session = $1 and v2", [data.session]);
+    if ((!elevenlabs && data?.provider !== "openai") || !session || !session.startsWith("vc_")) return false;
+
+    // Mid-call per-turn realtime billing (`usage.recorded`): debit immediately even while the call is live.
+    if (event.type === "usage.recorded") {
+      const botId = typeof data.metadata?.botId === "string" ? data.metadata.botId
+        : typeof data.context?.bot === "string" ? data.context.bot : null;
+      const costUsd = Number(data.cost?.usd ?? 0);
+      if (botId && costUsd > 0) {
+        await this.recordVoiceTurnSpend(botId, session, costUsd, event.id);
+      }
+      return true;
+    }
+
+    const { rows: [call] } = await this.db.query<Call>("select * from voice_calls where session = $1 and v2", [session]);
+
+    // Always settle `voice.session.ended` even if `voice_calls` was already deleted by `finish()` on normal leave/kick.
+    if (event.type === "voice.session.ended") {
+      const botId = call?.bot ?? (typeof data.metadata?.botId === "string" ? data.metadata.botId : null);
+      const guildId = call?.guild ?? (typeof data.metadata?.guild === "string" ? data.metadata.guild : null);
+      if (!botId) return true;
+      const metrics = call ? await this.command<{ firstAudioMs: number[] }>(call, { op: "metrics" }).catch(() => null) : null;
+      const syntheticCall = call ?? { session, bot: botId, guild: guildId ?? "", options: {} };
+      const endedLine = callEndedLine(syntheticCall, elevenlabs ? "elevenlabs" : "openai", data, metrics?.firstAudioMs ?? []);
+      log("voice_v2_call_ended", endedLine);
+      await this.settleVoiceSession({
+        bot: botId,
+        guild: guildId,
+        session,
+        provider: elevenlabs ? "elevenlabs" : "openai",
+        reason: endedLine.reason,
+        costUsd: endedLine.costUsd ?? 0,
+        startedAt: typeof data.startedAt === "number" ? data.startedAt : null,
+        endedAt: typeof data.endedAt === "number" ? data.endedAt : Date.now(),
+        turns: endedLine.turns,
+        audioSeconds: endedLine.audioSeconds,
+      });
+      if (call) {
+        await this.command(call, { op: "leave", reason: endedLine.reason, ended: true }).catch(() => undefined);
+      }
+      return true;
+    }
+
     if (!call || data.metadata?.botId !== call.bot) return true;
     const voice = call.options.voice;
     if (elevenlabs !== (typeof voice === "object" && voice.provider === "elevenlabs")) return true;
-    if (event.type === "voice.session.ended") {
-      const metrics = await this.command<{ firstAudioMs: number[] }>(call, { op: "metrics" }).catch(() => null);
-      const endedLine = callEndedLine(call, elevenlabs ? "elevenlabs" : "openai", data, metrics?.firstAudioMs ?? []);
-      log("voice_v2_call_ended", endedLine);
-      if (endedLine.costUsd && endedLine.costUsd > 0 && this.deps.credits?.isLocal) {
-        const credit = await botCredit(this.db, call.bot);
-        await this.deps.credits.debit(credit.subject, credit.bucket, endedLine.costUsd, `voice:${call.session}`, { call: "voice_realtime" }).catch(error => {
-          console.error(JSON.stringify({ type: "local_credit_debit_failed", bot: call.bot, call: "voice_realtime", error: (error as Error).message }));
-        });
-      }
-      await this.command(call, { op: "leave", reason: String(data.reason ?? "error"), ended: true });
-    } else if (event.type === "voice.agent.replied") {
+    if (event.type === "voice.agent.replied") {
       if (elevenlabs && data.late === true && typeof data.reply === "string" && data.reply.trim()) {
         await this.command(call, { op: "note", text: "[The agent's late reply] " + data.reply });
       }
