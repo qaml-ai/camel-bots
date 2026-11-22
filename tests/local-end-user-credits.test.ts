@@ -43,7 +43,7 @@ test("local credits: configure, shared bot pool, markup, lots, expiry, remaining
   assert.equal(settings.markupBps, 7_500);
 
   const owner = "local-u1";
-  const now = Date.UTC(2026, 10, 21, 12, 0, 0);
+  const now = Date.now();
 
   // Initial remaining raw USD equals daily free allowance.
   const rem0 = await credits.remaining(owner, BUILDER_BUCKET, now);
