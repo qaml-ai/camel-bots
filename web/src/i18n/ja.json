@@ -38,7 +38,7 @@
   "Art Assets": "Art Assets",
   "Can't turn it on? Do step 1 first and press **Save Changes**.": "有効にできませんか？ 先にステップ1を済ませ、**Save Changes** を押してください。",
   "Check now": "今すぐ確認",
-  "Check the TARGET from step 1 is bots.camelai.com/activity, with nothing in front.": "ステップ1の TARGET が bots.camelai.com/activity で、先頭に余分な文字がないか確認してください。",
+  "Check the TARGET from step 1 is {target}, with nothing in front.": "ステップ1の TARGET が {target} で、先頭に余分な文字がないか確認してください。",
   "Client ID": "Client ID",
   "Client Secret": "Client Secret",
   "Continue setup": "設定を続ける",

@@ -38,7 +38,7 @@
   "Art Assets": "Art Assets",
   "Can't turn it on? Do step 1 first and press **Save Changes**.": "चालू नहीं हो रहा? पहले चरण 1 पूरा करें और **Save Changes** दबाएँ।",
   "Check now": "अभी जाँचें",
-  "Check the TARGET from step 1 is bots.camelai.com/activity, with nothing in front.": "देखें कि चरण 1 में TARGET ठीक bots.camelai.com/activity है और उसके आगे कुछ नहीं है।",
+  "Check the TARGET from step 1 is {target}, with nothing in front.": "देखें कि चरण 1 में TARGET ठीक {target} है और उसके आगे कुछ नहीं है।",
   "Client ID": "Client ID",
   "Client Secret": "Client Secret",
   "Continue setup": "सेटअप जारी रखें",

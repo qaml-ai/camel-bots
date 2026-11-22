@@ -8,8 +8,8 @@ import { Markdown } from "@/components/markdown";
 import { formatMessage, useI18n } from "@/i18n";
 import { GuildIcon } from "@/pages/bot/add/pickers";
 import { toast } from "sonner";
-import { bestServer, firstStep, mapping, memberPage, portal, redirectUri, type OwnApp, type Setup, type Status, type Step } from "./logic";
-import { Bars, External, Line, Tick, Window } from "./parts";
+import { bestServer, firstStep, memberPage, portal, type OwnApp, type Setup, type Status, type Step } from "./logic";
+import { Bars, External, Line, Tick, useSetupLinks, Window } from "./parts";
 import { SecretBox } from "./secret-box";
 import { DiscordSketch, PortalSketch } from "./sketches";
 
@@ -38,6 +38,7 @@ function Heading({ step, title, why, children }: { step: Step; title: string; wh
 
 function Mapping({ bot, app, marked, onMark }: { bot: Bot; app: OwnApp; marked: boolean; onMark: () => void }) {
   const { t } = useI18n();
+  const { mapping } = useSetupLinks(app.id);
   return <><Heading step={1} title={t("Add camelBots' link")} why={t("This tells Discord where {bot}'s pages live.", { bot: bot.name })}>
     <External href={portal(app.id) + "/embedded/url-mappings"} tone={marked ? "grey" : "blurple"}>{t("Open URL Mappings")}</External></Heading>
     <PortalSketch step={1} app={app} />
@@ -93,6 +94,7 @@ function Activities({ app, botId, lastCheck }: { app: OwnApp; botId: string; las
 
 function Secret({ app, botId, admin, replace }: { app: OwnApp; botId: string; admin: boolean; replace?: boolean }) {
   const { t } = useI18n();
+  const { redirect: redirectUri } = useSetupLinks(app.id);
   const client = useQueryClient();
   const [replacing, setReplacing] = useState(!!replace);
   const [saved, setSaved] = useState(false);
@@ -131,6 +133,7 @@ function Secret({ app, botId, admin, replace }: { app: OwnApp; botId: string; ad
 
 function OpenOnce({ bot, app, go }: { bot: Bot; app: OwnApp; go: (step: Step) => void }) {
   const { t, number } = useI18n();
+  const { mapping } = useSetupLinks(app.id);
   const [help, setHelp] = useState(false);
   const guilds = useQuery({ queryKey: keys.appGuilds(app.id), queryFn: () => api.appGuilds(app.id) });
   const { refetch } = useQuery({ queryKey: keys.bot(bot.id), queryFn: () => api.bot(bot.id), refetchInterval: 4000, refetchOnWindowFocus: "always" });
@@ -155,7 +158,7 @@ function OpenOnce({ bot, app, go }: { bot: Bot; app: OwnApp; go: (step: Step) =>
     <div className="check" role="status">{app.activity?.seen ? <><Tick />{t("It opened once, so it works.")}</> : <><span className="pulse" />{t("Waiting for {App} to open in Discord. This ticks by itself.", vars)}</>}</div>
     <div className="fold2"><button className="sum" aria-expanded={help} onClick={() => setHelp(!help)}><ChevronRight size={14} className={help ? "rotate-90" : ""} />{t("Didn't open?")}</button>
       {help && <ul className="helps"><li><b>{t("{App} isn't in the App Launcher.", vars)}</b>{t("Use a server with {App} in it and fewer than 25 members. Check step 2 is still on.", vars)}{" "}<button className="link" onClick={() => go(2)}>{t("Show step 2")}</button></li>
-        <li><b>{t("It opens, but shows an error or nothing.")}</b>{t("Check the TARGET from step 1 is bots.camelai.com/activity, with nothing in front.")}{" "}<button className="link" onClick={() => go(1)}>{t("Show step 1")}</button></li></ul>}</div>
+        <li><b>{t("It opens, but shows an error or nothing.")}</b>{t("Check the TARGET from step 1 is {target}, with nothing in front.", { target: mapping })}{" "}<button className="link" onClick={() => go(1)}>{t("Show step 1")}</button></li></ul>}</div>
   </>;
 }
 

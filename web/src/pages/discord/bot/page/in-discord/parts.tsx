@@ -1,3 +1,5 @@
+import { useApp } from "@/api/queries";
+import { mappingFor, redirectFor } from "./logic";
 import { ArrowUpRight, Check, ChevronLeft, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Bot } from "@/api/types";
@@ -50,4 +52,10 @@ export function Window({ bot, title, description, progress, onBack, onClose, foo
       <div className="mf">{onBack && <button type="button" className="linkbtn desk" onClick={onBack}>{t("Back")}</button>}{footer}</div>
     </DialogContent>
   </Dialog>;
+}
+
+/** The redirect and URL mapping to give Discord, from the app as the server describes it (`enabled`: its owner). */
+export function useSetupLinks(appId: string, enabled = true) {
+  const redirect = redirectFor(useApp(enabled ? appId : null).data?.installRedirectUri);
+  return { redirect, mapping: mappingFor(redirect) };
 }

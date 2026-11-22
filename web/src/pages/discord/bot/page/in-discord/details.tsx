@@ -2,13 +2,15 @@ import { ChevronRight } from "lucide-react";
 import type { Bot } from "@/api/types";
 import { Markdown } from "@/components/markdown";
 import { useI18n } from "@/i18n";
-import { mapping, portal, redirectUri, type OwnApp, type Setup, type Step } from "./logic";
+import { portal, type OwnApp, type Setup, type Step } from "./logic";
+import { useSetupLinks } from "./parts";
 import { External, Tick, Window } from "./parts";
 
 export function SetupDetails({ bot, app, owner, onStep, onClose }: {
   bot: Bot; app: OwnApp; owner: boolean; onStep: (setup: Setup) => void; onClose: () => void;
 }) {
   const { t } = useI18n();
+  const { mapping, redirect: redirectUri } = useSetupLinks(app.id, owner);
   const rows: [Step, string, string][] = [
     [1, t("camelBots' link"), mapping], [2, t("Activities"), t("On")],
     [3, t("Redirect"), app.activity?.redirect === "ours" ? redirectUri.replace("https://", "") : app.activity?.redirect === "other" ? t("Different redirect") : app.activity?.redirect === "none" ? t("None") : t("Unknown")],

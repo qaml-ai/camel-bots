@@ -38,7 +38,7 @@
   "Art Assets": "Art Assets",
   "Can't turn it on? Do step 1 first and press **Save Changes**.": "¿No puedes activarlo? Completa primero el paso 1 y pulsa **Save Changes**.",
   "Check now": "Comprobar ahora",
-  "Check the TARGET from step 1 is bots.camelai.com/activity, with nothing in front.": "Comprueba que el TARGET del paso 1 sea bots.camelai.com/activity, sin nada delante.",
+  "Check the TARGET from step 1 is {target}, with nothing in front.": "Comprueba que el TARGET del paso 1 sea {target}, sin nada delante.",
   "Client ID": "Client ID",
   "Client Secret": "Client Secret",
   "Continue setup": "Continuar la configuración",

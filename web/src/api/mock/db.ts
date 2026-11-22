@@ -564,13 +564,16 @@ export function seedState(scenario: string | null): MockState {
   }
   // The activity scenario includes mochi on camelBot and juniper on its own app.
   if (scenario === "activity") {
-    add(seedOwnApp(
+    const juniper = seedOwnApp(
       now,
       { id: "bot_juniper", name: "juniper", emoji: "🌿", description: "Welcomes people to Cozy Corner.", kind: "welcome" },
       { id: "1300000000000000099", name: "Juniper", picture: null, status: "ready" },
       { guild: GUILDS[0], channelId: "910000000000000003", channelName: "memes" },
       true,
-    ));
+    );
+    // As production says it, so the setup's values (and its screenshots) read as they will for owners.
+    juniper.app.app.installRedirectUri = "https://bots.camelai.com/auth/install/callback";
+    add(juniper);
   }
   if (scenario === "apps" || scenario === "book-club") {
     add(seedOwnApp(

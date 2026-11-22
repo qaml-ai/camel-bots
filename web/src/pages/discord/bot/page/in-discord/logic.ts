@@ -5,8 +5,14 @@ export type OwnApp = NonNullable<Bot["app"]>;
 export type Step = 1 | 2 | 3 | 4;
 export type Setup = { step?: Step; replace?: boolean };
 export type Status = "checked" | "marked" | "todo";
-export const mapping = "bots.camelai.com/activity";
-export const redirectUri = "https://bots.camelai.com/auth/install/callback";
+/**
+ * Our install callback: the server's (the app's `installRedirectUri`), else this site's. Discord needs one OAuth2
+ * redirect for the Activity's sign-in, and the client secret makes Add to Discord one screen, which needs this one.
+ */
+export const redirectFor = (installRedirectUri?: string) =>
+  installRedirectUri ?? `${typeof window === "undefined" ? "https://bots.camelai.com" : window.location.origin}/auth/install/callback`;
+/** The URL mapping's TARGET on that site: its host and /activity, with no scheme (Discord's field takes none). */
+export const mappingFor = (redirect: string) => `${new URL(redirect).host}/activity`;
 export const portal = (id: string) => `https://discord.com/developers/applications/${id}`;
 export const mappingKey = (id: string) => `camelbots.inDiscord.mapping.${id}`;
 export const sharedKey = (id: string) => `camelbots.inDiscord.shared.${id}`;

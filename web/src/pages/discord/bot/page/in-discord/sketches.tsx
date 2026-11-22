@@ -2,7 +2,8 @@ import { Check, Eye } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Bot } from "@/api/types";
 import { translate, useI18n } from "@/i18n";
-import { firstChannel, mapping, redirectUri, type OwnApp } from "./logic";
+import { firstChannel, type OwnApp } from "./logic";
+import { useSetupLinks } from "./parts";
 import { Marker } from "./parts";
 import { AppRow, MessageBox } from "./preview";
 
@@ -23,6 +24,7 @@ function Unsaved({ letter }: { letter: string }) {
 
 export function PortalSketch({ step, app, caughtId, hasSecret }: { step: 1 | 2 | 3; app: OwnApp; caughtId?: boolean; hasSecret?: boolean }) {
   const { t } = useI18n();
+  const { mapping, redirect: redirectUri } = useSetupLinks(app.id);
   const settings = label("Settings"), activities = label("Activities"), mappings = t("URL Mappings"), oauth = t("OAuth2");
   const target = step === 1 ? mappings : step === 2 ? settings : oauth;
   const redirectDone = app.activity?.redirect === "ours";
