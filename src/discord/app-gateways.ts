@@ -608,7 +608,8 @@ export class AppGateways {
     const { apps, directory } = this.#options;
     const fields = { app: connection.app, generation: connection.generation };
     const found = await rest.get<{ interactions_endpoint_url?: string | null; bot_require_code_grant?: boolean; flags?: number; redirect_uris?: string[] }>("/applications/@me");
-    await apps.setOAuthRedirect(connection.app, found.redirect_uris);
+    // Only a note for the setup card: a failed write mustn't skip the checks below.
+    await apps.setOAuthRedirect(connection.app, found.redirect_uris).catch((error) => this.#error(error));
     // Its privileged intents switched in the portal since camel read its flags (Server Members turned on after it was
     // connected, say): recorded, so the next reconcile connects it with the intents it has now. Else a bot with
     // `members` never heard anyone join, and asking for an intent switched off would close the connection (4014).

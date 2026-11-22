@@ -6,7 +6,8 @@ export CI=1 TEST_DATABASE_PER_FILE=true TEST_CONCURRENCY=4 TEST_SHARD=$shard/$sh
 npm test
 if (( shard == 1 )); then
   node --test scripts/ci-reuse.test.cjs
-  npm run typecheck
+  # The root typecheck needs about 2.3 GB, over a sprite's default Node heap (about 2 GB); CI's runners default higher.
+  NODE_OPTIONS=--max-old-space-size=4096 npm run typecheck
   cd web
   npm ci --no-audit --no-fund
   # The synced tree has no .git directory. Compare the committed file directly.
