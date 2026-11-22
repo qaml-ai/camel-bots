@@ -110,6 +110,23 @@ test("sharedKnown never waits: false while unknown, and it starts the read that 
   assert.equal(activity.sharedKnown(), true);
 });
 
+test("after a failed read, sharedKnown asks Discord again only once a minute has passed", async t => {
+  t.mock.method(console, "error", () => {});
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  fake.handler = () => ({ status: 403 });
+  const get = t.mock.method(rest, "get");
+  assert.equal(activity.sharedKnown(), false);
+  await activity.refresh(); // the read sharedKnown started
+  assert.equal(get.mock.callCount(), 1);
+  t.mock.timers.tick(59_000);
+  assert.equal(activity.sharedKnown(), false);
+  assert.equal(get.mock.callCount(), 1);
+  t.mock.timers.tick(1_000);
+  assert.equal(activity.sharedKnown(), false);
+  assert.equal(get.mock.callCount(), 2);
+  await activity.refresh();
+});
+
 test("the first sharedOn waits for one read, refresh keeps the last answer on failure and logs changes once", async t => {
   const log = t.mock.method(console, "log", () => {});
   const errors = t.mock.method(console, "error", () => {});

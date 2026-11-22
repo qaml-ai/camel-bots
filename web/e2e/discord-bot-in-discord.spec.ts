@@ -31,6 +31,7 @@ test("set up the dashboard in Discord, then finish later", { tag: "@smoke" }, as
   await pasteSecret(field, sampleToken);
   await expect(dialog.getByRole("alert")).toContainText("That's Juniper's bot token");
   await expect(field).toHaveAttribute("type", "password");
+  await expect(field).toHaveValue(""); // a bot token isn't kept, even in the box
   await pasteSecret(field, "short");
   await expect(dialog.getByRole("alert")).toContainText("That doesn't look like a Client Secret.");
   expect(await calls(page)).toBe(0);

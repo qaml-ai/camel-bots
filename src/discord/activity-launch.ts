@@ -20,6 +20,7 @@ export function createActivityLaunch(options: {
   const { db, rest, directory, sharedApp } = options;
   let on: boolean | undefined;
   let reading: Promise<void> | undefined;
+  let failedAt = -Infinity;
   let timer: NodeJS.Timeout | undefined;
 
   function refresh(): Promise<void> {
@@ -30,6 +31,7 @@ export function createActivityLaunch(options: {
         console.log(JSON.stringify({ type: "activity_entry_point", on }));
       }
     }).catch(error => {
+      failedAt = Date.now();
       console.error(JSON.stringify({ type: "activity_entry_point_failed", error: error instanceof Error ? error.message : String(error) }));
     }).finally(() => { reading = undefined; });
   }
@@ -41,10 +43,11 @@ export function createActivityLaunch(options: {
 
   /**
    * What's known now, for GET /api/me, which must never wait on Discord: false until a read has answered (this starts
-   * one when none has). A press still waits for the answer (`sharedOn`).
+   * one when none has, at most once a minute after a failed one, so page loads don't each ask Discord while it refuses).
+   * A press still waits for the answer (`sharedOn`).
    */
   function sharedKnown(): boolean {
-    if (on === undefined) void refresh();
+    if (on === undefined && Date.now() - failedAt >= 60_000) void refresh();
     return on ?? false;
   }
 

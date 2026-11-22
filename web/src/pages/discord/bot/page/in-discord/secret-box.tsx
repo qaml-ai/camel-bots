@@ -27,7 +27,12 @@ export function SecretBox({ appName, onSecret, busy, onClientId, ref }: {
     const secret = raw.trim();
     if (sending.current || busy || !secret) return;
     const kind = classifySecret(secret);
-    if (kind !== "secret") { change(kind); return; }
+    if (kind !== "secret") {
+      // A bot token is never kept, even in the box: the warning says where the Client Secret is instead.
+      if (kind === "token") setValue("");
+      change(kind);
+      return;
+    }
     sending.current = true;
     setPending(true);
     change("idle");
