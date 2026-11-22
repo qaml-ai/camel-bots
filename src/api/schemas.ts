@@ -39,6 +39,7 @@ const PreferredLocale = z.enum(PREFERRED_LOCALES);
 export const MeEmail = z.object({ address: z.string(), source: EmailSource });
 export const Me = z.object({
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
+  sharedActivity: z.boolean().describe("Camel's shared app has Discord Activities on, so its bots' dashboards open inside Discord"),
   // A string, as it always was: a page loaded before emailSource parses /api/me as one, and anything else fails it whole.
   email: z.string().nullable().describe("The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it"),
   emailSource: EmailSource.nullable().optional().describe("Where email came from (null when there is none): discord, Discord's verified email; added, added and confirmed by code (it wins, and signing in again never changes it). Absent from servers before it: an email is then Discord's"),
@@ -196,9 +197,10 @@ export const BotApp = z.object({
   entryPoint: z.string().optional().describe("The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none)"),
   activity: z.object({
     on: z.boolean().describe("Activities is on in the Developer Portal: the app has an entry point command"),
-    seen: z.boolean().describe("Someone has opened its Activity in Discord, so its URL mapping and redirect work"),
+    redirect: z.enum(["ours", "other", "none"]).nullable().describe("Its OAuth2 Redirects as Discord last showed them: ours (camelBots' install callback is there, so Discord's sign-in and one-screen Add to Discord both work), other (some redirect, enough for the Activity), none (Discord's sign-in fails), null (not read yet)"),
     clientSecret: z.boolean().describe("Its client secret is set, so people can sign in to the Activity"),
-  }).optional().describe("The owner's checklist for showing the bot's dashboard inside Discord (the three steps in the Developer Portal)"),
+    seen: z.boolean().describe("Someone has opened its Activity in Discord, so its URL mapping and redirect work"),
+  }).optional().describe("The owner's checklist for showing the bot's dashboard inside Discord"),
 }).meta({ id: "BotApp" });
 
 /** A bot's "Made with camelAI" line (src/app/made-with-off.ts), while paid credits are on. */

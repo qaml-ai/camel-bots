@@ -552,9 +552,10 @@ press there: the shared app's `camel` handler (src/app/node.ts:767) and an own a
 (src/discord/interactions.ts:148). An unknown page opens the bot's first page.
 
 **D5. When Activities are on.** The shared app: when its global commands include a `PRIMARY_ENTRY_POINT`, read at node
-start and every 10 minutes (src/discord/activity-launch.ts:25). An own app: `discord_apps.entry_point_command is not
-null`. A press while it is off answers "This screen can't open in Discord yet." On an own app, its owner and editors
-get "Turn on Activities for this bot's app first. Its Dashboard tab in camelBots shows how." The shell is served
+start and every 10 minutes (src/discord/activity-launch.ts:25). The web reads this as `sharedActivity` on GET /api/me.
+An own app uses `discord_apps.entry_point_command is not null`. Refreshing the app reads its commands from Discord,
+so the checklist updates immediately. A press while Activities are off answers "This screen can't open in Discord yet."
+On an own app, its owner and editors get a link to that bot's dashboard setup on camelBots. The shell is served
 either way. It does nothing without Discord's SDK handshake.
 
 **D6. Sessions.** POST /activity/api/session `{app, code, instance, ancestors?}` (src/api/activity.ts:366):
@@ -654,6 +655,10 @@ lists the owner's portal steps. Each is ticked from what we can see, `bot.app.ac
 2. Point it at camelBots: the URL mapping `/` → `bots.camelai.com/activity`, and the OAuth2 redirect
    `https://127.0.0.1`. `seen` ticks it once a session has started (`activity_seen_at`).
 3. Give camelBots the app's client secret: `clientSecret`.
+
+The API also sends `redirect` from the app's last known OAuth2 redirects. `ours` means the install callback is there,
+`other` means another redirect is there, and `none` means the list was empty. Until Discord shows the list it is null.
+The app refresh, the five-minute app check and the install redirect check record it.
 
 Then the note on unverified apps (above). Shared-app bots get no card.
 

@@ -153,7 +153,7 @@ export function kindOf(description: string): Kind {
 }
 
 /** The signed-in person, as /api/me answers (mock/help.ts puts their email in). */
-export const ME: MeResponse & { username: string } = { username: "rowan", id: "200000000000000001", name: "Rowan", avatarUrl: null, preferredLocale: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false };
+export const ME: MeResponse & { username: string } = { username: "rowan", id: "200000000000000001", name: "Rowan", avatarUrl: null, sharedActivity: true, preferredLocale: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false };
 /** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
 const serverPicture = (fill: string, art: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;
@@ -656,6 +656,7 @@ export function fast(): boolean {
 
 export function load(): MockState {
   const params = new URLSearchParams(window.location.search);
+  ME.sharedActivity = params.get("mockSharedActivity") !== "off";
   try {
     if (params.has("fast")) window.sessionStorage.setItem(`${KEY}:fast`, "1");
   } catch {
@@ -670,9 +671,13 @@ export function load(): MockState {
   }
   // `?mockActivity=todo|some|done`: juniper's "Show {bot}'s dashboard in Discord" checklist (`?mock=activity`).
   const progress = params.get("mockActivity");
-  const juniper = progress ? state.bots.find((entry) => entry.bot.id === "bot_juniper") : undefined;
-  if (juniper?.bot.app) {
-    juniper.bot.app = { ...juniper.bot.app, activity: progress === "done" ? { on: true, seen: true, clientSecret: true } : progress === "some" ? { on: true, seen: false, clientSecret: true } : { on: false, seen: false, clientSecret: false } };
+  const botApp = progress ? state.bots.find((entry) => entry.bot.id === "bot_juniper")?.bot.app : undefined;
+  if (botApp) {
+    const on = progress === "some" || progress === "done";
+    const app = state.apps.find(entry => entry.app.id === botApp.id);
+    if (app) app.app.clientSecret = on;
+    botApp.oneScreenInstall = on;
+    botApp.activity = { on, redirect: on ? "ours" : "none", clientSecret: on, seen: progress === "done" };
     save(state);
   }
   // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them

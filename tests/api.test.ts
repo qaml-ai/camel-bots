@@ -20,6 +20,7 @@ import { USAGE_SQL } from "../src/ops/queries.ts";
 import { rollUpEventDays } from "../src/ops/event-rollup.ts";
 import { rollUpBots } from "../src/ops/activity.ts";
 import { LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, Permissions } from "../src/discord/index.ts";
+import { CommandType } from "../src/discord/api.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
@@ -119,6 +120,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
       return { status: 429, headers: { "retry-after": "0.05" }, body: { message: "You are being rate limited.", retry_after: 0.05, global: false } };
     }
     if (failProfile && req.method === "PATCH" && req.path === "/users/@me") return { status: 429, headers: { "retry-after": "1800" }, body: { message: "You are being rate limited.", retry_after: 1800, global: false } };
+    if (req.method === "GET" && req.path === `/applications/${APP}/commands`) return { body: [] };
     const app = await apps.handle(req);
     if (app) return app;
     if (req.method === "POST" && req.path === "/oauth2/token") {
@@ -278,7 +280,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     return { status: response.status, body: type.includes("json") ? await response.json() : type.includes("sqlite") ? new Uint8Array(await response.arrayBuffer()) : await response.text() };
   };
 
-  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null, rewards: true, ops: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
+  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null, rewards: true, ops: false, sharedActivity: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
   assert.deepEqual((await call(null, "GET", "/api/me")).body, { error: { code: "unauthenticated", message: "Sign in first" } });
   assert.equal((await call(`${ana}x`, "GET", "/api/me")).status, 401);
 
@@ -1157,7 +1159,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
 
   const moved = await call(ana, "PUT", `/api/bots/${bot.id}/app`, { appId: own.id });
   assert.equal(moved.status, 200, JSON.stringify(moved.body));
-  assert.deepEqual(moved.body.app, { id: own.id, name: "Counter Deluxe", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting", activity: { on: false, seen: false, clientSecret: false } });
+  assert.deepEqual(moved.body.app, { id: own.id, name: "Counter Deluxe", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting", activity: { on: false, redirect: null, clientSecret: false, seen: false } });
   // Under its own app it takes the app's name (tests below have every rule).
   assert.equal(moved.body.name, "counter-deluxe");
   assert.deepEqual(own.commands.map(command => command.name), ["add"]);
@@ -1351,6 +1353,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
   });
   const apps = new FakeApps();
   discord.handler = async req => {
+    if (req.method === "GET" && req.path === `/applications/${APP}/commands`) return { body: [] };
     const app = await apps.handle(req);
     if (app) return app;
     if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: `token-${new URLSearchParams(req.body).get("code")!.split(":")[0]}`, refresh_token: "r", expires_in: 3600 } };
@@ -1775,18 +1778,21 @@ test("a bot created under its own app: named after it, there from the start, nev
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
     id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true,
-    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting", activity: { on: false, seen: false, clientSecret: false } }, chatsInDms: false, voice: "rachel", updatedAt: undefined,
+    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting", activity: { on: false, redirect: null, clientSecret: false, seen: false } }, chatsInDms: false, voice: "rachel", updatedAt: undefined,
   });
-  // Its owner's checklist for showing it inside Discord: each step on its own (entry point, seen, client secret).
+  // Checking the portal steps updates the checklist before anyone has opened the Activity.
   const checklist = async () => (await call(ana, "GET", `/api/bots/${created.body.id}`)).body.app.activity;
-  assert.deepEqual(await checklist(), { on: false, seen: false, clientSecret: false });
-  await db.query("update discord_apps set entry_point_command = 'launch' where application_id = $1", [pebble.id]);
-  assert.deepEqual(await checklist(), { on: true, seen: false, clientSecret: false });
+  assert.deepEqual(await checklist(), { on: false, redirect: null, clientSecret: false, seen: false });
+  // Empty since the move back above (assigned, as that assertion narrowed its type to an empty list).
+  pebble.commands = [{ type: CommandType.PRIMARY_ENTRY_POINT, name: "Launch" }];
+  pebble.redirects = ["https://bots.example/auth/install/callback"];
+  assert.equal((await call(ana, "POST", `/api/apps/${pebble.id}/refresh`)).status, 200);
+  assert.deepEqual(await checklist(), { on: true, redirect: "ours", clientSecret: false, seen: false });
   await db.query("update discord_apps set activity_seen_at = now() where application_id = $1", [pebble.id]);
-  assert.deepEqual(await checklist(), { on: true, seen: true, clientSecret: false });
+  assert.deepEqual(await checklist(), { on: true, redirect: "ours", clientSecret: false, seen: true });
   await db.query("update discord_apps set client_secret = 'x' where application_id = $1", [pebble.id]);
-  assert.deepEqual(await checklist(), { on: true, seen: true, clientSecret: true });
-  await db.query("update discord_apps set entry_point_command = null, activity_seen_at = null, client_secret = null where application_id = $1", [pebble.id]);
+  assert.deepEqual(await checklist(), { on: true, redirect: "ours", clientSecret: true, seen: true });
+  await db.query("update discord_apps set entry_point_command = null, oauth_redirect = null, activity_seen_at = null, client_secret = null where application_id = $1", [pebble.id]);
   const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);
   assert.ok(logged.length > 0 && logged.every(app => app === pebble.id), JSON.stringify(logged));
   assert.deepEqual(discord.requests.slice(before).filter(request => request.path.startsWith(`/applications/${APP}/`)), []);

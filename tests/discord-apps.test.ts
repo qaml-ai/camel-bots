@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { DecryptCommand, EncryptCommand } from "@aws-sdk/client-kms";
 import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LEGACY_MADE_WITH_LINES, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
-import { Intents } from "../src/discord/api.ts";
+import { CommandType, Intents } from "../src/discord/api.ts";
 import { FakeApps, FakeRest } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
 
@@ -673,6 +673,68 @@ test("a line pasted from a preview (non-breaking spaces around its \"·\") is th
   app.description = `Rolls dice.\n\n${pasted(MADE_WITH_LINE)}`;
   await d.updateProfile(ANA, app.id, { name: "dicey" });
   assert.equal(app.description, `Rolls dice.\n\n${MADE_WITH_LINE}`);
+});
+
+const savedRedirect = async (id: string) => (await pg!.db.query("select oauth_redirect from discord_apps where application_id = $1", [id])).rows[0].oauth_redirect;
+const callback = "https://bots.example.com/auth/install/callback";
+const otherRedirect = "https://example.org/callback";
+
+test("refresh reads the Activity entry point and redirects without changing Discord's commands", { skip }, async t => {
+  const app = fakes.add({ owner: ANA });
+  const d = apps();
+  await d.connect(ANA, app.token);
+  const path = `/applications/${app.id}/commands`;
+  const entry = { type: CommandType.PRIMARY_ENTRY_POINT, name: "Launch" };
+  app.commands = [{ type: CommandType.CHAT_INPUT, name: "play" }, entry];
+  rest.requests.length = 0;
+  assert.equal(await savedRedirect(app.id), null);
+  assert.equal((await d.refresh(ANA, app.id)).entryPoint, "Launch");
+  assert.equal(await savedRedirect(app.id), "none");
+
+  app.redirects = [otherRedirect, callback];
+  app.commands.pop();
+  assert.equal((await d.refresh(ANA, app.id)).entryPoint, null);
+  assert.equal(await savedRedirect(app.id), "ours");
+  app.redirects = [otherRedirect];
+  app.commands.push(entry);
+  assert.equal((await d.refresh(ANA, app.id)).entryPoint, "Launch");
+  assert.equal(await savedRedirect(app.id), "other");
+
+  // Discord omits the redirects and refuses the command read. The profile still refreshes.
+  delete app.redirects;
+  app.username = "renamed";
+  const handler = rest.handler;
+  rest.handler = req => req.path === path ? { status: 403 } : handler(req);
+  t.after(() => { rest.handler = handler; });
+  const errors = t.mock.method(console, "error", () => {});
+  const refreshed = await d.refresh(ANA, app.id);
+  assert.equal(refreshed.name, "renamed");
+  assert.equal(refreshed.entryPoint, "Launch");
+  assert.equal(await savedRedirect(app.id), "other");
+  assert.ok(errors.mock.calls.some(call => JSON.parse(String(call.arguments[0])).type === "app_entry_point_read_failed"));
+  assert.equal(rest.find("GET", path).length, 4);
+  assert.equal(rest.find("GET", "/applications/@me").length, 4);
+  assert.ok(rest.requests.every(req => req.method === "GET"));
+});
+
+test("hasRedirect checks the requested URI and records whether our install callback is present", { skip }, async t => {
+  const app = fakes.add({ owner: ANA, redirects: [otherRedirect] });
+  const d = apps();
+  await d.connect(ANA, app.token);
+  assert.equal(await d.hasRedirect(app.id, otherRedirect), true);
+  assert.equal(await savedRedirect(app.id), "other");
+  app.redirects = [callback];
+  assert.equal(await d.hasRedirect(app.id, otherRedirect), false);
+  assert.equal(await savedRedirect(app.id), "ours");
+  delete app.redirects;
+  assert.equal(await d.hasRedirect(app.id, callback), false);
+  assert.equal(await savedRedirect(app.id), "ours");
+
+  const handler = rest.handler;
+  rest.handler = req => req.path === "/applications/@me" ? { status: 403 } : handler(req);
+  t.after(() => { rest.handler = handler; });
+  assert.equal(await d.hasRedirect(app.id, callback), false);
+  assert.equal(await savedRedirect(app.id), "ours");
 });
 
 test("refresh reads the portal's changes; a refused intent switch says what to do instead", { skip }, async () => {

@@ -234,7 +234,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The signed-in user */
+        /** The signed-in user and whether Camel's shared app has Discord Activities on */
         get: operations["getApiMe"];
         put?: never;
         post?: never;
@@ -718,7 +718,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read the app's profile and intents from Discord again; the bot it runs follows its name */
+        /** Read the app's profile, intents, Activity entry point and OAuth2 redirects from Discord again. The bot it runs follows its name */
         post: operations["postApiAppsBy_appIdRefresh"];
         delete?: never;
         options?: never;
@@ -854,7 +854,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One bot */
+        /** One bot, including its Activity setup checklist when it runs on its own Discord app */
         get: operations["getApiBotsBy_id"];
         put?: never;
         post?: never;
@@ -2513,6 +2513,8 @@ export interface components {
             id: string;
             name: string;
             avatarUrl: string | null;
+            /** @description Camel's shared app has Discord Activities on, so its bots' dashboards open inside Discord */
+            sharedActivity: boolean;
             /** @description The effective email, or null: the one they added and confirmed, else the verified one Discord gave at sign-in. Help replies and offline notices go to it */
             email: string | null;
             /**
@@ -2863,14 +2865,19 @@ export interface components {
             commandsFixUrl?: string;
             /** @description The name of the app's Discord Activity entry point command, which camel keeps beside the bot's (absent: none) */
             entryPoint?: string;
-            /** @description The owner's checklist for showing the bot's dashboard inside Discord (the three steps in the Developer Portal) */
+            /** @description The owner's checklist for showing the bot's dashboard inside Discord */
             activity?: {
                 /** @description Activities is on in the Developer Portal: the app has an entry point command */
                 on: boolean;
-                /** @description Someone has opened its Activity in Discord, so its URL mapping and redirect work */
-                seen: boolean;
+                /**
+                 * @description Its OAuth2 Redirects as Discord last showed them: ours (camelBots' install callback is there, so Discord's sign-in and one-screen Add to Discord both work), other (some redirect, enough for the Activity), none (Discord's sign-in fails), null (not read yet)
+                 * @enum {string|null}
+                 */
+                redirect: "ours" | "other" | "none" | null;
                 /** @description Its client secret is set, so people can sign in to the Activity */
                 clientSecret: boolean;
+                /** @description Someone has opened its Activity in Discord, so its URL mapping and redirect work */
+                seen: boolean;
             };
         };
         MadeWith: {

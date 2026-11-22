@@ -15,7 +15,7 @@ type OwnApp = { id: Snowflake; bot: BotProfile };
 
 /** Record which bot and page the presser chose before Discord opens the Activity. */
 export function createActivityLaunch(options: {
-  db: Pick<Sql, "query">; rest: DiscordRest; directory: BotDirectory; sharedApp: Snowflake; intervalMs?: number;
+  db: Pick<Sql, "query">; rest: DiscordRest; directory: BotDirectory; sharedApp: Snowflake; publicUrl: string; intervalMs?: number;
 }) {
   const { db, rest, directory, sharedApp } = options;
   let on: boolean | undefined;
@@ -57,7 +57,9 @@ export function createActivityLaunch(options: {
         const editor = user && (await db.query(`
           select 1 from app_bots where bot = $1 and owner = $2
           union all select 1 from bot_collaborators where bot = $1 and person = $2 limit 1`, [bot, user])).rowCount;
-        return ephemeral(editor ? "Turn on Activities for this bot's app first. Its Dashboard tab in camelBots shows how." : OFF);
+        if (!editor) return ephemeral(OFF);
+        const setup = new URL(`/bots/${bot}?tab=dashboard&setup=discord`, options.publicUrl);
+        return ephemeral(`Turn on Activities for this bot's app first. [Set it up on camelBots](<${setup}>)`);
       }
     } else {
       if (!(await directory.guildBots(guild)).some(entry => entry.bot.id === bot)) return ephemeral(GONE);

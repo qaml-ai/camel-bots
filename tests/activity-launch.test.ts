@@ -47,7 +47,7 @@ beforeEach(async () => {
   await db.query("update discord_apps set entry_point_command = 'launch' where application_id = $1", [OWN]);
   fake.requests.length = 0;
   commands([4]);
-  activity = createActivityLaunch({ db, rest, directory, sharedApp: SHARED });
+  activity = createActivityLaunch({ db, rest, directory, sharedApp: SHARED, publicUrl: "https://bots.example/" });
 });
 
 const press = (id: string, extra: Partial<RawInteraction> = {}): RawInteraction => ({
@@ -139,7 +139,7 @@ test("an own app uses its entry point and gives setup instructions only to the b
   await db.query("update discord_apps set entry_point_command = null where application_id = $1", [OWN]);
   await refused(await open(), "This screen can't open in Discord yet.");
   for (const person of [OWNER, EDITOR]) {
-    await refused(await open(person), "Turn on Activities for this bot's app first. Its Dashboard tab in camelBots shows how.");
+    await refused(await open(person), `Turn on Activities for this bot's app first. [Set it up on camelBots](<https://bots.example/bots/${rex.id}?tab=dashboard&setup=discord>)`);
   }
   await refused(await activity.own(press(bracket), ownApp), NOT_OURS);
   assert.deepEqual(await launches(), saved);

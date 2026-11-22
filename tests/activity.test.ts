@@ -395,7 +395,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
       assert.equal(path, `/applications/${APP}/commands`);
       return [{ type: CommandType.PRIMARY_ENTRY_POINT }];
     } } as unknown as DiscordRest;
-    const launch = createActivityLaunch({ db, rest, directory, sharedApp: APP });
+    const launch = createActivityLaunch({ db, rest, directory, sharedApp: APP, publicUrl: origin });
     const pressed = (app: string, button: string): RawInteraction => ({
       id: "600000000000000001", application_id: app, type: InteractionType.MESSAGE_COMPONENT, token: "t", guild_id: G, channel_id: CHANNEL,
       member: { user: { id: MEMBER, username: "member" } }, data: { component_type: 2, custom_id: button },

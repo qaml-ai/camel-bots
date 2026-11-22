@@ -266,7 +266,7 @@ export interface FakeApp {
   /** Guilds the bot is in. */
   guilds: Array<{ id: string; name: string }>;
   /** Its OAuth2 redirects, which only its owner can change (in the portal): a PATCH ignores them, as Discord does. */
-  redirects: string[];
+  redirects?: string[];
   /**
    * Its install settings by integration type (`integration_types_config`). A new app's, as Discord makes it: a guild
    * install and a user install, each with `applications.commands` alone (its link adds no bot).

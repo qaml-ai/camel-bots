@@ -8,7 +8,7 @@ vi.mock("@/i18n", () => ({ useI18n: () => ({
 vi.mock("./actions", () => ({ GREY: "grey" }));
 
 const APP = "1300000000000000099";
-const steps = (on: boolean, seen: boolean, clientSecret: boolean) => ({ on, seen, clientSecret });
+const steps = (on: boolean, seen: boolean, clientSecret: boolean) => ({ on, redirect: on ? "ours" : "none", seen, clientSecret } as const);
 const own = (activity?: ReturnType<typeof steps>) => ({ name: "juniper", app: { id: APP, name: "Juniper", avatarUrl: null, status: "ready" as const, ...(activity ? { activity } : {}) } });
 const render = (bot: Parameters<typeof ActivityCard>[0]["bot"], hasPage = true, owner = true) =>
   renderToStaticMarkup(<ActivityCard bot={bot} hasPage={hasPage} owner={owner} onSecret={() => {}} />);
