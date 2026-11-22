@@ -144,6 +144,7 @@ export interface ManagerNotice {
   originalBuilder: string;
   owner: string;
   requestId: string;
+  v2RunId?: string | null;
   body: (sql: Sql) => Promise<{ text: string; from: { id: string; name: string }; metadata: { brief: string } }>;
 }
 
@@ -591,7 +592,7 @@ export class BotManagers {
     if (!row || row.state !== "ended") return true;
     try {
       await this.config.sendNotice({
-        originalBuilder: row.builder_agent, owner: row.person, requestId: row.notice,
+        originalBuilder: row.builder_agent, owner: row.person, requestId: row.notice, v2RunId: row.v2_run_id ?? null,
         body: async sql => {
           const still = await botAccess(sql, row.person, row.bot);
           const answer = still ? row.output ?? { status: "failed", error: row.error ?? "it ended without an answer" }

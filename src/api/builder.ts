@@ -932,7 +932,7 @@ export class Builder {
     return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits) : undefined;
   }
 
-  private async sendManagerNotice({ originalBuilder, owner, requestId, body }: ManagerNotice) {
+  private async sendManagerNotice({ originalBuilder, owner, requestId, v2RunId, body }: ManagerNotice) {
     await this.forOwner(owner, async sql => {
       // The row lock also coordinates with a cutover that updates the route directly.
       const { rows: [row] } = await sql.query<BuilderRoute>("select runtime, agent, v2_agent from builder_agents where owner = $1 for share", [owner]);
@@ -944,11 +944,11 @@ export class Builder {
       }
       const destination = new BuilderV2(this.v2Config(owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits);
       const signal = AbortSignal.timeout(LOCKED_CALL_MS);
-      if (row.agent !== destination.config.agentId) {
+      if (row.agent !== destination.config.agentId && !v2RunId) {
         // A legacy prompt may have committed before the app recorded delivery and the builder moved.
         const receipt = await this.operatorCall("GET", `/v1/agents/${id}/requests/${encodeURIComponent(requestId)}`, undefined,
           LOCKED_CALL_MS, "check the manager answer's previous delivery", 1).catch((error: { status?: number; refusal?: string }) => {
-          if (error.status === 404 && error.refusal === "Unknown request") return undefined;
+          if (error.status === 410 || (error.status === 404 && (error.refusal === "Unknown request" || error.refusal === "Unknown agent"))) return undefined;
           throw new ApiError(503, "builder_notice_receipt_unavailable", "Could not verify the manager answer's previous delivery");
         }) as RequestRecord | undefined;
         if (receipt?.id === requestId && receipt.method === "prompt") return;

@@ -442,9 +442,17 @@ export class Drafts {
     const { rows: [row] } = await this.db.query<{ repo_id: string | null; commit_sha: string | null; draft_volume: string | null; snapshot: string | null }>(
       "select b.repo_id, v.commit_sha, b.draft_volume, v.snapshot from bot_versions v join app_bots b using (bot) where v.bot = $1 and v.version = $2", [bot, version]);
     if (!row) return null;
-    if (this.v2 && row.repo_id && row.commit_sha) {
-      const read = await reach(() => this.v2!.readAll(row.repo_id!, { at: row.commit_sha! }));
-      return draftOfRepo(read.files, read.commit).files;
+    if (this.v2 && row.repo_id && row.commit_sha && !row.commit_sha.startsWith("snap_")) {
+      try {
+        const read = await reach(() => this.v2!.readAll(row.repo_id!, { at: row.commit_sha! }));
+        return draftOfRepo(read.files, read.commit).files;
+      } catch (error) {
+        const status = (error as { status?: number }).status;
+        if (status === 404 || (error instanceof Error && /not found in lineage/i.test(error.message))) {
+          return null;
+        }
+        throw error;
+      }
     }
     return row.draft_volume && row.snapshot ? this.snapshotFiles(row.draft_volume, row.snapshot) : null;
   }
@@ -520,19 +528,20 @@ export class Drafts {
   ): Promise<string> {
     if (this.v2) {
       const repoId = await this.ensureRepo(bot);
-      if (typeof savedSnapshot === "string") {
+      if (typeof savedSnapshot === "string" && !savedSnapshot.startsWith("snap_")) {
         // Already an immutable CamelFS commit SHA read from HEAD.
         return savedSnapshot;
       }
       const head = await reach(() => this.v2!.readAll(repoId));
       const headFiles = draftOfRepo(head.files, head.commit).files;
-      if (!savedSnapshot && isDeepStrictEqual(headFiles, files)) {
+      const baseOpt = typeof savedSnapshot === "object" && savedSnapshot !== null ? savedSnapshot : undefined;
+      if (!baseOpt && isDeepStrictEqual(headFiles, files)) {
         return head.commit;
       }
-      const baseAt = savedSnapshot?.baseSnapshot;
+      const baseAt = baseOpt?.baseSnapshot && !baseOpt.baseSnapshot.startsWith("snap_") ? baseOpt.baseSnapshot : undefined;
       const base = baseAt && baseAt !== head.commit ? await reach(() => this.v2!.readAll(repoId, { at: baseAt })) : head;
       const basePaths = new Set(base.files.map(f => f.path.replace(/^\/+/, "")));
-      const removed = new Set(savedSnapshot?.removed ?? []);
+      const removed = new Set(baseOpt?.removed ?? []);
       // Compute puts & deletes to transform the current HEAD tree into the exact target release tree.
       const headPaths = new Set(head.files.map(f => f.path.replace(/^\/+/, "")));
       const targetContents = new Map<string, { content?: string; base64?: string }>();
