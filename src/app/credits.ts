@@ -132,11 +132,19 @@ export function freeCreditsToMark(balance: number, lots: readonly Pick<EndUserLo
   return Math.max(0, balance - expiring - bought);
 }
 
+interface V2Runtime { baseUrl: string; apiKey: string; fetcher: typeof fetch }
+interface TrackedV2Run { run_id: string; agent_id: string; end_user: string; bucket: string }
+type V2RunRead =
+  | { state: "missing" }
+  | { state: "terminal" | "running"; costUsd: number }
+  | { state: "unknown"; detail: { status: number } | { error: string } };
+
 export class EndUserCredits {
   readonly options: CreditsOptions;
   readonly camelRun: CamelRun;
   readonly endUsers: EndUsers;
   readonly local?: LocalEndUserCredits;
+  private v2Runtime?: V2Runtime;
   constructor(options: CreditsOptions) {
     this.options = options;
     this.camelRun = new CamelRun(options.camelRun);
@@ -286,11 +294,57 @@ export class EndUserCredits {
     return this.local ? this.local.refusal(owner, bucket, now) : undefined;
   }
 
-  /** Remaining raw USD spendable by `owner` in `bucket` right now (for passing as v2 `spendLimitUsd`). */
+  useV2Runtime(baseUrl: string, apiKey: string, fetcher: typeof fetch = this.options.camelRun.fetch ?? fetch): void {
+    this.v2Runtime = { baseUrl, apiKey, fetcher };
+  }
+
+  /**
+   * Remaining raw USD for a v2 run's `spendLimitUsd`. Leave out what this person's unsettled v2 runs in the same
+   * bucket have already spent, since a builder turn can start a brief before the turn itself settles.
+   */
   async remaining(owner: string, bucket: string, now = Date.now()): Promise<{ enabled: boolean; allowed: boolean; rawUsd: number; refusal?: import("./local-end-user-credits.ts").CreditRefusal }> {
-    return this.local
-      ? this.local.remaining(owner, bucket, now)
-      : { enabled: false, allowed: true, rawUsd: Number.POSITIVE_INFINITY };
+    if (!this.local) return { enabled: false, allowed: true, rawUsd: Number.POSITIVE_INFINITY };
+    const runtime = this.v2Runtime;
+    // Only camel-builder's runs are tracked (builder-v2 turns, manager briefs): bots' turns skip the lookup.
+    if (!runtime || bucket !== BUILDER_BUCKET) return this.local.remaining(owner, bucket, now);
+    // The runs before the balance: a run another settler charges in between is then found ended (and its settle here a
+    // no-op), so the balance is read again below; never left out of both.
+    const { rows } = await this.options.db.query<TrackedV2Run>(
+      "select run_id, agent_id, end_user, bucket from end_user_v2_runs where end_user = $1 and bucket = $2 order by created_at desc limit 20",
+      [owner, bucket],
+    );
+    let left = await this.local.remaining(owner, bucket, now);
+    if (!left.enabled || !left.allowed || !rows.length) return left;
+
+    let unsettledUsd = 0;
+    let settled = false;
+    await Promise.all(rows.map(async row => {
+      const run = await this.readV2Run(runtime, row, 1_500);
+      if (run.state === "missing") {
+        // The sweep clears it later if this fails: nothing to hold either way.
+        await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [row.run_id]).catch(() => {});
+      } else if (run.state === "terminal") {
+        // A settle that fails here must not fail the person's message: hold its cost instead, and the sweep settles it.
+        try {
+          await this.settleV2Run(row.run_id, owner, bucket, run.costUsd, row.agent_id);
+          settled = true;
+        } catch (error) {
+          unsettledUsd += run.costUsd;
+          console.error(JSON.stringify({ type: "local_credit_v2_live_settle_failed", owner, run: row.run_id, error: (error as Error).message }));
+        }
+      } else if (run.state === "unknown") {
+        console.error(JSON.stringify({ type: "local_credit_v2_live_read_failed", owner, run: row.run_id, ...run.detail }));
+      } else {
+        unsettledUsd += run.costUsd;
+      }
+    }));
+    if (settled) {
+      left = await this.local.remaining(owner, bucket, now);
+      if (!left.allowed) return left;
+    }
+    const rawUsd = left.rawUsd - unsettledUsd;
+    if (rawUsd > 0) return { ...left, rawUsd };
+    return { enabled: true, allowed: false, rawUsd: 0, refusal: { endUser: owner, bucket, reason: "balance", message: "This end user's credit is held by runs still in progress" } };
   }
 
   /** Debit completed usage against local credits (no-op when remote). */
@@ -317,6 +371,24 @@ export class EndUserCredits {
     await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [runId]);
   }
 
+  private async readV2Run(runtime: V2Runtime, row: TrackedV2Run, timeoutMs: number): Promise<V2RunRead> {
+    try {
+      const res = await runtime.fetcher(
+        `${runtime.baseUrl}/agents/${encodeURIComponent(row.agent_id)}/runs/${encodeURIComponent(row.run_id)}`,
+        { method: "GET", headers: { authorization: `Bearer ${runtime.apiKey}` }, signal: AbortSignal.timeout(timeoutMs) },
+      );
+      if (res.status === 404) return { state: "missing" };
+      if (!res.ok) return { state: "unknown", detail: { status: res.status } };
+      const run = await res.json() as { status?: string; usage?: { costUsd?: number } };
+      const terminal = run.status === "completed" || run.status === "failed" || run.status === "cancelled";
+      const costUsd = Number(run.usage?.costUsd ?? 0);
+      if (!Number.isFinite(costUsd) || costUsd < 0) return { state: "unknown", detail: { error: `bad costUsd ${String(run.usage?.costUsd)}` } };
+      return { state: terminal ? "terminal" : "running", costUsd };
+    } catch (error) {
+      return { state: "unknown", detail: { error: error instanceof Error ? error.message : String(error) } };
+    }
+  }
+
   /** Poll tracked v2 runs and settle any that have finished (no-op when remote). */
   async sweepV2Runs(
     v2BaseUrl: string,
@@ -325,29 +397,22 @@ export class EndUserCredits {
     limit = 30,
   ): Promise<number> {
     if (!this.local) return 0;
-    const { rows } = await this.options.db.query<{ run_id: string; agent_id: string; end_user: string; bucket: string; created_at: Date }>(
+    const { rows } = await this.options.db.query<TrackedV2Run & { created_at: Date }>(
       "select run_id, agent_id, end_user, bucket, created_at from end_user_v2_runs order by created_at asc limit $1",
       [limit],
     );
     let settled = 0;
+    const runtime = { baseUrl: v2BaseUrl, apiKey: v2ApiKey, fetcher };
     for (const row of rows) {
       try {
-        const res = await fetcher(
-          `${v2BaseUrl}/agents/${encodeURIComponent(row.agent_id)}/runs/${encodeURIComponent(row.run_id)}`,
-          { method: "GET", headers: { authorization: `Bearer ${v2ApiKey}` }, signal: AbortSignal.timeout(10_000) },
-        );
-        if (res.status === 404) {
+        const run = await this.readV2Run(runtime, row, 10_000);
+        if (run.state === "missing") {
           await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [row.run_id]);
           settled++;
-          continue;
-        }
-        if (!res.ok) continue;
-        const run = await res.json() as { status?: string; usage?: { costUsd?: number } };
-        if (run.status === "completed" || run.status === "failed" || run.status === "cancelled") {
-          const costUsd = Number(run.usage?.costUsd ?? 0);
-          await this.settleV2Run(row.run_id, row.end_user, row.bucket, costUsd, row.agent_id);
+        } else if (run.state === "terminal") {
+          await this.settleV2Run(row.run_id, row.end_user, row.bucket, run.costUsd, row.agent_id);
           settled++;
-        } else if (Date.now() - new Date(row.created_at).getTime() > 24 * 3600_000) {
+        } else if (run.state === "running" && Date.now() - new Date(row.created_at).getTime() > 24 * 3600_000) {
           await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [row.run_id]);
         }
       } catch {
