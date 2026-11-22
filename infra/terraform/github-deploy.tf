@@ -40,7 +40,7 @@ resource "aws_iam_role_policy" "github_deploy" {
           "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:DescribeImages",
           "ecr:GetDownloadUrlForLayer", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart",
         ]
-        Resource = aws_ecr_repository.app.arn
+        Resource = [aws_ecr_repository.app.arn, aws_ecr_repository.workerd.arn]
       },
       # The build's base images, through the pull-through cache (ecr.tf). The first pull of a tag creates its
       # repository and imports the image.
@@ -58,14 +58,20 @@ resource "aws_iam_role_policy" "github_deploy" {
       # Task definitions can't be scoped by family for these two actions.
       { Effect = "Allow", Action = ["ecs:DescribeTaskDefinition", "ecs:RegisterTaskDefinition"], Resource = "*" },
       {
-        Effect   = "Allow"
-        Action   = ["ecs:TagResource"]
-        Resource = [for service in local.services : "arn:aws:ecs:${var.region}:${var.account_id}:task-definition/${service.family}:*"]
+        Effect = "Allow"
+        Action = ["ecs:TagResource"]
+        Resource = concat(
+          [for service in local.services : "arn:aws:ecs:${var.region}:${var.account_id}:task-definition/${service.family}:*"],
+          ["arn:aws:ecs:${var.region}:${var.account_id}:task-definition/${local.workerd_name}:*"],
+        )
       },
       {
-        Effect   = "Allow"
-        Action   = ["ecs:DescribeServices", "ecs:UpdateService"]
-        Resource = [for service in local.services : "arn:aws:ecs:${var.region}:${var.account_id}:service/${local.cluster_name}/${service.name}"]
+        Effect = "Allow"
+        Action = ["ecs:DescribeServices", "ecs:UpdateService"]
+        Resource = concat(
+          [for service in local.services : "arn:aws:ecs:${var.region}:${var.account_id}:service/${local.cluster_name}/${service.name}"],
+          ["arn:aws:ecs:${var.region}:${var.account_id}:service/${local.cluster_name}/${local.workerd_name}"],
+        )
       },
       {
         Effect    = "Allow"
@@ -74,9 +80,14 @@ resource "aws_iam_role_policy" "github_deploy" {
         Condition = { ArnEquals = { "ecs:cluster" = "arn:aws:ecs:${var.region}:${var.account_id}:cluster/${local.cluster_name}" } }
       },
       {
-        Effect    = "Allow"
-        Action    = "iam:PassRole"
-        Resource  = [aws_iam_role.task.arn, aws_iam_role.task_execution.arn]
+        Effect = "Allow"
+        Action = "iam:PassRole"
+        Resource = [
+          aws_iam_role.task.arn,
+          aws_iam_role.task_execution.arn,
+          aws_iam_role.workerd_task.arn,
+          aws_iam_role.workerd_task_execution.arn,
+        ]
         Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
       },
       {

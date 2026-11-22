@@ -1,7 +1,9 @@
 # Multi-stage Dockerfile for self-hosted camel-bots workerd + QuickJS-NG WASM runtime service.
 # Supports both single-node (`WORKERD_MODE=single`) and S3 cluster (`WORKERD_MODE=cluster`) modes.
 
-FROM node:22-bookworm-slim AS builder
+ARG BASE_REGISTRY=docker.io/library
+
+FROM ${BASE_REGISTRY}/node:22-bookworm-slim AS builder
 WORKDIR /build
 COPY package.json package-lock.json* ./
 RUN npm ci || npm install
@@ -10,7 +12,7 @@ COPY src ./src
 COPY scripts/build.mjs ./scripts/build.mjs
 RUN npm run typecheck && npm run build
 
-FROM debian:bookworm-slim AS runtime
+FROM ${BASE_REGISTRY}/debian:bookworm-slim AS runtime
 ARG WORKERD_VERSION=1.20261121.1
 ARG TARGETARCH=amd64
 
