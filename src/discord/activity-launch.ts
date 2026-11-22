@@ -39,6 +39,15 @@ export function createActivityLaunch(options: {
     return on ?? false;
   }
 
+  /**
+   * What's known now, for GET /api/me, which must never wait on Discord: false until a read has answered (this starts
+   * one when none has). A press still waits for the answer (`sharedOn`).
+   */
+  function sharedKnown(): boolean {
+    if (on === undefined) void refresh();
+    return on ?? false;
+  }
+
   async function press(interaction: RawInteraction, ownApp?: OwnApp): Promise<Response | null> {
     const id = activityPressId(interaction);
     if (!id) return null;
@@ -77,6 +86,7 @@ export function createActivityLaunch(options: {
     shared: (interaction: RawInteraction) => press(interaction),
     own: (interaction: RawInteraction, app: OwnApp) => press(interaction, app),
     sharedOn,
+    sharedKnown,
     refresh,
     start() {
       if (timer) return;

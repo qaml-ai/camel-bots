@@ -3,6 +3,7 @@ import { useId, useRef, useState, type Ref } from "react";
 import { ApiError } from "@/api/types";
 import { Markdown } from "@/components/markdown";
 import { formatMessage, useI18n } from "@/i18n";
+import { errorText } from "@/lib/errors";
 import { classifySecret } from "./logic";
 import "./in-discord.css";
 
@@ -18,6 +19,8 @@ export function SecretBox({ appName, onSecret, busy, onClientId, ref }: {
   const [value, setValue] = useState("");
   const [result, setResult] = useState<Result>("idle");
   const [pending, setPending] = useState(false);
+  // Any other refusal, in the server's words (a request that expired, say); a retry only where one can help.
+  const [other, setOther] = useState<{ text: string; retry: boolean } | null>(null);
   const sending = useRef(false);
   const change = (next: Result) => { setResult(next); onClientId?.(next === "client-id"); };
   const submit = async (raw: string) => {
@@ -34,7 +37,10 @@ export function SecretBox({ appName, onSecret, busy, onClientId, ref }: {
     } catch (error) {
       if (error instanceof ApiError && error.code === "invalid_secret") change("refused");
       else if (error instanceof TypeError || (error instanceof ApiError && (error.code === "discord" || [502, 503].includes(error.status)))) change("offline");
-      else change("error");
+      else {
+        setOther(error instanceof ApiError ? { text: errorText(error), retry: error.status >= 500 } : null);
+        change("error");
+      }
     } finally {
       sending.current = false;
       setPending(false);
@@ -52,13 +58,13 @@ export function SecretBox({ appName, onSecret, busy, onClientId, ref }: {
   };
   const tone = result === "client-id" || result === "token" ? "warn" : result === "invalid" || result === "refused" ? "bad" : "";
   const Icon = tone === "warn" ? TriangleAlert : tone === "bad" ? CircleAlert : Info;
-  const retry = result === "offline" || result === "error";
+  const retry = result === "offline" || (result === "error" && other?.retry !== false);
   const locked = pending || busy;
   return <form ref={ref} className="in-discord secret-form" onSubmit={e => { e.preventDefault(); void submit(value); }}>
     <label className="flab" htmlFor={id}>{t("{App}'s Client Secret", vars)}</label>
     <div className={`secret ${tone}`}><LockKeyhole size={16} className="lock" aria-hidden />
       <input id={id} type={result === "client-id" && /^\d{17,20}$/.test(value) ? "text" : "password"}
-        autoComplete="off" autoCapitalize="none" spellCheck={false} value={value} disabled={locked}
+        autoComplete="off" autoCapitalize="none" spellCheck={false} value={value} readOnly={locked} aria-busy={locked}
         aria-invalid={!!tone} aria-describedby={`${id}-hint`} placeholder={t("Paste the Client Secret")}
         onChange={e => { setValue(e.target.value); change("idle"); }}
         onPaste={e => { e.preventDefault(); const pasted = e.clipboardData.getData("text").trim(); setValue(pasted); change("idle"); void submit(pasted); }} />
@@ -67,7 +73,8 @@ export function SecretBox({ appName, onSecret, busy, onClientId, ref }: {
       </button>
     </div>
     <div id={`${id}-hint`} role={result === "idle" ? undefined : "alert"} className={result === "idle" ? "hint" : `say ${tone || "offline"}`}>
-      {result !== "idle" && <Icon size={16} aria-hidden />}<span><Markdown text={messages[result]} plain={text => formatMessage(text, vars)} /></span>
+      {result !== "idle" && <Icon size={16} aria-hidden />}<span>{result === "error" && other
+        ? other.text : <Markdown text={messages[result]} plain={text => formatMessage(text, vars)} />}</span>
     </div>
   </form>;
 }

@@ -70,6 +70,8 @@ const cookies: Record<string, string> = Object.fromEntries(await Promise.all(Obj
 
 /** Every /api/me answer a page reads, each kind of email: GET and PATCH. */
 const answers = async () => {
+  // /api/me never waits on Discord for the shared app's Activities: the node's first read answers soon after it starts.
+  for (let tries = 0; tries < 100 && (await call("ana", "GET", "/api/me")).sharedActivity !== true; tries++) await new Promise(resolve => setTimeout(resolve, 20));
   const discord = await call("ana", "GET", "/api/me");
   const none = await call("bo", "GET", "/api/me");
   const unverified = await call("dee", "GET", "/api/me");

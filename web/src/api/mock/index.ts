@@ -1371,7 +1371,10 @@ export const mockApi: Api = {
   },
   async submitSecretRequest(id, secret) {
     const request = await mockApi.secretRequest(id);
-    if (request.state !== "pending") throw new ApiError(409, "request_closed", "A client secret was added for this already.");
+    // `?mockSecretRequest=closes`: it was answered elsewhere (another tab) after this page loaded.
+    if (request.state !== "pending" || new URLSearchParams(window.location.search).get("mockSecretRequest") === "closes") {
+      throw new ApiError(409, "request_closed", "A client secret was added for this already.");
+    }
     return { app: await apps.setAppClientSecret(request.app.id, secret), answered: false };
   },
   exportUrl: (id) => `data:application/json,${encodeURIComponent(JSON.stringify({ bot: id, testData: find(id).testData }))}`,

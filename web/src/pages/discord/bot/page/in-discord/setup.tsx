@@ -49,35 +49,38 @@ function Mapping({ bot, app, marked, onCopied }: { bot: Bot; app: OwnApp; marked
 type CheckTimes = Record<2 | 3, number>;
 type AppCheckProps = { app: OwnApp; botId: string; lastChecks: CheckTimes };
 
-function useAppCheck({ app, botId, lastChecks }: AppCheckProps, step: 2 | 3) {
+/** Asks the server to read the app from Discord now (3 reads), at most every 5 seconds; `done`: no more checks on return. */
+function useAppCheck({ app, botId, lastChecks }: AppCheckProps, step: 2 | 3, done: boolean) {
   const client = useQueryClient();
   const [result, setResult] = useState<"waiting" | "checking" | "checked" | "failed">("waiting");
   const busy = useRef(false);
   const check = useCallback(async () => {
     if (busy.current || Date.now() - lastChecks[step] < 5000) return;
-    lastChecks[step] = Date.now();
     busy.current = true;
     setResult("checking");
     try {
       await api.refreshApp(app.id);
+      // Only a check that answered holds the next one back, so Check now works at once after a failure.
+      lastChecks[step] = Date.now();
       await client.invalidateQueries({ queryKey: keys.bot(botId), exact: true }, { throwOnError: true });
       setResult("checked");
     } catch { setResult("failed"); }
     finally { busy.current = false; }
   }, [app.id, botId, client, lastChecks, step]);
   useEffect(() => {
+    if (done) return;
     const focus = () => { if (document.visibilityState === "visible") void check(); };
     window.addEventListener("focus", focus);
     document.addEventListener("visibilitychange", focus);
     return () => { window.removeEventListener("focus", focus); document.removeEventListener("visibilitychange", focus); };
-  }, [check]);
+  }, [check, done]);
   return { result, check };
 }
 
 function Activities(props: AppCheckProps) {
   const { app } = props;
   const { t } = useI18n();
-  const { result, check } = useAppCheck(props, 2);
+  const { result, check } = useAppCheck(props, 2, !!props.app.activity?.on);
   const on = app.activity?.on;
   const checking = result === "checking";
   const failed = result === "failed";
@@ -107,7 +110,7 @@ function Secret(props: AppCheckProps & { admin: boolean; replace?: boolean }) {
   const [saved, setSaved] = useState(false);
   const [caught, setCaught] = useState(false);
   const box = useRef<HTMLFormElement>(null);
-  useAppCheck(props, 3);
+  useAppCheck(props, 3, app.activity?.redirect === "ours");
   const vars = { App: app.name };
   const hasSecret = !!(app.activity?.clientSecret ?? app.oneScreenInstall) && !replacing && !saved;
   const redirected = app.activity?.redirect === "ours";
@@ -164,7 +167,12 @@ function OpenOnce({ bot, app, go }: { bot: Bot; app: OwnApp; go: (step: Step) =>
   const [help, setHelp] = useState(false);
   const statusRow = useStatusRow(!!app.activity?.seen);
   const guilds = useQuery({ queryKey: keys.appGuilds(app.id), queryFn: () => api.appGuilds(app.id) });
-  const { refetch } = useQuery({ queryKey: keys.bot(bot.id), queryFn: () => api.bot(bot.id), refetchInterval: 4000, refetchOnWindowFocus: "always" });
+  // Waits for the first open: every 4 seconds until it's seen, for at most 10 minutes (coming back to the tab asks again).
+  const [watchedSince] = useState(() => Date.now());
+  const { refetch } = useQuery({
+    queryKey: keys.bot(bot.id), queryFn: () => api.bot(bot.id), refetchOnWindowFocus: "always",
+    refetchInterval: () => app.activity?.seen || Date.now() - watchedSince > 10 * 60_000 ? false : 4000,
+  });
   useEffect(() => {
     const focus = () => { void refetch({ cancelRefetch: false }); };
     window.addEventListener("focus", focus);

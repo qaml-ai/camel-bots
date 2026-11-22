@@ -131,7 +131,8 @@ export interface ApiConfig {
   guildAccess?: GuildAccess;
   /** Discord Activities. Without this, /activity/api answers 503. */
   activity?: ActivityConfig;
-  sharedActivity?: () => Promise<boolean>;
+  /** Whether Camel's shared app has Activities on, as known now: it never waits on Discord. */
+  sharedActivity?: () => boolean;
   pagesEnabled?: boolean;
   pageImageHost?: string;
   pagePictures?: PagePictures;
@@ -1083,9 +1084,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
   /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
   const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
-    const [account, credits, sharedActivity] = await Promise.all([
-      auth.account(user.id, change), creditsOf(user.id), config.sharedActivity?.() ?? false,
-    ]);
+    const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
+    const sharedActivity = config.sharedActivity?.() ?? false;
     if (!config.creators?.covered(user.id)) {
       delete account.creator;
       account.announcements = account.announcements.filter(id => id !== CREATOR_ANNOUNCEMENT);

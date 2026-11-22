@@ -14,3 +14,14 @@ test("the client secret page: the redirect to add, the secret checked, then save
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("camel-builder never saw it");
 });
+
+test("the client secret page: a request answered elsewhere says so in the server's words, with no Try again", async ({ page }) => {
+  await page.goto("/client-secret/s1?mock=apps&fast&mockSecretRequest=closes");
+  const field = page.getByLabel(/'s Client Secret$/);
+  await field.fill("the-right-secret-0123456789");
+  await field.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("A client secret was added for this already.");
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  // The field stays focused while it's checked (read-only, not disabled), so a keyboard goes on from there.
+  await expect(field).toBeFocused();
+});

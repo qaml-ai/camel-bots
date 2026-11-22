@@ -102,6 +102,14 @@ test("only Activity button presses in a server where the bot is available can la
   assert.deepEqual(await launches(), []);
 });
 
+test("sharedKnown never waits: false while unknown, and it starts the read that answers it", async t => {
+  t.mock.method(console, "log", () => {});
+  assert.equal(activity.sharedKnown(), false);
+  assert.equal(await activity.sharedOn(), true);
+  assert.equal(fake.find("GET", commandsPath).length, 1);
+  assert.equal(activity.sharedKnown(), true);
+});
+
 test("the first sharedOn waits for one read, refresh keeps the last answer on failure and logs changes once", async t => {
   const log = t.mock.method(console, "log", () => {});
   const errors = t.mock.method(console, "error", () => {});
