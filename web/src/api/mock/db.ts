@@ -671,7 +671,8 @@ export function load(): MockState {
     state.creatorStatus = "offer"; delete state.creator;
     state.announcement = { id: CREATOR_ANNOUNCEMENT, actions: [] }; save(state);
   }
-  // Activity setup fixtures. "secret" is a secret saved earlier for one-screen installs.
+  // Activity setup fixtures. "secret" is a secret saved earlier for one-screen installs; "other", Activities on with a
+  // redirect that isn't ours (https://127.0.0.1, as Discord's docs suggest) and no secret yet.
   if (params.get("mock") === "activity") {
     const progress = params.get("mockActivity") ?? "todo";
     const botApp = state.bots.find(entry => entry.bot.id === "bot_juniper")!.bot.app!;
@@ -680,7 +681,10 @@ export function load(): MockState {
     state.apps.find(entry => entry.app.id === botApp.id)!.app.clientSecret = clientSecret;
     botApp.oneScreenInstall = clientSecret;
     const redirected = complete || progress === "redirect";
-    botApp.activity = { on: redirected || progress === "on", redirect: redirected ? "ours" : "none", clientSecret, seen: progress === "done" };
+    botApp.activity = {
+      on: redirected || progress === "on" || progress === "other",
+      redirect: redirected ? "ours" : progress === "other" ? "other" : "none", clientSecret, seen: progress === "done",
+    };
     save(state);
   }
   // `?mockTerms=ask`: an account that hasn't agreed to the Terms as they are now, as every account made before them

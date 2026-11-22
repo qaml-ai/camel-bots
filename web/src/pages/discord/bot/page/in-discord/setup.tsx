@@ -111,10 +111,25 @@ function Secret(props: AppCheckProps & { admin: boolean; replace?: boolean }) {
   const vars = { App: app.name };
   const hasSecret = !!(app.activity?.clientSecret ?? app.oneScreenInstall) && !replacing && !saved;
   const redirected = app.activity?.redirect === "ours";
+  // Any redirect is enough for the Activity (Discord's own docs suggest https://127.0.0.1), so with one in, the secret
+  // box is what's left: shown at once, never under the footer on a laptop.
+  const anyRedirect = redirected || app.activity?.redirect === "other";
   useEffect(() => {
-    if (redirected) reveal(box.current);
-  }, [redirected, replacing]);
-  const complete = hasSecret && (redirected || app.activity?.redirect === "other" || app.activity?.seen);
+    if (anyRedirect) reveal(box.current);
+  }, [anyRedirect, replacing]);
+  // After copying the redirect, the box shows when they come back from Discord, so Open OAuth2 stays in view meanwhile.
+  const copiedRedirect = useRef(false);
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState !== "visible" || !copiedRedirect.current) return;
+      copiedRedirect.current = false;
+      reveal(box.current);
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => { window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+  }, []);
+  const complete = hasSecret && (anyRedirect || app.activity?.seen);
   const save = async (value: string) => {
     const fresh = await api.setAppClientSecret(app.id, value);
     setSaved(true);
@@ -133,7 +148,7 @@ function Secret(props: AppCheckProps & { admin: boolean; replace?: boolean }) {
     <ol className="lines"><Line letter="A" done={redirected}>{redirected ? <p className="tick">{t("Discord has the redirect.")}</p> : <>
       <p>{app.activity?.redirect === "other" ? t("{App} has a different redirect. Add this one too, so Add to Discord takes one screen.", vars)
         : <Markdown text={t("Open **OAuth2** in the left menu. Under **Redirects**, add this link.")} />}</p>
-      <CopyField value={redirectUri} onCopied={() => reveal(box.current)} /><p><Markdown text={t("Then press **Save Changes**.")} /></p></>}</Line>
+      <CopyField value={redirectUri} onCopied={() => { copiedRedirect.current = true; }} /><p><Markdown text={t("Then press **Save Changes**.")} /></p></>}</Line>
       <Line letter="B" done={hasSecret || saved}>{hasSecret ? <p><span className="tick">{t("camelBots already has {App}'s Client Secret.", vars)}</span>{" "}
         <button className="quiet" onClick={() => setReplacing(true)}>{t("Replace it")}</button></p> : <>
         <p><Markdown text={t("Under **Client Secret**, press **Reset Secret** and confirm. Copy the new secret and paste it here.")} /></p>

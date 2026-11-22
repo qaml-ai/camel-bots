@@ -132,11 +132,21 @@ for (const [width, height] of [[1440, 800], [1366, 660]]) {
     await expect(dialog.getByText("Step 3 of 4")).toBeVisible();
     await expect(dialog.getByRole("textbox", { name: /auth\/install\/callback$/ })).toHaveValue("https://bots.camelai.com/auth/install/callback");
     await capture(page, "step-3", `${width}x${height}`);
+    // Copying the redirect keeps Open OAuth2 in view; coming back from Discord brings the secret box up.
     await dialog.getByRole("button", { name: "Copy", exact: true }).click();
+    // (At 660 tall, reaching Copy already scrolls Open OAuth2 away.)
+    if (height >= 800) await expect(dialog.getByRole("link", { name: /Open OAuth2/ })).toBeInViewport();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(box).toBeInViewport({ ratio: 1 });
 
     await page.goto("/bots/bot_juniper?mock=activity&mockActivity=redirect&setup=discord&fast");
     await expect(dialog.getByText("Discord has the redirect.")).toBeVisible();
     await expect(box).toBeInViewport({ ratio: 1 });
+
+    // A redirect that isn't ours (https://127.0.0.1) is enough for the Activity: the secret box shows at once too.
+    await page.goto("/bots/bot_juniper?mock=activity&mockActivity=other&setup=discord&fast");
+    await expect(dialog.getByText("Juniper has a different redirect.", { exact: false })).toBeVisible();
+    await expect(box).toBeInViewport({ ratio: 1 });
+    await capture(page, "step-3-other", `${width}x${height}`);
   });
 }
