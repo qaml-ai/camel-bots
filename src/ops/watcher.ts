@@ -844,30 +844,60 @@ async function silentBots(db: Db): Promise<Finding[]> {
       from eligible el
       cross join lateral (
         select e.at from bot_events e
-        where e.bot = el.bot and e.at > now() - interval '9 days' and (not el.no_msg or e.kind <> 'message')
+        where e.bot = el.bot and e.at > now() - interval '9 days'
         order by e.at desc limit 1) last_ev
-      where last_ev.at < now() - make_interval(hours => $2)),
-    week as (
-      select c.bot, floor(extract(epoch from c.last_at - e.at) / 86400)::int as day,
-        e.at - lag(e.at) over (partition by c.bot order by e.at) as gap
-      from candidates c
+      where not el.no_msg and last_ev.at < now() - make_interval(hours => $2)
+      union all
+      select el.bot, el.name, el.no_msg, last_ev.at as last_at
+      from eligible el
       cross join lateral (
         select e.at from bot_events e
-        where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at
-          and (not c.no_msg or e.kind <> 'message')) e),
+        where e.bot = el.bot and e.at > now() - interval '9 days' and e.kind <> 'message'
+        order by e.at desc limit 1) last_ev
+      where el.no_msg and last_ev.at < now() - make_interval(hours => $2)),
+    week_raw as (
+      select c.bot, c.last_at, e.at from candidates c
+      cross join lateral (
+        select e.at from bot_events e
+        where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at) e
+      where not c.no_msg
+      union all
+      select c.bot, c.last_at, e.at from candidates c
+      cross join lateral (
+        select e.at from bot_events e
+        where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at and e.kind <> 'message') e
+      where c.no_msg),
+    week as (
+      select bot, floor(extract(epoch from last_at - at) / 86400)::int as day,
+        at - lag(at) over (partition by bot order by at) as gap
+      from week_raw),
     days as (select bot, day, count(*)::int as n, coalesce(max(gap), interval '0') as lull from week group by 1, 2),
     steady as (
       select bot, sum(n)::int as n, percentile_cont(0.5) within group (order by extract(epoch from lull)) as lull_s
-      from days group by bot having count(*) filter (where n >= $1) = 7)
-    select c.bot, c.name, c.last_at, s.n, s.lull_s,
-      exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = c.bot
+      from days group by bot having count(*) filter (where n >= $1) = 7),
+    relevant as materialized (
+      select c.bot, c.name, c.last_at, s.n, s.lull_s
+      from candidates c join steady s using (bot)
+      where extract(epoch from now() - c.last_at) >= greatest($2 * 3600, $3 * s.lull_s)),
+    relevant_guilds as materialized (
+      select r.bot, greatest(r.last_at, now() - interval '24 hours') as since, g.guild
+      from relevant r join discord_bindings g on g.bot = r.bot),
+    relevant_channels as materialized (
+      select distinct ch.channel, ch.guild from bot_channels ch where ch.guild in (select guild from relevant_guilds)),
+    other_activity as materialized (
+      select o.bot, rc.guild, max(o.at) as max_at
+      from bot_events o join relevant_channels rc on rc.channel = o.channel
+      where o.at > (select min(since) from relevant_guilds)
+        and o.kind in ('message', 'command', 'interaction', 'reaction', 'member')
+      group by o.bot, rc.guild)
+    select r.bot, r.name, r.last_at, r.n, r.lull_s,
+      exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = r.bot
         and (u.last_seen_at > now() - interval '72 hours'
           or exists (select 1 from builder_sends bs where bs.source <> 'heal' and bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active,
       exists (
-        select 1 from bot_events o join bot_channels ch on ch.channel = o.channel
-        where o.at > greatest(c.last_at, now() - interval '24 hours') and o.bot <> c.bot and o.kind in ('message', 'command', 'interaction', 'reaction', 'member')
-          and ch.guild in (select guild from discord_bindings g where g.bot = c.bot)) as server_active
-    from candidates c join steady s using (bot)`, [perDay, quietHours]);
+        select 1 from relevant_guilds rg join other_activity oa on oa.guild = rg.guild and oa.bot <> rg.bot and oa.max_at > rg.since
+        where rg.bot = r.bot) as server_active
+    from relevant r`, [perDay, quietHours, activeGapFactor]);
   const now = Date.now();
   const findings: Finding[] = [];
   for (const row of rows) {
