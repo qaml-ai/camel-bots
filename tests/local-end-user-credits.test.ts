@@ -6,6 +6,7 @@ import {
   EndUserCredits,
   LocalCreditError,
   botBucket,
+  creditError,
   creditRefused,
   decideBucket,
   microUsd,
@@ -263,4 +264,162 @@ test("local credits: decide:* bucket never debits paid balance and dailyLimit ca
   assert.equal(adj.entry.balanceAfter, -microUsd(0.1));
   await credits.debit(owner, BUILDER_BUCKET, 0.05, "turn:builder:after-neg", { call: "response" }, now);
   assert.equal((await credits.get(owner)).balance, -microUsd(0.1));
+});
+
+test("local credits: a builder brief's cap leaves out its running builder turn's spend", async t => {
+  const credits = makeCredits({ builderDailyUsd: 0.4 });
+  await credits.configure();
+  const owner = "local-live-builder";
+  await credits.grant(owner, { amount: microUsd(0.07), key: "grant:live-builder" });
+  const fakeFetch = t.mock.fn(async () => Response.json({ status: "running", usage: { costUsd: 0.093 } }));
+  credits.useV2Runtime("https://v2.invalid", "key", fakeFetch);
+  const baseline = await credits.remaining(owner, BUILDER_BUCKET);
+  assert.equal(baseline.rawUsd, 0.44);
+  assert.equal(fakeFetch.mock.callCount(), 0);
+
+  await credits.trackV2Run("run_live_builder", "agt_builder", owner, BUILDER_BUCKET);
+  const left = await credits.remaining(owner, BUILDER_BUCKET);
+  assert.equal(left.allowed, true);
+  assert.equal(left.rawUsd, baseline.rawUsd - 0.093);
+  assert.equal(fakeFetch.mock.callCount(), 1);
+  assert.equal((await credits.get(owner)).balance, microUsd(0.07));
+});
+
+test("local credits: remaining settles a completed run and reads the new paid balance", async () => {
+  const credits = makeCredits();
+  await credits.configure();
+  const owner = "local-live-completed";
+  await credits.grant(owner, { amount: microUsd(0.7), key: "grant:live-completed" });
+  await credits.trackV2Run("run_live_completed", "agt_builder", owner, BUILDER_BUCKET);
+  credits.useV2Runtime("https://v2.invalid", "key", async () =>
+    Response.json({ status: "completed", usage: { costUsd: 0.8 } }));
+
+  // $0.60 free, then $0.20 raw at 1.75x takes $0.35 from the $0.70 balance.
+  const left = await credits.remaining(owner, BUILDER_BUCKET);
+  assert.equal(left.allowed, true);
+  assert.equal(left.rawUsd, 0.2);
+  assert.equal((await credits.get(owner)).balance, microUsd(0.35));
+  assert.equal((await db.query("select 1 from end_user_v2_runs where end_user = $1", [owner])).rowCount, 0);
+});
+
+test("local credits: running spend that uses all remaining credit refuses the next run", async () => {
+  const credits = makeCredits();
+  await credits.configure();
+  const owner = "local-live-held";
+  await credits.trackV2Run("run_live_held_1", "agt_builder", owner, BUILDER_BUCKET);
+  await credits.trackV2Run("run_live_held_2", "agt_manager", owner, BUILDER_BUCKET);
+  credits.useV2Runtime("https://v2.invalid", "key", async () =>
+    Response.json({ status: "running", usage: { costUsd: 0.3 } }));
+
+  const left = await credits.remaining(owner, BUILDER_BUCKET);
+  assert.equal(left.allowed, false);
+  assert.equal(left.rawUsd, 0);
+  assert.ok(left.refusal);
+  assert.equal(left.refusal.reason, "balance");
+  assert.match(left.refusal.message, /^This end user\b/);
+  assert.equal(creditRefused(creditError(left.refusal)), true);
+});
+
+for (const failure of ["throw", "500"]) {
+  test(`local credits: remaining fails open and keeps the tracked run on ${failure}`, async t => {
+    const credits = makeCredits();
+    await credits.configure();
+    const owner = `local-live-failure-${failure}`;
+    const run = `run_live_failure_${failure}`;
+    const baseline = await credits.remaining(owner, BUILDER_BUCKET);
+    await credits.trackV2Run(run, "agt_builder", owner, BUILDER_BUCKET);
+    const log = t.mock.method(console, "error", () => {});
+    credits.useV2Runtime("https://v2.invalid", "key", async () => {
+      if (failure === "throw") throw new Error("fetch failed");
+      return new Response(null, { status: 500 });
+    });
+
+    assert.deepEqual(await credits.remaining(owner, BUILDER_BUCKET), baseline);
+    assert.equal((await db.query("select 1 from end_user_v2_runs where run_id = $1", [run])).rowCount, 1);
+    assert.deepEqual(JSON.parse(log.mock.calls[0].arguments[0]), {
+      type: "local_credit_v2_live_read_failed", owner, run, ...(failure === "throw" ? { error: "fetch failed" } : { status: 500 }),
+    });
+  });
+}
+
+test("local credits: remaining clears a missing run and leaves the cap unchanged", async () => {
+  const credits = makeCredits();
+  await credits.configure();
+  const owner = "local-live-missing";
+  const baseline = await credits.remaining(owner, BUILDER_BUCKET);
+  await credits.trackV2Run("run_live_missing", "agt_builder", owner, BUILDER_BUCKET);
+  credits.useV2Runtime("https://v2.invalid", "key", async () => new Response(null, { status: 404 }));
+
+  assert.deepEqual(await credits.remaining(owner, BUILDER_BUCKET), baseline);
+  assert.equal((await db.query("select 1 from end_user_v2_runs where end_user = $1", [owner])).rowCount, 0);
+});
+
+test("local credits: remaining ignores tracked runs for another bucket or owner", async t => {
+  const credits = makeCredits();
+  await credits.configure();
+  const owner = "local-live-scope";
+  const baseline = await credits.remaining(owner, BUILDER_BUCKET);
+  await credits.trackV2Run("run_live_bot", "agt_bot", owner, botBucket("b1"));
+  await credits.trackV2Run("run_live_other", "agt_builder", "local-live-other", BUILDER_BUCKET);
+  const fakeFetch = t.mock.fn(async () => Response.json({ status: "running", usage: { costUsd: 0.1 } }));
+  credits.useV2Runtime("https://v2.invalid", "key", fakeFetch);
+
+  assert.deepEqual(await credits.remaining(owner, BUILDER_BUCKET), baseline);
+  assert.equal(fakeFetch.mock.callCount(), 0);
+});
+
+test("local credits: remaining skips live reads without a v2 runtime", async t => {
+  const fakeFetch = t.mock.fn(async () => Response.json({ status: "running", usage: { costUsd: 0.1 } }));
+  const credits = makeCredits({ camelRun: { url: "https://unused.invalid", apiKey: "unused", fetch: fakeFetch } });
+  await credits.configure();
+  const owner = "local-live-no-runtime";
+  const baseline = await credits.remaining(owner, BUILDER_BUCKET);
+  await credits.trackV2Run("run_live_no_runtime", "agt_builder", owner, BUILDER_BUCKET);
+
+  assert.deepEqual(await credits.remaining(owner, BUILDER_BUCKET), baseline);
+  assert.equal(fakeFetch.mock.callCount(), 0);
+});
+
+test("local credits: a settle that fails inside remaining holds the run's cost and keeps the row", async t => {
+  const credits = makeCredits();
+  await credits.configure();
+  const owner = "local-live-settle-fails";
+  const run = "run_live_settle_fails";
+  const baseline = await credits.remaining(owner, BUILDER_BUCKET);
+  await credits.trackV2Run(run, "agt_builder", owner, BUILDER_BUCKET);
+  credits.useV2Runtime("https://v2.invalid", "key", async () => Response.json({ status: "completed", usage: { costUsd: 0.1 } }));
+  t.mock.method(credits.local!, "debit", async () => { throw new Error("lock timeout"); });
+  const log = t.mock.method(console, "error", () => {});
+
+  const left = await credits.remaining(owner, BUILDER_BUCKET);
+  assert.equal(left.allowed, true);
+  assert.equal(left.rawUsd, baseline.rawUsd - 0.1);
+  assert.equal((await db.query("select 1 from end_user_v2_runs where run_id = $1", [run])).rowCount, 1);
+  assert.equal(JSON.parse(log.mock.calls[0].arguments[0]).type, "local_credit_v2_live_settle_failed");
+});
+
+test("local credits: remaining settles an ended run, reads the balance again, then holds a running one's spend", async t => {
+  const credits = makeCredits();
+  await credits.configure();
+  const owner = "local-live-mixed";
+  await credits.grant(owner, { amount: microUsd(0.7), key: "grant:live-mixed" });
+  await credits.trackV2Run("run_live_mixed_done", "agt_builder", owner, BUILDER_BUCKET);
+  await credits.trackV2Run("run_live_mixed_running", "agt_manager", owner, BUILDER_BUCKET);
+  const fakeFetch = t.mock.fn(async (url: string | URL | Request) => String(url).includes("run_live_mixed_done")
+    ? Response.json({ status: "completed", usage: { costUsd: 0.8 } })
+    : Response.json({ status: "running", usage: { costUsd: 0.05 } }));
+  credits.useV2Runtime("https://v2.invalid", "key", fakeFetch as typeof fetch);
+
+  // The ended run: $0.60 free, then $0.20 raw at 1.75x takes $0.35, leaving $0.35 (= $0.20 raw); the running one holds $0.05.
+  const left = await credits.remaining(owner, BUILDER_BUCKET);
+  assert.equal(left.allowed, true);
+  assert.equal(left.rawUsd, 0.2 - 0.05);
+  assert.equal((await credits.get(owner)).balance, microUsd(0.35));
+  const { rows } = await db.query("select run_id from end_user_v2_runs where end_user = $1", [owner]);
+  assert.deepEqual(rows.map(row => row.run_id), ["run_live_mixed_running"]);
+
+  // A bot's bucket never looks up builder runs.
+  const calls = fakeFetch.mock.callCount();
+  await credits.remaining(owner, botBucket("b1"));
+  assert.equal(fakeFetch.mock.callCount(), calls);
 });
