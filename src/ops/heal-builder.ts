@@ -181,7 +181,10 @@ export class BuilderHealer {
   private async observe() {
     const { rows } = await this.db.query("select * from heal_attempts where mode = 'on' and state = 'published' and finished_at is not null");
     for (const a of rows) {
-      const { rows: events } = await this.db.query(`select distinct ok, reason, error, kind, name from bot_events where bot = $1 and version = $2`, [a.bot, a.fixed_version]);
+      const { rows: events } = await this.db.query(
+        `select distinct ok, reason, error, kind, name from bot_events where bot = $1 and version = $2 and at >= $3::timestamptz - interval '1 minute'`,
+        [a.bot, a.fixed_version, a.started_at],
+      );
       if (events.some(e => !e.ok && healSignature(a.bot, kindKey(classifyFailure(e.reason, e.error)), e.error ?? e.reason ?? "") === a.signature)) {
         await this.db.query("update heal_attempts set state = 'failed', reason = 'The signature recurred on the published version' where id = $1", [a.id]);
         continue;

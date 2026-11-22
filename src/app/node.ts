@@ -1479,7 +1479,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         return { guilds: app.approximate_guild_count, userInstalls: count(app.approximate_user_install_count), userAuthorizations: count(app.approximate_user_authorization_count), verified };
       },
       ...(config.ops?.camelRunCapUsd ? { capUsd: config.ops.camelRunCapUsd } : {}),
-      definitions: async () => (await agents.runtime.definitions()).length,
+      ...(config.builderV2Tenant ? {} : { definitions: async () => (await agents.runtime.definitions()).length }),
       ...(config.ops?.camelRunDefinitionsLimit ? { definitionsLimit: config.ops.camelRunDefinitionsLimit } : {}),
     },
     servers: signal => refreshServers(db, { shared: rest, signal, ...(apps ? { apps } : {}) }),

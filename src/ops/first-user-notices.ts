@@ -10,7 +10,6 @@ import { DATA_POLICY } from "../app/camelrun.ts";
 import { AI_RUN_RETENTION_S } from "../app/ai.ts";
 import { BUILDER, ButtonStyle, ComponentType, MessageFlags, commandPath, escapeMarkdown, findCommand, openDm, type DiscordRest } from "../discord/index.ts";
 import { dmUnreachable, maskEmail, type Notice } from "./owner-notices.ts";
-import { USAGE_SQL } from "./queries.ts";
 import { clip, opsEvent } from "./events.ts";
 
 /**
@@ -325,6 +324,10 @@ const SENT_EVENT = { follow_up: "follow_up_sent", first_user: "first_user_sent",
 /** What sending a notice came to: sent (by DM or email), not sent (failed, or claimed elsewhere), skipped (tips off), capped. */
 type Sent = "sent" | "not_sent" | "skipped" | "capped";
 
+/** Predicate matching the partial index `bot_events_bot_used_user` (equivalent to `USAGE_SQL(e) = 'used'` with a user). */
+const USED_USER_EVENT_SQL = (e: string) =>
+  `${e}.ok and ${e}.user_id is not null and ${e}.kind not in ('agent', 'tool') and (${e}.kind in ('command', 'interaction') or ${e}.acted)`;
+
 /** The first event id at or after `at` (SQL), a minute early: a bot's events since then are read from it (ids follow `at` closely). */
 const idFrom = (at: string) => `coalesce((select id from bot_events where at >= ${at} - interval '1 minute' order by at limit 1), 0)`;
 
@@ -352,11 +355,11 @@ export class FirstUserNotices {
       with recent as (
         select distinct e.bot from bot_events e join bot_go_lives l on l.bot = e.bot
         where e.at > $1::timestamptz - make_interval(mins => $2) and l.first_other_at is null and not l.prior
-          and e.at >= l.live_at and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used')
+          and e.at >= l.live_at and e.user_id <> l.owner and ${USED_USER_EVENT_SQL("e")})
       select l.bot, l.owner, l.notices, l.live_at, f.id, f.at from recent r join bot_go_lives l on l.bot = r.bot
         cross join lateral (
           select e.id, e.at from bot_events e
-          where e.bot = l.bot and e.id >= ${idFrom("l.live_at")} and e.at >= l.live_at and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used'
+          where e.bot = l.bot and e.id >= ${idFrom("l.live_at")} and e.at >= l.live_at and e.user_id <> l.owner and ${USED_USER_EVENT_SQL("e")}
           order by e.id limit 1) f`, [now, FIRST_USER_LIMITS.scanMinutes]);
     for (const row of rows) {
       const late = now.getTime() - (row.at as Date).getTime() > FIRST_USER_LIMITS.freshMinutes * 60_000;
@@ -381,7 +384,7 @@ export class FirstUserNotices {
         select at from ops_events where kind = 'builder_send' and subject = $1 and at > $2::timestamptz - make_interval(days => $3)
         union all select created_at from sessions where user_id = $1 and created_at > $2::timestamptz - make_interval(days => $3)
         union all select e.at from bot_events e where e.bot in (select bot from app_bots where owner = $1) and e.user_id = $1
-          and e.id >= ${idFrom("$2::timestamptz - make_interval(days => $3)")} and e.at > $2::timestamptz - make_interval(days => $3)
+          and e.at > $2::timestamptz - make_interval(days => $3)
       ) activity order by at`, [owner, now, FIRST_USER_LIMITS.activityDays]);
     return usualHour(rows.map(row => row.hour)) ?? fallback;
   }
@@ -416,7 +419,7 @@ export class FirstUserNotices {
       where l.follow_up_due_at <= $1 and l.arm = 'test' and not l.prior and l.posted_at is null and l.copied_at is null and not b.paused
         and l.first_other_at is null
         and not exists (select 1 from first_user_notices n where n.bot = l.bot and n.kind = 'follow_up')
-        and not exists (select 1 from bot_events e where e.bot = l.bot and e.id >= ${idFrom("l.live_at")} and e.at >= l.live_at and e.user_id <> l.owner and ${USAGE_SQL("e")} = 'used')
+        and not exists (select 1 from bot_events e where e.bot = l.bot and e.id >= ${idFrom("l.live_at")} and e.at >= l.live_at and e.user_id <> l.owner and ${USED_USER_EVENT_SQL("e")})
       order by l.follow_up_due_at`, [until]);
     return rows.map(row => ({
       bot: row.bot, botName: row.bot_name, owner: row.owner, ownerName: row.owner_name ?? null, email: row.email ?? null, optedOut: row.notify_tips === false,

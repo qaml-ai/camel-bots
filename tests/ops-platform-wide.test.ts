@@ -236,6 +236,15 @@ test("camelRun's caps seen coming (#311): definitions at 80% and 95% of the tena
   await db.query("delete from ops_events where kind = 'agent_definition_limit'");
   await db.query("delete from ops_state where key = 'camelrun_definitions'");
 
+  // Retired legacy v1 definitions endpoint (410) is ignored silently without logging ops_camelrun_definitions_failed.
+  const logged: string[] = [];
+  const origError = console.error;
+  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
+  try {
+    await refreshExternal(db, { definitions: async () => { throw Object.assign(new Error("This operation is unavailable on the legacy API."), { status: 410 }); } }, now);
+  } finally { console.error = origError; }
+  assert.equal(logged.filter(line => line.includes("ops_camelrun_definitions_failed")).length, 0);
+
   assert.equal((await find("camelrun_busy_refused")).length, 0);
   await db.query("insert into ops_events (kind, subject, detail) values ('busy_agent_limit', 'b1', '{\"where\":\"bot\"}'), ('busy_agent_limit', 'u1', '{\"where\":\"builder_dm\"}')");
   [found] = await find("camelrun_busy_refused");

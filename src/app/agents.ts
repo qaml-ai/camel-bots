@@ -445,10 +445,13 @@ export class BotAgents {
     }
   }
 
-  /** A definition gone from camelRun: already gone is fine. */
+  /** A definition gone from camelRun: already gone (or retired on v2) is fine. */
   private async deleteDefinition(id: string) {
-    if (id === "v2") return;
-    await this.runtime.deleteDefinition(id).catch(error => { if ((error as { status?: number }).status !== 404) throw error; });
+    if (id === "v2" || this.options.v2Agents) return;
+    await this.runtime.deleteDefinition(id).catch(error => {
+      const status = (error as { status?: number }).status;
+      if (status !== 404 && status !== 410) throw error;
+    });
   }
 
   /**

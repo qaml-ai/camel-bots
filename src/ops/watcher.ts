@@ -315,7 +315,11 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
         const limit = refused?.limit ?? reads.definitionsLimit ?? THRESHOLDS.camelRunDefinitions.limit;
         await save("camelrun_definitions", { count: await reads.definitions(), limit, at: now.toISOString() });
       }
-      catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_definitions_failed", error: clip(error, 200) })); }
+      catch (error) {
+        if ((error as { status?: number }).status !== 410) {
+          console.error(JSON.stringify({ type: "ops_camelrun_definitions_failed", error: clip(error, 200) }));
+        }
+      }
     }
   }
   if (reads.appReach) {
@@ -824,23 +828,33 @@ async function silentBots(db: Db): Promise<Finding[]> {
   // A bot whose released code has no message handler gets no messages any more (src/discord/messages.ts): the ones it
   // ran for nothing before don't count, or it would look gone quiet the week it stopped getting them.
   const { rows } = await db.query(`
-    with unanswered as (
-      select r.bot from bot_releases r join bot_versions v using (bot, version) where v.handlers is not null and not ('message' = any (v.handlers))),
-    counted as not materialized (select * from bot_events e where e.kind <> 'message' or e.bot not in (select bot from unanswered)),
-    candidates as (
-      select r.bot, d.name, max(e.at) as last_at from counted e join bot_releases r using (bot) join discord_bots d using (bot)
+    with eligible as (
+      select r.bot, d.name,
+        coalesce(v.handlers is not null and not ('message' = any (v.handlers)), false) as no_msg
+      from bot_releases r left join bot_versions v using (bot, version) join discord_bots d using (bot)
         left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
-      where e.at > now() - interval '9 days' and not coalesce(b.paused, false) and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
+      where not coalesce(b.paused, false) and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
         -- Under its own app, the app still in one of its servers: one removed from them all (its owner kicked it, or
         -- replaced it with another app) hears nothing there by their doing, and has its owner notice (app_not_in_server).
         and (d.app is null or exists (
           select 1 from discord_bindings g where g.bot = d.bot
-            and not exists (select 1 from app_guilds ag where ag.app = d.app and ag.guild = g.guild and not ag.installed)))
-      group by 1, 2 having max(e.at) < now() - make_interval(hours => $2)),
+            and not exists (select 1 from app_guilds ag where ag.app = d.app and ag.guild = g.guild and not ag.installed)))),
+    candidates as materialized (
+      select el.bot, el.name, el.no_msg, last_ev.at as last_at
+      from eligible el
+      cross join lateral (
+        select e.at from bot_events e
+        where e.bot = el.bot and e.at > now() - interval '9 days' and (not el.no_msg or e.kind <> 'message')
+        order by e.at desc limit 1) last_ev
+      where last_ev.at < now() - make_interval(hours => $2)),
     week as (
-      select e.bot, floor(extract(epoch from c.last_at - e.at) / 86400)::int as day,
-        e.at - lag(e.at) over (partition by e.bot order by e.at) as gap
-      from counted e join candidates c using (bot) where e.at > c.last_at - interval '7 days' and e.at <= c.last_at),
+      select c.bot, floor(extract(epoch from c.last_at - e.at) / 86400)::int as day,
+        e.at - lag(e.at) over (partition by c.bot order by e.at) as gap
+      from candidates c
+      cross join lateral (
+        select e.at from bot_events e
+        where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at
+          and (not c.no_msg or e.kind <> 'message')) e),
     days as (select bot, day, count(*)::int as n, coalesce(max(gap), interval '0') as lull from week group by 1, 2),
     steady as (
       select bot, sum(n)::int as n, percentile_cont(0.5) within group (order by extract(epoch from lull)) as lull_s
@@ -969,7 +983,7 @@ async function inbox(db: Db): Promise<Finding[]> {
       ) then i.events->0->>'bot' end as bot, exists (
         select 1 from discord_bots d join discord_apps a on a.application_id = d.app
         where d.bot = i.events->0->>'bot' and a.status <> 'ready') as app_down
-      from event_inbox i where done_at is null or done_at > now() - interval '1 hour'),
+      from event_inbox i where done_at is null or (dropped is not null and done_at > now() - interval '1 hour')),
     per_bot as (
       select bot, count(*) filter (where done_at is null and created_at < now() - interval '2 minutes')::int as stale,
         count(*) filter (where dropped is not null and done_at > now() - interval '1 hour')::int as dropped

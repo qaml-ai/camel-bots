@@ -1223,8 +1223,8 @@ export async function voice(db: Db, seconds: number) {
       select bot, count(*)::int as calls, count(*) filter (where reason in ('error', 'credentials'))::int as failed,
         round(sum(extract(epoch from ended_at - coalesce(started_at, ended_at))) / 60, 1)::float as minutes,
         round(sum(speech_seconds) / 60, 1)::float as speech_minutes, round(sum(cost_usd), 4)::float as cost_usd,
-        jsonb_object_agg(reason, n) as reasons
-      from (select *, count(*) over (partition by bot, reason) as n from voice_sessions_ended where ended_at > now() - make_interval(secs => $1)) s
+        jsonb_object_agg(reason_key, n) as reasons
+      from (select *, coalesce(reason, 'unknown') as reason_key, count(*) over (partition by bot, coalesce(reason, 'unknown')) as n from voice_sessions_ended where ended_at > now() - make_interval(secs => $1)) s
       group by bot`, [seconds]),
     db.query(`
       select bot, count(*)::int as answers, count(*) filter (where first_audio_at is null and asked_at < now() - interval '1 minute')::int as unplayed,

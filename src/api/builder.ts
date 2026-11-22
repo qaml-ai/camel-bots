@@ -2513,7 +2513,7 @@ export class Builder {
       await this.forOwner(found.owner, async sql => {
         const route = await this.ownerRoute(found.owner, sql);
         if (!route) return;
-        if (route.runtime === "v2" || !found.draft_volume) {
+        if (route.runtime === "v2" || this.config.v2Tenant || this.drafts.hasV2 || !found.draft_volume) {
           await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [found.owner, bot]);
           return;
         }
@@ -2538,10 +2538,11 @@ export class Builder {
       const { rows: [row] } = await sql.query("select a.agent, a.runtime, b.draft_volume, b.repo_id from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and a.open_bot = $2", [person, bot]);
       if (!row?.draft_volume && !row?.repo_id) return;
       const access = force === "off" ? null : await botAccess(sql, person, bot);
+      const mountLegacy = !this.config.v2Tenant && !this.drafts.hasV2 && row.runtime !== "v2" && Boolean(row.draft_volume);
       if (!access) {
-        if (row.runtime !== "v2" && row.draft_volume) await unmountDraft(this.lockedMounts, row.agent, row.draft_volume);
+        if (mountLegacy) await unmountDraft(this.lockedMounts, row.agent, row.draft_volume);
         await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [person, bot]);
-      } else if (row.runtime !== "v2" && row.draft_volume) await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: await this.draftMode(sql, person, bot, row.draft_volume) });
+      } else if (mountLegacy) await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: await this.draftMode(sql, person, bot, row.draft_volume) });
     });
   }
 
@@ -2553,6 +2554,16 @@ export class Builder {
 
   /** Bring existing builder mounts under the same writer rule as new opens. Retries use current access. */
   async reconcileManagerMounts(): Promise<void> {
+    if (this.config.v2Tenant || this.drafts.hasV2) {
+      // Legacy v1 draft volume mounts are retired; only clear open_bot rows whose access was revoked.
+      const { rows } = await this.config.db.query<{ owner: string; open_bot: string }>(`
+        select a.owner, a.open_bot from builder_agents a
+        where a.open_bot is not null
+          and not exists (select 1 from app_bots b where b.bot = a.open_bot and b.owner = a.owner)
+          and not exists (select 1 from bot_collaborators c where c.bot = a.open_bot and c.person = a.owner)`);
+      if (rows.length) await this.untilDone("manager-mounts", rows.map(row => () => this.remountOpen(row.owner, row.open_bot)));
+      return;
+    }
     const { rows } = await this.config.db.query<{ owner: string; open_bot: string }>("select owner, open_bot from builder_agents where open_bot is not null");
     await this.untilDone("manager-mounts", rows.map(row => () => this.remountOpen(row.owner, row.open_bot)));
   }
