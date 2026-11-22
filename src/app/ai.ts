@@ -150,7 +150,7 @@ export interface AiOptions {
   /** How long a run may take (within an event's wall time): camelRun ends it then. */
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
-  /** The shared v2 tenant. When enabled, eligible live Azure Terra text calls use it. */
+  /** The shared v2 tenant key. When enabled, all ctx.ai calls with non-empty input use POST /v2/runs/text. */
   nativeTextApiKey?: string;
   /** Shared CamelRun v2 tenant for native v2 decisions/media calls. */
   v2Tenant?: BuilderV2Tenant;
@@ -613,7 +613,44 @@ export class CamelRunAi implements Ai {
     throw Object.assign(new AgentError(typeof (errObj?.message ?? value.error) === "string" ? (errObj?.message ?? value.error) : `HTTP ${response.status}`, response.status), fields);
   }
 
-  private async nativeTextRun(apiKey: string, input: string, instructions: string | undefined, json: boolean, timeoutMs: number): Promise<NativeTextRun> {
+  private async nativeTextImages(
+    files: ReturnType<typeof aiFiles>,
+    remaining: () => number,
+  ): Promise<Array<{ mediaType: string; data: string }> | undefined> {
+    if (!files.length) return undefined;
+    const fetcher = this.options.fetch ?? fetch;
+    const images: Array<{ mediaType: string; data: string }> = [];
+    for (const [index, file] of files.entries()) {
+      if ("data" in file) {
+        images.push({ mediaType: file.contentType, data: Buffer.from(file.data.buffer, file.data.byteOffset, file.data.byteLength).toString("base64") });
+        continue;
+      }
+      const left = remaining();
+      if (left < 1_000) throw new HostError(AI_TOO_SLOW);
+      let bytes: Buffer;
+      try {
+        const response = await fetcher(file.url, { redirect: "error", signal: AbortSignal.timeout(Math.max(1, Math.min(15_000, left))) });
+        if (!response.ok) throw new HostError(`The AI request was refused: images[${index}] returned HTTP ${response.status}`);
+        bytes = await readBoundedBytes(response, AI_IMAGES.bytes, `images[${index}] is over 5 MiB, the most an image the model sees may be`);
+      } catch (error) {
+        if (error instanceof HostError) throw error;
+        if ((error as Error).name === "TimeoutError" || remaining() <= 100) throw new HostError(AI_TOO_SLOW);
+        throw new HostError(`The AI request was refused: could not fetch images[${index}]`);
+      }
+      images.push({ mediaType: file.contentType, data: bytes.toString("base64") });
+    }
+    return images;
+  }
+
+  private async nativeTextRun(
+    apiKey: string,
+    input: string,
+    instructions: string | undefined,
+    json: boolean,
+    timeoutMs: number,
+    images?: Array<{ mediaType: string; data: string }>,
+    model?: string,
+  ): Promise<NativeTextRun> {
     // The handoff transport never retries a Request with a body.
     const request = new Request(BUILDER_V2_RUNTIME + "/runs/text", {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
@@ -624,12 +661,16 @@ export class CamelRunAi implements Ai {
         input, timeoutMs,
         ...(instructions ? { instructions } : {}),
         ...(json ? { outputSchema: ANY_OBJECT } : {}),
+        ...(images?.length ? { images } : {}),
+        ...(model ? { model } : {}),
       }),
     });
     const response = await (this.options.fetch ?? fetch)(request);
     if (response.status === 408) throw new DOMException("The model exceeded its deadline", "TimeoutError");
     if (!response.ok) {
-      throw new AgentError(`The v2 AI request was refused (HTTP ${response.status})`, response.status);
+      const errBody = await response.json().catch(() => null) as { error?: { message?: string } | string } | null;
+      const errMsg = typeof errBody?.error === "string" ? errBody.error : errBody?.error?.message;
+      throw new AgentError(errMsg || `The v2 AI request was refused (HTTP ${response.status})`, response.status);
     }
     const run = await response.json() as Partial<NativeTextRun> | null;
     if (!run || typeof run.text !== "string" || !run.usage || !Number.isFinite(run.usage.costUsd) || run.usage.costUsd < 0 ||
@@ -675,21 +716,24 @@ export class CamelRunAi implements Ai {
     for (const audio of request.audio ?? []) heard.push({ audio, transcript: await this.transcribe(payer, audio) });
     const input = heard.length ? withTranscripts(asked, heard) : asked;
     if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
-    const timeoutS = Math.max(1, Math.floor(Math.min(this.options.timeoutMs ?? 25_000, remaining()) / 1000));
     if (request.model) modelIgnored(bot, "ctx.ai");
     const { model, fallbackModel } = this.options;
-    // Keep previews, heals, attachments, audio, and other models on their existing paths.
-    const nativeTextApiKey = typeof payer === "string" && model === NATIVE_TEXT_MODEL && input.trim() &&
-      !files.length && !heard.length && timeoutS <= 60 ? this.options.nativeTextApiKey : undefined;
+    // Route all ctx.ai calls (live, preview, heal, images, audio, and fallback models) onto CamelRun v2 when enabled.
+    const nativeTextApiKey = input.trim() ? this.options.nativeTextApiKey : undefined;
+    const nativeImages = nativeTextApiKey ? await this.nativeTextImages(files, remaining) : undefined;
+    if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
+    const timeoutS = Math.max(1, Math.floor(Math.min(this.options.timeoutMs ?? 25_000, remaining()) / 1000));
     let spent = 0;
-    /** One run on `model`, its cost recorded; camelRun's refusal is returned, not thrown. */
-    const attempt = async (model: string | undefined): Promise<{ run: AiRun } | { refused: Error & { status?: number } }> => {
+    /** One run on `attemptModel`, its cost recorded; camelRun's refusal is returned, not thrown. */
+    const attempt = async (attemptModel: string | undefined): Promise<{ run: AiRun } | { refused: Error & { status?: number } }> => {
       let run: AiRun;
       try {
         await wallet.admit();
+        const nativeModel = attemptModel && attemptModel !== NATIVE_TEXT_MODEL ? attemptModel : undefined;
         run = nativeTextApiKey ? await this.nativeTextRun(
           nativeTextApiKey, input, request.system, request.json === true,
-          Math.max(1, Math.floor(Math.min(timeoutS * 1000, remaining()))),
+          Math.min(60_000, Math.max(1, Math.floor(Math.min(timeoutS * 1000, remaining())))),
+          nativeImages, nativeModel,
         ) : await this.agents.run({
           input, ...(files.length ? { files } : {}), codeMode: false, runLimits: { maxSeconds: timeoutS },
           // Its answer is returned here and never read again: camelRun keeps the run (its input, messages and result)
@@ -701,7 +745,7 @@ export class CamelRunAi implements Ai {
           ...wallet.credit,
           ...(request.system ? { instructions: request.system } : {}),
           // The bots' model, never the bot's own choice (request.model is ignored).
-          ...(model ? { model } : {}),
+          ...(attemptModel ? { model: attemptModel } : {}),
           ...(request.json ? { output: ANY_OBJECT } : {}),
           throwOnError: false,
           // camelRun ends the run at maxSeconds; this bounds the wait for its answer, which is never past the deadline:
@@ -711,7 +755,7 @@ export class CamelRunAi implements Ai {
         });
       } catch (error) {
         const refused = error as Error & { status?: number };
-        console.error(JSON.stringify({ type: "ai_failed", bot, model: model ?? null, status: refused.status, error: refused.message }));
+        console.error(JSON.stringify({ type: "ai_failed", bot, model: attemptModel ?? null, status: refused.status, error: refused.message }));
         return { refused };
       }
       const cost = Number(run.usage?.costUsd ?? 0) + Number(run.usage && "subagentCostUsd" in run.usage ? run.usage.subagentCostUsd ?? 0 : 0);
@@ -735,7 +779,7 @@ export class CamelRunAi implements Ai {
     // Never for the end user's credit: another model spends the same credit.
     const retryable = "refused" in result ? retryableStatus(result.refused.status) && !creditRefused(result.refused)
       : (result.run.error?.code === "model_error" && RETRYABLE_RUN_ERROR.test(result.run.error.message)) || (request.json === true && result.run.error?.code === "output_missing");
-    if (!nativeTextApiKey && fallbackModel && retryable && remaining() >= FALLBACK_MIN_MS) {
+    if (fallbackModel && retryable && remaining() >= FALLBACK_MIN_MS) {
       const failure = "refused" in result ? { status: result.refused.status } : { code: result.run.error!.code, error: result.run.error!.message };
       console.error(JSON.stringify({ type: "ai_model_fallback", bot, ...failure, spent }));
       result = await attempt(fallbackModel);
@@ -788,6 +832,30 @@ export class CamelRunAi implements Ai {
     }
     return { text: run.text ?? "", ...(request.json ? { json: run.output } : {}) };
   }
+}
+
+/** Read a fetch Response body up to `maxBytes`, aborting early if exceeded. */
+async function readBoundedBytes(response: Response, maxBytes: number, tooLargeMessage: string): Promise<Buffer> {
+  if (!response.body) {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw new HostError(tooLargeMessage);
+    return bytes;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) throw new HostError(tooLargeMessage);
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return Buffer.concat(chunks, size);
 }
 
 /**
