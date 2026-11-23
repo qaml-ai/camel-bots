@@ -6,13 +6,35 @@
 # until explicitly enabled via infra/apply.sh.
 
 variable "workerd_count" {
-  description = "Desired Fargate task count for the private workerd service. 0 keeps the fleet scaled down until enabled."
+  description = "Desired Fargate task count for the private workerd service, and the minimum autoscaling keeps. 0 keeps the fleet scaled down until enabled."
   type        = number
   default     = 0
 
   validation {
     condition     = var.workerd_count >= 0 && floor(var.workerd_count) == var.workerd_count
     error_message = "workerd_count must be a non-negative integer."
+  }
+}
+
+variable "workerd_max_count" {
+  description = "Maximum Fargate task count the workerd service scales out to on CPU; workerd_count is the minimum."
+  type        = number
+  default     = 12
+
+  validation {
+    condition     = var.workerd_max_count >= 0 && floor(var.workerd_max_count) == var.workerd_max_count
+    error_message = "workerd_max_count must be a non-negative integer."
+  }
+}
+
+variable "workerd_cpu_target" {
+  description = "Average CPU utilization (percent) that autoscaling targets for the workerd service."
+  type        = number
+  default     = 50
+
+  validation {
+    condition     = var.workerd_cpu_target >= 10 && var.workerd_cpu_target <= 90
+    error_message = "workerd_cpu_target must be between 10 and 90."
   }
 }
 
@@ -515,5 +537,34 @@ resource "aws_ecs_service" "workerd" {
   lifecycle {
     # Deploys (infra/workerd-deploy.sh) roll new task definition revisions.
     ignore_changes = [task_definition]
+  }
+}
+
+# --- ECS Application Auto Scaling (CPU target tracking) ---
+
+resource "aws_appautoscaling_target" "workerd" {
+  count              = var.workerd_count > 0 ? 1 : 0
+  service_namespace  = "ecs"
+  resource_id        = "service/${aws_ecs_cluster.main.name}/${aws_ecs_service.workerd.name}"
+  scalable_dimension = "ecs:service:DesiredCount"
+  min_capacity       = var.workerd_count
+  max_capacity       = max(var.workerd_count, var.workerd_max_count)
+}
+
+resource "aws_appautoscaling_policy" "workerd_cpu" {
+  count              = var.workerd_count > 0 ? 1 : 0
+  name               = "${local.workerd_name}-cpu"
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.workerd[0].service_namespace
+  resource_id        = aws_appautoscaling_target.workerd[0].resource_id
+  scalable_dimension = aws_appautoscaling_target.workerd[0].scalable_dimension
+
+  target_tracking_scaling_policy_configuration {
+    target_value = var.workerd_cpu_target
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+    scale_out_cooldown = 60
+    scale_in_cooldown  = 300
   }
 }

@@ -156,10 +156,14 @@ variables {
 run "default_dark_ship_safe" {
   command = plan
 
-  # Fleet defaults safely to 0 tasks on ARM64 Fargate with private networking.
+  # Fleet defaults safely to 0 tasks on ARM64 Fargate with private networking (and no autoscaling target).
   assert {
     condition     = aws_ecs_service.workerd.desired_count == 0
     error_message = "workerd_count must default to 0 for safe dark-shipping."
+  }
+  assert {
+    condition     = length(aws_appautoscaling_target.workerd) == 0 && length(aws_appautoscaling_policy.workerd_cpu) == 0
+    error_message = "workerd autoscaling target and policy must not be created when workerd_count == 0."
   }
   assert {
     condition     = aws_ecs_task_definition.workerd.runtime_platform[0].cpu_architecture == "ARM64" && aws_ecs_task_definition.workerd.runtime_platform[0].operating_system_family == "LINUX"
@@ -317,6 +321,14 @@ run "enabled_wires_app_env_and_secret" {
     error_message = "workerd_count = 2 must set desired_count = 2."
   }
   assert {
+    condition     = length(aws_appautoscaling_target.workerd) == 1 && aws_appautoscaling_target.workerd[0].service_namespace == "ecs" && aws_appautoscaling_target.workerd[0].scalable_dimension == "ecs:service:DesiredCount" && aws_appautoscaling_target.workerd[0].resource_id == "service/camel-bots/camel-bots-workerd" && aws_appautoscaling_target.workerd[0].min_capacity == 2 && aws_appautoscaling_target.workerd[0].max_capacity == 12
+    error_message = "workerd_count > 0 must register ECS autoscaling target (min=workerd_count, max=max(workerd_count, workerd_max_count))."
+  }
+  assert {
+    condition     = length(aws_appautoscaling_policy.workerd_cpu) == 1 && aws_appautoscaling_policy.workerd_cpu[0].name == "camel-bots-workerd-cpu" && aws_appautoscaling_policy.workerd_cpu[0].policy_type == "TargetTrackingScaling" && aws_appautoscaling_policy.workerd_cpu[0].target_tracking_scaling_policy_configuration[0].target_value == 50 && aws_appautoscaling_policy.workerd_cpu[0].target_tracking_scaling_policy_configuration[0].predefined_metric_specification[0].predefined_metric_type == "ECSServiceAverageCPUUtilization" && aws_appautoscaling_policy.workerd_cpu[0].target_tracking_scaling_policy_configuration[0].scale_out_cooldown == 60 && aws_appautoscaling_policy.workerd_cpu[0].target_tracking_scaling_policy_configuration[0].scale_in_cooldown == 300
+    error_message = "workerd_count > 0 must register CPU TargetTrackingScaling policy targeting 50% with 60s/300s cooldowns."
+  }
+  assert {
     condition     = local.app_environment["WORKERD_URL"] == "http://${aws_lb.workerd.dns_name}:8787" && local.app_environment["WORKERD_MAX_CONCURRENT"] == "64" && local.app_environment["WORKERD_EXEC_LOAD_SCRIPT"] == "on" && local.app_environment["WORKERD_EXEC_PREVIEWS"] == "on" && local.app_environment["WORKERD_EXEC_BOTS"] == "bot-a,bot-b"
     error_message = "Enabling workerd must wire WORKERD_URL and all routing flags into app_environment."
   }
@@ -384,4 +396,28 @@ run "reject_non_positive_max_concurrent" {
   }
 
   expect_failures = [var.workerd_max_concurrent]
+}
+
+run "reject_negative_workerd_max_count" {
+  command = plan
+  plan_options { target = [aws_appautoscaling_target.workerd] }
+
+  variables {
+    workerd_count     = 2
+    workerd_max_count = -1
+  }
+
+  expect_failures = [var.workerd_max_count]
+}
+
+run "reject_out_of_range_workerd_cpu_target" {
+  command = plan
+  plan_options { target = [aws_appautoscaling_policy.workerd_cpu] }
+
+  variables {
+    workerd_count      = 2
+    workerd_cpu_target = 95
+  }
+
+  expect_failures = [var.workerd_cpu_target]
 }

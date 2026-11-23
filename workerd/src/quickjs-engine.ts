@@ -40,7 +40,12 @@ export const SANDBOX_LIMITS = Object.freeze({
   DEFAULT_TIMEOUT_MS: 30_000,
   DEFAULT_MEMORY_BYTES: 32 * 1024 * 1024,
   MAX_MEMORY_BYTES: 64 * 1024 * 1024,
-  MAX_STACK_BYTES: 512 * 1024,
+  // Must stay well below V8's native/WASM call stack limit so QuickJS's own js_check_stack_overflow()
+  // catches deep recursion (including tight C recursions like JSON.parse) cleanly rather than letting
+  // V8 throw across WASM and skip C-frame JS_FreeValue unwinding (which would leave objects on
+  // rt->gc_obj_list and abort JS_FreeRuntime).
+  // 64 KiB permits ~400 JS call frames while staying safely within x86_64 and ARM64 workerd stacks.
+  MAX_STACK_BYTES: 64 * 1024,
 });
 
 // Calibrated QuickJS interrupt handler tick rate (~0.5ms per tick in QuickJS-NG WASM inside workerd).
@@ -1032,15 +1037,34 @@ function isOomText(text: string): boolean {
   return /out of memory/i.test(text);
 }
 
-function makeJsError(vm: QuickJSContext, message: string, isTypeError: boolean): QuickJSHandle {
-  if (isTypeError) {
-    const ctor = vm.getProp(vm.global, "TypeError");
-    const msgH = vm.newString(message);
-    const res = vm.callFunction(ctor, vm.undefined, msgH);
-    ctor.dispose();
-    msgH.dispose();
-    if (!res.error) return res.value;
-    res.error.dispose();
+function safeDispose(handle: QuickJSHandle | null | undefined): void {
+  if (handle && handle.alive) {
+    try {
+      handle.dispose();
+    } catch {
+      // ignore during cleanup
+    }
+  }
+}
+
+function makeJsError(
+  vm: QuickJSContext,
+  message: string,
+  isTypeError: boolean,
+  typeErrorCtor?: QuickJSHandle,
+): QuickJSHandle {
+  if (isTypeError && typeErrorCtor && typeErrorCtor.alive) {
+    let msgH: QuickJSHandle | undefined;
+    try {
+      msgH = vm.newString(message);
+      const res = vm.callFunction(typeErrorCtor, vm.undefined, msgH);
+      if (!res.error) return res.value;
+      safeDispose(res.error);
+    } catch {
+      // fall through to vm.newError
+    } finally {
+      safeDispose(msgH);
+    }
   }
   return vm.newError(message);
 }
@@ -1144,6 +1168,19 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     return cpuExceededMsg();
   };
 
+  // Helper handles to dispose in finally
+  const handlesToDispose: QuickJSHandle[] = [];
+  const track = <T extends QuickJSHandle>(h: T): T => {
+    handlesToDispose.push(h);
+    return h;
+  };
+
+  // Pre-allocate trusted handles before guest code runs (avoids allocations inside
+  // interrupt/error paths and prevents guest hijacking of globalThis.TypeError).
+  const memUsedKeyH = track(vm.newString("memory_used_size"));
+  const typeErrorCtor = track(vm.getProp(vm.global, "TypeError"));
+  let compileDepth = 0;
+
   // Interrupt handler runs periodically inside QuickJS bytecode loop.
   // Note: @jitl/quickjs-ng-wasmfile-release-sync@0.32.0 does not reject allocations on
   // js_def_malloc_usable_size == 0 even when rt.setMemoryLimit() is set, while
@@ -1153,12 +1190,15 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
   const checkMemoryExceeded = (extraBytes = 0): boolean => {
     if (checkingMemory) return false;
     checkingMemory = true;
+    let usageH: QuickJSHandle | undefined;
+    let usedH: QuickJSHandle | undefined;
     try {
-      const usageH = rt.computeMemoryUsage();
-      const usedH = vm.getProp(usageH, "memory_used_size");
+      // Temporarily lift the C memory limit so computeMemoryUsage() cannot OOM mid-check
+      // and leave partial allocations behind.
+      rt.setMemoryLimit(-1);
+      usageH = rt.computeMemoryUsage();
+      usedH = vm.getProp(usageH, memUsedKeyH);
       const usedBytes = vm.getNumber(usedH);
-      usedH.dispose();
-      usageH.dispose();
       if (Number.isFinite(usedBytes) && usedBytes + extraBytes > memoryLimitBytes) {
         stopReason = "memory";
         return true;
@@ -1168,6 +1208,13 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
       stopReason = "memory";
       return true;
     } finally {
+      safeDispose(usedH);
+      safeDispose(usageH);
+      try {
+        rt.setMemoryLimit(memoryLimitBytes);
+      } catch {
+        // ignore if runtime is already tearing down
+      }
       checkingMemory = false;
     }
   };
@@ -1199,42 +1246,35 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     return false;
   });
 
-  // Helper handles to dispose in finally
-  const handlesToDispose: QuickJSHandle[] = [];
-  const track = <T extends QuickJSHandle>(h: T): T => {
-    handlesToDispose.push(h);
-    return h;
-  };
-
   try {
     // 1. Build native host callbacks (passed as arguments to __setup__, NEVER placed on globalThis!)
     const sendFn = track(
       vm.newFunction("send", (idH, nameH, jsonH) => {
         const id = Math.trunc(vm.getNumber(idH));
         if (vm.typeof(nameH) !== "string" || vm.typeof(jsonH) !== "string") {
-          return { error: makeJsError(vm, "Sandbox bridge expects a string", true) };
+          return { error: makeJsError(vm, "Sandbox bridge expects a string", true, typeErrorCtor) };
         }
         const name = vm.getString(nameH);
         const json = vm.getString(jsonH);
         if (name.length > 80) {
-          return { error: makeJsError(vm, "Sandbox bridge string exceeds size limit", false) };
+          return { error: makeJsError(vm, "Sandbox bridge string exceeds size limit", false, typeErrorCtor) };
         }
         const limit = name === "fs.writeFile" ? SANDBOX_LIMITS.RESULT_BYTES : SANDBOX_LIMITS.ARGUMENT_BYTES;
         if (json.length > limit) {
-          return { error: makeJsError(vm, "Sandbox bridge string exceeds size limit", false) };
+          return { error: makeJsError(vm, "Sandbox bridge string exceeds size limit", false, typeErrorCtor) };
         }
         totalCalls++;
         if (totalCalls > SANDBOX_LIMITS.TOOL_CALLS) {
-          return { error: makeJsError(vm, "Codemode tool call limit exceeded", false) };
+          return { error: makeJsError(vm, "Codemode tool call limit exceeded", false, typeErrorCtor) };
         }
         if (inflight.size >= SANDBOX_LIMITS.CONCURRENT_TOOLS) {
-          return { error: makeJsError(vm, "Too many concurrent tool calls", false) };
+          return { error: makeJsError(vm, "Too many concurrent tool calls", false, typeErrorCtor) };
         }
         let parsedArgs: unknown;
         try {
           parsedArgs = JSON.parse(json);
         } catch {
-          return { error: makeJsError(vm, "Sandbox bridge expects valid JSON", true) };
+          return { error: makeJsError(vm, "Sandbox bridge expects valid JSON", true, typeErrorCtor) };
         }
         inflight.add(id);
         outbox.push({ id, name, args: parsedArgs });
@@ -1245,11 +1285,11 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     const emitFn = track(
       vm.newFunction("emit", (textH, flagsH) => {
         if (vm.typeof(textH) !== "string") {
-          return { error: makeJsError(vm, "Sandbox bridge expects a string", true) };
+          return { error: makeJsError(vm, "Sandbox bridge expects a string", true, typeErrorCtor) };
         }
         const rawText = vm.getString(textH);
         if (rawText.length > SANDBOX_LIMITS.EMIT_CHARS) {
-          return { error: makeJsError(vm, "Sandbox bridge string exceeds size limit", false) };
+          return { error: makeJsError(vm, "Sandbox bridge string exceeds size limit", false, typeErrorCtor) };
         }
         const flags = Math.trunc(vm.getNumber(flagsH) || 0);
         const take =
@@ -1389,7 +1429,9 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
             }),
           );
         } catch (err) {
-          return { error: makeJsError(vm, err instanceof Error ? err.message : "Invalid URL", true) };
+          return {
+            error: makeJsError(vm, err instanceof Error ? err.message : "Invalid URL", true, typeErrorCtor),
+          };
         }
       }),
     );
@@ -1398,15 +1440,23 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     // matching V8's SCRIPT_FIRST_LINE = 3 (`function anonymous(console\n) {\n...`).
     const compileFn = track(
       vm.newFunction("hostCompileFn", (paramsH, bodyH, sourceUrlH) => {
-        const paramsStr = vm.getString(paramsH);
-        const bodyStr = vm.getString(bodyH);
-        const sourceUrl = vm.getString(sourceUrlH);
-        const fnSrc = `(function anonymous(${paramsStr}\n) {\n${bodyStr}\n})`;
-        const evalRes = vm.evalCode(fnSrc, sourceUrl, { type: "global" });
-        if (evalRes.error) {
-          return { error: evalRes.error };
+        if (compileDepth >= 32) {
+          return { error: makeJsError(vm, "Maximum call stack size exceeded", false, typeErrorCtor) };
         }
-        return evalRes.value;
+        compileDepth++;
+        try {
+          const paramsStr = vm.getString(paramsH);
+          const bodyStr = vm.getString(bodyH);
+          const sourceUrl = vm.getString(sourceUrlH);
+          const fnSrc = `(function anonymous(${paramsStr}\n) {\n${bodyStr}\n})`;
+          const evalRes = vm.evalCode(fnSrc, sourceUrl, { type: "global" });
+          if (evalRes.error) {
+            return { error: evalRes.error };
+          }
+          return evalRes.value;
+        } finally {
+          compileDepth--;
+        }
       }),
     );
 
@@ -1415,7 +1465,7 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
         const extra = Math.max(0, Math.trunc(vm.getNumber(bytesH)));
         if (extra > memoryLimitBytes || checkMemoryExceeded(extra)) {
           stopReason = "memory";
-          return { error: makeJsError(vm, "Codemode memory limit exceeded", false) };
+          return { error: makeJsError(vm, "Codemode memory limit exceeded", false, typeErrorCtor) };
         }
         return vm.undefined;
       }),
@@ -1424,8 +1474,12 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     // 2. Evaluate trusted setup closure and retrieve [deliver, install, formatError, finish, lockdown]
     const setupEval = vm.evalCode(GUEST_SETUP_JS, "sandbox-bootstrap.js", { type: "global" });
     if (setupEval.error) {
-      const dumped = vm.dump(setupEval.error);
-      setupEval.error.dispose();
+      let dumped: unknown;
+      try {
+        dumped = vm.dump(setupEval.error);
+      } finally {
+        safeDispose(setupEval.error);
+      }
       throw new Error(`Sandbox bootstrap failed: ${String(dumped)}`);
     }
     const setupFn = track(setupEval.value);
@@ -1448,8 +1502,12 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
       checkMemFn,
     );
     if (helpersRes.error) {
-      const dumped = vm.dump(helpersRes.error);
-      helpersRes.error.dispose();
+      let dumped: unknown;
+      try {
+        dumped = vm.dump(helpersRes.error);
+      } finally {
+        safeDispose(helpersRes.error);
+      }
       throw new Error(`Sandbox glue init failed: ${String(dumped)}`);
     }
     const helpersArr = track(helpersRes.value);
@@ -1461,62 +1519,90 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
 
     const formatGuestError = (errHandle: QuickJSHandle | null): string => {
       if (stopReason !== null) return limitMessage();
-      if (!errHandle) return "Sandbox execution failed (memory or execution limit)";
+      if (!errHandle || !errHandle.alive) return "Sandbox execution failed (memory or execution limit)";
       // Inspect raw dump first to reliably detect QuickJS OOM even when heap is exhausted.
+      // Always dump a dup() because quickjs-emscripten's vm.dump() disposes Promise handles.
       let rawText = "";
+      let dumpDup: QuickJSHandle | undefined;
       try {
-        const dumped = vm.dump(errHandle) as { name?: string; message?: string } | string;
+        dumpDup = errHandle.dup();
+        const dumped = vm.dump(dumpDup) as { name?: string; message?: string } | string;
         if (typeof dumped === "string") rawText = dumped;
         else if (dumped && typeof dumped === "object") {
           rawText = dumped.message ? String(dumped.message) : JSON.stringify(dumped);
         }
       } catch {
         // Heap may be too tight to dump
+      } finally {
+        safeDispose(dumpDup);
       }
       if (isOomText(rawText)) {
         stopReason = "memory";
         return "Codemode memory limit exceeded";
       }
-      const fmtRes = vm.callFunction(formatErrorFn, vm.undefined, errHandle);
-      if (fmtRes.error) {
-        let fmtErrStr = "";
-        try {
-          fmtErrStr = String(vm.dump(fmtRes.error));
-        } catch {}
-        fmtRes.error.dispose();
-        if (stopReason !== null) return limitMessage();
-        if (isOomText(fmtErrStr)) {
-          stopReason = "memory";
-          return "Codemode memory limit exceeded";
+      try {
+        const fmtRes = vm.callFunction(formatErrorFn, vm.undefined, errHandle);
+        if (fmtRes.error) {
+          let fmtErrStr = "";
+          let fmtErrDup: QuickJSHandle | undefined;
+          try {
+            fmtErrDup = fmtRes.error.dup();
+            fmtErrStr = String(vm.dump(fmtErrDup));
+          } catch {
+            // ignore
+          } finally {
+            safeDispose(fmtErrDup);
+            safeDispose(fmtRes.error);
+          }
+          if (stopReason !== null) return limitMessage();
+          if (isOomText(fmtErrStr)) {
+            stopReason = "memory";
+            return "Codemode memory limit exceeded";
+          }
+          return rawText ? rawText.slice(0, 2048) : "Sandbox execution failed (memory or execution limit)";
         }
+        try {
+          const formatted = vm.typeof(fmtRes.value) === "string" ? vm.getString(fmtRes.value) : rawText;
+          if (isOomText(formatted)) {
+            stopReason = "memory";
+            return "Codemode memory limit exceeded";
+          }
+          return formatted.slice(0, 2048);
+        } finally {
+          safeDispose(fmtRes.value);
+        }
+      } catch {
+        if (stopReason !== null) return limitMessage();
         return rawText ? rawText.slice(0, 2048) : "Sandbox execution failed (memory or execution limit)";
       }
-      const formatted = vm.typeof(fmtRes.value) === "string" ? vm.getString(fmtRes.value) : rawText;
-      fmtRes.value.dispose();
-      if (isOomText(formatted)) {
-        stopReason = "memory";
-        return "Codemode memory limit exceeded";
-      }
-      return formatted.slice(0, 2048);
     };
 
     // 3. Install tools proxy for this execution
-    const toolsJsonH = vm.newString(JSON.stringify(toolNames));
-    const installRes = vm.callFunction(installFn, vm.undefined, toolsJsonH);
-    toolsJsonH.dispose();
+    let toolsJsonH: QuickJSHandle | undefined;
+    let installRes: ReturnType<typeof vm.callFunction>;
+    try {
+      toolsJsonH = vm.newString(JSON.stringify(toolNames));
+      installRes = vm.callFunction(installFn, vm.undefined, toolsJsonH);
+    } finally {
+      safeDispose(toolsJsonH);
+    }
     if (installRes.error) {
-      const msg = formatGuestError(installRes.error);
-      installRes.error.dispose();
+      let msg: string;
+      try {
+        msg = formatGuestError(installRes.error);
+      } finally {
+        safeDispose(installRes.error);
+      }
       throw new Error(msg);
     }
-    installRes.value.dispose();
+    safeDispose(installRes.value);
 
     // 4. Final lockdown right before guest code runs
     const lockRes = vm.callFunction(lockdownFn, vm.undefined);
     if (lockRes.error) {
-      lockRes.error.dispose();
+      safeDispose(lockRes.error);
     } else {
-      lockRes.value.dispose();
+      safeDispose(lockRes.value);
     }
 
     // 5. Compile and start guest script wrapped in async IIFE (matching v8-exec main.rs:539)
@@ -1525,16 +1611,24 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     const evalRes = vm.evalCode(wrapped, "codemode.js", { type: "global" });
     cpuElapsedMs += Math.max(0, Date.now() - turnStartMs);
     if (evalRes.error) {
-      const msg = formatGuestError(evalRes.error);
-      evalRes.error.dispose();
+      let msg: string;
+      try {
+        msg = formatGuestError(evalRes.error);
+      } finally {
+        safeDispose(evalRes.error);
+      }
       throw new Error(msg);
     }
     const guestPromise = track(evalRes.value);
 
     const finishRes = vm.callFunction(finishFn, vm.undefined, guestPromise);
     if (finishRes.error) {
-      const msg = formatGuestError(finishRes.error);
-      finishRes.error.dispose();
+      let msg: string;
+      try {
+        msg = formatGuestError(finishRes.error);
+      } finally {
+        safeDispose(finishRes.error);
+      }
       throw new Error(msg);
     }
     const resultPromise = track(finishRes.value);
@@ -1545,8 +1639,12 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
         while (rt.hasPendingJob()) {
           const jobRes = rt.executePendingJobs(64);
           if (jobRes.error) {
-            const msg = formatGuestError(jobRes.error);
-            jobRes.error.dispose();
+            let msg: string;
+            try {
+              msg = formatGuestError(jobRes.error);
+            } finally {
+              safeDispose(jobRes.error);
+            }
             throw new Error(msg);
           }
           if (stopReason !== null) {
@@ -1568,15 +1666,21 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
 
       const state = vm.getPromiseState(resultPromise);
       if (state.type === "fulfilled") {
-        state.value.dispose();
+        if (!state.notAPromise) {
+          safeDispose(state.value);
+        }
         if (inflight.size > 0) {
           throw new Error("Unawaited tool calls: await all tool promises before returning");
         }
         break;
       }
       if (state.type === "rejected") {
-        const msg = formatGuestError(state.error);
-        state.error.dispose();
+        let msg: string;
+        try {
+          msg = formatGuestError(state.error);
+        } finally {
+          safeDispose(state.error);
+        }
         throw new Error(msg);
       }
 
@@ -1615,18 +1719,28 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
         const ready = inbox.splice(0, inbox.length);
         for (const item of ready) {
           if (!inflight.delete(item.id)) continue;
-          const idH = vm.newNumber(item.id);
-          const okH = item.ok ? vm.true : vm.false;
-          const textH = vm.newString(item.text);
-          const delRes = vm.callFunction(deliverFn, vm.undefined, idH, okH, textH);
-          idH.dispose();
-          textH.dispose();
+          let idH: QuickJSHandle | undefined;
+          let textH: QuickJSHandle | undefined;
+          let delRes: ReturnType<typeof vm.callFunction>;
+          try {
+            idH = vm.newNumber(item.id);
+            const okH = item.ok ? vm.true : vm.false;
+            textH = vm.newString(item.text);
+            delRes = vm.callFunction(deliverFn, vm.undefined, idH, okH, textH);
+          } finally {
+            safeDispose(textH);
+            safeDispose(idH);
+          }
           if (delRes.error) {
-            const msg = formatGuestError(delRes.error);
-            delRes.error.dispose();
+            let msg: string;
+            try {
+              msg = formatGuestError(delRes.error);
+            } finally {
+              safeDispose(delRes.error);
+            }
             throw new Error(msg);
           }
-          delRes.value.dispose();
+          safeDispose(delRes.value);
         }
         drainMicrotasks();
       }
@@ -1646,12 +1760,23 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     clearTimeout(timeoutTimer);
     signal?.removeEventListener("abort", onOuterAbort);
     execController.abort(new Error("Codemode completed"));
+    try {
+      rt.removeInterruptHandler();
+    } catch {
+      // ignore during teardown
+    }
+    try {
+      rt.removeModuleLoader();
+    } catch {
+      // ignore during teardown
+    }
+    try {
+      rt.setMemoryLimit(-1);
+    } catch {
+      // ignore during teardown
+    }
     for (let i = handlesToDispose.length - 1; i >= 0; i--) {
-      try {
-        handlesToDispose[i]!.dispose();
-      } catch {
-        // ignore during teardown
-      }
+      safeDispose(handlesToDispose[i]);
     }
     try {
       vm.dispose();
@@ -1660,8 +1785,12 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     }
     try {
       rt.dispose();
-    } catch {
-      // ignore during teardown
+    } catch (err) {
+      // If QuickJS-NG WASM ever aborted during teardown, drop the cached WASM module so the
+      // next execution starts cleanly instead of reusing a poisoned Emscripten instance.
+      if (err instanceof WebAssembly.RuntimeError || /Aborted\(/i.test(String(err))) {
+        sharedWasmModulePromise = null;
+      }
     }
   }
 }

@@ -896,7 +896,61 @@ const mainWorker :Workerd.Worker = (
     assert.equal(oomBomb.ok, false);
     assert.equal(oomBomb.error, "Codemode memory limit exceeded");
 
-    // Healthy recovery immediately after CPU interrupt + OOM bomb
+    // Deep recursion -> QuickJS stack overflow (must NOT hit V8 native stack / gc_obj_list abort!)
+    const stackOverflow = await runExecWs("/v1/exec", {
+      headers: authHeaders,
+      code: `function f() { return f() + 1; } f();`,
+    });
+    assert.equal(stackOverflow.ok, false);
+    assert.match(stackOverflow.error, /Maximum call stack size exceeded/);
+
+    // Deeply nested JSON.parse -> QuickJS stack overflow (tight C recursion must NOT hit V8 native stack!)
+    const jsonDeep = await runExecWs("/v1/exec", {
+      headers: authHeaders,
+      code: `JSON.parse("[".repeat(50000) + "]".repeat(50000));`,
+    });
+    assert.equal(jsonDeep.ok, false);
+    assert.match(jsonDeep.error, /Maximum call stack size exceeded/);
+
+    // Re-entrant new Function(..., "//# sourceURL=...") recursion -> fails cleanly without WASM abort
+    const newFnRec = await runExecWs("/v1/exec", {
+      headers: authHeaders,
+      code: `function r() { const f = new Function("r", "return r();\\n//# sourceURL=bot.js"); return f(r); } r();`,
+    });
+    assert.equal(newFnRec.ok, false);
+    assert.ok(newFnRec.error.length > 0, "Recursive new Function must return an error");
+
+    // Hijacked globalThis.TypeError must not re-enter host callbacks
+    const hijackedTypeError = await runExecWs("/v1/exec", {
+      headers: authHeaders,
+      code: `globalThis.TypeError = function() { new URL("not-a-url"); };\nnew URL("not-a-url");`,
+    });
+    assert.equal(hijackedTypeError.ok, false);
+    assert.match(hijackedTypeError.error, /Invalid URL/i);
+
+    // Throwing a Promise must format cleanly (vm.dump must not double-dispose errHandle)
+    const throwPromise = await runExecWs("/v1/exec", {
+      headers: authHeaders,
+      code: `throw Promise.resolve("boom");`,
+    });
+    assert.equal(throwPromise.ok, false);
+    assert.ok(
+      !/Lifetime not alive/i.test(throwPromise.error),
+      `Throwing a Promise must not crash with Lifetime not alive, got: ${throwPromise.error}`,
+    );
+
+    // Wall timeout during a hanging tool call -> clean teardown
+    const timeoutTool = await runExecWs("/v1/exec", {
+      headers: authHeaders,
+      tools: ["hang"],
+      timeoutMs: 250,
+      code: `return await tools.hang({});`,
+      onTool: () => new Promise(() => {}),
+    });
+    assert.equal(timeoutTool.ok, false);
+    assert.match(timeoutTool.error, /Codemode timed out after 250ms/);
+
+    // Healthy recovery immediately after CPU interrupt + OOM bomb + stack overflow + timeout
     const recovery = await runExecWs("/v1/exec?shard=preview:test:1&nativeSql=1", {
       headers: authHeaders,
       code: `return { recovered: true, sum: 21 + 21 };`,
@@ -906,7 +960,7 @@ const mainWorker :Workerd.Worker = (
       JSON.parse(recovery.result.output[recovery.result.returned.index]),
       { recovered: true, sum: 42 },
     );
-    console.log("  PASS: Frozen clock, zero dangerous globals, CPU interrupt, OOM catch, healthy recovery");
+    console.log("  PASS: Frozen clock, zero dangerous globals, CPU interrupt, OOM, stack overflow, Promise throw, timeout, healthy recovery");
 
     // ------------------------------------------------------------------------
     // 5. renderSvg (with SSRF/XXE rejection!) & encodePng
@@ -977,8 +1031,16 @@ const mainWorker :Workerd.Worker = (
     console.log("  PASS: renderSvg (valid + 7 SSRF/XXE/XSS/CSS attacks blocked) & encodePng verified");
   } finally {
     await killProc(singleProc);
-    singleLog.end();
+    await new Promise((resolve) => singleLog.end(resolve));
   }
+
+  // Verify zero QuickJS teardown assertions (gc_obj_list / Aborted) occurred in single-node workerd logs.
+  const singleLogText = fs.readFileSync(path.join(TMP_DIR, "workerd-single.log"), "utf8");
+  assert.ok(
+    !/gc_obj_list|Assertion failed|Aborted\(/i.test(singleLogText),
+    `Unexpected QuickJS/WASM assertion in workerd-single.log:\n${singleLogText}`,
+  );
+  console.log("  PASS: Zero QuickJS gc_obj_list / WASM abort assertions in workerd logs");
 
   // --------------------------------------------------------------------------
   // 6. 2-Node `workerd --experimental` S3 Cluster Failover
