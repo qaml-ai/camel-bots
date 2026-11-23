@@ -1808,6 +1808,36 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
     return ok(S.Version, await bots.rollback(bot, versionOf(params), session.user.id));
   });
+  route("POST", "/api/bots/:id/draft/reset", async (request, params, context) => {
+    const { session, bot } = await worked(context, params);
+    if (config.builder && await config.builder.managerBusy(bot)) {
+      throw new ApiError(409, "manager_busy", "This bot's manager agent is working on a change. Reset the draft once it has answered.");
+    }
+    const { target } = await body(request, S.ResetDraft);
+    return ok(S.DraftReset, await bots.resetDraft(bot, { ...(target !== undefined ? { target } : {}), user: session.user.id }));
+  });
+  route("GET", "/api/bots/:id/diff", async (request, params, context) => {
+    const { bot } = await worked(context, params);
+    const query = new URL(request.url).searchParams;
+    const from = query.get("from") ?? undefined;
+    const to = query.get("to") ?? undefined;
+    const path = query.get("path") ?? undefined;
+    const statParam = query.get("statOnly");
+    const statOnly = statParam === null ? undefined : (statParam === "1" || statParam === "true");
+    const maxBytesParam = query.get("maxBytes");
+    let maxBytes: number | undefined;
+    if (maxBytesParam !== null) {
+      maxBytes = Number(maxBytesParam);
+      if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw badRequest("maxBytes: a positive integer");
+    }
+    return ok(S.BotDiff, await bots.diffDraft(bot, {
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      ...(path ? { path } : {}),
+      ...(statOnly !== undefined ? { statOnly } : {}),
+      ...(maxBytes !== undefined ? { maxBytes } : {}),
+    }));
+  });
 
   route("GET", "/api/bots/:id/install", async (request, params, context) => {
     const { session, bot } = await worked(context, params);
@@ -2295,6 +2325,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files/{path}", summary: "One file of a version (path may contain /)", response: S.FileContent },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },
   { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix; 409 manager_busy while a shared bot's manager agent works on a brief)", response: S.Version },
+  { method: "POST", path: "/api/bots/{id}/draft/reset", summary: "Non-destructively reset draft HEAD to the live version (default), pre-brief checkpoint, or a released version number without touching the live bot (409 manager_busy while its manager works on a brief)", body: S.ResetDraft, response: S.DraftReset },
+  { method: "GET", path: "/api/bots/{id}/diff", summary: "Diff the bot's CamelFS draft against the live release (or any two refs/versions/commits)", query: { from: 'Base ref, commit SHA, "live" (default), "pre_brief", or version number', to: "Target ref, commit SHA, or version number (default: refs/heads/main)", path: "Optional file path or prefix filter", statOnly: "1 for file stats without unified diff patches", maxBytes: "Optional max patch bytes" }, response: S.BotDiff },
   { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)", query: { guildId: "Only this server, one the person picked (else Discord's dropdown, nothing preselected)" }, response: S.InstallLink },
   { method: "GET", path: "/api/bots/{id}/next-steps", summary: "What adding it asks next and how people use it: whether it needs a text channel, and for a voice bot its join command, names and how it answers", response: S.NextSteps },
   { method: "GET", path: "/api/bots/{id}/reach", summary: "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to", response: S.BotReach },

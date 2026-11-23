@@ -48,6 +48,7 @@ test("toolServerV2 exposes all non-file orchestration tools (including work_on_b
   // All key orchestration, elicitation, app, profile, and approval tools must be present.
   for (const expected of [
     "work_on_bot", "list_bots", "open_bot", "create_bot", "update_bot", "publish_bot", "rollback_bot", "delete_bot",
+    "reset_draft", "diff_draft",
     "request_bot_token", "request_client_secret", "request_bot_secret", "request_install",
     "add_channel", "add_all_channels", "uninstall", "list_apps", "switch_app", "remove_app",
     "update_app_profile", "set_app_pictures", "enable_message_content", "enable_server_members",
@@ -163,6 +164,13 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
         error: null,
       });
     }
+    if (method === "GET" && url.pathname === `/v2/repos/${repoId}`) {
+      const head = runStatus === "completed" ? "sha_after_brief_1" : "sha_before_brief_1";
+      return Response.json({
+        repoId, name: "helper", lineage: "lin_1", defaultRef: "refs/heads/main", commit: head,
+        refs: [{ name: "refs/heads/main", commit: head, tree: `tree_${head}`, updatedAt: Date.now() }],
+      });
+    }
     if (method === "GET" && url.pathname === `/v2/repos/${repoId}/read-all`) {
       return Response.json({
         commit: "sha_head_1",
@@ -267,9 +275,12 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   const remAfter = await credits.remaining(OWNER, BUILDER_BUCKET);
   assert.ok(Math.abs(remAfter.rawUsd - 1.38) < 1e-6, `Expected 1.38 remaining, got ${remAfter.rawUsd}`);
 
-  // Objective recorded on bot_managers.
+  // Objective recorded on bot_managers, and base_commit/end_commit recorded on manager_briefs.
   const { rows: [objRow] } = await db.query("select objective from bot_managers where bot = $1", [botId]);
   assert.equal(objRow.objective, "Keep /ping working");
+  const { rows: [commitRow] } = await db.query("select base_commit, end_commit from manager_briefs where id = $1", [sent.brief.id]);
+  assert.equal(commitRow.base_commit, "sha_before_brief_1");
+  assert.equal(commitRow.end_commit, "sha_after_brief_1");
 
   // Exhaust credits -> next brief is refused immediately without calling /v2/agents/.../runs!
   await credits.debit(OWNER, BUILDER_BUCKET, 1.38, "exhaust-test");
@@ -429,6 +440,12 @@ test("bot__check strips compiled JSX page ASTs (root/tree) while preserving page
       return Response.json({
         id: "run_split_1", agentId: managerAgentId, actor: OWNER, idempotencyKey: "call_split_1",
         startedAt: Date.now(), status: "running", text: "", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0 }, error: null,
+      });
+    }
+    if (method === "GET" && url.pathname === `/v2/repos/${repoId}`) {
+      return Response.json({
+        repoId, name: "dashbot", lineage: "lin_split", defaultRef: "refs/heads/main", commit: "sha_check_1",
+        refs: [{ name: "refs/heads/main", commit: "sha_check_1", tree: "tree_check_1", updatedAt: Date.now() }],
       });
     }
     if (method === "GET" && url.pathname === `/v2/repos/${repoId}/read-all`) {

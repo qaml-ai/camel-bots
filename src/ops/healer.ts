@@ -40,8 +40,8 @@ export interface HealerOptions {
   team?: string[];
   /** A version's sources (src/api/drafts.ts `version`), or null when they weren't recorded. */
   sources(bot: string, version: number): Promise<Record<string, string> | null>;
-  /** A scratch camelRun volume holding `files`: its id, its files as they are now, and its removal. */
-  scratch(bot: string, attempt: string, files: Record<string, string>): Promise<Scratch>;
+  /** A scratch camelRun repo/volume holding `files`: its id, its files as they are now, and its removal. */
+  scratch(bot: string, attempt: string, files: Record<string, string>, version?: number): Promise<Scratch>;
   /** The bot's heal worker with `scratch` at /bot (BotWorkers.ensureHeal): its agent id. */
   worker(bot: string, scratch: { id: string }): Promise<string>;
   /** Start the worker's run (camelRun's prompt), and read it back. */
@@ -243,7 +243,7 @@ export class Healer {
     if (!live) throw new Error(`no version ${candidate.version}`);
     const sources = await this.options.sources(bot, candidate.version);
     if (!sources) throw new Error(`v${candidate.version}'s sources were not recorded`);
-    const scratch = await this.options.scratch(bot, id, sources);
+    const scratch = await this.options.scratch(bot, id, sources, candidate.version);
     /** Where the attempt keeps its copies of servers' databases (per-server storage), once it has one. */
     let copies: string | undefined;
     try {

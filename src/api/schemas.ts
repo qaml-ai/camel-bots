@@ -667,6 +667,47 @@ export const BotChanges = z.object({
   commands: z.object({ added: z.array(z.string()), removed: z.array(z.string()) })
     .describe("Its commands (manifest names, in manifest order) the saved code adds and removes since the live version: all added when nothing is live, none either way when the saved code doesn't bundle or the live manifest isn't kept"),
 }).meta({ id: "BotChanges" });
+export const ResetDraft = z.object({
+  target: z.union([z.enum(["live", "pre_brief"]), z.number().int().min(1)]).optional()
+    .describe('What to reset draft HEAD to: "live" (default), "pre_brief" (HEAD before the last manager brief), or a released version number'),
+}).meta({ id: "ResetDraft" });
+export const DraftReset = z.object({
+  bot: z.string(),
+  target: z.union([z.enum(["live", "pre_brief"]), z.number().int().min(1)]),
+  targetCommit: z.string(),
+  commit: z.string(),
+  version: z.number().int().optional(),
+  briefId: z.string().optional(),
+  migrationWarning: z.string().optional(),
+}).meta({ id: "DraftReset" });
+export const BotDiffFile = z.object({
+  path: z.string(),
+  status: z.enum(["added", "modified", "deleted"]),
+  oldHash: z.string().optional(),
+  newHash: z.string().optional(),
+  oldSize: z.number().int().optional(),
+  newSize: z.number().int().optional(),
+  additions: z.number().int().optional(),
+  deletions: z.number().int().optional(),
+  binary: z.boolean().optional(),
+  patch: z.string().optional(),
+  truncated: z.boolean().optional(),
+}).meta({ id: "BotDiffFile" });
+export const BotDiff = z.object({
+  from: z.string(),
+  to: z.string(),
+  fromTree: z.string().optional(),
+  toTree: z.string().optional(),
+  identical: z.boolean(),
+  summary: z.object({
+    added: z.number().int(),
+    modified: z.number().int(),
+    deleted: z.number().int(),
+    totalFiles: z.number().int(),
+  }),
+  files: z.array(BotDiffFile),
+  truncated: z.boolean(),
+}).meta({ id: "BotDiff" });
 export const BotReach = z.object({
   blocked: z.array(z.object({
     guildId: snowflake, channelId: snowflake, channelName: z.string().nullable(),

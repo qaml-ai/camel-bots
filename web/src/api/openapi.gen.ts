@@ -1776,6 +1776,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/draft/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Non-destructively reset draft HEAD to the live version (default), pre-brief checkpoint, or a released version number without touching the live bot (409 manager_busy while its manager works on a brief) */
+        post: operations["postApiBotsBy_idDraftReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Diff the bot's CamelFS draft against the live release (or any two refs/versions/commits) */
+        get: operations["getApiBotsBy_idDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/install": {
         parameters: {
             query?: never;
@@ -4096,6 +4130,48 @@ export interface components {
                 added: string[];
                 removed: string[];
             };
+        };
+        ResetDraft: {
+            /** @description What to reset draft HEAD to: "live" (default), "pre_brief" (HEAD before the last manager brief), or a released version number */
+            target?: ("live" | "pre_brief") | number;
+        };
+        DraftReset: {
+            bot: string;
+            target: ("live" | "pre_brief") | number;
+            targetCommit: string;
+            commit: string;
+            version?: number;
+            briefId?: string;
+            migrationWarning?: string;
+        };
+        BotDiffFile: {
+            path: string;
+            /** @enum {string} */
+            status: "added" | "modified" | "deleted";
+            oldHash?: string;
+            newHash?: string;
+            oldSize?: number;
+            newSize?: number;
+            additions?: number;
+            deletions?: number;
+            binary?: boolean;
+            patch?: string;
+            truncated?: boolean;
+        };
+        BotDiff: {
+            from: string;
+            to: string;
+            fromTree?: string;
+            toTree?: string;
+            identical: boolean;
+            summary: {
+                added: number;
+                modified: number;
+                deleted: number;
+                totalFiles: number;
+            };
+            files: components["schemas"]["BotDiffFile"][];
+            truncated: boolean;
         };
         /** @description Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot */
         BotReach: {
@@ -9263,6 +9339,83 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Version"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idDraftReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetDraft"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftReset"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idDiff: {
+        parameters: {
+            query?: {
+                /** @description Base ref, commit SHA, "live" (default), "pre_brief", or version number */
+                from?: string;
+                /** @description Target ref, commit SHA, or version number (default: refs/heads/main) */
+                to?: string;
+                /** @description Optional file path or prefix filter */
+                path?: string;
+                /** @description 1 for file stats without unified diff patches */
+                statOnly?: string;
+                /** @description Optional max patch bytes */
+                maxBytes?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotDiff"];
                 };
             };
             /** @description An error */

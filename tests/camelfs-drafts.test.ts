@@ -15,6 +15,7 @@ interface FakeRepo {
   lineage: string;
   defaultRef: string;
   commits: Map<string, Map<string, { content: string; binary: boolean; base64: string | null }>>;
+  refs: Map<string, string>;
   head: string;
   seq: number;
 }
@@ -26,8 +27,10 @@ function createFakeCamelFs(apiKey = "test-v2-key") {
   let counter = 0;
 
   const hashOf = (s: string) => createHash("sha256").update(s).digest("hex");
+  const treeHash = (files: Map<string, { content: string }>) =>
+    hashOf([...files.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v.content}`).join("\0"));
   const commitHash = (repoId: string, seq: number, files: Map<string, { content: string }>) =>
-    hashOf(`${repoId}:${seq}:${[...files.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v.content}`).join("\0")}`);
+    hashOf(`${repoId}:${seq}:${treeHash(files)}`);
 
   const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
@@ -43,9 +46,10 @@ function createFakeCamelFs(apiKey = "test-v2-key") {
       const initFiles = new Map<string, { content: string; binary: boolean; base64: string | null }>();
       const head = commitHash(repoId, 0, initFiles);
       const commits = new Map([[head, initFiles]]);
-      const repo: FakeRepo = { repoId, name: rawBody?.name || repoId, lineage: `lin_${counter}`, defaultRef: "refs/heads/main", commits, head, seq: 0 };
+      const refs = new Map([["refs/heads/main", head]]);
+      const repo: FakeRepo = { repoId, name: rawBody?.name || repoId, lineage: `lin_${counter}`, defaultRef: "refs/heads/main", commits, refs, head, seq: 0 };
       repos.set(repoId, repo);
-      return Response.json({ repoId, name: repo.name, lineage: repo.lineage, defaultRef: repo.defaultRef, commit: head, createdAt: Date.now() }, { status: 201 });
+      return Response.json({ repoId, name: repo.name, lineage: repo.lineage, defaultRef: repo.defaultRef, commit: head, tree: treeHash(initFiles), createdAt: Date.now() }, { status: 201 });
     }
 
     const match = /^\/v2\/repos\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
@@ -56,22 +60,64 @@ function createFakeCamelFs(apiKey = "test-v2-key") {
     if (!repo) return Response.json({ error: { code: "not_found", message: `Repository '${repoId}' not found` } }, { status: 404 });
 
     const resolveAt = (at?: string | null) => {
-      const target = !at || at === repo.defaultRef || at === "main" ? repo.head : at;
+      const target = !at || at === repo.defaultRef || at === "main"
+        ? (repo.refs.get(repo.defaultRef) ?? repo.head)
+        : (repo.refs.get(at) ?? at);
       const tree = repo.commits.get(target);
       if (!tree) return null;
       return { commit: target, tree };
     };
 
     if (method === "GET" && sub === "") {
+      const head = repo.refs.get(repo.defaultRef) ?? repo.head;
       return Response.json({
-        repoId: repo.repoId, name: repo.name, lineage: repo.lineage, defaultRef: repo.defaultRef, commit: repo.head,
-        refs: [{ name: repo.defaultRef, commit: repo.head, tree: hashOf(repo.head), updatedAt: Date.now() }],
+        repoId: repo.repoId, name: repo.name, lineage: repo.lineage, defaultRef: repo.defaultRef, commit: head,
+        tree: treeHash(repo.commits.get(head)!),
+        refs: [...repo.refs.entries()].map(([name, commit]) => ({
+          name, commit, tree: treeHash(repo.commits.get(commit)!), updatedAt: Date.now(),
+        })),
       });
     }
 
     if (method === "DELETE" && sub === "") {
       repos.delete(repoId);
       return Response.json({ deleted: true });
+    }
+
+    if (method === "POST" && sub === "fork") {
+      const resolved = resolveAt(rawBody?.atCommit ?? rawBody?.sourceRef);
+      if (!resolved) return Response.json({ error: { code: "not_found", message: "Unknown fork target" } }, { status: 404 });
+      const forkId = `repo_${++counter}`;
+      const forkedCommits = new Map<string, Map<string, { content: string; binary: boolean; base64: string | null }>>();
+      for (const [k, v] of repo.commits) forkedCommits.set(k, new Map(v));
+      const forkRefs = new Map([[repo.defaultRef, resolved.commit]]);
+      const forked: FakeRepo = {
+        repoId: forkId, name: rawBody?.name || forkId, lineage: repo.lineage, defaultRef: repo.defaultRef,
+        commits: forkedCommits, refs: forkRefs, head: resolved.commit, seq: repo.seq,
+      };
+      repos.set(forkId, forked);
+      return Response.json({
+        repoId: forkId, name: forked.name, lineage: forked.lineage, defaultRef: forked.defaultRef,
+        commit: resolved.commit, tree: treeHash(resolved.tree), createdAt: Date.now(),
+      }, { status: 201 });
+    }
+
+    if (method === "POST" && sub === "refs") {
+      const refName = String(rawBody?.ref ?? "");
+      const current = repo.refs.get(refName);
+      if (rawBody?.expectedCommit && current !== rawBody.expectedCommit) {
+        return Response.json({ error: { code: "cas_conflict", message: "Ref CAS conflict" } }, { status: 409 });
+      }
+      if (rawBody?.delete) {
+        repo.refs.delete(refName);
+        return Response.json({ ref: refName, deleted: true });
+      }
+      const commit = String(rawBody?.commit ?? "");
+      const tree = repo.commits.get(commit);
+      if (!tree) return Response.json({ error: { code: "not_found", message: "Unknown commit" } }, { status: 404 });
+      repo.refs.set(refName, commit);
+      if (refName === repo.defaultRef) repo.head = commit;
+      return Response.json({ ref: refName, commit, tree: treeHash(tree) });
     }
 
     if (method === "GET" && sub === "read-all") {
@@ -113,10 +159,12 @@ function createFakeCamelFs(apiKey = "test-v2-key") {
     }
 
     if (method === "POST" && sub === "write") {
-      if (rawBody?.expectedCommit && rawBody.expectedCommit !== repo.head) {
+      const targetRef = rawBody?.ref || repo.defaultRef;
+      const currentCommit = repo.refs.get(targetRef) ?? repo.head;
+      if (rawBody?.expectedCommit && rawBody.expectedCommit !== currentCommit) {
         return Response.json({ error: { code: "cas_conflict", message: "Commit conflict" } }, { status: 409 });
       }
-      const next = new Map(repo.commits.get(repo.head)!);
+      const next = new Map(repo.commits.get(currentCommit)!);
       const changed: string[] = [];
       for (const d of rawBody?.deletes ?? []) {
         next.delete(String(d).replace(/^\/+/, ""));
@@ -131,19 +179,26 @@ function createFakeCamelFs(apiKey = "test-v2-key") {
       repo.seq++;
       const nextCommit = commitHash(repoId, repo.seq, next);
       repo.commits.set(nextCommit, next);
-      repo.head = nextCommit;
-      return Response.json({ commit: nextCommit, tree: hashOf(nextCommit), changed, totalBytes: 0 });
+      repo.refs.set(targetRef, nextCommit);
+      if (targetRef === repo.defaultRef) repo.head = nextCommit;
+      return Response.json({ commit: nextCommit, tree: treeHash(next), changed, totalBytes: 0 });
     }
 
     if (method === "POST" && sub === "restore") {
-      const target = repo.commits.get(rawBody?.targetCommit);
-      if (!target) return Response.json({ error: { code: "not_found", message: "Unknown targetCommit" } }, { status: 404 });
+      const targetRef = rawBody?.ref || repo.defaultRef;
+      const currentCommit = repo.refs.get(targetRef) ?? repo.head;
+      if (rawBody?.expectedCommit && rawBody.expectedCommit !== currentCommit) {
+        return Response.json({ error: { code: "cas_conflict", message: "Restore CAS conflict" } }, { status: 409 });
+      }
+      const resolvedTarget = resolveAt(rawBody?.targetCommit);
+      if (!resolvedTarget) return Response.json({ error: { code: "not_found", message: "Unknown targetCommit" } }, { status: 404 });
       repo.seq++;
-      const nextTree = new Map(target);
+      const nextTree = new Map(resolvedTarget.tree);
       const nextCommit = commitHash(repoId, repo.seq, nextTree);
       repo.commits.set(nextCommit, nextTree);
-      repo.head = nextCommit;
-      return Response.json({ commit: nextCommit, tree: hashOf(nextCommit) });
+      repo.refs.set(targetRef, nextCommit);
+      if (targetRef === repo.defaultRef) repo.head = nextCommit;
+      return Response.json({ commit: nextCommit, tree: treeHash(nextTree) });
     }
 
     return Response.json({ error: { code: "not_found", message: "Unhandled route" } }, { status: 404 });

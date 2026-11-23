@@ -1084,7 +1084,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         db, mode: config.heal.mode, team, node: config.node, pool, ai,
         builder: new BuilderHealer(db, builder, healCamelRun, config.node),
         sources: (bot, version) => drafts.version(bot, version),
-        scratch: (bot, attempt, files) => drafts.scratch(bot, attempt, files),
+        scratch: (bot, attempt, files, version) => drafts.scratch(bot, attempt, files, version !== undefined ? { version } : undefined),
         worker: (bot, scratch) => workers.ensureHeal(bot, scratch),
         prompt: async (agent, input) => { await healCamelRun.prompt(agent, { text: input.text, requestId: input.requestId, spendLimit: { usd: input.spendUsd }, bucket: HEAL_BUCKET, metadata: { heal: input.requestId } }, AbortSignal.timeout(30_000)); },
         request: (agent, requestId) => healCamelRun.requestOrNull(agent, requestId, AbortSignal.timeout(30_000)),

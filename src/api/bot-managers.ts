@@ -55,7 +55,7 @@ const MANAGER_V2_SKILLS_NOTE =
 
 const MANAGER_V2_PREAMBLE = [
   "Your bot's source repository (CamelFS) is mounted directly in your workspace.",
-  "Use your built-in file tools (`read_file`, `edit_file`, `write_file`, `delete_file`, `grep`, `list_files`) with relative paths like `bot.ts`, `NOTES.md`, `lib/...`, and `ui/...` (never prefix with `/bot/`). On large files, pass `offset` and `limit` to `read_file`.",
+  "Use your built-in file tools (`read_file` with `offset`/`limit` or bounded `start_line`/`end_line`, `edit_file`, `write_file`, `delete_file`, `grep`, `list_files`) with relative paths like `bot.ts`, `NOTES.md`, `lib/...`, and `ui/...` (never prefix with `/bot/`), plus Git builtins (`repo_checkpoint`, `repo_restore`, `repo_history`, `repo_diff`) to checkpoint before risky edits, inspect diffs, or revert broken changes.",
   "Every edit commits directly to the bot's repository HEAD. `check`, `preview`, `preview_ui`, `preview_data`, and `save` all operate directly on HEAD.",
   "Run `check` (or `save` to validate and record HEAD) and `preview` before finishing a brief, and return the structured JSON answer.",
 ].join(" ");
@@ -182,6 +182,8 @@ export interface ManagersConfig {
   draft?: (bot: string) => Promise<{ id: string }>;
   /** Ensure the bot has a CamelFS repository and return its `repoId`. */
   ensureRepo: (bot: string) => Promise<string>;
+  /** Read the current CamelFS HEAD commit SHA for `bot` (for recording brief `base_commit` / `end_commit`). */
+  headCommit?: (bot: string) => Promise<string | null>;
   sendNotice: (notice: ManagerNotice) => Promise<void>;
   model?: string;
   templates?: boolean;
@@ -444,6 +446,13 @@ export class BotManagers {
           if (rem.enabled) spendLimitUsd = this.config.credits.gptSpendLimitUsd(rem.rawUsd);
         }
 
+        const baseCommit = !resend && !brief.base_commit && this.config.headCommit
+          ? await this.config.headCommit(brief.bot).catch(() => null)
+          : null;
+        if (baseCommit) {
+          await db.query("update manager_briefs set base_commit = coalesce(base_commit, $2) where id = $1", [brief.id, baseCommit]).catch(() => {});
+        }
+
         const run = await this.v2Call<V2Run>("POST", `/agents/${encodeURIComponent(brief.agent)}/runs`, {
           prompt: brief.prompt,
           actor: brief.person,
@@ -586,9 +595,10 @@ export class BotManagers {
         const status = timedOut ? "failed" : settled.status;
         const answer = timedOut ? { ...settled.answer, status: "failed", error: MANAGER_TIMEOUT }
           : row.error === MANAGER_STOP_REQUESTED && settled.status === "stopped" ? { ...settled.answer, note: MANAGER_STOP_REQUESTED } : settled.answer;
-        await db.query(`update manager_briefs set state = 'ended', status = $2, output = $3, error = $4, cost_usd = $5, v2_run_id = coalesce(v2_run_id, $6), ended_at = now(),
+        const endCommit = this.config.headCommit ? await this.config.headCommit(row.bot).catch(() => null) : null;
+        await db.query(`update manager_briefs set state = 'ended', status = $2, output = $3, error = $4, cost_usd = $5, v2_run_id = coalesce(v2_run_id, $6), end_commit = coalesce(end_commit, $7), ended_at = now(),
             saved_hash = case when ($3::jsonb ->> 'saved')::boolean then (select saved_hash from app_bots where bot = manager_briefs.bot) end
-          where id = $1 and state = 'sent'`, [id, status, JSON.stringify(answer), typeof answer.error === "string" ? answer.error : null, costUsd, v2Run?.id ?? null]);
+          where id = $1 and state = 'sent'`, [id, status, JSON.stringify(answer), typeof answer.error === "string" ? answer.error : null, costUsd, v2Run?.id ?? null, endCommit]);
         const objective = typeof answer.objective === "string" ? answer.objective.replace(/\s+/g, " ").trim().slice(0, 200) : "";
         if (objective) await db.query("update bot_managers set objective = $2, objective_at = now() where bot = $1", [row.bot, objective]);
         if (v2Run && this.config.credits?.isLocal) {
