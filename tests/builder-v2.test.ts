@@ -777,7 +777,8 @@ test("the app event proxy forwards a real idle heartbeat and resumes across two 
   const chatUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/api/builder/chat";
   const attach = async (cursor?: string) => {
     const abort = new AbortController();
-    t.after(() => abort.abort());
+    let closed = false;
+    t.after(() => { if (!closed) abort.abort(); });
     const headers = new Headers({ accept: "text/event-stream", connection: "close" });
     if (cursor !== undefined) headers.set("last-event-id", cursor);
     const response = await fetch(chatUrl + "/v1/agents/" + legacyAgent + "/events", {
@@ -786,7 +787,15 @@ test("the app event proxy forwards a real idle heartbeat and resumes across two 
     assert.equal(response.status, 200, response.status === 200 ? undefined : await response.text());
     assert.match(response.headers.get("content-type")!, /text\/event-stream/);
     assert.equal(response.headers.get("x-accel-buffering"), "no");
-    return { reader: response.body!.getReader(), abort };
+    const reader = response.body!.getReader();
+    return {
+      reader,
+      abort,
+      async close() {
+        closed = true;
+        await reader.cancel();
+      },
+    };
   };
   const accepted = await fetch(chatUrl, {
     method: "POST", headers: { origin: publicUrl, "content-type": "application/json", connection: "close" },
@@ -826,7 +835,7 @@ test("the app event proxy forwards a real idle heartbeat and resumes across two 
   await streams[0]!.cancellation;
 
   currentApp = app();
-  const { reader: secondReader } = await attach(lastEventId);
+  const { reader: secondReader, close: closeSecond } = await attach(lastEventId);
   assert.equal(await read(secondReader), "event: ready\ndata: {}\n\n");
   streams[1]!.write(
     packet(nativeEvent(3, runId, "text_delta", { delta: "old replay" })) +
@@ -837,11 +846,11 @@ test("the app event proxy forwards a real idle heartbeat and resumes across two 
   assert.match(continued, /"message_start"[\s\S]*id: 4[\s\S]*"requestId":"same-builder-request"[\s\S]*"delta":"continued"/);
   const resumedId = [...continued.matchAll(/^id: (\d+)$/gm)].at(-1)?.[1];
   assert.equal(resumedId, "4");
-  await secondReader.cancel();
+  await closeSecond();
   await streams[1]!.cancellation;
 
   currentApp = app();
-  const { reader: thirdReader } = await attach(resumedId);
+  const { reader: thirdReader, close: closeThird } = await attach(resumedId);
   assert.equal(await read(thirdReader), "event: ready\ndata: {}\n\n");
   streams[2]!.write(
     packet(nativeEvent(4, runId, "text_delta", { delta: "old replay" })) +
@@ -851,7 +860,7 @@ test("the app event proxy forwards a real idle heartbeat and resumes across two 
   assert.doesNotMatch(completed, /old replay/);
   assert.match(completed, /id: 5\ndata: {"type":"response","id":"same-builder-request"}/);
   assert.equal((completed.match(/"type":"response"/g) ?? []).length, 1);
-  await thirdReader.cancel();
+  await closeThird();
   await streams[2]!.cancellation;
   assert.deepEqual(cursors, ["1", "3", "4"]);
   assert.equal(sends, 1);

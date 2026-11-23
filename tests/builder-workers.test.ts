@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, WORKER_INSTRUCTIONS, WORKER_TOOLS, workerDefinitionKey, workerKey } from "../src/api/bot-workers.ts";
+import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, WORKER_INSTRUCTIONS, WORKER_TOOLS, workerDefinitionKey, workerKey, workerV2Instructions } from "../src/api/bot-workers.ts";
 import { Agents } from "@camelai/run";
 import { Drafts } from "../src/api/drafts.ts";
 import { draftKey } from "../src/api/builder.ts";
@@ -121,7 +121,7 @@ test("legacy workers keep their definition and tools while new work goes to mana
   });
   diceWorker = await workers.ensure(USERS.ana.id, dice, agents.runtime.volume(await draftVolume(dice)));
   await db.query("insert into bot_workers (bot, owner, agent, started_at) values ($1,$2,$3,now() - interval '1 minute')", [dice, USERS.ana.id, diceWorker]);
-  assert.equal(camelRun.definitions.get(workerDefinitionKey(publicUrl))!.fields.systemPrompt, WORKER_INSTRUCTIONS);
+  assert.equal(camelRun.definitions.get(workerDefinitionKey(publicUrl))!.fields.systemPrompt, workerV2Instructions());
   assert.equal(mountedAt(diceWorker), await draftVolume(dice));
   assert.deepEqual(camelRun.agent(diceWorker)!.body.context, { builder: "worker", bot: dice });
 });
