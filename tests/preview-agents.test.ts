@@ -11,7 +11,7 @@ import { PREVIEW_EVERYONE } from "../src/app/preview.ts";
 import { COMMAND_PERMISSIONS } from "../src/types.ts";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
@@ -25,7 +25,7 @@ const PREVIEW_CHANNEL = "100000000000000001";
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: "token-ana", refresh_token: "refresh-ana", expires_in: 3600 } };
   if (req.path === "/users/@me" && req.headers.authorization === "Bearer token-ana") return { body: ANA };

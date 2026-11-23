@@ -5,18 +5,17 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { userAgentKey } from "../src/api/builder.ts";
 import { STARTERS } from "../src/api/mcp.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const APP = "500000000000000001";
 const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
 const publicUrl = "https://bots.example";
@@ -29,7 +28,7 @@ const PEOPLE: Record<string, { id: string; username: string; global_name: string
 test("MCP consent page: the first bot starts at Allow, and the first tool call follows it", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => {
     await node?.crash().catch(() => {});

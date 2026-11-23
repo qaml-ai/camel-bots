@@ -243,6 +243,11 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
       if (words !== null) return outcome({ ok: false, reason: "refused", error: words, ...cpu });
       return outcome({ ok: false, reason: "code", error: "call.refuse was given no words to show: give it a short line of plain text", ...cpu });
     }
+    // QuickJS throws a catchable `InternalError: out of memory` when the isolate hits its heap cap, which prelude.js
+    // catches and returns as an error result. Classify it as `reason: "memory"` just like an uncaught isolate OOM.
+    if (/^(?:InternalError:\s*)?out of memory\b|memory limit exceeded/i.test(result.error.message)) {
+      return outcome({ ok: false, reason: "memory", error: "Memory limit exceeded: the handler used over 128 MB of heap", ...cpu });
+    }
     // Its stack's places in the script, said as the bot's files and lines (source-map.ts): what everyone reads of it.
     return outcome({ ok: false, reason: "code", error: [result.error.message, mapStack(result.error.stack, options.version)].filter(Boolean).join("\n"), ...cpu });
   } catch (error) {

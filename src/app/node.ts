@@ -34,7 +34,7 @@ import { recordUnheard } from "../discord/reach.ts";
 import { placeUnplaced } from "../discord/guilds.ts";
 import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { DICTATION_LIMITS } from "../shared/dictation.ts";
-import { BUNDLE_LIMITS, V8Exec, type CodeExecutor, type WorkerdCanary } from "../runtime/index.ts";
+import { BUNDLE_LIMITS, LocalWorkerdExec, type CodeExecutor } from "../runtime/index.ts";
 import { BotStore, Ownership, SnapshotGc, S3ObjectStore, type ObjectStore } from "../storage/index.ts";
 import { S3Client } from "@aws-sdk/client-s3";
 import { PagePictures, PictureCleanup } from "../api/page-pictures.ts";
@@ -370,10 +370,8 @@ export interface NodeConfig {
   serverProfilesTickMs?: number;
   /** How often the inbox looks for events to retry (1 s). */
   inboxTickMs?: number;
-  /** v8-exec processes; by default a runner with two started ahead. */
+  /** Bot code executor (`WorkerdExec` in production; defaults to `LocalWorkerdExec`). */
   pool?: CodeExecutor;
-  /** Optional self-hosted workerd executor canary routing (WORKERD_URL; docs/operations/workerd-phase1.md). */
-  workerd?: WorkerdCanary;
 }
 
 export interface BotsNode {
@@ -552,7 +550,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const publicUrl = config.web?.publicUrl ?? PRODUCTION_URL;
   const webhooks = new Webhooks(db, publicUrl);
   const feeds = new Feeds(db);
-  const pool = config.pool ?? new V8Exec({ prespawn: 2 });
+  const pool = config.pool ?? new LocalWorkerdExec();
   const dailyUsd = config.camelRun.dailyUsd ?? FREE_TIER.botDailyUsd;
   const camelRunConfig = {
     url: config.camelRun.url,
@@ -718,7 +716,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const copies = new PgServerCopies({ db, directory, rest, ...(apps ? { apps } : {}), sharedAppId: config.discord.applicationId, server: new PreviewServer(db) });
   const dispatcher = new Dispatcher({
     copies, testServers, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
-    node: config.node, db, store, versions, schedules, webhooks, feeds, internalSecret: config.internalSecret, pool, ...(config.workerd ? { workerd: config.workerd } : {}), dms, dmChat,
+    node: config.node, db, store, versions, schedules, webhooks, feeds, internalSecret: config.internalSecret, pool, dms, dmChat,
     ...(twitch ? { twitch } : {}),
     outbound, ...(secrets ? { secrets } : {}),
     ai,
@@ -912,7 +910,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const bots: Bots = new Bots({
       copies,
       voiceLibrary: new CamelRun(camelRun),
-      db, journey, webhooks, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, ...(config.workerd ? { workerd: config.workerd } : {}), runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
+      db, journey, webhooks, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       sharedAppId: config.discord.applicationId,
       qualifyReferral: owner => referrals.qualify(owner),
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
@@ -1692,7 +1690,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       await dms.settled();
       await testServers.settled();
       await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
-      if (!config.pool) (pool as V8Exec).close();
+      if (!config.pool) pool.close?.();
       if (ownsPool) await db.end();
     },
     async crash() {
@@ -1711,7 +1709,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       help?.close();
       await closeServer(0);
       await healer?.close();
-      if (!config.pool) (pool as V8Exec).close();
+      if (!config.pool) pool.close?.();
     },
   };
 }

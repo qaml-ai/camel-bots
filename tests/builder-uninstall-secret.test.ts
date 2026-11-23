@@ -5,11 +5,10 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder } from "../src/api/builder.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -17,7 +16,7 @@ import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000002";
@@ -41,7 +40,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   });
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   const apps = new FakeApps();
   let node: BotsNode | undefined;
   after(async () => {

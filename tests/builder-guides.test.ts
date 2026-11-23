@@ -677,3 +677,25 @@ test("the template update tools stay with the builder, not its workers or the pr
     assert.ok(!leanBuilderInstructions(false).includes(name), name);
   }
 });
+
+test("check warns on hand-written JS PNG encoders and stays quiet for ctx.images.renderSvg/encodePng", () => {
+  const hexMagic = {
+    "bot.ts": `export default {\n  async command(_event, ctx) {\n    const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);\n    await ctx.reply(String(sig.length));\n  },\n};\n`,
+  };
+  assert.match(lintDraft(hexMagic, ["command"]).join("\n"), /^bot\.ts:3: Hand-written JS PNG encoder:.*ctx\.images\.renderSvg.*ctx\.images\.encodePng/m);
+
+  const decMagic = {
+    "lib/png.ts": `export function encode() {\n  return new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);\n}\n`,
+  };
+  assert.match(lintDraft(decMagic, []).join("\n"), /^lib\/png\.ts:2: Hand-written JS PNG encoder:/m);
+
+  const chunks = {
+    "lib/png.ts": `export function makePng() {\n  const a = chunk("IHDR");\n  const b = chunk("IDAT");\n  const c = chunk("IEND");\n  return [a, b, c];\n}\n`,
+  };
+  assert.match(lintDraft(chunks, []).join("\n"), /^lib\/png\.ts:2: Hand-written JS PNG encoder:/m);
+
+  const nativeImages = {
+    "bot.ts": `export default {\n  async command(_event, ctx) {\n    const img = await ctx.images.renderSvg('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');\n    const px = await ctx.images.encodePng({ width: 1, height: 1, rgba: new Uint8Array(4) });\n    await ctx.reply({ files: [img, px] });\n  },\n};\n`,
+  };
+  assert.deepEqual(lintDraft(nativeImages, ["command"]).filter(w => /PNG encoder/.test(w)), []);
+});

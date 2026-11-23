@@ -3,15 +3,14 @@
 // many at once for both nodes' schedulers to race over; and sets one that comes due while no node runs.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000001";
@@ -53,7 +52,7 @@ test("alarms fire once, by every form of when, with their data, exactly once acr
   const keys = ed25519();
   const { pool } = await testDatabase();
   const objects = new MemoryObjectStore();
-  const v8 = new V8Exec({ prespawn: 2 });
+  const v8 = new LocalWorkerdExec();
   const nodes: BotsNode[] = [];
   after(async () => {
     for (const node of nodes) await node.crash().catch(() => {});

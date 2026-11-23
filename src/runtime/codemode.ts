@@ -2,17 +2,17 @@
 // (src/codemode.ts's executeCode and its guest checks, and src/limits.ts's SANDBOX_LIMITS; without tool search, fs,
 // CodeGate or tool schemas: a bot's tools are the runtime's own, and their arguments are checked by name in run.ts)
 import { Rpc, errorText, type WireMessage } from "./rpc.ts";
-import { v8Exec } from "./v8-exec.ts";
+import { workerdExec } from "./workerd-local.ts";
 
 export const SANDBOX_LIMITS = Object.freeze({
-  /** One execution's V8 heap: v8-exec's HEAP_BYTES (sandbox/v8-exec/src/main.rs). */
+  /** One execution's guest heap limit. */
   heapBytes: 128 * 1024 * 1024,
-  /** One execution's CPU. v8-exec's watchdog terminates the guest at it, and its process 250 ms later. */
+  /** One execution's CPU limit. */
   cpuMs: 2_000, maxCpuMs: 30_000,
   timeoutMs: 30_000, maxTimeoutMs: 120_000, outputCharacters: 32_000, maxOutputCharacters: 128_000,
-  /** Code, as v8-exec gets it: a bot's bundle with the runtime's prelude, within a frame (sandbox-wire.ts). */
+  /** Code, as the sandbox gets it: a bot's bundle with the runtime's prelude. */
   codeCharacters: 1_500_000,
-  /** camel-bots: 1,000 (camelRun's is 256), as v8-exec's TOOL_CALLS. */
+  /** camel-bots: 1,000 (camelRun's is 256). */
   toolCalls: 1_000,
   concurrentTools: 32,
   argumentBytes: 128 * 1024,
@@ -37,14 +37,14 @@ export interface ToolBridge {
   call(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
 }
 
-/** One execution's link to its guest: its v8-exec process (v8-exec.ts). */
+/** One execution's link to its guest sandbox (`WorkerdExec`). */
 export interface Guest {
   /** Whether the execution has started, rather than waiting in a queue. */
   readonly dispatched: boolean;
   send(message: WireMessage): void;
-  /** Messages from the guest, unvalidated; `onClose` when its process goes away first. */
+  /** Messages from the guest, unvalidated; `onClose` when the connection goes away first. */
   listen(onMessage: (message: unknown) => void, onClose: (reason: string) => void): void;
-  /** Cancel the guest and let its process go. */
+  /** Cancel the guest and release its slot. */
   end(): void;
 }
 
@@ -58,7 +58,7 @@ export interface CodeExecutor {
 const GUEST_MESSAGE_LIMIT = SANDBOX_LIMITS.toolCalls + SANDBOX_LIMITS.outputEvents + 8;
 
 /**
- * Everything a guest sends is untrusted: its v8-exec process could be compromised.
+ * Everything a guest sends is untrusted: the guest sandbox could be compromised.
  * Keep only the checked fields of the messages a guest may send.
  */
 function guestMessage(value: any): WireMessage {
@@ -102,7 +102,7 @@ export async function executeCode(options: {
   /** When the time is up, if it can be later than `timeoutMs`, asked again when it passes (epoch ms); never past `maxTimeoutMs`. */
   until?: () => number; maxTimeoutMs?: number;
   onEvent?: (event: { type: "output"; text: string }) => void;
-  /** Where to run: by default this process's v8-exec runner (`v8Exec`). */
+  /** Where to run: by default this process's workerd runner (`workerdExec`). */
   pool?: CodeExecutor;
 }): Promise<CodeResult> {
   const timeoutMs = options.timeoutMs ?? SANDBOX_LIMITS.timeoutMs;
@@ -114,7 +114,7 @@ export async function executeCode(options: {
   if (!Number.isInteger(maxOutputCharacters) || maxOutputCharacters < 1 || maxOutputCharacters > SANDBOX_LIMITS.maxOutputCharacters) throw new Error(`maxOutputCharacters must be 1..${SANDBOX_LIMITS.maxOutputCharacters}`);
   if (typeof options.code !== "string" || options.code.length > SANDBOX_LIMITS.codeCharacters) throw new Error("Invalid or oversized code");
   const started = performance.now();
-  const pool = options.pool ?? v8Exec();
+  const pool = options.pool ?? workerdExec();
   // Tool calls still running, by name: a timeout while one runs names it.
   const pending = new Map<string, number>();
   const timedOut = () => {

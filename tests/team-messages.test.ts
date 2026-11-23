@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { ownWords, teamMessageBlock } from "../src/api/team-messages.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { LEAD_BLOCK } from "../src/shared/lead-block.ts";
@@ -47,7 +47,7 @@ rest.handler = req => {
   return undefined;
 };
 
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 const { pool } = await testDatabase();
 const db = pool();
 const node: BotsNode = await createNode({

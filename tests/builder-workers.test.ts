@@ -2,7 +2,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, WORKER_INSTRUCTIONS, WORKER_TOOLS, workerDefinitionKey, workerKey } from "../src/api/bot-workers.ts";
 import { Agents } from "@camelai/run";
@@ -23,7 +23,7 @@ const publicUrl = "https://bots.example";
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") {
     const user = new URLSearchParams(req.body).get("code")!.split(":")[0];

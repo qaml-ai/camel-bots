@@ -21,7 +21,7 @@ import { PAGE_LIMITS, uiWarnings, type PageRights } from "../src/shared/bot-ui.t
 import type { PageTree } from "../src/shared/pages/tree.ts";
 import { commandCharacters, commandPath, COMMAND_LIMITS, COMMAND_PERMISSION_BITS, deniedCommand, findCommand } from "../src/discord/commands.ts";
 import { interactionPermissions } from "../src/discord/manage.ts";
-import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } from "../src/runtime/index.ts";
+import { Builds, BundleError, bundleBot, runEvent, LocalWorkerdExec, type CodeExecutor } from "../src/runtime/index.ts";
 import { BUNDLE_LIMITS, codeOf } from "../src/runtime/build.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
 import { assembleTemplate, TEMPLATES } from "../src/templates/assemble.ts";
@@ -465,7 +465,7 @@ export class TemplateRig {
   version: BotVersion;
   /** ctx.commandPrefix for each run: empty for an own app, or the shared app's bot name. */
   commandPrefix = "";
-  readonly pool: V8Exec;
+  readonly pool: CodeExecutor;
   /** Alarms and schedules the bot set, by name: when (epoch ms) or its spec. */
   readonly alarms = new Map<string, number>();
   readonly runs: Run[] = [];
@@ -527,7 +527,7 @@ export class TemplateRig {
   private readonly layouts = new Set<string>();
   private next = 900000000000000000n;
 
-  private constructor(version: BotVersion, pool: V8Exec) {
+  private constructor(version: BotVersion, pool: CodeExecutor) {
     this.version = version;
     this.pool = pool;
     this.dir = mkdtempSync(join(RIG_DIR, "camel-template-rig-"));
@@ -536,7 +536,7 @@ export class TemplateRig {
   }
 
   /** A bot from catalog ids (or its files), bundled once. */
-  static async start(from: string[] | Record<string, string>, pool: V8Exec): Promise<TemplateRig> {
+  static async start(from: string[] | Record<string, string>, pool: CodeExecutor): Promise<TemplateRig> {
     const files = Array.isArray(from) ? (await assembleTemplate(from)).files : from;
     const code = codeOf(files);
     const { script, sourceMap, manifest } = await bundleBot(code, "bot.ts", { pool });

@@ -11,8 +11,8 @@ import { frames } from "./sandbox-wire.ts";
  */
 export const sandboxDir = () => process.env.AGENT_SANDBOX_DIR || undefined;
 
-/** camel-bots: v8-exec for bot code, parse for picture decoding. */
-export type SandboxKind = "v8" | "parse";
+/** camel-bots: parse for picture decoding (PictureWorker). */
+export type SandboxKind = "parse";
 
 /** How a process ended: its exit code or signal when known, or why it could not be started. */
 export type Ended = { code: number | null; signal: string | null; error?: string };
@@ -34,27 +34,24 @@ export class Confined {
   private readonly write: (message: unknown) => void;
   private readonly stop: () => void;
 
-  // camel-bots: parse's base64 upload can exceed the default frame limit; v8 keeps its existing limit.
+  // camel-bots: parse's base64 upload can exceed the default frame limit.
   constructor(kind: SandboxKind, local: { command: string; args: string[]; stderr?: "inherit" }, maxFrameBytes?: number) {
     const dir = sandboxDir();
     if (dir) {
       const socket = connect(join(dir, `${kind}.sock`));
       let exit: Ended | undefined;
       let failure: NodeJS.ErrnoException | undefined;
-      let connected = false;
-      socket.once("connect", () => { connected = true; });
       socket.on("error", error => { failure ??= error; });
       this.write = frames(socket, (message: any) => {
         // The launcher's, after the process's last: how it ended (the process could forge one too, which would only misreport it).
         if (message?.type === "exit") exit = { code: Number.isInteger(message.code) ? message.code : null, signal: typeof message.signal === "string" ? message.signal.slice(0, 16) : null };
         else this.onMessage(message);
       }, maxFrameBytes);
-      socket.once("close", () => this.finish(failure && kind === "parse"
+      socket.once("close", () => this.finish(failure
         ? { code: null, signal: null, error: failure.code ?? failure.message }
-        : exit ?? { code: null, signal: null, ...(failure && !connected ? { error: failure.code ?? failure.message } : {}) }));
+        : exit ?? { code: null, signal: null }));
       // camel-bots: parse waits for the launcher to reap the child and close its end before another job starts.
       this.stop = () => {
-        if (kind !== "parse") return void socket.destroy();
         // A child stuck before reading its input must still be killed. Its exit cannot then be confirmed.
         if (socket.writableLength) { failure ??= new Error("Parse input was not drained"); socket.destroy(); }
         else socket.end();
@@ -67,7 +64,7 @@ export class Confined {
     child.once("error", error => this.finish({ code: null, signal: null, error: (error as NodeJS.ErrnoException).code ?? error.message }));
     child.once("close", (code, signal) => this.finish({ code, signal }));
     // camel-bots: a malformed local frame must fail the job, not become an unhandled stream error.
-    if (kind === "parse") child.stdout!.on("error", () => { child.kill("SIGKILL"); });
+    child.stdout!.on("error", () => { child.kill("SIGKILL"); });
     this.write = frames(child.stdout as Socket, message => this.onMessage(message), maxFrameBytes, child.stdin as Socket);
     this.stop = () => { child.kill("SIGKILL"); };
   }

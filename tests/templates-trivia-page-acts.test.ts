@@ -1,10 +1,9 @@
 // Trivia's dashboard and its Discord cards start from the same server. Compare their words, the rows they keep,
 // the daily post and its timers. A refused page action must leave the whole database as it found it.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import type { DecisionItem } from "../src/types.ts";
 import { localDate } from "../templates/lib/core/time.ts";
 import { planImport } from "../templates/lib/trivia/staff.ts";
@@ -12,9 +11,9 @@ import { periodsAt } from "../templates/lib/trivia/store.ts";
 import { IDS, TemplateRig, components, lastMessage, textOf, type PagePerson, type Run } from "./template-harness.ts";
 import { ADA, BO, CHANNELS, CY, DAY, GUILD, PLAYERS, ZONE, openedWith, seed, seedOther } from "./templates-trivia-page-seed.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const options = { skip, timeout: 180_000 };
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const memberNames = new Map<string, string>([[ADA.id, ADA.name], [BO.id, BO.name], [CY.id, CY.name], ...PLAYERS]);

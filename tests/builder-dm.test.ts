@@ -13,7 +13,7 @@ import { ownWords } from "../src/api/team-messages.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
 import { BUILDER, MADE_WITH_LINE, WHO_FOR, dmButtonRow } from "../src/discord/index.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun, type FakeInput } from "./camelrun.ts";
 import { FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
@@ -123,7 +123,7 @@ rest.handler = req => {
   return undefined;
 };
 
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 const { pool } = await testDatabase();
 const db = pool();
 const nodes: BotsNode[] = [];

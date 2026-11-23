@@ -2,8 +2,7 @@
 // The seeded server itself is templates-character-page-seed.ts (no pool of its own), which the replay mock shares.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
@@ -11,8 +10,8 @@ import { freshId, listServerChannels, place, send } from "./templates-character-
 
 export { notes, person, place, ready, seedRichServer, send, SEED_NAMES, type PersonFields, type SeededPerson } from "./templates-character-page-seed.ts";
 
-export const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-export const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+export const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+export const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 export const options = { skip, timeout: 300_000 };
 export type Storage = "bot" | "server";

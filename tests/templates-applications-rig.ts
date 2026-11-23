@@ -1,14 +1,13 @@
 // Applications' card and page fixtures. All state changes go through TemplateRig.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import type { DecisionItem } from "../src/types.ts";
 import { IDS, TemplateRig, textOf, type PagePerson, type PageAs, type Person, type Run } from "./template-harness.ts";
 
-export const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-export const pool = new V8Exec({ prespawn: process.env.NODE_TEST_CONTEXT && !skip ? 1 : 0 });
+export const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+export const pool = new LocalWorkerdExec();
 // The picture replay imports the seed outside node:test, with a pool of its own.
 if (process.env.NODE_TEST_CONTEXT) test.after(() => pool.close());
 

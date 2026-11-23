@@ -1,13 +1,13 @@
-// The bot runtime (src/runtime) on the real v8-exec, with a fake host over an in-memory node:sqlite database. Needs the
-// binary (npm run build:v8-exec); CI builds it, and fails rather than skips without it.
+// The bot runtime (src/runtime) on local workerd, with a fake host over an in-memory node:sqlite database. Needs
+// workerd built (npm run build:workerd); CI builds it, and fails rather than skips without it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { BundleError, EventClock, bundleBot, loadScript, runEvent, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
+import { BundleError, EventClock, bundleBot, loadScript, runEvent, LocalWorkerdExec, workerdAvailable, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
@@ -15,10 +15,10 @@ import type { BotEvent, BotHost, BotVersion, DecisionItem, MessageEvent, Schedul
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { DiscordBotHost, DiscordRest, HostError, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 // As the runtime's own pool, two processes started ahead; none when skipping (without the binary, spawning it fails,
 // and has killed whole local runs).
-const pool = new V8Exec({ prespawn: skip ? 0 : 2 });
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const base = { bot: "b1", guild: "g1", channel: "c1", user: { id: "u1", name: "ada" }, at: 0 };
@@ -217,26 +217,22 @@ test("server commands and forms cross the prelude and bridge only for a dashboar
   }
 });
 
-test("number-heavy work compiles: a card image's worth of pixels takes a fraction of the CPU limit", { skip, timeout: 30_000 }, async () => {
-  // V8 runs with its compiler (AGENT_V8_JITLESS off): interpreted, this took about 1.4 s of CPU on a laptop, compiled
-  // about 70 ms (2026-11-02: an image encoder ran out of CPU on every command).
-  const bot = await version(`export default { async message(event, ctx) {
-    const W = 400, H = 560, px = new Uint8Array(W * H * 4);
-    let sum = 0;
-    for (let round = 0; round < 3; round++) {
-      for (let layer = 0; layer < 6; layer++)
-        for (let y = 0; y !== H; y++) for (let x = 0; x !== W; x++) {
-          const i = (y * W + x) * 4, a = ((x * 7 + y * 3 + layer * 31) & 255) / 255;
-          for (let c = 0; c !== 3; c++) px[i + c] = px[i + c] * (1 - a) + ((x ^ y ^ (layer * 40 + c * 20)) & 255) * a;
-        }
-      for (let i = 0; i !== px.length; i++) sum = (sum + px[i]) % 65521;
-    }
-    console.log(String(sum));
+test("image rendering via ctx.images.renderSvg and ctx.images.encodePng takes a tiny fraction of the CPU limit", { skip, timeout: 30_000 }, async () => {
+  // Bots render cards and pixel art through the native ctx.images.renderSvg / ctx.images.encodePng bridge
+  // rather than hand-written JS encoders, keeping guest CPU time well under the event budget.
+  const bot = await version(`export default { async message(_event, ctx) {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="560"><rect width="400" height="560" fill="#1e1f22"/><text x="24" y="64" font-family="sans-serif" font-size="32" fill="#ffffff">Card #1</text></svg>';
+    const card = await ctx.images.renderSvg(svg, { width: 400, height: 560, name: "card.png" });
+    const rgba = new Uint8Array(64 * 64 * 4);
+    for (let i = 0; i < rgba.length; i += 4) { rgba[i] = 88; rgba[i + 1] = 101; rgba[i + 2] = 242; rgba[i + 3] = 255; }
+    const badge = await ctx.images.encodePng({ width: 64, height: 64, rgba, name: "badge.png" });
+    console.log(JSON.stringify({ card: [card.width, card.height], badge: [badge.width, badge.height] }));
   } };`);
   const { host } = fakeHost();
   const outcome = await run(bot, events.message, host);
   assert.equal(outcome.ok, true, outcome.error);
-  assert.ok(outcome.cpuMs !== undefined && outcome.cpuMs < 700, `${outcome.cpuMs} ms of CPU: is V8 running without its compiler?`);
+  assert.deepEqual(JSON.parse(outcome.logs[0]!.message), { card: [400, 560], badge: [64, 64] });
+  assert.ok(outcome.cpuMs !== undefined && outcome.cpuMs < 700, `${outcome.cpuMs} ms of CPU`);
 });
 
 test("the prelude has no less-than sign, so v8-exec never runs it through its TypeScript stripper", () => {
@@ -1411,9 +1407,6 @@ test("CPU: an infinite loop is killed at the budget, and its process is gone", {
   assert.deepEqual(outcome.logs.map(log => log.message), ["spinning"]);
   assert.ok(performance.now() - started < 3_000, `${Math.round(performance.now() - started)} ms`);
   assert.equal(pool.running, 0);
-  // Killed at once; its exit is reported a moment later.
-  for (let i = 0; i < 100 && pool.pids.size; i++) await sleep(10);
-  assert.equal(pool.pids.size, 0);
 });
 
 test("wall: a handler waiting past its time ends, naming the call it waited on", { skip, timeout: 30_000 }, async () => {
@@ -1609,7 +1602,7 @@ test("logs are capped by count and size", { skip, timeout: 30_000 }, async () =>
   await assert.rejects(run(bot, events.message, fakeHost().host, { cpuMs: 20_000 }), /cpuMs must be 1..10000/);
 });
 
-test("cold event latency (a fresh v8-exec process per event)", { skip, timeout: 60_000 }, async t => {
+test("cold event latency (a fresh sandbox isolate per event)", { skip, timeout: 60_000 }, async t => {
   const bot = await version(`export default { async message(event, ctx) { await ctx.kv.set("seen", event.message.id); await ctx.reply("ok"); } };`);
   const { host } = fakeHost();
   const times: number[] = [];

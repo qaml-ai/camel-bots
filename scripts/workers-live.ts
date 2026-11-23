@@ -18,7 +18,7 @@ import pg from "pg";
 import { agentNotice } from "@camelai/run";
 import { createNode } from "../src/app/index.ts";
 import { migrate } from "../src/db.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeRest, ed25519 } from "../tests/discord/fakes.ts";
 import { signIn } from "../tests/signin.ts";
@@ -57,10 +57,10 @@ rest.handler = request => {
   if (/\/commands/.test(request.path)) return { body: [] };
   return undefined;
 };
-const v8 = new V8Exec({ prespawn: 1 });
+const pool = new LocalWorkerdExec();
 const node = await createNode({
   node: "workers-live", database: db, dir: mkdtempSync(join(tmpdir(), "workers-live-")), objects: new MemoryObjectStore(), port: Number(env.PORT ?? 8787),
-  internalSecret: "live", pool: v8,
+  internalSecret: "live", pool,
   discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
   camelRun: { url: camelRunUrl, apiKey, builderModel: env.BUILDER_MODEL ?? "anthropic/claude-sonnet-5", builderLimits: { dailyUsd: 2 } },
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -166,7 +166,7 @@ try {
   }
   await node.drain().catch(() => {});
   await db.end();
-  v8.close();
+  pool.close();
   await rest.stop();
   await admin.query(`drop schema ${schema} cascade`);
   await admin.end();

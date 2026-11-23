@@ -1,5 +1,5 @@
 name: Deploy
-# Every main commit that passes CI is built (web app, v8-exec, SQLite guard, agent-launcher: Dockerfile), pushed to ECR
+# Every main commit that passes CI is built (web app, SQLite guard, agent-launcher: Dockerfile), pushed to ECR
 # and rolled out to the ECS services (infra/terraform/ecs.tf); run it by hand to redeploy. The job runs in the
 # `production` environment, which only main may use and whose AWS_DEPLOY_ROLE_ARN variable names the role it assumes
 # (infra/terraform/github-deploy.tf); add required reviewers there to gate deploys.
@@ -62,7 +62,7 @@ jobs:
       - if: steps.image.outputs.build == 'true'
         id: ecr
         uses: aws-actions/amazon-ecr-login@v2
-      # Production is ARM64 (Graviton). v8-exec cross-compiles and the web app builds natively; the native stage and
+      # Production is ARM64 (Graviton). The web app builds natively; the native stage and
       # npm ci run under emulation, with the layer cache.
       - if: steps.image.outputs.build == 'true'
         uses: docker/setup-qemu-action@v3

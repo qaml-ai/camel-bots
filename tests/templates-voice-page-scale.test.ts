@@ -5,16 +5,15 @@
 // is timed (the slowest is printed), no list shows a self tune-out by name, and no answer holds a note's words.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { IDS, TemplateRig, type Run } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const options = { skip, timeout: 600_000 };
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const pool = new LocalWorkerdExec();
 after(() => pool.close());
 const GUILD = IDS.guildA, PEOPLE = 5_000, SUMMARIES = 200, DAY = 24 * 60 * 60_000, MINUTE = 60_000;
 const CALL_MS = 5_000;

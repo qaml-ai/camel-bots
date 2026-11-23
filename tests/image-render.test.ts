@@ -1,11 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import vm from "node:vm";
 import sharp from "sharp";
 import {
   IMAGE_RENDER_LIMITS,
-  V8Exec,
+  LocalWorkerdExec,
   bundleBot,
   encodeRgbaToPng,
   isSafeSvgRef,
@@ -14,7 +13,7 @@ import {
   runEvent,
   sanitizeSvg,
   typecheck,
-  v8ExecBinary,
+  workerdAvailable,
   type CodeExecutor,
 } from "../src/runtime/index.ts";
 import type { Guest } from "../src/runtime/codemode.ts";
@@ -22,7 +21,7 @@ import type { WireMessage } from "../src/runtime/rpc.ts";
 import { PRELUDE } from "../src/runtime/run.ts";
 import type { BotEvent, BotHost, BotVersion, OutgoingFile } from "../src/types.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 // A valid 1x1 red PNG as base64 for testing inline data:image/png;base64,... embedding.
@@ -458,8 +457,8 @@ test("end-to-end prelude -> bridge -> EventFiles -> sharp rendering (in-process 
   await runE2eSandboxScenario(vmPool());
 });
 
-test("end-to-end sandbox execution on real v8-exec: ctx.images.renderSvg & ctx.images.encodePng", { skip, timeout: 60_000 }, async t => {
-  const pool = new V8Exec({ prespawn: 2 });
+test("end-to-end sandbox execution on real local workerd: ctx.images.renderSvg & ctx.images.encodePng", { skip, timeout: 60_000 }, async t => {
+  const pool = new LocalWorkerdExec();
   t.after(() => pool.close());
   await runE2eSandboxScenario(pool);
 });

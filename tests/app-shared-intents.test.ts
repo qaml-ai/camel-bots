@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { EDGE_INTENTS, Intents } from "../src/discord/api.ts";
 import { AppFlags, sharedIntents, withoutRefusedIntent } from "../src/discord/apps.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeGateway, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -46,7 +46,7 @@ test("a 4014 on the shared gateway reconnects without the intent Discord took aw
     return undefined;
   };
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => {
     await node?.crash().catch(() => {});

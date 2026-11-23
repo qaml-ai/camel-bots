@@ -12,7 +12,7 @@ import { messageNamePaths, pageMentionIds, type PageMentions } from "../src/api/
 import { pageNameBudget, pageNames, patchPageNames } from "../src/api/page-paths.ts";
 import { pageUserName, preparePageUsers, resolvePageUsers, type PageUserNames } from "../src/api/page-users.ts";
 import { PREVIEW_ROLES } from "../src/app/preview.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { jsonValueProblem, type JsonSchema } from "../src/shared/bot-ui.ts";
 import { CONFIG_CHANNEL_KINDS } from "../src/shared/bot-config.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolvePath, resolveValue, type PageAccess, type PageDataFetch, type PageNode, type PageProp, type PageTree } from "../src/shared/pages/tree.ts";
@@ -280,7 +280,7 @@ export async function walkPage(tree: PageTree, store: PageStore, options: { vari
 // ── The module, compiled ──
 
 /** The bot of a module (and the modules it needs), checked as camel-builder checks it: its page, and what camel knows of each handler. */
-export async function compiledPage(module: string, modules: readonly string[], pool: V8Exec) {
+export async function compiledPage(module: string, modules: readonly string[], pool: LocalWorkerdExec) {
   const { files } = await assembleTemplate([module, ...modules]);
   const checked = await checkBotClean(files, { pool });
   if (checked.problems.length) throw new Error(`${module}'s bot doesn't pass its check:\n${checked.problems.join("\n")}`);
@@ -380,8 +380,8 @@ class Recording implements PageStore {
  * A module's page and its real handlers' answers on the server `seed` makes, as camel calls them: never typed by hand.
  * Every read is made first; the presses after, on the same server.
  */
-export async function recordPage(spec: ReplaySeed, options: { pool?: V8Exec } = {}): Promise<Replay> {
-  const pool = options.pool ?? new V8Exec({ prespawn: 1 });
+export async function recordPage(spec: ReplaySeed, options: { pool?: LocalWorkerdExec } = {}): Promise<Replay> {
+  const pool = options.pool ?? new LocalWorkerdExec();
   const modules = spec.modules ?? [];
   try {
     const { files, tree, access, empty } = await compiledPage(spec.module, modules, pool);

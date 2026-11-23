@@ -6,18 +6,17 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { pageEvent, type PageViewer } from "../src/app/page-calls.ts";
 import { DiscordApps, LocalTokenVault } from "../src/discord/index.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { BotEvent, EventOutcome, MessageEvent } from "../src/types.ts";
 import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { TemplateRig } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const OWNER = "300000000000000001", STRANGER = "300000000000000002", EDITOR = "300000000000000003";
@@ -56,7 +55,7 @@ const IGNORES = `
 
 async function setup() {
   const rest = await new FakeRest().start();
-  const v8 = new V8Exec({ prespawn: 2 });
+  const v8 = new LocalWorkerdExec();
   // Registered before anything that can fail: a server left listening keeps this file's process alive.
   let started: BotsNode | undefined;
   after(async () => { await started?.crash().catch(() => {}); v8.close(); await rest.stop(); });
@@ -232,7 +231,7 @@ const RIG_BOT = `
 `;
 
 test("the template rig's othersServer sets the fact for its next events and page calls, and never without a server", { skip, timeout: 60_000 }, async () => {
-  const pool = new V8Exec({ prespawn: 1 });
+  const pool = new LocalWorkerdExec();
   let started: TemplateRig | undefined;
   after(() => { started?.close(); pool.close(); });
   const rig = started = await TemplateRig.start({ "bot.ts": RIG_BOT }, pool);

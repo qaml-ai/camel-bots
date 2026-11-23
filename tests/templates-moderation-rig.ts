@@ -3,15 +3,14 @@
 // spec's scenario numbers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import type { BotEvent, BotHost, DecisionItem } from "../src/types.ts";
 import { BOT, checkBot, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
-export const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-export const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+export const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+export const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 export type Person = { id: string; name: string };

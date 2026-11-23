@@ -1,16 +1,15 @@
 // The same page permissions and server boundaries in legacy bot storage and separate server stores.
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { IDS, PAGE_PEOPLE, type Run, type TemplateRig } from "./template-harness.ts";
 import { DATA, METHODS, NO_PLAYERS, NO_ROLLS, NOTHING, diceRig, done, kvOf, kvRows, ok, read, reply, savedVersionOf, seedRig, type Overview } from "./templates-dice-page-rig.ts";
 import { COPY, PAGE } from "../templates/lib/dice/copy.ts";
 import { dashboardUi } from "../templates/lib/dice/dashboard.ts";
 import { readSaved } from "../templates/lib/dice/store.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 const options = { skip, timeout: 300_000 };
 /** The three methods as the page sends them: Save with the version of the list as it is now. */

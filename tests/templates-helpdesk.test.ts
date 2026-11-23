@@ -3,8 +3,7 @@
 // #general is the help channel, #levels the help requests channel, #spam the rules channel.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { runEvent, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { runEvent, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { BOT, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
@@ -13,8 +12,8 @@ import { normalize, noteTerms, words } from "../templates/lib/helpdesk/words.ts"
 import { cleanAnswer, parseUsed } from "../templates/lib/helpdesk/agent.ts";
 import { asked as askedText } from "../templates/lib/helpdesk/ask.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const bo = { id: IDS.bo, name: "Bo" };

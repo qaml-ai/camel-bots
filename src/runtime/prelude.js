@@ -48,7 +48,12 @@
   let logsCut = false;
   const show = value => {
     if (typeof value === "string") return value;
-    if (value instanceof Error) return value.stack || String(value);
+    if (value instanceof Error) {
+      const header = String(value);
+      const stack = typeof value.stack === "string" ? value.stack.trimEnd() : "";
+      if (!stack) return header;
+      return stack.startsWith(header) ? stack : `${header}\n${stack}`;
+    }
     try { return JSON.stringify(value, (_, inner) => typeof inner === "bigint" ? String(inner) : inner) ?? String(value); }
     catch { return String(value); }
   };
@@ -159,11 +164,19 @@
   // A file's bytes cross the bridge as base64 in chunks under its 128 KB a call (a multiple of 4 characters), and the
   // host holds them for the event under a handle, which messages and image edits name instead.
   const CHUNK = 96 * 1024;
+  const BYTE_CHUNK = 72 * 1024;
   const TEXT_CHUNK = 16 * 1024;
   const upload = async data => {
-    const base64 = typeof data === "string" ? data.replace(/^data:[^,]*;base64,/, "").replace(/\s+/g, "")
-      : data instanceof Uint8Array ? data.toBase64()
-      : data instanceof ArrayBuffer ? new Uint8Array(data).toBase64() : null;
+    if (data instanceof Uint8Array || data instanceof ArrayBuffer) {
+      const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+      if (bytes.byteLength > 20 * 1024 * 1024) throw new TypeError("a file is 20 MiB at most");
+      let handle = null;
+      for (let at = 0; at === 0 || bytes.byteLength > at; at += BYTE_CHUNK) {
+        handle = await call("file_put", { handle, data: bytes.subarray(at, at + BYTE_CHUNK).toBase64() });
+      }
+      return handle;
+    }
+    const base64 = typeof data === "string" ? data.replace(/^data:[^,]*;base64,/, "").replace(/\s+/g, "") : null;
     if (base64 === null) throw new TypeError("a file's data is a Uint8Array or a base64 string");
     let handle = null;
     for (let at = 0; at === 0 || base64.length > at; at += CHUNK) handle = await call("file_put", { handle, data: base64.slice(at, at + CHUNK) });

@@ -14,7 +14,7 @@ import { PageRoutes } from "../src/api/page-routes.ts";
 import { Versions } from "../src/app/versions.ts";
 import type { DiscordRest } from "../src/discord/rest.ts";
 import { OwnerNotices } from "../src/ops/owner-notices.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { builds } from "../src/runtime/build.ts";
 import type { Ownership } from "../src/storage/index.ts";
 import {
@@ -450,8 +450,8 @@ test("a bot with settings fields keeps the Settings page it has without a page o
 
 // ── Real releases ──
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
-const pool = new V8Exec({ prespawn: 0 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 after(async () => { pool.close(); await builds.close(); });
 const options = { skip, timeout: 240_000 };
 const OWNER = "pages-update-owner";

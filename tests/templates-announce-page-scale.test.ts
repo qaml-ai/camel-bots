@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { describe, test } from "node:test";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { PAGE_LIMITS } from "../src/shared/pages/tree.ts";
 import { LIMITS } from "../templates/lib/announce/config.ts";
 import { IDS, TemplateRig, textOf } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const options = { skip, timeout: 120_000 };
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const pool = new LocalWorkerdExec();
 let opened: TemplateRig | undefined;
 test.after(async () => { opened?.close(); await pool.close(); });
 type Args = Record<string, unknown>;

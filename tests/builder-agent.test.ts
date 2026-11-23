@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, CHAT_PATH, MAX_MESSAGE, definitionKey, userAgentKey } from "../src/api/builder.ts";
-import { BOT_SDK, BUNDLE_LIMITS, V8Exec } from "../src/runtime/index.ts";
+import { BOT_SDK, BUNDLE_LIMITS, LocalWorkerdExec } from "../src/runtime/index.ts";
 import { SDK_PARTS, sdkReference } from "../src/api/sdk-reference.ts";
 import { SDK_STAMP, sdkNote } from "../src/api/sdk-version.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -30,7 +30,7 @@ const publicUrl = "https://bots.example";
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") {
     const user = new URLSearchParams(req.body).get("code")!.split(":")[0];

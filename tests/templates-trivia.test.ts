@@ -4,8 +4,7 @@
 // tests/templates-trivia-bank.test.ts; counting and dice have their own files.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, TYPECHECK_WARM_MS, unacknowledged, type Run } from "./template-harness.ts";
 import { planImport } from "../templates/lib/trivia/staff.ts";
@@ -13,8 +12,8 @@ import { BANK } from "../templates/lib/trivia/bank.ts";
 import { codeMatches, hintPattern } from "../templates/lib/trivia/judge.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 type User = { id: string; name: string };

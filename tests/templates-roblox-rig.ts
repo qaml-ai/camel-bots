@@ -2,16 +2,15 @@
 // the module reads instead of calling roblox.com), a bot of the module with a probe that reads its api and bus, and small
 // readers of a Run. Nothing here changes the shared harness (tests/template-harness.ts).
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { RobloxLink } from "../src/app/roblox-links.ts";
 import type { RobloxGroup, RobloxMembership, RobloxUser, RankChange } from "../src/app/roblox.ts";
 import type { RobloxHost } from "../src/types.ts";
 import { IDS, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
 
-export const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-export const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+export const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+export const pool = new LocalWorkerdExec();
 
 export const ada: Person = { id: IDS.ada, name: "Ada" }, bo: Person = { id: IDS.bo, name: "Bo" }, cy: Person = { id: IDS.cy, name: "Cy" };
 export const HOUR = 3_600_000, DAY = 24 * HOUR;

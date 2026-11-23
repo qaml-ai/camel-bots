@@ -3,15 +3,14 @@
 // file's. The rig's test server has no channels of its own, so getChannel and fetchMember are given what a scenario needs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import type { ChannelInfo, FetchedMessage, GuildMember } from "../src/types.ts";
 import { IDS, lastMessage, TemplateRig, textOf, components, type Person, type Run } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const STAFF = "200000000000000041", LOGS = "200000000000000043";

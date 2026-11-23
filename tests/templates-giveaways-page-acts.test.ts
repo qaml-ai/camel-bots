@@ -2,11 +2,10 @@
 // giveaway, entrants, draw, public posts and jobs. A refused winner DM must leave the draw and claim intact.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { camelRuleMessage } from "../src/discord/camel-app-rules.ts";
 import { AppDmsStopped } from "../src/discord/dm-stops.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { PAGE } from "../templates/lib/giveaways/config.ts";
@@ -15,8 +14,8 @@ import type { Giveaway, Winner } from "../templates/lib/giveaways/store.ts";
 import { components, IDS, TemplateRig, textOf, type PageAs, type Run } from "./template-harness.ts";
 import { ADA, BO, CY, CHANNELS, DAY, GUILD, P, ROLES, ROLE_NAMES, fireUntil, seed, setSettings, type Person } from "./templates-giveaways-page-seed.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 const options = { skip, timeout: 180_000 };
 const drawSeed = "0123456789abcdef0123456789abcdef";

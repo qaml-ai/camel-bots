@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { createNode } from "../src/app/index.ts";
 import { migrate } from "../src/db.ts";
-import { bundleBot, V8Exec } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeRest, ed25519, snowflake } from "../tests/discord/fakes.ts";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -39,10 +39,10 @@ await migrate(db);
 
 const rest = await new FakeRest().start();
 rest.handler = request => (request.method === "GET" && /\/commands$/.test(request.path) ? { body: [] } : undefined);
-const v8 = new V8Exec({ prespawn: 1 });
+const pool = new LocalWorkerdExec();
 const node = await createNode({
   node: "live", database: db, dir: mkdtempSync(join(tmpdir(), "agents-live-")), objects: new MemoryObjectStore(), port: Number(env.PORT ?? 8787),
-  internalSecret: "live", pool: v8,
+  internalSecret: "live", pool,
   discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
   camelRun: { url: camelRunUrl, apiKey, dailyUsd: FREE_TIER.botDailyUsd },
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters" },
@@ -56,7 +56,7 @@ try {
   const source = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8")
     .replace(`builtins: ["web"],`, `builtins: ["web"], model: "${env.AGENT_MODEL ?? "anthropic/claude-haiku-4-5"}", limits: { maxSeconds: 120, maxUsd: 0.05 },`)
     .replace(`      limits: { maxSeconds: 300 },\n`, "");
-  const { script, sourceMap, manifest, handlers } = await bundleBot({ "bot.ts": source }, "bot.ts", { pool: v8 });
+  const { script, sourceMap, manifest, handlers } = await bundleBot({ "bot.ts": source }, "bot.ts", { pool });
   await node.directory.upsertBot({ id: BOT, name: BOT, description: "agents live check" });
   await node.directory.bind(BOT, "100000000000000001", [CHANNEL]);
   const version = await node.versions.create(BOT, script, manifest, { handlers, sourceMap });
@@ -100,7 +100,7 @@ try {
   }
   await node.drain().catch(() => {});
   await db.end();
-  v8.close();
+  pool.close();
   await rest.stop();
   await admin.query(`drop schema ${schema} cascade`);
   await admin.end();

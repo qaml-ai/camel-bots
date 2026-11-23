@@ -6,12 +6,12 @@ import { test, after } from "node:test";
 import { Agents } from "@camelai/run";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { definitionKey, draftKey, userAgentKey } from "../src/api/builder.ts";
 import { PREVIEW_CHANNEL, PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE, sourceHash, TEMPLATE } from "../src/api/bots.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { BundleMap } from "../src/runtime/source-map.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
@@ -27,7 +27,7 @@ import { FakeApps, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { callback, cookiesOf, signIn as signInAt, startSignIn, type Started } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000002";
@@ -86,7 +86,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const runtime = camelRun.runtime;
-  const v8 = new V8Exec({ prespawn: 2 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => {
     await node?.crash().catch(() => {});
@@ -1350,7 +1350,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
 async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; databasePoolSize?: number; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } | null } = {}) {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   t.after(async () => {
     await node?.crash().catch(() => {});
@@ -2005,7 +2005,7 @@ test("a bot's Last used and uses count real use: not what it ignored, a failed m
 });
 
 test("inbound webhooks: owner controls, live delivery, private payloads and isolated preview", { timeout: 60_000 }, async t => {
-  const webhookPool = new V8Exec({ prespawn: 0 });
+  const webhookPool = new LocalWorkerdExec();
   t.after(() => webhookPool.close());
   const { node, db, call, create, ana, bo, sourceRuntime } = await appsNode(t);
   const bot = await create(ana, "hook-bot");
@@ -2081,7 +2081,7 @@ test("bot configuration: owner controls, durable notification failure, live snap
       }
     };
   ` };
-  const configPool = new V8Exec({ prespawn: 0 });
+  const configPool = new LocalWorkerdExec();
   t.after(() => configPool.close());
   const built = await import("../src/runtime/index.ts").then(m => m.bundleBot(files, "bot.ts", { pool: configPool }));
   const version = await node.versions.create(bot, built.script, built.manifest, { handlers: built.handlers });
@@ -2325,7 +2325,7 @@ test("owner server configuration resolves each event guild, preserves access out
       }
     };
   ` };
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   t.after(() => v8.close());
   const built = await import("../src/runtime/index.ts").then(m => m.bundleBot(files, "bot.ts", { pool: v8 }));
   const version = await node.versions.create(bot, built.script, built.manifest, { handlers: built.handlers });
@@ -2423,7 +2423,7 @@ test("released dashboards count generated settings only when a server field exis
   const { node, db, call, create, ana, bo } = await appsNode(t);
   const { compilePages, hasPageAt, isGeneratedPage } = await import("../src/api/pages.ts");
   const { bundleBot } = await import("../src/runtime/index.ts");
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   t.after(() => v8.close());
   const bot = await create(ana, "dashboard"), publicCode = "dashboardsettings";
   await node.directory.bind(bot, GUILD, [CHANNEL]);
@@ -2482,7 +2482,7 @@ test("server managers read and change one server's settings of a bot installed t
     greeting: { type: "text", label: "Greeting", default: "hello" },
     ownerNote: { type: "text", label: "Owner note", default: "private", scope: "bot" }
   } }; export default { async message() {}, configChanged(event, ctx) { ctx.log(JSON.stringify({ kind: "changed", user: event.user, actor: event.actor })); } };` };
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   t.after(() => v8.close());
   const built = await import("../src/runtime/index.ts").then(m => m.bundleBot(files, "bot.ts", { pool: v8 }));
   const release = async (bot: string, manifest = built.manifest) => node.release(bot, (await node.versions.create(bot, built.script, manifest, { handlers: built.handlers })).version);
@@ -2675,7 +2675,7 @@ test("channel and role settings: listing for the server's managers and its owner
     cooldown: { type: "duration", label: "Cooldown", default: 60000 },
     greeting: { type: "text", label: "Greeting", default: "hello" }
   } }; export default { async message() {} };` };
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   t.after(() => v8.close());
   const built = await import("../src/runtime/index.ts").then(m => m.bundleBot(files, "bot.ts", { pool: v8 }));
   const bot = await create(ana, "pickers");

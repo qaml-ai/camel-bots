@@ -7,17 +7,16 @@
 // endpoint: its click reaches the bot's interaction handler with `dmOpened`, once its DM is open.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Inbox } from "../src/app/inbox.ts";
 import { dmButtonRow, gatewayHandler, type RawMessage } from "../src/discord/index.ts";
-import { bundleBot, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable, type CodeExecutor } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { AgentEvent } from "../src/types.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
@@ -43,7 +42,7 @@ test("a bot without a message handler gets no messages, DMs neither; replies and
   const rest = await new FakeRest().start();
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   let opened = 0;
   const counted: CodeExecutor = { open: () => { opened++; return v8.open(); } };
   let node: BotsNode | undefined;
@@ -223,7 +222,7 @@ test("Chat in DMs, through the node: the click opens the DM talking to the bot, 
     return undefined;
   };
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   const keys = ed25519();
   let node: BotsNode | undefined;
   after(async () => {
@@ -273,7 +272,7 @@ test("Chat in DMs, through the node: the click opens the DM talking to the bot, 
 });
 
 test("round 3: dispatch skips consent reads until the first other server, then closes cross-server sends", { skip, timeout: 60_000 }, async () => {
-  const rest = await new FakeRest().start(), v8 = new V8Exec({ prespawn: 1 });
+  const rest = await new FakeRest().start(), v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => { await node?.crash(); v8.close(); await rest.stop(); });
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] }

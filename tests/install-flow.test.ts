@@ -3,9 +3,8 @@
 // before webhook.incoming was dropped still finish) and `/camel add` and `/camel remove`.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { InteractionType, OptionType } from "../src/discord/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -15,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000002";
@@ -33,7 +32,7 @@ const USERS = {
 test("Add to Discord in one screen, and /camel add and remove", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   const keys = ed25519();
   let node: BotsNode | undefined;
   after(async () => {

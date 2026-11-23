@@ -1,16 +1,15 @@
 // Guild A after a few weeks of earning, shopping and answering requests. The dashboard tests and the recorded
 // answers use the same people, prices and history. Purchases and requests go through the bot as they do live.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo, GuildMember, GuildRole } from "../src/types.ts";
 import { IDS, PAGE_PEOPLE, TemplateRig, type Person, type Run } from "./template-harness.ts";
 
-export const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-export const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+export const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+export const pool = new LocalWorkerdExec();
 export const DAY = 86_400_000;
 export const A = IDS.guildA;
 export const ada = PAGE_PEOPLE.owner.user, bo = PAGE_PEOPLE.manager.user, cy = PAGE_PEOPLE.member.user, dee = PAGE_PEOPLE.staff.user;

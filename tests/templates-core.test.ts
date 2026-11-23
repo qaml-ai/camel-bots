@@ -4,8 +4,7 @@
 // first agent, commands by group and the naming policy). Run through the real runtime with tests/template-harness.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs, PAGES_CORE, pagesProblem, templateFiles, templatesCoreVersion, type CatalogEntry } from "../src/templates/assemble.ts";
 import { planTemplate } from "../src/templates/draft.ts";
 import { TEMPLATE } from "../src/api/bots.ts";
@@ -26,8 +25,8 @@ test("daily budget checks prefer metadata and retain each template's legacy word
   assert.equal(isDayBudget(undefined, legacy), false);
 });
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const logged = (run: Run, pattern: RegExp) => run.logs.filter(line => pattern.test(line));

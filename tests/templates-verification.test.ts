@@ -5,8 +5,7 @@
 // the bot's copy of config.ts, as a bot built with them would have it, and a probe module logs the bus events.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { CAMEL_APP_RULES, camelRuleMessage } from "../src/discord/camel-app-rules.ts";
@@ -16,8 +15,8 @@ import { kickLimitWords } from "../templates/lib/verification/kicks.ts";
 import type { ChannelInfo, DecisionItem, GuildMember } from "../src/types.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const DAY = 86_400_000, MINUTE = 60_000;

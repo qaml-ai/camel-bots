@@ -1,9 +1,8 @@
 // Real API, drafts, copy records and snapshot save. The operator runs this with PostgreSQL and v8-exec.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/node.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { Bots, TEMPLATE, sourceHash } from "../src/api/bots.ts";
 import { Drafts, DraftWriteError } from "../src/api/drafts.ts";
@@ -13,12 +12,12 @@ import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { startSignIn, callback, sessionOf, signIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const USERS = { ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null }, bo: { id: "300000000000000002", username: "bo", global_name: "Bo", avatar: null } };
 
 test("a template page signs in, copies and saves once; copy/save failures fall back and demos are best effort", { skip, timeout: 180_000 }, async () => {
   const { pool } = await testDatabase(), db = pool();
-  const discord = await new FakeRest().start(), camelRun = await fakeCamelRun(), v8 = new V8Exec({ prespawn: 1 });
+  const discord = await new FakeRest().start(), camelRun = await fakeCamelRun(), v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   discord.handler = async req => {
     if (req.method === "POST" && req.path === "/oauth2/token") {

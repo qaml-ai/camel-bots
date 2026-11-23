@@ -1,11 +1,11 @@
 // Real Postgres, SQLite and V8; only Discord and the public game peer are replaced.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { createNode } from "../src/app/index.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { Games } from "../src/games/status.ts";
 import { Outbound } from "../src/app/outbound.ts";
@@ -13,14 +13,14 @@ import type { MessageEvent } from "../src/types.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 test("game status reaches live and preview handlers, uses the real owner and a shared cache, and refuses private peers", { skip, timeout: 60_000 }, async t => {
   const rest = await new FakeRest().start(); t.after(() => rest.stop());
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const camelRun = await fakeCamelRun(); t.after(() => camelRun.close());
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 1 }); t.after(() => v8.close());
+  const v8 = new LocalWorkerdExec(); t.after(() => v8.close());
   const node = await createNode({ node: "games", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1 } });

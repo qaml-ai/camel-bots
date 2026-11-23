@@ -15,7 +15,7 @@ import { DiscordBotHost, HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, addressedOnly,
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
 import { TurnExpired, type BotDatabase, type PageCallRecord } from "../storage/bot-database.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, shouldUseWorkerdForBot, shouldUseWorkerdForLoadScript, shouldUseWorkerdForPreview, type CodeExecutor, type WorkerdCanary } from "../runtime/index.ts";
+import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { refusalWords } from "../runtime/run.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { storeGroup } from "../storage/store.ts";
@@ -216,8 +216,6 @@ export interface DispatcherOptions {
   /** How long a forward waits for a draining or gone owner (FORWARD_WAIT_MS; tests shorten it). */
   forwardWaitMs?: number;
   pool?: CodeExecutor;
-  /** Optional self-hosted workerd executor canary routing (docs/operations/workerd-phase1.md). */
-  workerd?: WorkerdCanary;
   /** Where previews' files are kept, to show in the test channel; without it, only their names are. */
   previewFiles?: PreviewFiles;
   /** Twitch for bots (src/app/twitch.ts); without it, ctx.twitch says it isn't set up. */
@@ -490,21 +488,6 @@ export class Dispatcher {
 
   private readonly feeds: Feeds;
   constructor(options: DispatcherOptions) { this.options = options; this.feeds = options.feeds ?? new Feeds(options.db); }
-
-  private livePool(bot: string): CodeExecutor | undefined {
-    if (shouldUseWorkerdForBot(this.options.workerd, bot)) return this.options.workerd!.pool;
-    return this.options.pool;
-  }
-
-  private previewPool(bot: string): CodeExecutor | undefined {
-    if (shouldUseWorkerdForPreview(this.options.workerd, bot)) return this.options.workerd!.pool;
-    return this.options.pool;
-  }
-
-  private loadScriptPool(): CodeExecutor | undefined {
-    if (shouldUseWorkerdForLoadScript(this.options.workerd)) return this.options.workerd!.pool;
-    return this.options.pool;
-  }
 
   /** Run `event` on its bot's owner, queued there in its `place` in the bot's line (taken now when not given). */
   dispatch(event: BotEvent, hops = 0, place: Place = this.order.take(event.bot)): Promise<Dispatched> {
@@ -1165,7 +1148,7 @@ export class Dispatcher {
     }
     let outcome: EventOutcome;
     try {
-      const pool = this.livePool(event.bot);
+      const pool = this.options.pool;
       outcome = await runEvent({ version, event, host, clock, ...(pool ? { pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
@@ -1259,8 +1242,7 @@ export class Dispatcher {
     this.unlearned.delete(key);
     const pending = this.learning.get(key);
     if (pending) return pending;
-    const { versions } = this.options;
-    const pool = this.loadScriptPool();
+    const { versions, pool } = this.options;
     const learning: Promise<void> = (async () => {
       try {
         const { handlers } = await loadScript(version.script, pool ? { pool } : {});
@@ -1697,7 +1679,7 @@ export class Dispatcher {
     }
     let outcome: EventOutcome;
     try {
-      const pool = this.previewPool(bot);
+      const pool = this.options.pool;
       outcome = await runEvent({ version, event, host, ...(pool ? { pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();

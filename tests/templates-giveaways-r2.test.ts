@@ -2,14 +2,13 @@
 // meet it. The first file (templates-giveaways.test.ts) has the acceptance scenarios; this one has what the second review found.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { generator } from "../templates/lib/giveaways/draw.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const BUSY = "slow down: camel allows 200 Discord actions per 10 seconds";

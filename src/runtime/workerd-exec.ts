@@ -24,22 +24,11 @@ export interface WorkerdExecOptions extends WorkerdScopeOptions {
   connectTimeoutMs?: number;
 }
 
-/** Parsed environment configuration for Phase 1 workerd canary routing. */
-export interface WorkerdRoutingConfig {
+/** Parsed environment configuration for the self-hosted `workerd` runtime. */
+export interface WorkerdSettings {
   url: string | undefined;
   authToken: string | undefined;
   max: number;
-  loadScript: boolean;
-  previews: boolean;
-  bots: Set<string> | "*";
-}
-
-/** Runtime canary configuration passed into `NodeConfig`, `DispatcherOptions`, and `BotsDeps`. */
-export interface WorkerdCanary {
-  pool: WorkerdExec;
-  loadScript?: boolean;
-  previews?: boolean;
-  bots?: ReadonlySet<string> | "*";
 }
 
 export interface WorkerdClientOptions {
@@ -154,8 +143,8 @@ export function safeWorkerdUrl(raw: string): string {
 /**
  * `CodeExecutor` backed by a self-hosted `cloudflare/workerd` service over WebSockets (`/v1/exec`).
  *
- * Matches `V8Exec`'s concurrency cap (`max`) and FIFO wait queue (`guest.dispatched` stays `false` while queued)
- * so `executeCode`'s queue/wall-clock timeout semantics behave identically.
+ * Enforces a concurrency cap (`max`) and FIFO wait queue (`guest.dispatched` stays `false` while queued)
+ * so `executeCode`'s queue/wall-clock timeout semantics behave consistently.
  */
 export class WorkerdExec implements CodeExecutor {
   readonly url: string;
@@ -552,30 +541,10 @@ export class WorkerdClient {
   }
 }
 
-function parseEnvBool(env: NodeJS.ProcessEnv, name: string, fallback: boolean): boolean {
-  const raw = env[name]?.trim();
-  if (!raw) return fallback;
-  if (/^(1|true|yes|on)$/i.test(raw)) return true;
-  if (/^(0|false|no|off)$/i.test(raw)) return false;
-  throw new Error(`${name} must be a boolean ("on"/"off", "true"/"false", "1"/"0"), not ${JSON.stringify(raw)}`);
-}
-
-function parseEnvBots(raw: string | undefined): Set<string> | "*" {
-  const trimmed = raw?.trim();
-  if (!trimmed) return new Set();
-  if (trimmed === "*") return "*";
-  const tokens = trimmed.split(",").map(part => part.trim()).filter(Boolean);
-  if (tokens.includes("*")) return "*";
-  return new Set(tokens);
-}
-
 /**
- * Parse workerd Phase 1 routing settings from environment variables.
- *
- * When `WORKERD_URL` is unset or empty, all feature flags default safely to OFF
- * so existing production behavior and tests remain completely unaffected.
+ * Parse `workerd` settings from environment variables (`WORKERD_URL`, `WORKERD_AUTH_TOKEN`, `WORKERD_MAX_CONCURRENT`).
  */
-export function workerdSettings(env: NodeJS.ProcessEnv = process.env): WorkerdRoutingConfig {
+export function workerdSettings(env: NodeJS.ProcessEnv = process.env): WorkerdSettings {
   const url = env.WORKERD_URL?.trim() || undefined;
   const maxRaw = env.WORKERD_MAX_CONCURRENT?.trim();
   const max = maxRaw ? Number(maxRaw) : DEFAULT_WORKERD_MAX_CONCURRENT;
@@ -587,51 +556,13 @@ export function workerdSettings(env: NodeJS.ProcessEnv = process.env): WorkerdRo
       url: undefined,
       authToken: undefined,
       max,
-      loadScript: false,
-      previews: false,
-      bots: new Set(),
     };
   }
-  // Validate URL syntax when enabled.
+  // Validate URL syntax when set.
   parseBaseUrl(url);
   return {
     url,
     authToken: env.WORKERD_AUTH_TOKEN?.trim() || undefined,
     max,
-    loadScript: parseEnvBool(env, "WORKERD_EXEC_LOAD_SCRIPT", false),
-    previews: parseEnvBool(env, "WORKERD_EXEC_PREVIEWS", false),
-    bots: parseEnvBots(env.WORKERD_EXEC_BOTS),
   };
-}
-
-type WorkerdRoutingInput = {
-  url?: string;
-  pool?: CodeExecutor;
-  loadScript?: boolean;
-  previews?: boolean;
-  bots?: ReadonlySet<string> | "*";
-};
-
-function isWorkerdEnabled(settings: WorkerdRoutingInput | undefined): settings is WorkerdRoutingInput {
-  return Boolean(settings && (settings.pool || settings.url));
-}
-
-/** Whether live events for `botId` should execute on `workerd`. */
-export function shouldUseWorkerdForBot(settings: WorkerdRoutingInput | undefined, botId: string): boolean {
-  if (!isWorkerdEnabled(settings)) return false;
-  if (settings.bots === "*") return true;
-  return Boolean(settings.bots && settings.bots.has(botId));
-}
-
-/** Whether preview events for `botId` should execute on `workerd`. */
-export function shouldUseWorkerdForPreview(settings: WorkerdRoutingInput | undefined, botId: string): boolean {
-  if (!isWorkerdEnabled(settings)) return false;
-  if (settings.previews === true) return true;
-  return shouldUseWorkerdForBot(settings, botId);
-}
-
-/** Whether `loadScript` / `bundleBot` validation should execute on `workerd`. */
-export function shouldUseWorkerdForLoadScript(settings: WorkerdRoutingInput | undefined): boolean {
-  if (!isWorkerdEnabled(settings)) return false;
-  return settings.loadScript === true;
 }

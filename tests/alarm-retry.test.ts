@@ -3,19 +3,18 @@
 // alarm chain that set its next alarm in its handler ended there. Over real Postgres and v8-exec.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { alarmRetried } from "../src/app/dispatcher.ts";
 import { SCHEDULE_LIMITS, Schedules, checkName, scheduleData } from "../src/app/schedules.ts";
 import { HostError } from "../src/discord/manage.ts";
 import { postgresError } from "../src/db.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent, ScheduleEvent } from "../src/types.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000001";
@@ -126,7 +125,7 @@ test("an alarm whose handler failed on the platform's side is kept and fires aga
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const keys = ed25519();
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 2 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => {
     await node?.crash().catch(() => {});

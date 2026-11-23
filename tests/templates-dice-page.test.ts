@@ -1,8 +1,7 @@
 // Dice's compiled page, its seeded reads and the words shared with Discord replies.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, type PageItemAccess, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
 import { checkBotClean, unacknowledged } from "./template-harness.ts";
@@ -11,8 +10,8 @@ import { COPY, PAGE } from "../templates/lib/dice/copy.ts";
 import { escapeMarkdown, localDate } from "../templates/lib/core/index.ts";
 import { avatarFor, type Logged } from "../templates/lib/dice/store.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 const options = { skip, timeout: 300_000 };
 const lit = (prop: PageProp | undefined): unknown => prop && "lit" in prop ? prop.lit : undefined;

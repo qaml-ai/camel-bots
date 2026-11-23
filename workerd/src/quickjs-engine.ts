@@ -212,7 +212,9 @@ const GUEST_SETUP_JS = `(function __setup__(
   hostRandomUuid,
   hostUrlParse,
   hostCompileFn,
-  hostCheckMem
+  hostCheckMem,
+  hostIntlSupportedValues,
+  hostRgiEmojiTest
 ) {
   "use strict";
 
@@ -573,41 +575,114 @@ const GUEST_SETUP_JS = `(function __setup__(
 
   // --------------------------------------------------------------------------
   // 6. Host-bridged Intl (default locale "en-US", default timeZone "UTC")
+  //    + toLocale* shims + RGI_Emoji v-flag workaround
   // --------------------------------------------------------------------------
+  const IntlDateTimeFormat = class DateTimeFormat {
+    constructor(locales, options) {
+      this._locales = JSON.stringify(locales === undefined ? "en-US" : locales);
+      this._options = JSON.stringify(options === undefined ? {} : options);
+    }
+    format(date) {
+      const ms = date instanceof OrigDate ? date.getTime() : (date === undefined ? hostNow() : Number(date));
+      return hostIntlDate(this._locales, this._options, ms);
+    }
+    formatToParts(date) {
+      const ms = date instanceof OrigDate ? date.getTime() : (date === undefined ? hostNow() : Number(date));
+      return JSON.parse(hostIntlDateParts(this._locales, this._options, ms));
+    }
+    resolvedOptions() {
+      return JSON.parse(hostIntlDateResolved(this._locales, this._options));
+    }
+  };
+  const IntlNumberFormat = class NumberFormat {
+    constructor(locales, options) {
+      this._locales = JSON.stringify(locales === undefined ? "en-US" : locales);
+      this._options = JSON.stringify(options === undefined ? {} : options);
+    }
+    format(num) {
+      return hostIntlNum(this._locales, this._options, typeof num === "bigint" ? num.toString() : Number(num));
+    }
+    formatToParts(num) {
+      return JSON.parse(hostIntlNumParts(this._locales, this._options, Number(num)));
+    }
+    resolvedOptions() {
+      return JSON.parse(hostIntlNumResolved(this._locales, this._options));
+    }
+  };
   globalThis.Intl = Object.freeze({
-    DateTimeFormat: class DateTimeFormat {
-      constructor(locales, options) {
-        this._locales = JSON.stringify(locales === undefined ? "en-US" : locales);
-        this._options = JSON.stringify(options === undefined ? {} : options);
-      }
-      format(date) {
-        const ms = date instanceof OrigDate ? date.getTime() : (date === undefined ? hostNow() : Number(date));
-        return hostIntlDate(this._locales, this._options, ms);
-      }
-      formatToParts(date) {
-        const ms = date instanceof OrigDate ? date.getTime() : (date === undefined ? hostNow() : Number(date));
-        return JSON.parse(hostIntlDateParts(this._locales, this._options, ms));
-      }
-      resolvedOptions() {
-        return JSON.parse(hostIntlDateResolved(this._locales, this._options));
-      }
-    },
-    NumberFormat: class NumberFormat {
-      constructor(locales, options) {
-        this._locales = JSON.stringify(locales === undefined ? "en-US" : locales);
-        this._options = JSON.stringify(options === undefined ? {} : options);
-      }
-      format(num) {
-        return hostIntlNum(this._locales, this._options, Number(num));
-      }
-      formatToParts(num) {
-        return JSON.parse(hostIntlNumParts(this._locales, this._options, Number(num)));
-      }
-      resolvedOptions() {
-        return JSON.parse(hostIntlNumResolved(this._locales, this._options));
-      }
+    DateTimeFormat: IntlDateTimeFormat,
+    NumberFormat: IntlNumberFormat,
+    supportedValuesOf(key) {
+      return JSON.parse(hostIntlSupportedValues(String(key)));
     },
   });
+
+  const dateLocaleOpts = (options, defaults) => {
+    if (options === undefined) return defaults;
+    const o = Object.assign({}, options);
+    if (
+      o.dateStyle === undefined && o.timeStyle === undefined &&
+      o.weekday === undefined && o.year === undefined && o.month === undefined &&
+      o.day === undefined && o.hour === undefined && o.minute === undefined && o.second === undefined
+    ) {
+      Object.assign(o, defaults);
+    }
+    return o;
+  };
+  OrigDate.prototype.toLocaleString = function toLocaleString(locales, options) {
+    const ms = this.getTime();
+    if (Number.isNaN(ms)) return "Invalid Date";
+    return new IntlDateTimeFormat(locales, dateLocaleOpts(options, {
+      year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit",
+    })).format(this);
+  };
+  OrigDate.prototype.toLocaleDateString = function toLocaleDateString(locales, options) {
+    const ms = this.getTime();
+    if (Number.isNaN(ms)) return "Invalid Date";
+    return new IntlDateTimeFormat(locales, dateLocaleOpts(options, {
+      year: "numeric", month: "numeric", day: "numeric",
+    })).format(this);
+  };
+  OrigDate.prototype.toLocaleTimeString = function toLocaleTimeString(locales, options) {
+    const ms = this.getTime();
+    if (Number.isNaN(ms)) return "Invalid Date";
+    return new IntlDateTimeFormat(locales, dateLocaleOpts(options, {
+      hour: "numeric", minute: "2-digit", second: "2-digit",
+    })).format(this);
+  };
+  Number.prototype.toLocaleString = function toLocaleString(locales, options) {
+    return new IntlNumberFormat(locales, options).format(Number(this));
+  };
+  if (typeof BigInt === "function" && BigInt.prototype) {
+    BigInt.prototype.toLocaleString = function toLocaleString(locales, options) {
+      return new IntlNumberFormat(locales, options).format(this.valueOf());
+    };
+  }
+
+  // QuickJS-NG 0.32 compiles /\\p{RGI_Emoji}/v but fails to match standard emojis; bridge exact RGI_Emoji check to host V8.
+  const OrigRegExp = globalThis.RegExp;
+  function PatchedRegExp(pattern, flags) {
+    const src = pattern instanceof OrigRegExp ? pattern.source : String(pattern === undefined ? "" : pattern);
+    const flg = flags === undefined ? (pattern instanceof OrigRegExp ? pattern.flags : "") : String(flags);
+    if (flg.includes("v") && src === "^\\\\p{RGI_Emoji}$") {
+      const re = new OrigRegExp(src, flg);
+      re.test = s => hostRgiEmojiTest(String(s)) === 1;
+      re.exec = s => {
+        const str = String(s);
+        if (hostRgiEmojiTest(str) !== 1) return null;
+        const m = [str];
+        m.index = 0;
+        m.input = str;
+        m.groups = undefined;
+        return m;
+      };
+      return re;
+    }
+    return new OrigRegExp(pattern, flags);
+  }
+  PatchedRegExp.prototype = OrigRegExp.prototype;
+  Object.setPrototypeOf(PatchedRegExp, OrigRegExp);
+  globalThis.RegExp = PatchedRegExp;
 
   // --------------------------------------------------------------------------
   // 7. URL & URLSearchParams (URL parsing host-bridged to V8 WHATWG URL)
@@ -1360,10 +1435,30 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
         try {
           const locales = JSON.parse(vm.getString(locH)) as string | string[];
           const opts = JSON.parse(vm.getString(optH)) as Intl.NumberFormatOptions;
-          return vm.newString(new Intl.NumberFormat(locales, opts).format(vm.getNumber(numH)));
+          const val = vm.typeof(numH) === "string" ? BigInt(vm.getString(numH)) : vm.getNumber(numH);
+          return vm.newString(new Intl.NumberFormat(locales, opts).format(val));
         } catch (err) {
           return { error: makeJsError(vm, err instanceof Error ? err.message : String(err), false) };
         }
+      }),
+    );
+
+    const intlSupportedValuesFn = track(
+      vm.newFunction("hostIntlSupportedValues", (keyH) => {
+        try {
+          const key = vm.getString(keyH);
+          const supported = (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf(key);
+          return vm.newString(JSON.stringify(supported));
+        } catch (err) {
+          return { error: makeJsError(vm, err instanceof Error ? err.message : String(err), false) };
+        }
+      }),
+    );
+
+    const HOST_RGI_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v");
+    const rgiEmojiTestFn = track(
+      vm.newFunction("hostRgiEmojiTest", (strH) => {
+        return vm.newNumber(HOST_RGI_EMOJI.test(vm.getString(strH)) ? 1 : 0);
       }),
     );
 
@@ -1500,6 +1595,8 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
       urlParseFn,
       compileFn,
       checkMemFn,
+      intlSupportedValuesFn,
+      rgiEmojiTestFn,
     );
     if (helpersRes.error) {
       let dumped: unknown;

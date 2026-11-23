@@ -4,17 +4,16 @@
 // refuses a state it didn't sign, an expired one, and a declined screen.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { DiscordApps, LocalTokenVault } from "../src/discord/index.ts";
 import { sealWith } from "../src/api/auth.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const SHARED = "500000000000000001";
 const GUILD = "100000000000000001";
@@ -41,7 +40,7 @@ const source = `
 
 test("a gate bot's authorize link, Discord's screen, and the authorized handler adding them with a token it never sees", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   const keys = ed25519();
   const fakes = new FakeApps();
   let node: BotsNode | undefined;

@@ -9,11 +9,10 @@ import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
 import { resumeDmStop } from "./discord/dm-stops.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { userAgentKey } from "../src/api/builder.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { InteractionType, LocalTokenVault, Permissions } from "../src/discord/index.ts";
 import { firstUsersArm, type HelloDraft } from "../src/api/first-users.ts";
@@ -27,7 +26,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519, signRequest, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 /** Waits for `check` (one that reads the database) to hold. */
 async function eventually(check: () => Promise<boolean>, timeoutMs = 5_000) {
@@ -155,7 +154,7 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   const publicUrl = "https://bots.example";
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   const keys = ed25519();
   let node: BotsNode | undefined;
   after(async () => {

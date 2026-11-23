@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CHAT_PATH, PICTURE_LIMITS, downloadRefused } from "../src/api/builder.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -29,7 +29,7 @@ const png = () => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a
 test("pictures reach camel-builder as the bytes they are, described when its model can't see them, and set a bot's look", { timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   const links = createServer((req, res) => {
     if (req.url === "/gone.png") return void res.writeHead(404).end();
     res.writeHead(200, { "content-type": "image/png" });

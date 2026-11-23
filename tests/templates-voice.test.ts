@@ -4,8 +4,7 @@
 // replies, call notes and forgetting. Ada, Bo and Cy; the call is in `lounge`, a voice channel of guild A.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { commandCharacters } from "../src/discord/commands.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { BOT, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
@@ -13,8 +12,8 @@ import { TOOLS } from "../templates/lib/voice/tools.ts";
 import { COMMAND_LIST } from "../templates/lib/voice/commands.ts";
 import { INSTRUCTIONS } from "../templates/lib/voice/instructions.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };

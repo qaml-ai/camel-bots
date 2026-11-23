@@ -16,7 +16,7 @@ import type { CreditsToday } from "../src/app/credit-ledger.ts";
 import { buyRow, parseCreditSkus, storeUrl, type PaidCredits } from "../src/app/credit-skus.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { ownWords } from "../src/api/team-messages.ts";
-import { bundleBot, V8Exec } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -45,7 +45,7 @@ type Name = keyof typeof USERS;
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 /** What a DM to each user gets back from Discord: ok, 50007, an error, or (`premium`) 50035 for one with buy buttons (a SKU not published yet). */
 const dmAnswer: Record<string, "ok" | "closed" | "no_mutual" | "error" | "premium"> = {};
 discord.handler = async req => {

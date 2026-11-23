@@ -1,9 +1,8 @@
 // Saving, trying and clearing rolls, and the Discord commands that use the same store.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import type { Ctx } from "camel-bots";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { components, IDS, lastMessage, TemplateRig, type Run } from "./template-harness.ts";
 import { bo, cy } from "./templates-games-rig.ts";
 import { DAY, NOTHING, NO_PLAYERS, NO_ROLLS, diceFiles, diceRig, done, kvOf, kvRows, ok, putKv, read, reply, savedVersionOf, type List, type Overview, type RollRow } from "./templates-dice-page-rig.ts";
@@ -13,8 +12,8 @@ import { dashboardUi } from "../templates/lib/dice/dashboard.ts";
 import { diceText, parseNotation, plainDice, roll } from "../templates/lib/dice/notation.ts";
 import { avatarFor, checkSaved, cleanName, cleanNote, findSaved, keepRoll, memoryKv, readLog, readPlayers, readSaved, readStats, shardOf, writeSaved, type SavedRoll } from "../templates/lib/dice/store.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 const options = { skip, timeout: 300_000 };
 const LIST = "/rolls";

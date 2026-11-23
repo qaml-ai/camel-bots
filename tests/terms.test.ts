@@ -6,7 +6,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { termsChanged } from "../src/api/terms.ts";
 import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../src/shared/legal.ts";
@@ -32,7 +32,7 @@ const USERS: Record<string, { id: string; username: string; global_name: string;
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: `token-${new URLSearchParams(req.body).get("code")!.split(":")[0]}`, expires_in: 3600 } };
   const signedIn = Object.keys(USERS).find(name => req.headers.authorization === `Bearer token-${name}`);

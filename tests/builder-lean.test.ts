@@ -7,26 +7,25 @@ import { BotWorkers } from "../src/api/bot-workers.ts";
 // the guides and each warning; here, that the tools serve them.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { definitionKey } from "../src/api/builder.ts";
 import { workerDefinitionKey, workerKey } from "../src/api/bot-workers.ts";
 import { LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, guideIndex, readGuide } from "../src/api/guides.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skipV8 = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skipV8 = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const APP = "500000000000000001";
 const ANA = { id: "300000000000000011", username: "ana", global_name: "Ana", avatar: null };
 const publicUrl = "https://bots.example";
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: "token-ana", refresh_token: "refresh-ana", expires_in: 3600 } };
   if (req.path === "/users/@me") return { body: ANA };

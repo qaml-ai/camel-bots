@@ -112,7 +112,7 @@ the bot's own bugs (fix those), never the same problem twice. Tell them it was s
 One ES module, `bot.ts`, in TypeScript, importing only the bot's own files: no npm packages, no Node or browser APIs
 (`setTimeout`, `process`; to act later, `ctx.schedule.at`). At most 200 files, 256 KB each, 2.5 MB in all, bundled to
 1 MB. Its types are `"camel-bots"`'s: `read_sdk_reference` gives them in full (events, fields, Discord's limits):
-read all its parts before writing code. It and the guides are the SDK as it is now: they beat memory, old reads and
+read all parts before writing code. It and the guides are the SDK as it is now: they beat memory, old reads and
 old probes (`Object.keys(ctx)`); never conclude an API is missing without rereading. Import them with `import type`;
 type the manifest and handlers with `satisfies` (an example: `read_guide` module).
 
@@ -128,13 +128,13 @@ type the manifest and handlers with `satisfies` (an example: `read_guide` module
 ## ctx
 
 - `ctx.reply(message)` answers the event. `ctx.discord.send`, `.edit`, `.delete` and `.react` work in the bot's own
-  channels (and the event's); `edit` and `delete` only on its own messages.
-- `ephemeral` only answering commands and components; elsewhere its event's user gets it as a DM.
+  channels (and the event's); `edit`/`delete` only its own messages.
+- `ephemeral` only answers commands/components; elsewhere the event's user gets a DM.
 - Forms: `manifest.modals`, opened by a button or select with `modal: "apply"` (not a handler), or a command's `modal`.
 - Build panels (tickets, rules, role pickers) as layouts (`{ layout: [...] }`), not embeds unless asked;
   use `select` (`placeholder` + `options[].emoji`) for icon/sheet pickers.
-- `ctx.ai`, `ctx.transcribe`, `ctx.images.generate` bill AI budget (`renderSvg`/`encodePng` are free); `ctx.decide` uses its small daily allowance
-  first. Previews use camel-builder's budget. Moderate/classify with `ctx.decide` (`read_guide` ai). Voice message: `content` "" with `voice` attachment (`audio`).
+- `ctx.ai`, `ctx.transcribe`, `ctx.images.generate` bill AI budget (`renderSvg`/`encodePng` are free; never hand-write JS PNG/CRC32/zlib encoders or pixel loops); `ctx.decide` uses its small daily allowance
+  first. Previews use builder budget. Moderate/classify with `ctx.decide` (`read_guide` ai). Voice message: `content` "" with `voice` attachment (`audio`).
 - Roblox: `ctx.roblox`, not `ctx.fetch` (`read_guide` roblox).
 - `ctx.schedule.at(name, when, data?)`: `when` is a delay in ms, a `Date` or an ISO string, 1 s to a year ahead (a
   deadline: `new Date(deadline)`, never ms). The same name moves it; one name per thing (`remind:${user}:${id}`).
@@ -151,6 +151,6 @@ with history, the bot's tools, web search and streamed answers. After previewing
   either, answer from the `agent` handler (no `ctx.reply`). It throws when the AI budget is used or 4 turns run.
 - A tool's `run` is an event of its own (30 s of its own, as a handler's; `timeoutMs` up to 120,000) without `reply`, returning JSON; key side
   effects by `call.id`. Agents idle 30 days are deleted.
-- A tool that takes more than a few seconds (an image, AI, a slow site) gets `working`: one short line in the bot's
-  language that its streamed answer shows while it runs (`working: "🎨 Desenhando…"`). Without it, people see
-  `🛠 <tool name>` alone, which reads like the bot's answer.
+- A tool taking more than a few seconds (image, AI, slow site) gets `working`: one short line in the bot's
+  language shown while it runs (`working: "🎨 Desenhando…"`). Without it, people see
+  `🛠 <tool name>` alone, reading like the bot's answer.

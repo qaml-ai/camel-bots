@@ -2,12 +2,12 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { Bots, TEMPLATE, TEMPLATE_HASH, LEGACY_TEMPLATE_HASH, type BotsDeps } from "../src/api/bots.ts";
 import { Versions } from "../src/app/versions.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { builds } from "../src/runtime/build.ts";
 import { isStarter } from "../src/templates/draft.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
-const pool = new V8Exec({ prespawn: 0 });
+const pool = new LocalWorkerdExec();
 after(async () => { pool.close(); await builds.close(); });
 const old = TEMPLATE.replace('  storage: "server",\n', "");
 

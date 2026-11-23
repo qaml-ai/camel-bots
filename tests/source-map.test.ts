@@ -3,16 +3,15 @@
 // logged errors, load errors, whole stack lines, and the map staying out of the sandbox.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { posix } from "node:path";
 import { build, type Plugin } from "esbuild";
-import { Builds, bundleBot, V8Exec, v8ExecBinary, type CodeExecutor } from "../src/runtime/index.ts";
+import { Builds, bundleBot, LocalWorkerdExec, workerdAvailable, type CodeExecutor } from "../src/runtime/index.ts";
 import { BundleMap, leanSourceMap, mapStack, SCRIPT_FIRST_LINE } from "../src/runtime/source-map.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { ALL_IN_ONE, IDS, TemplateRig } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const SOURCES: Record<string, string> = {
@@ -134,7 +133,7 @@ test("a template module that throws: its stack names the module's file and line;
     const lines = mapped.error!.split("\n");
     assert.equal(lines[0], "TypeError: [moderation] /mod warn: the warn command broke");
     assert.equal(lines[1], `    at command (lib/moderation/commands.ts:${thrown})`);
-    assert.equal(lines[2], `    at Object.command (lib/moderation/index.ts:${called})`);
+    assert.match(lines[2]!, new RegExp(`^ {4}at (?:Object\\.)?command \\(lib/moderation/index\\.ts:${called}\\)$`));
     for (const line of lines.slice(1)) assert.match(line, /^ {4}at \S+ \((?:bot\.ts|lib\/[\w/-]+\.ts):\d+\)$/, "every frame: its function, then the bot's file and line");
     console.log(`mapped:\n${mapped.error}`);
 
@@ -159,7 +158,7 @@ test("a logged error names the bot's files too, and a load error does", { skip, 
     assert.equal(run.outcome.ok, true, run.outcome.error);
     const logged = run.logs.find(line => line.startsWith("error: Error: logged"));
     assert.ok(logged, run.logs.join("\n"));
-    assert.match(logged, /\n {4}at oops \(lib\/oops\.ts:2\)\n {4}at Object\.message \(bot\.ts:2\)/);
+    assert.match(logged, /\n {4}at oops \(lib\/oops\.ts:2\)\n {4}at (?:Object\.)?message \(bot\.ts:2\)/);
     assert.doesNotMatch(logged, /bot\.js:/);
   } finally { rig.close(); }
   await assert.rejects(bundleBot({
@@ -212,7 +211,7 @@ test("text cut short ends in \"…\": one stack line past 4,000 characters, and 
   } finally { rig.close(); }
 });
 
-test("the map never reaches bot code: not in what v8-exec is sent, nor anywhere the bot can look", { skip, timeout: 60_000 }, async () => {
+test("the map never reaches bot code: not in what workerd is sent, nor anywhere the bot can look", { skip, timeout: 60_000 }, async () => {
   const sent: string[] = [];
   // Every message to the sandbox (the code, tool answers): what bot code could ever see.
   const watched: CodeExecutor = {
@@ -260,7 +259,7 @@ test("the map never reaches bot code: not in what v8-exec is sent, nor anywhere 
         },
       };
     `,
-  }, watched as unknown as V8Exec);
+  }, watched);
   try {
     const map = rig.version.sourceMap!;
     const mappings = (JSON.parse(map) as { mappings: string }).mappings;

@@ -13,7 +13,7 @@ import { FetchHosts } from "../src/ops/fetch-hosts.ts";
 import { OPS_TOOL_NAMES } from "../src/ops/mcp.ts";
 import { TEST_SERVER_KINDS } from "../src/app/test-server-counts.ts";
 import { DM_KINDS } from "../src/discord/dm-counts.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
@@ -53,7 +53,7 @@ const SECRETS = {
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") {
     const who = (new URLSearchParams(String(req.body)).get("code") ?? "").split(":")[0];

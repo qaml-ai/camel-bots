@@ -71,6 +71,9 @@ const UNCHECKED_MODERATION = "The bot bans, kicks, times out, purges or changes 
   "hides it from the rest); for a prefix command, a button or a select, check the member first (`ctx.discord.fetchMember` " +
   "and `listRoles`: a role with the permission, or one the server named staff). Never open moderation to everyone, not even " +
   "to get round a problem: fix the problem. A filter acting on its own (deleting spam, timing out a raider) needs no check.";
+const PNG_MAGIC = /\[\s*(?:0x89\s*,\s*0x50\s*,\s*0x4e\s*,\s*0x47|137\s*,\s*80\s*,\s*78\s*,\s*71)\b/i;
+const PNG_ENCODER = "Hand-written JS PNG encoder: never hand-write PNG encoders, CRC32/zlib compressors, or raw pixel loops " +
+  "for images — always use `ctx.images.renderSvg` or `ctx.images.encodePng` (`read_guide` images).";
 
 const SECRET_SHAPES: Array<[RegExp, string]> = [
   [/^[MNO][A-Za-z\d_-]{23,27}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,40}$/, "a Discord bot token"],
@@ -257,6 +260,15 @@ function fileHits(path: string, content: string): Hit[] {
     ts.forEachChild(node, visit);
   };
   visit(source);
+  const magicMatch = PNG_MAGIC.exec(content);
+  if (magicMatch) {
+    hits.push({ rule: "png-encoder", path, line: source.getLineAndCharacterOfPosition(magicMatch.index).line + 1, text: PNG_ENCODER });
+  } else {
+    const ihdr = /["'`]IHDR["'`]/.exec(content);
+    if (ihdr && /["'`]IDAT["'`]/.test(content) && /["'`]IEND["'`]/.test(content)) {
+      hits.push({ rule: "png-encoder", path, line: source.getLineAndCharacterOfPosition(ihdr.index).line + 1, text: PNG_ENCODER });
+    }
+  }
   return hits;
 }
 

@@ -2,18 +2,17 @@
 // Owners/editors may read the bot's records; only server members with the required permissions can change them.
 import { describe, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { compilePages } from "../src/api/pages.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, type PageNode } from "../src/shared/pages/tree.ts";
 import type { CommandPermission } from "../src/types.ts";
 import { IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const options = { skip, timeout: 180_000 }, pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const options = { skip, timeout: 180_000 }, pool = new LocalWorkerdExec();
 test.after(() => { mock.restoreAll(); pool.close(); });
 const GUILD = IDS.guildA, OTHER = IDS.guildB, GAMES = "200000000000000022", SELF = "300000000000000007";
 const PRIVATE = ["obsidianPrivateNote", "turquoisePrivateSpeech", "SelfTuneOutCanary", "characterPrivateCanary"];

@@ -1,7 +1,7 @@
 // Dice page fixtures use the module's own writers, in memory and in the real runtime.
 import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import type { V8Exec } from "../src/runtime/index.ts";
+import type { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import { localDate } from "../templates/lib/core/index.ts";
@@ -30,7 +30,7 @@ export async function diceFiles(ids: string[] = ["dice"], storage: "server" | "b
   return files;
 }
 
-export async function diceRig(ids: string[] = ["dice"], storage: "server" | "bot" = "server", pool: V8Exec): Promise<TemplateRig> {
+export async function diceRig(ids: string[] = ["dice"], storage: "server" | "bot" = "server", pool: LocalWorkerdExec): Promise<TemplateRig> {
   return TemplateRig.start(await diceFiles(ids, storage), pool);
 }
 

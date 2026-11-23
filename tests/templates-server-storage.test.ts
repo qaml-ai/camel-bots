@@ -1,11 +1,11 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate, addModules, botTs, readCatalog } from "../src/templates/assemble.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { builds } from "../src/runtime/build.ts";
 import { TemplateRig, IDS, lastMessage, textOf } from "./template-harness.ts";
 
-const pool = new V8Exec({ prespawn: 0 });
+const pool = new LocalWorkerdExec();
 after(async () => { pool.close(); await builds.close(); });
 
 test("new template starts select server storage; adding modules preserves a legacy bot's mode", async () => {

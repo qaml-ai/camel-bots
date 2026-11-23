@@ -4,8 +4,7 @@
 // checked before and after the bot's code. Needs v8-exec (npm run build:v8-exec) and Postgres (TEST_DATABASE_URL).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { bundleBot, runEvent, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, runEvent, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import { PAGE_LIMITS as TREE_LIMITS } from "../src/shared/pages/tree.ts";
 import { READ_TOOLS, TOOL_NAMES, refusalWords } from "../src/runtime/run.ts";
@@ -16,8 +15,8 @@ import type { BotDatabase } from "../src/storage/index.ts";
 import type { BotEvent, BotHost, BotVersion, PageEvent } from "../src/types.ts";
 import { testCluster } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 2 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 after(() => pool.close());
 
 const GUILD = "100000000000000001", USER = "300000000000000001", CHANNEL = "200000000000000001";

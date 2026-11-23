@@ -8,7 +8,7 @@ import { GuildAccess } from "../src/api/guild-access.ts";
 import { PageRoutes } from "../src/api/page-routes.ts";
 import { compilePages, GENERATED_PAGE_HASHES, isGeneratedPage } from "../src/api/pages.ts";
 import { createNode } from "../src/app/index.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { Versions } from "../src/app/versions.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
@@ -16,7 +16,7 @@ import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
 const db = pool();
-const executor = new V8Exec({ prespawn: 1 });
+const executor = new LocalWorkerdExec();
 test.after(() => executor.close());
 const page = 'import { Page, Text, bot, config } from "@camel/ui"; export default (<Page title={config.title}><Text>{bot.data("stats").count}</Text></Page>);';
 const code = `export default { async message() {} };

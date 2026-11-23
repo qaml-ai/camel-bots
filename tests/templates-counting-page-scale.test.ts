@@ -1,14 +1,13 @@
 // Counting at 20,000 members: a first, a middle and the last page of both orders, literal searches, bounded names/results and timed reads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { hostname } from "node:os";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { jsonValueProblem, PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import { IDS, TemplateRig, type PagePerson } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 const options = { skip, timeout: 600_000 };
 const MEMBERS = 20_000, LIMIT = 25, CALL_MS = 5_000, STATEMENT_MS = 1_000;
 type Counter = { user_id: string; name: string; counts: number; mistakes: number };

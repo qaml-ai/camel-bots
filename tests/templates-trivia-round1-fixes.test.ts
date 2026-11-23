@@ -2,15 +2,14 @@
 // timer, stickers, the sweep's limits, the command budget, and the copy. The busy AI is in -busy, the busy posts in -posts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { IDS, TemplateRig, commandBudget, components, textOf } from "./template-harness.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
 import { ada, bo, cy, dueNow, fireUntil, messageWith, ok, reply, reveals, roundRow, sends, startRound } from "./templates-games-rig.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const addOwn = (rig: TemplateRig, fields: Record<string, string>, messageId: string) => rig.click("trivia:q:add", { modal: "trivia-add", fields, messageId });
