@@ -58,14 +58,15 @@ export function activityNext({ id, name, activity: a }: ActivityApp, publicUrl: 
   const portal = `https://discord.com/developers/applications/${id}`;
   const mapping = `${new URL(publicUrl).host}/activity`;
   const signIn = new URL("/auth/install/callback", publicUrl).toString();
-  if (!a.on && !a.seen) return { step: 1, do: `In URL Mappings, paste ${mapping} into TARGET and press Save Changes. Then turn on Enable Activities, and tick iOS and Android.`, url: `${portal}/embedded/url-mappings` };
-  if (!a.on) return { step: 2, do: "Turn on Enable Activities, and tick iOS and Android.", url: `${portal}/embedded/settings` };
+  if (!a.on && !a.seen) return { step: 1, do: `In URL Mappings, paste ${mapping} into TARGET and press Save Changes. Then, in Settings, turn on Enable Activities and tick the iOS and Android boxes.`, url: `${portal}/embedded/url-mappings` };
+  if (!a.on) return { step: 2, do: "Turn on Enable Activities, and tick the iOS and Android boxes.", url: `${portal}/embedded/settings` };
   // Only what's missing: resetting a saved secret would break one-screen Add to Discord until it's pasted again.
+  // The window's order (the redirect, then the secret), one thing a sentence, the reassurance before the reset.
   const redirected = a.redirect === "ours" || a.redirect === "other";
-  const addLink = `On Discord's OAuth2 page, add camelBots' sign-in link, ${signIn}, under Redirects.`;
-  const addSecret = "press Reset Secret, and paste the new Client Secret into the setup window, never into the chat.";
-  if (!oauthReady(a)) return { step: 3, do: a.clientSecret ? addLink : redirected ? `On Discord's OAuth2 page, ${addSecret}` : `${addLink} Then ${addSecret}`, url: `${portal}/oauth2` };
-  if (!a.seen) return { step: 4, do: `Open it once in Discord, in a server with fewer than 25 members. Press the App Launcher, pick ${name}, then Launch. Until Discord verifies ${name}, it opens only in servers that small.`,
+  const addLink = `under Redirects, add camelBots' sign-in link, ${signIn}, and press Save Changes.`;
+  const addSecret = `press Reset Secret. ${name} keeps running. Paste the new Client Secret into the setup window, not into the chat.`;
+  if (!oauthReady(a)) return { step: 3, do: a.clientSecret ? `On Discord's OAuth2 page, ${addLink}` : redirected ? `On Discord's OAuth2 page, ${addSecret}` : `On Discord's OAuth2 page, ${addLink} Then ${addSecret}`, url: `${portal}/oauth2` };
+  if (!a.seen) return { step: 4, do: `Try it in Discord, in a server with fewer than 25 members. Press the App Launcher next to the message box, pick ${name}, then Launch. No small server? Make a test server and add ${name} to it.`,
     url: smallGuild ? `https://discord.com/channels/${smallGuild}` : "https://discord.com/app" };
 }
 
@@ -91,9 +92,11 @@ export function inDiscordBrief(bot: {
   const ready = activityCanOpen(a);
   const next = activityNext(bot.app, publicUrl, smallGuild);
   return { opens: ready && !!live.length, app: name, done: activityDone(a),
+    // Discord's rule, which we can't check per app: say it when big servers or members come up.
+    unverified: `Until Discord verifies ${name}, only its owner, their app team and up to 50 testers can open it, and only in servers with fewer than 25 members. A bigger server's members can't open it yet. To open it for everyone, the owner verifies ${name} in the Developer Portal, under App Verification. Discord asks them to prove who they are.`,
     activities: a.on ? "on" : "off", clientSecret: a.clientSecret, redirect: a.redirect ?? "unknown", openedOnce: a.seen, ...page,
     ...(next ? { next } : {}),
-    ...(ready && a.redirect === "other" ? { note: `One more thing. On Discord's OAuth2 page, add camelBots' sign-in link under Redirects too, and keep the one that's there. Then people can add ${name} to a server in one step.` } : {}),
+    ...(ready && a.redirect === "other" ? { note: `One more thing. On Discord's OAuth2 page, add camelBots' sign-in link under Redirects too, and keep the link that's there. Then people can add ${name} to a server in one step.` } : {}),
     ...(bot.sharing?.role === "collaborator" ? { onlyOwner: `${bot.sharing.ownerName ?? "The bot's owner"} owns the app: only they can set this up.` }
       : { setupUrl: activitySetupUrl(publicUrl, bot.id) }) };
 }

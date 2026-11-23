@@ -2547,7 +2547,7 @@ export class Builder {
     if (!dashboard?.live.length) return {};
     if (app && !activityCanOpen(app.activity)) return { inDiscord: `${activityDone(app.activity)} set up` };
     if (!app && !this.config.sharedActivity?.()) return { inDiscord: "camelBot's Activities are off" };
-    return { inDiscord: "opens: members press the App Launcher, then pick it" };
+    return { inDiscord: `opens: members press the App Launcher next to the message box, pick ${app ? app.name : "camelBot"}, then Launch` };
   }
 
   private async requestActivitySetup(owner: string, ref: string, context: ToolContext) {

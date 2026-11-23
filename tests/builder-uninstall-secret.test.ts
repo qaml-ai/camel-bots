@@ -53,21 +53,22 @@ test("the Discord dashboard brief counts the four setup steps and names the rele
   const portal = `https://discord.com/developers/applications/${APP}`;
   assert.deepEqual(own({}), { opens: false, app: "Tally", activities: "off", redirect: "unknown", clientSecret: false, openedOnce: false, done: "0 of 4",
     firstPage: "first (none marked: the first page a member may open)", setupUrl: `${publicUrl}/bots/tally?tab=dashboard&setup=discord`,
-    next: { step: 1, do: `In URL Mappings, paste ${new URL(publicUrl).host}/activity into TARGET and press Save Changes. Then turn on Enable Activities, and tick iOS and Android.`, url: portal + "/embedded/url-mappings" } });
+    next: { step: 1, do: `In URL Mappings, paste ${new URL(publicUrl).host}/activity into TARGET and press Save Changes. Then, in Settings, turn on Enable Activities and tick the iOS and Android boxes.`, url: portal + "/embedded/url-mappings" },
+    unverified: "Until Discord verifies Tally, only its owner, their app team and up to 50 testers can open it, and only in servers with fewer than 25 members. A bigger server's members can't open it yet. To open it for everyone, the owner verifies Tally in the Developer Portal, under App Verification. Discord asks them to prove who they are." });
   const seen = own({ seen: true });
-  assert.deepEqual([seen.done, seen.next], ["2 of 4", { step: 2, do: "Turn on Enable Activities, and tick iOS and Android.", url: portal + "/embedded/settings" }]);
-  assert.deepEqual(own({ on: true }).next, { step: 3, do: `On Discord's OAuth2 page, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, under Redirects. Then press Reset Secret, and paste the new Client Secret into the setup window, never into the chat.`, url: portal + "/oauth2" });
-  assert.equal(own({ on: true, clientSecret: true, redirect: "none" }).next?.do, `On Discord's OAuth2 page, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, under Redirects.`);
+  assert.deepEqual([seen.done, seen.next], ["2 of 4", { step: 2, do: "Turn on Enable Activities, and tick the iOS and Android boxes.", url: portal + "/embedded/settings" }]);
+  assert.deepEqual(own({ on: true }).next, { step: 3, do: `On Discord's OAuth2 page, under Redirects, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, and press Save Changes. Then press Reset Secret. Tally keeps running. Paste the new Client Secret into the setup window, not into the chat.`, url: portal + "/oauth2" });
+  assert.equal(own({ on: true, clientSecret: true, redirect: "none" }).next?.do, `On Discord's OAuth2 page, under Redirects, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, and press Save Changes.`);
   // Only what's missing: a saved secret is never reset; a redirect already there isn't added again.
-  assert.equal(own({ on: true, clientSecret: true }).next?.do, `On Discord's OAuth2 page, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, under Redirects.`);
-  assert.equal(own({ on: true, redirect: "ours" }).next?.do, "On Discord's OAuth2 page, press Reset Secret, and paste the new Client Secret into the setup window, never into the chat.");
+  assert.equal(own({ on: true, clientSecret: true }).next?.do, `On Discord's OAuth2 page, under Redirects, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, and press Save Changes.`);
+  assert.equal(own({ on: true, redirect: "ours" }).next?.do, "On Discord's OAuth2 page, press Reset Secret. Tally keeps running. Paste the new Client Secret into the setup window, not into the chat.");
   assert.equal(own({ on: true }, [], null).pages, "unknown: its draft couldn't be read just now");
   const ready = { on: true, clientSecret: true, redirect: "ours" as const };
   assert.deepEqual([own(ready).done, own(ready).opens, own(ready).next?.url], ["2 of 4", true, "https://discord.com/app"]);
   const other = own({ ...ready, redirect: "other" }, pages, false, true, GUILD);
   assert.ok("onlyOwner" in other && !("setupUrl" in other));
   assert.deepEqual([other.next?.step, other.next?.url, other.note, other.onlyOwner],
-    [4, `https://discord.com/channels/${GUILD}`, "One more thing. On Discord's OAuth2 page, add camelBots' sign-in link under Redirects too, and keep the one that's there. Then people can add Tally to a server in one step.", "Ana owns the app: only they can set this up."]);
+    [4, `https://discord.com/channels/${GUILD}`, "One more thing. On Discord's OAuth2 page, add camelBots' sign-in link under Redirects too, and keep the link that's there. Then people can add Tally to a server in one step.", "Ana owns the app: only they can set this up."]);
   const done = own({ ...ready, redirect: null, seen: true });
   assert.deepEqual([done.done, done.opens, done.next], ["4 of 4", true, undefined]);
   assert.deepEqual([own(ready, []).firstPage, own(ready, []).pages, own(ready, [], true).pages, own(ready, [], true).opens],
@@ -531,7 +532,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     const release = compilePages({ [path]: source }, {}).pages;
     await db.query("update bot_versions set pages = $2 where bot = any($1)", [[bot, tally], JSON.stringify(release)]);
     assert.equal((await setup(bot)).value.inDiscord.opens, true);
-    assert.equal(await summary(tally), "opens: members press the App Launcher, then pick it");
+    assert.equal(await summary(tally), "opens: members press the App Launcher next to the message box, pick Tally, then Launch");
     assert.equal((await call("open_bot", { bot: tally })).value.inDiscord.firstPage, "scores (marked <Page activity>)");
     for (const via of ["settings", "request"]) {
       assert.equal((await api(ana, "DELETE", `/api/apps/${own.id}/client-secret`)).status, 200);
