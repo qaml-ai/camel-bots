@@ -2,10 +2,10 @@ import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import type { ChatInput, InputAnswer, InputValue, ToolPart } from "@camelai/run/chat";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
+import { ArrowUpRight, Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import { api, ApiError, type Bot, type BuilderChat, type DiscordApp } from "@/api";
-import { errorText, keys, storeApp, usePreviewServer, useServerProfile } from "@/api/queries";
+import { api, ApiError, collaborates, type Bot, type BuilderChat, type DiscordApp } from "@/api";
+import { errorText, keys, storeApp, useMe, usePreviewServer, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { Dots } from "@/components/discord/dots";
 import { LiveAppChecks, NewAppSteps } from "@/components/discord/own-app-setup";
@@ -17,7 +17,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { type ApprovalContext, approvalWords, closedWords, type ApprovalWords } from "@/lib/approval";
 import { otherLooks, otherLooksOnceSet, sharesAServer } from "@/lib/look-shown";
 import { appBot, botById, choiceOptions, findBot, helloParts, pickServerChoice, pickServerText } from "@/lib/cards";
-import { type CardKind, botSecretRequest, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
+import { type CardKind, activitySetupBot, botSecretRequest, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
 import { pickKey } from "@/lib/server-copy";
@@ -25,6 +25,11 @@ import { UNKNOWN_BOT, unknownBotReason } from "@shared/card-answers";
 import { toolName } from "@/lib/steps";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
+import { setupProgress } from "../bot/page/in-discord/card";
+import { useSetupState } from "../bot/page/in-discord/hooks";
+import { firstChannel, remember, setupReady, sharedKey, type Setup } from "../bot/page/in-discord/logic";
+import { SetupWindow } from "../bot/page/in-discord/setup";
+import { useDashboardRows } from "../bot/page/page-tab";
 import { AppTag } from "../create/discord-bits";
 import { focusComposer, openServerPicker } from "./chat-store";
 
@@ -51,6 +56,7 @@ export const CARDS: Record<CardKind, (props: CardProps) => ReactNode> = {
   install: InstallRequestCard,
   secret: SecretRequestCard,
   botSecret: BotSecretCard,
+  activity: ActivitySetupCard,
   hello: HelloCard,
   pickServer: PickServerCard,
 };
@@ -607,6 +613,110 @@ function BotSecretCard({ part, chat, bots, onMention }: CardProps) {
         ) : null}
       </div>
     </Embed>
+  );
+}
+
+/** Where a line's {bot} goes, so the bot can show as its @mention pill there (`named`). */
+const PILL = "\u0000";
+const named = (line: string, pill: ReactNode): ReactNode => {
+  const at = line.indexOf(PILL);
+  return at < 0 ? line : <>{line.slice(0, at)}{pill}{line.slice(at + PILL.length)}</>;
+};
+
+/** request_activity_setup's result (src/api/builder.ts): hints only, as the card shows the bot as it is now. */
+type ActivitySetupResult = { done?: boolean; needsPage?: boolean; onCamelsApp?: boolean; onlyOwner?: string; already?: boolean; closed?: boolean };
+
+/**
+ * request_activity_setup: camel-builder offers to put a bot's dashboard inside Discord (a Discord Activity). On camelBot
+ * there is nothing to set up. On the bot's own app its owner does 4 steps in Discord's Developer Portal, in the
+ * Dashboard tab's own window, over the chat. The server answers the call once the dashboard can open there (steps 2
+ * and 3), often while the owner is still on step 4, so the window lives in this card's state and stays open; closing it
+ * before then, or Not now, says no for now. The card shows the bot as it is now (its query, which the window's checks
+ * read again), never just the call's result.
+ */
+function ActivitySetupCard({ part, chat, bots, onMention }: CardProps) {
+  const { t } = useI18n();
+  const input = part.state === "input_required" ? part.input : undefined;
+  const data = part.result?.data as ActivitySetupResult | undefined;
+  const listed = botById(bots, activitySetupBot(part.input?.detail.url)) ?? findBot(bots, part.args?.bot);
+  const live = useQuery({ queryKey: keys.bot(listed?.id ?? ""), queryFn: () => api.bot(listed!.id), enabled: !!listed, refetchOnWindowFocus: true });
+  const bot = listed ? (live.data ?? listed) : null;
+  const me = useMe();
+  const { app, status, done, mark, lastChecks } = useSetupState(bot);
+  const owner = !!bot && !collaborates(bot) && !data?.onlyOwner;
+  const [setup, setSetup] = useState<Setup | null>(null);
+  // The window names the first page (and admins' Settings), so only a card that can open it reads them.
+  const { rows } = useDashboardRows(app && owner && (!done || setup) ? bot : null);
+  const { problem, answer } = useAnswer(chat);
+  const outcome = inputOutcome(part);
+  const close = () => {
+    setSetup(null);
+    // Once it can open, the server answers the call; before then, closing the window is a no for now.
+    if (input && !setupReady(app?.activity)) void answer(input, null);
+  };
+  // Always the second child, whatever the card shows, so the window stays open as the call settles and the bot changes.
+  const sheet = bot && app && owner && setup
+    ? <SetupWindow bot={bot} app={app} rows={rows} initial={setup} statuses={status} lastChecks={lastChecks} onMark={mark} onClose={close} />
+    : null;
+  const pill = bot ? <Mention bot={bot} onMention={onMention} /> : null;
+  const { count, next } = bot ? setupProgress(t, bot, status) : { count: 0, next: "" };
+  const open = count ? t("Continue setup") : t("Set it up");
+  let body: ReactNode = null;
+  if (outcome === "failed") body = <Resolved tone="warn">{part.result?.text || t("The setup request didn't go through")}</Resolved>;
+  else if (!bot || data?.needsPage) body = null;
+  else if (!app) {
+    const channel = firstChannel(bot);
+    body = me.data?.sharedActivity ? (
+      <Embed accent={GREEN}>
+        <p className="text-sm font-semibold text-dc-strong">{named(t("{bot}'s dashboard opens inside Discord", { bot: PILL }), pill)}</p>
+        <p className="text-[13px] text-muted-foreground">{t("Nothing to set up. Members press the App Launcher next to the message box, pick camelBot, then Launch.")}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <Button asChild variant="grey" size="sm" className="px-3.5">
+            <a href={channel ? `https://discord.com/channels/${channel.guildId}/${channel.channelId}` : "https://discord.com/app"} target="_blank" rel="noreferrer" onClick={() => remember(sharedKey(bot.id))}>
+              {t("Try it in Discord")}
+              <ArrowUpRight aria-hidden />
+            </a>
+          </Button>
+        </div>
+      </Embed>
+    ) : null;
+  } else if (done) body = <Resolved>{named(t("{bot}'s dashboard opens inside Discord", { bot: PILL }), pill)}</Resolved>;
+  else if (!owner) {
+    const ownerName = bot.sharing?.ownerName || data?.onlyOwner;
+    body = <Resolved tone="muted">{ownerName ? t("Only {owner}, its owner, can set this up.", { owner: ownerName }) : t("Only the bot's owner can set this up.")}</Resolved>;
+  } else if (input)
+    body = (
+      <Embed accent={BLURPLE}>
+        <p className="text-sm font-semibold text-dc-strong">{named(t("Put {bot}'s dashboard inside Discord", { bot: PILL }), pill)}</p>
+        <p className="text-[13px] text-muted-foreground">
+          {count ? t("{n} of 4 done. {next}", { n: count, next }) : named(t("4 steps in Discord's Developer Portal, its site for bot makers. About 5 minutes. {bot} keeps running.", { bot: PILL }), pill)}
+        </p>
+        <AnswerError input={input} local={problem} />
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <Button variant="blurple" size="sm" className="px-3.5" disabled={input.answering} onClick={() => setSetup({})}>
+            {open}
+          </Button>
+          <Button variant="grey" size="sm" className="px-3.5" disabled={input.answering} onClick={() => void answer(input, null)}>
+            {t("Not now")}
+          </Button>
+        </div>
+      </Embed>
+    );
+  // The call is over (Not now, closed, or an older card) and the setup isn't finished: where it stands, a way back in.
+  else
+    body = (
+      <Resolved tone="muted">
+        {count ? t("{n} of 4 done.", { n: count }) : t("Not set up yet.")}{" "}
+        <button type="button" onClick={() => setSetup({})} className="rounded-sm font-medium text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+          {open}
+        </button>
+      </Resolved>
+    );
+  return (
+    <>
+      {body}
+      {sheet}
+    </>
   );
 }
 

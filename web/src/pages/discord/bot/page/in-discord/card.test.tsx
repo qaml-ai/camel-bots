@@ -23,12 +23,12 @@ afterEach(() => vi.unstubAllGlobals());
 it("names both pages, just the member page, or the dashboard when there is no member page", () => {
   const html = render();
   expect(html).toContain("Set it up");
-  expect(html).toContain("pick Juniper. Leaderboard opens right there, and admins get Settings too.");
+  expect(html).toContain("pick Juniper. Leaderboard opens inside Discord, and admins get Settings too.");
   expect(render({ rows: [rows[0], { ...rows[1], title: "Review queue" }] })).toContain("and admins get Review queue too.");
-  expect(render({ rows: [rows[0]] })).toContain("pick Juniper. Leaderboard opens right there.");
+  expect(render({ rows: [rows[0]] })).toContain("pick Juniper. Leaderboard opens inside Discord.");
   expect(html).toContain("For everyone");
   expect(html).toContain("For admins");
-  expect(render({ rows: [rows[1]] })).toContain("juniper's dashboard opens right there.");
+  expect(render({ rows: [rows[1]] })).toContain("juniper's dashboard opens inside Discord.");
   expect(render({ rows: [] })).toBe("");
 });
 it("asks for the redirect when the secret is saved and Discord reports no redirect", () => {

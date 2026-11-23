@@ -1,6 +1,6 @@
 import type { AssistantChatMessage, ChatInput, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
-import { CUT_SHORT, DAILY_LIMIT_MESSAGE, FAILED_MESSAGE, botSecretRequest, cardKind, chatRows, freeAiUsedMessage, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
+import { CUT_SHORT, DAILY_LIMIT_MESSAGE, FAILED_MESSAGE, activitySetupBot, botSecretRequest, cardKind, chatRows, freeAiUsedMessage, installRequestBot, isImage, secretRequestId, tokenRequestId } from "./chat-rows";
 import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE } from "./refusal";
 
 const bots = [
@@ -56,6 +56,23 @@ describe("cards in the chat", () => {
     // The bot's page without a secret is any other page.
     expect(botSecretRequest("https://camel.example/bots/b1?tab=settings")).toBeNull();
     expect(cardKind(tool("3", "something", {}, { state: "input_required", input: input("url", { url: "https://camel.example/bots/b1" }) }))).toBeNull();
+  });
+
+  it("show request_activity_setup as its own card, by the bot's Dashboard tab with its setup open", () => {
+    expect(cardKind(tool("1", "bot__request_activity_setup", { bot: "b1" }))).toBe("activity");
+    // Waiting, and once its call has settled: the same card, so its window stays open.
+    const url = "https://camel.example/bots/b1?tab=dashboard&setup=discord";
+    expect(cardKind(tool("2", "bot__request_activity_setup", { bot: "b1" }, { state: "input_required", input: input("url", { url }) }))).toBe("activity");
+    expect(cardKind(tool("3", "something", {}, { state: "input_required", input: input("url", { url }) }))).toBe("activity");
+    expect(activitySetupBot("http://localhost:5178/bots/b1?tab=dashboard&setup=discord")).toBe("b1");
+    expect(activitySetupBot("https://camel.example/bots/b1?setup=discord")).toBe("b1");
+    // The Dashboard tab without the setup, another setup, or another page: no card of this kind.
+    expect(activitySetupBot("https://camel.example/bots/b1?tab=dashboard")).toBeNull();
+    expect(activitySetupBot("https://camel.example/bots/b1?setup=other")).toBeNull();
+    expect(activitySetupBot("https://camel.example/bots/b1/add?setup=discord")).toBeNull();
+    expect(activitySetupBot(undefined)).toBeNull();
+    // A secret's page stays the secret's card.
+    expect(cardKind(tool("4", "something", {}, { state: "input_required", input: input("url", { url: "https://camel.example/bots/b1?secret=KEY" }) }))).toBe("botSecret");
   });
 
   it("show request_install's Discord screen as its own card, by its path with a request", () => {

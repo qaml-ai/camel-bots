@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import type { AppGuild, Bot } from "@/api/types";
 import { keys } from "@/api/queries";
 import { stepStatuses, type OwnApp, type Step } from "./logic";
+import { SetupDetails } from "./details";
 import { SetupWindow } from "./setup";
 
 vi.mock("@/api", async () => ({ ...(await import("@/api/types")), api: {} }));
@@ -33,14 +34,15 @@ function render(step: Step, activity: NonNullable<OwnApp["activity"]>, options: 
 const activity = { on: true, clientSecret: true, redirect: "other", seen: true } as const;
 it("an owner reviewing a completed step sees its actual redirect and stored secret", () => {
   const html = render(3, activity);
-  expect(html).toContain("So people can open juniper's dashboard without leaving Discord.");
-  expect(html).toContain("Juniper has a different redirect.");
+  expect(html).toContain("So members can open juniper's dashboard without leaving Discord.");
+  expect(html).toContain("Juniper already has a different redirect.");
   expect(html).toContain("camelBots already has Juniper's Client Secret.");
   expect(html).toContain("Replace it");
   expect(html).toContain("General Information");
   expect(html).not.toContain("Art Assets");
   expect(html).not.toContain('type="password"');
-  expect(html).not.toContain("It works");
+  // Not the finished screen ("It works"): the step 3 a finished setup reopens on.
+  expect(html).not.toContain('class="fin"');
   const replace = render(3, { ...activity, redirect: "ours" }, { replace: true });
   expect(replace).toContain("Discord has the redirect.");
   expect(replace).toContain('type="password"');
@@ -54,4 +56,28 @@ it("only claims all servers are large when their counts establish that", () => {
   }
   expect(render(4, activity, { guilds: [{ ...guild, memberCount: 25 }] })).toContain("All of Juniper's servers");
   expect(render(4, activity, { guilds: [{ ...guild, memberCount: 24 }] })).toContain('href="https://discord.com/channels/123"');
+});
+
+it("setup details tick only our redirect: another one or none is a step to come back to, never a fault", () => {
+  const details = (redirect: NonNullable<OwnApp["activity"]>["redirect"], owner = true) => {
+    const app: OwnApp = { id: "1300000000000000099", name: "Juniper", avatarUrl: null, status: "ready", activity: { on: true, clientSecret: true, redirect, seen: true } };
+    const bot = { id: "bot_juniper", name: "juniper", avatarEmoji: "🌿", bindings: [], app } as unknown as Bot;
+    return renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+      <SetupDetails bot={bot} app={app} owner={owner} onStep={() => {}} onClose={() => {}} />
+    </QueryClientProvider>).replaceAll("&#x27;", "'");
+  };
+  const ticks = (html: string) => html.match(/class="okdisc"/g)?.length ?? 0;
+  const ours = details("ours");
+  expect(ticks(ours)).toBe(5);
+  expect(ours).toContain("bots.camelai.com/auth/install/callback");
+  expect(ours).not.toContain("dl-dash");
+  for (const [redirect, words] of [["other", "A different one. Add camelBots' too."], ["none", "Not added yet."], [null, "Unknown"]] as const) {
+    const html = details(redirect);
+    expect(ticks(html)).toBe(4);
+    expect(html).toContain('class="dl-dash"');
+    expect(html).toContain(words);
+  }
+  // The owner opens step 3 from the row; an editor only reads it.
+  expect(details("other").match(/<button type="button" class="dl-row">/g)).toHaveLength(5);
+  expect(details("other", false).match(/<button type="button" class="dl-row" disabled="">/g)).toHaveLength(5);
 });

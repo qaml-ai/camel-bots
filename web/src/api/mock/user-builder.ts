@@ -6,6 +6,7 @@ import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs"
 import { otherLooks } from "@/lib/look-shown";
 import { MAX_MESSAGE } from "@/lib/kickoff";
 import { findMentions } from "@/lib/mentions";
+import { setupReady, stepStatuses } from "@/pages/discord/bot/page/in-discord/logic";
 import type { BuilderChat, BuilderSnapshot } from "../contract";
 import type { BuilderState, PreviewRequest, PreviewRun, ProfilePatch, ServerIdentity } from "../types";
 import { COMMANDS } from "./commands";
@@ -86,6 +87,27 @@ export function answerTokenRequest(id: string): boolean {
   tokenWaits.delete(id);
   resume();
   return true;
+}
+
+/** The in-Discord setup cards waiting (request_activity_setup), by bot: each goes on once it can open there. */
+const activityWaits = new Map<string, () => void>();
+/**
+ * As the server does after the setup window's checks and saves (POST /api/apps/:app/refresh, PUT …/client-secret, the
+ * first open): once the bot's own app can open its dashboard in Discord, its waiting card is answered.
+ */
+export const answerActivitySetup = (bot: string) => activityWaits.get(bot)?.();
+
+/** What camel-builder is told of a bot's dashboard in Discord (the server's inDiscordBrief, in short). */
+function inDiscordBrief(entry: MockBot, origin: string) {
+  const app = entry.bot.app;
+  if (!app) return { opens: true, app: "camelBot", nothingToSetUp: true, how: "Members press the App Launcher by the message box, pick camelBot, then Launch." };
+  const activity = app.activity;
+  const steps = stepStatuses(activity, false);
+  return {
+    opens: setupReady(activity), app: app.name, done: `${steps.filter((step) => step === "checked").length} of 4`, activities: activity?.on ? "on" : "off",
+    clientSecret: !!activity?.clientSecret, redirect: activity?.redirect ?? "unknown", openedOnce: !!activity?.seen,
+    setupUrl: `${origin}/bots/${entry.bot.id}?tab=dashboard&setup=discord`,
+  };
 }
 
 /** The number of the version a release made, from its result's `version` ({version, …}). */
@@ -311,6 +333,8 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
           ? await rollback(target, version)
           : /\bpublish\b/i.test(text)
             ? await publish(target, version)
+            : /\bset (it )?up\b[^.]*\b(in|inside) discord\b/i.test(text)
+              ? await activity(target)
             : /\btoken\b|\bown (discord )?app\b/i.test(text)
               ? await token(target)
               : /\bdraw\b/i.test(text)
@@ -559,6 +583,40 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
         },
         { done: () => `Done: @${name} has its new ${what} in Discord.`, declined: `OK, @${name} keeps its ${what}.`, failed: `I couldn't change @${name}'s ${what}` },
       );
+    }
+
+    /**
+     * "set up its dashboard inside Discord": request_activity_setup, as src/api/builder.ts answers it. On camelBot, or on
+     * an own app that already opens there, at once. Else its owner's card: a url input to the bot's Dashboard tab with
+     * the setup open, answered once the setup's checks find it ready (`answerActivitySetup`), or declined.
+     */
+    async function activity(target: MockBot) {
+      const { id: bot, name } = target.bot;
+      const origin = window.location.origin;
+      const part = { name: "bot__request_activity_setup", args: { bot } };
+      if (!target.bot.app) {
+        await step({ ...part, result: about(target, { done: true, onCamelsApp: true, nothingToSetUp: true, inDiscord: inDiscordBrief(target, origin) }) }, 300);
+        return `Nothing to set up: @${name} is on camelBot, so its dashboard already opens inside Discord. Members press the App Launcher and pick camelBot.`;
+      }
+      if (setupReady(target.bot.app.activity)) {
+        await step({ ...part, result: about(target, { done: true, already: true, inDiscord: inDiscordBrief(target, origin) }) }, 300);
+        return `@${name}'s dashboard already opens inside Discord, as ${target.bot.app.name}.`;
+      }
+      activityWaits.set(bot, () => {
+        if (waiting && setupReady(target.bot.app?.activity)) respond(waiting.input, { action: "accept" });
+      });
+      const settled = await ask(part, { kind: "url", message: `Put @${name}'s dashboard inside Discord`, detail: { url: `${origin}/bots/${bot}?tab=dashboard&setup=discord`, origin } });
+      activityWaits.delete(bot);
+      if (settled.closed !== undefined) {
+        record.parts.push({ ...part, result: settled.closed, error: true });
+        return null;
+      }
+      // Answered or not, the call reads where it stands again.
+      const ready = setupReady(target.bot.app?.activity);
+      record.parts.push({ ...part, result: about(target, { done: ready, ...(ready ? {} : { closed: true }), inDiscord: inDiscordBrief(target, origin) }) });
+      show();
+      if (!ready) return `OK, it can wait. The card above picks up where you stopped.`;
+      return target.bot.app?.activity?.seen ? `Done: @${name}'s dashboard opens inside Discord now.` : `Done: @${name}'s dashboard can open inside Discord now. Open it once there, in a small server, to finish.`;
     }
 
     async function token(target: MockBot) {

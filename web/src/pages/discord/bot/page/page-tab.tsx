@@ -37,6 +37,36 @@ export function LoadError({ onRetry }: { onRetry: () => void }) {
 
 type Row = BotPageSummary & { notLive: boolean };
 
+/**
+ * A bot's pages as its owner's Dashboard tab lists them (below): what is LIVE, read in the first server of the owner's,
+ * then what is only in the draft, marked `notLive`. `bot` null reads nothing. `liveGuild`: that server, or null.
+ */
+export function useDashboardRows(bot: Bot | null) {
+  const liveGuild = !bot || bot.releasedVersion === null ? null : serversOf(bot)[0]?.id ?? null;
+  const live = useQuery({
+    queryKey: keys.pages(bot?.id ?? "", liveGuild, false), queryFn: () => api.botPages(bot!.id, { guild: liveGuild, preview: false }),
+    enabled: !!bot && liveGuild !== null, refetchOnWindowFocus: false, retry: false,
+  });
+  // The draft is read only when it can hold a page that isn't live: it has changes, or nothing is live.
+  const wantDraft = !!bot && (bot.draftChanged || liveGuild === null);
+  // No server: the draft is looked at in its test server, which the server knows (it refuses any other).
+  const draft = useQuery({
+    queryKey: keys.pages(bot?.id ?? "", null, true), queryFn: () => api.botPages(bot!.id, { guild: null, preview: true }),
+    enabled: wantDraft, refetchOnWindowFocus: false, retry: false,
+  });
+  // What's live must load. The draft only adds to it, so a draft that doesn't load leaves the live rows as they are.
+  // With nothing live, a draft that doesn't build yet (400) simply has no pages to list.
+  const unbuilt = draft.error instanceof ApiError && draft.error.status === 400;
+  const failed = liveGuild !== null ? live.isError : draft.isError && !unbuilt;
+  const loading = !failed && ((liveGuild !== null && !live.data) || (wantDraft && !draft.data && !draft.isError));
+  const rows: Row[] = [
+    ...(live.data ?? []).map(page => ({ ...page, notLive: false })),
+    ...(draft.data ?? []).filter(page => !live.data?.some(other => other.id === page.id)).map(page => ({ ...page, notLive: true })),
+  ];
+  const retry = () => { void live.refetch(); if (wantDraft) void draft.refetch(); };
+  return { rows, loading, failed, retry, liveGuild };
+}
+
 const tag = "inline-flex h-[22px] flex-none items-center gap-[5px] rounded text-xs font-medium whitespace-nowrap";
 const card = "overflow-hidden rounded-xl border bg-card";
 /** "Edit": grey words, a tile behind them on hover. 40px tall on a phone, as every button inside the tab. */
@@ -62,20 +92,9 @@ export function PageTab({ bot, onUse, setup, onSetup, setupLink, sharedActivity 
 }) {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const liveGuild = bot.releasedVersion === null ? null : serversOf(bot)[0]?.id ?? null;
+  const { rows, loading: rowsLoading, failed, retry, liveGuild } = useDashboardRows(bot);
   // Live somewhere the owner cannot look: "Not live yet" could be false, so the rows say nothing.
   const liveElsewhere = bot.releasedVersion !== null && liveGuild === null && bot.bindings.some(binding => binding.other);
-  const live = useQuery({
-    queryKey: keys.pages(bot.id, liveGuild, false), queryFn: () => api.botPages(bot.id, { guild: liveGuild, preview: false }),
-    enabled: liveGuild !== null, refetchOnWindowFocus: false, retry: false,
-  });
-  // The draft is read only when it can hold a page that isn't live: it has changes, or nothing is live.
-  const wantDraft = bot.draftChanged || liveGuild === null;
-  // No server: the draft is looked at in its test server, which the server knows (it refuses any other).
-  const draft = useQuery({
-    queryKey: keys.pages(bot.id, null, true), queryFn: () => api.botPages(bot.id, { guild: null, preview: true }),
-    enabled: wantDraft, refetchOnWindowFocus: false, retry: false,
-  });
   // The link card's read (the same query): the first time, the rows wait for it, so the card never comes after them and
   // pushes them down. A read that failed never holds the tab, and neither does reading it again (`errorUpdateCount`).
   const owner = !collaborates(bot);
@@ -87,22 +106,14 @@ export function PageTab({ bot, onUse, setup, onSetup, setupLink, sharedActivity 
   };
   const addPage = () => ask(t("Add a page to {bot}'s dashboard that ", { bot: bot.name }));
 
-  // What's live must load. The draft only adds to it, so a draft that doesn't load leaves the live rows as they are.
-  // With nothing live, a draft that doesn't build yet (400) simply has no pages to list.
-  const unbuilt = draft.error instanceof ApiError && draft.error.status === 400;
-  const failed = liveGuild !== null ? live.isError : draft.isError && !unbuilt;
-  const loading = !failed && (linkFirst || (liveGuild !== null && !live.data) || (wantDraft && !draft.data && !draft.isError));
-  const rows: Row[] = [
-    ...(live.data ?? []).map(page => ({ ...page, notLive: false })),
-    ...(draft.data ?? []).filter(page => !live.data?.some(other => other.id === page.id)).map(page => ({ ...page, notLive: true })),
-  ];
+  const loading = !failed && (linkFirst || rowsLoading);
   // The Settings page made from the bot's settings is not a page of its own.
   const hasOwn = rows.some(row => !row.generated);
 
   useEffect(() => { if (!loading) setupLink?.(!failed && rows.length > 0); }, [setupLink, loading, failed, rows.length]);
 
   const linkCard = <PublicPageCard bot={bot} owner={owner} onUse={onUse} />;
-  if (failed) return <section aria-label={t("Dashboard")} className="grid gap-6">{linkCard}<LoadError onRetry={() => { void live.refetch(); if (wantDraft) void draft.refetch(); }} /></section>;
+  if (failed) return <section aria-label={t("Dashboard")} className="grid gap-6">{linkCard}<LoadError onRetry={retry} /></section>;
   if (loading) return <section aria-label={t("Dashboard")} aria-busy="true" className="grid gap-6">{linkCard}<div className="grid gap-2">
     <span className="sr-only">{t("Loading…")}</span><Skeleton className="h-4 w-16" /><Skeleton className="h-[72px] w-full rounded-xl" /><Skeleton className="h-[72px] w-full rounded-xl" />
   </div></section>;
