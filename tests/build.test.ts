@@ -125,16 +125,18 @@ test("a bundle for its size makes no map, and its script is the one a mapped bun
   assert.doesNotMatch(mapped.script, /sourceMappingURL/);
 });
 
-test("a bot's files add up to at most BUNDLE_LIMITS.totalBytes, checked before any work", async () => {
+test("a bot's files add up to at most BUNDLE_LIMITS.totalBytes (with no per-file cap), checked before any work", async () => {
   const builds = new Builds({ workers: 0 });
-  const file = "//".padEnd(BUNDLE_LIMITS.fileBytes - 1024, "x");
+  const file = "//".padEnd(512 * 1024, "x");
   const sources = Object.fromEntries(Array.from({ length: Math.ceil(BUNDLE_LIMITS.totalBytes / file.length) + 1 }, (_, index) => [`f${index}.ts`, file]));
   sources["bot.ts"] = "export default {};";
   assert.equal(BUNDLE_LIMITS.totalBytes, 2.5 * 1024 * 1024);
   // With no workers, a typecheck that got past the limits would wait forever.
   await assert.rejects(builds.typecheck(sources), /^BundleError: Too large:\nA bot's files add up to at most 2621440 bytes$/m);
   await assert.rejects(builds.bundle(sources, "bot.ts"), /A bot's files add up to at most 2621440 bytes/);
-  await assert.rejects(builds.bundle({ "bot.ts": "x".repeat(BUNDLE_LIMITS.fileBytes + 1) }, "bot.ts"), /A file is too large:\nbot.ts: at most/);
+  // A single large file well past the old 512 KiB per-file limit bundles cleanly when within totalBytes.
+  const largeSingle = `export default {};\n// ${"x".repeat(600 * 1024)}\n`;
+  assert.match(await builds.bundle({ "bot.ts": largeSingle }, "bot.ts"), /export/);
 });
 
 /** Main's all-in-one template (tests/template-harness.ts ALL_IN_ONE) with files added under lib/, until its files add up to `bytes`. */

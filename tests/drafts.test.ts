@@ -11,15 +11,15 @@ const file = (path: string, content: string | Buffer) => ({
   ...(typeof content === "string" ? { text: content } : { data: content.toString("base64") }),
 });
 
-test("files that cannot be a bot's are left out; too large a file, or one not text, is a problem", () => {
+test("files that cannot be a bot's are left out; large single files are accepted; non-text files are a problem", () => {
+  const bigText = "x".repeat(600 * 1024);
   const draft = draftOf([
-    file("bot.ts", "x"), file("notes.txt", "scratch"), file("NOTES.md", "ideas"), file("big.ts", "x".repeat(BUNDLE_LIMITS.fileBytes + 1)),
+    file("bot.ts", "x"), file("notes.txt", "scratch"), file("NOTES.md", "ideas"), file("big.ts", bigText),
     file("lib/blob.ts", Buffer.from([0xff, 0xfe])),
   ]);
-  assert.deepEqual(draft.files, { "bot.ts": "x", "NOTES.md": "ideas" });
+  assert.deepEqual(draft.files, { "bot.ts": "x", "NOTES.md": "ideas", "big.ts": bigText });
   assert.deepEqual(draft.ignored, ["notes.txt"]);
   assert.deepEqual(draft.problems, [
-    { file: "big.ts", message: `A file is at most ${BUNDLE_LIMITS.fileBytes} bytes` },
     { file: "lib/blob.ts", message: "Not UTF-8 text" },
   ]);
 });

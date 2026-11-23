@@ -466,10 +466,10 @@ test("the owner's lock is cheap to wait for: waiters hold no connection (other r
 });
 
 test("results stay small: problems, ignored files, files, versions and log lines past their caps are counted, not sent", async () => {
-  // dice is open. Files too large to be a bot's are problems found as the draft is read, before anything runs.
+  // dice is open. Non-UTF-8 files are problems found as the draft is read, before anything runs.
   const draft = camelRun.volumes.get((await draftVolume(dice.id))!)!;
-  const big = Buffer.alloc(BUNDLE_LIMITS.fileBytes + 1, "x");
-  for (let index = 0; index < 21; index++) draft.files.set(`/big${index}.ts`, { content: big, version: ++draft.seq });
+  const bad = Buffer.from([0xff, 0xfe]);
+  for (let index = 0; index < 21; index++) draft.files.set(`/bad${index}.ts`, { content: bad, version: ++draft.seq });
   for (let index = 0; index < 190; index++) draft.files.set(`/scratch/${index}.txt`, { content: Buffer.from("x"), version: ++draft.seq });
   const checked = (await tool("check", { bot: "dice-bot" })).value;
   assert.deepEqual([checked.ok, checked.problems.length, checked.moreProblems, checked.ignored.length, checked.moreIgnored], [false, 20, 1, 20, 170]);
@@ -479,7 +479,7 @@ test("results stay small: problems, ignored files, files, versions and log lines
   const saved = await managerSave(dice.id);
   assert.equal(saved.error, true);
   const lines = saved.value.split("\n").slice(1);
-  assert.deepEqual([lines.length, lines.slice(0, -1).every((line: string) => /^big\d+\.ts: A file is at most/.test(line)), lines.at(-1)], [21, true, "…and 1 more"]);
+  assert.deepEqual([lines.length, lines.slice(0, -1).every((line: string) => /^bad\d+\.ts: Not UTF-8 text/.test(line)), lines.at(-1)], [21, true, "…and 1 more"]);
   assert.equal(camelRun.volumes.get((await draftVolume(dice.id))!)!.snapshots.size, 0, "a save that fails keeps no version");
   const opened = (await tool("open_bot", { bot: "dice-bot" })).value;
   assert.deepEqual([opened.files.length, opened.moreFiles], [200, 12]);

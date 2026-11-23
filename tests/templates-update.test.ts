@@ -652,7 +652,7 @@ test("a bot's files past their total, or its bundle past the script limit, fail 
   for (let n = 0; n < 11; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(250_000)}';\n`;
   const imports = Object.keys(parts).map((_, n) => `import { large${n} } from './large${n}.ts';`).join("\n");
   parts[PANEL] = `${imports}\n${files[PANEL]}\nconsole.log(${Object.keys(parts).filter(path => path !== PANEL).map((_, n) => `large${n}`).join(", ")});\n`;
-  assert.ok(Object.values(parts).every(text => Buffer.byteLength(text) < BUNDLE_LIMITS.fileBytes));
+  assert.ok(Object.values(parts).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > BUNDLE_LIMITS.totalBytes);
   const w = await rig(t, { files, config: synthetic(parts) });
   const calls = w.camel.calls.length;
   const result = await w.service.apply(BOT, { mode: "auto" });
@@ -747,7 +747,7 @@ test("an automatic update preserves all live snapshot files, including scratch, 
     "scratch.txt": Buffer.from("Owner's scratch notes"),
     "data/export.csv": Buffer.from("name,count\nAda,3\n"),
     "images/avatar.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff]),
-    "LARGE.md": Buffer.alloc(BUNDLE_LIMITS.fileBytes + 1, 0x61),
+    "LARGE.md": Buffer.alloc(600 * 1024, 0x61),
     "binary.md": Buffer.from([0xff, 0x00, 0xfe]),
     "NOTES.md": Buffer.from(`\uFEFF${w.files["NOTES.md"]}`),
     ["__proto__"]: Buffer.from("A scratch file with an unusual name"),

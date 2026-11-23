@@ -289,8 +289,7 @@ export function draftOf(read: ProjectFile[]): Draft {
   for (const file of read) {
     const path = file.path.replace(/^\//, "");
     try { filePath(path); } catch { ignored.push(path); continue; }
-    if (file.size > BUNDLE_LIMITS.fileBytes) problems.push({ file: path, message: `A file is at most ${BUNDLE_LIMITS.fileBytes} bytes` });
-    else if (file.text === undefined) problems.push({ file: path, message: "Not UTF-8 text" });
+    if (file.text === undefined) problems.push({ file: path, message: "Not UTF-8 text" });
     else files[path] = file.text;
   }
   if (Object.keys(files).length > BUNDLE_LIMITS.files) return { files: {}, problems: [...problems, { message: `A bot has at most ${BUNDLE_LIMITS.files} files` }], ignored };
@@ -305,8 +304,7 @@ export function draftOfRepo(read: CamelFsReadAllFile[], commit?: string): Draft 
   for (const file of read) {
     const path = file.path.replace(/^\/+/, "");
     try { filePath(path); } catch { ignored.push(path); continue; }
-    if (file.size > BUNDLE_LIMITS.fileBytes) problems.push({ file: path, message: `A file is at most ${BUNDLE_LIMITS.fileBytes} bytes` });
-    else if (file.binary || file.content === null) problems.push({ file: path, message: "Not UTF-8 text" });
+    if (file.binary || file.content === null) problems.push({ file: path, message: "Not UTF-8 text" });
     else files[path] = file.content;
   }
   if (Object.keys(files).length > BUNDLE_LIMITS.files) {

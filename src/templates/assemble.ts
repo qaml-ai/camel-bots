@@ -507,9 +507,7 @@ export function sizeProblems(files: Record<string, string>): string[] {
   if (pages.length > PAGE_LIMITS.pages) problems.push(`${pages.length} pages (${pages.join(", ")}): a bot has ${PAGE_LIMITS.pages} at most`);
   let total = 0;
   for (const path of paths) {
-    const bytes = Buffer.byteLength(files[path]!);
-    if (bytes > BUNDLE_LIMITS.fileBytes) problems.push(`${path} is ${bytes} bytes: a file is ${BUNDLE_LIMITS.fileBytes} at most`);
-    total += bytes;
+    total += Buffer.byteLength(files[path]!);
   }
   if (total > BUNDLE_LIMITS.totalBytes) problems.push(`The files add up to ${total} bytes: a bot's are ${BUNDLE_LIMITS.totalBytes} at most`);
   return problems;
