@@ -18,7 +18,7 @@ import { noServerHelp } from "../shared/no-server.ts";
 import type { TestServerCounter, TestServerKind } from "../app/test-server-counts.ts";
 import { CamelRun, type RequestRecord } from "../app/camelrun.ts";
 import { BuilderReadUnavailable, readBuilder } from "../app/builder-read.ts";
-import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, isBuilderV2Identity, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
+import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, isBuilderV2Identity, sniffImageMime, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
@@ -2125,7 +2125,7 @@ export class Builder {
             model: model || this.config.v2Model || "azure/gpt-6.1-terra",
             timeoutMs: Math.min(60_000, PICTURE_LIMITS.seconds * 1000),
             images: [{
-              mediaType: picture.contentType,
+              mediaType: sniffImageMime(bytes, picture.contentType),
               data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64"),
             }],
           }),

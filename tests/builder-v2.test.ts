@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, userAgentKey } from "../src/api/builder.ts";
-import { BuilderV2, builderV2FromEnv, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME } from "../src/app/builder-v2.ts";
+import { BuilderV2, builderV2FromEnv, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME, sniffImageMime } from "../src/app/builder-v2.ts";
 import { ACCOUNT_BANNED } from "../src/app/bans.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { nodeListener } from "../src/discord/http.ts";
@@ -1074,4 +1074,63 @@ test("v2 builder tools omit version on publish_bot and tolerate strict-mode null
   assert.notEqual(upd.result?.isError, true, JSON.stringify(upd));
   assert.equal(updates.length, 1);
   assert.deepEqual(Object.fromEntries(Object.entries(updates[0]!).filter(([, v]) => v !== undefined)), { description: "Updated" });
+});
+
+test("sniffImageMime detects PNG, JPEG, GIF, and WebP magic bytes and overrides misdeclared MIME types", async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const gif87 = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x37, 0x61, 0x01, 0x00]);
+  const gif89 = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00]);
+  const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+  const plainText = new TextEncoder().encode("hello world");
+
+  assert.equal(sniffImageMime(png, "image/jpeg"), "image/png");
+  assert.equal(sniffImageMime(jpeg, "image/png"), "image/jpeg");
+  assert.equal(sniffImageMime(gif87, "image/png"), "image/gif");
+  assert.equal(sniffImageMime(gif89, "image/jpeg"), "image/gif");
+  assert.equal(sniffImageMime(webp, "image/png"), "image/webp");
+  assert.equal(sniffImageMime(plainText, "Text/Plain; charset=utf-8"), "text/plain");
+  assert.equal(sniffImageMime(plainText), "application/octet-stream");
+  assert.equal(sniffImageMime(new Uint8Array([0xff, 0xd8]), "image/png"), "image/png");
+
+  // End-to-end check on BuilderV2.prompt + BuilderV2.upload: misdeclared Discord JPEG (.png) is sent as image/jpeg.
+  let runBody: any = null;
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.origin === "https://cdn.discordapp.com") {
+      return new Response(jpeg, { headers: { "content-type": "image/png" } });
+    }
+    if (url.pathname === `/v2/agents/${config.agentId}/runs/req_sniff_123456`) {
+      return Response.json({ error: { code: "run_not_found", message: "not found" } }, { status: 404 });
+    }
+    if (url.pathname === `/v2/agents/${config.agentId}`) {
+      return Response.json({ id: config.agentId, repoId: "repo_1", branch: "main", activeRunId: null, lastRun: null });
+    }
+    if (url.pathname === "/v2/repos/repo_1/write") {
+      return Response.json({ commit: "sha_upload_1" });
+    }
+    if (url.pathname === `/v2/agents/${config.agentId}/runs` && init?.method === "POST") {
+      runBody = JSON.parse(String(init.body));
+      return Response.json({
+        id: "run_1", agentId: config.agentId, idempotencyKey: runBody.idempotencyKey,
+        startedAt: Date.now(), status: "queued", text: "", output: null, batchedInto: null,
+        inputs: [], usage: { costUsd: 0 }, error: null,
+      });
+    }
+    throw new Error(`Unexpected fetch ${init?.method ?? "GET"} ${url}`);
+  };
+
+  const client = new BuilderV2(config, fakeFetch);
+  await client.prompt({
+    text: "look at this image",
+    requestId: "req_sniff_123456",
+    files: [
+      { url: "https://cdn.discordapp.com/attachments/1/2/photo.png", name: "photo.png", contentType: "image/png" },
+      { data: webp, name: "sticker.png", contentType: "image/png" },
+    ],
+  });
+  assert.deepEqual(runBody.files.map((f: { contentType: string }) => f.contentType), ["image/jpeg", "image/webp"]);
+
+  const uploaded = await client.upload("uploads/web", "misnamed.png", jpeg, "image/png");
+  assert.equal(uploaded.contentType, "image/jpeg");
 });

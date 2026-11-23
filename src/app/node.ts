@@ -100,6 +100,7 @@ import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, rout
 import { opsHandler } from "../ops/api.ts";
 import { Bans } from "./bans.ts";
 import { MigrationRepair } from "./migration-repair.ts";
+import { SourceRepair } from "./source-repair.ts";
 import type { BotFiles } from "../ops/bot-code.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
 import { OpsReadTokens } from "../ops/read-tokens.ts";
@@ -864,6 +865,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // The team's repair of bots' dropped database steps (src/app/migration-repair.ts), for the operator API and the ops
   // MCP's `repair_migrations` tool.
   let migrationRepair: MigrationRepair | undefined;
+  let sourceRepair: SourceRepair | undefined;
   let botFiles: BotFiles | undefined;
   // Made below, once the operator API's camelRun is: the ops tools read it when called (`triage`, `triage_problem`).
   let triage: Triage | undefined;
@@ -1006,6 +1008,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       stopBuilder: user => making.stopTurn(user),
     });
     migrationRepair = new MigrationRepair({ db, bots, sources: (bot, version) => drafts.version(bot, version) });
+    sourceRepair = new SourceRepair({ db, bots, drafts });
     const channelBots: ChannelBots = {
       owned: user => bots.list(user),
       alreadyHere: (guild, user) => publicLinks!.alreadyHere(guild, user),
@@ -1128,7 +1131,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...config.promptCategories,
     })
     : undefined;
-  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}),
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {

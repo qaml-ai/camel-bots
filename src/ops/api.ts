@@ -30,6 +30,7 @@ import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
 import type { Triage } from "./triage.ts";
 import type { Bans } from "../app/bans.ts";
 import { givenSteps, type MigrationRepair } from "../app/migration-repair.ts";
+import { validateSourcePatch, type SourceRepair } from "../app/source-repair.ts";
 import { PICTURE_ID, type PagePictures } from "../api/page-pictures.ts";
 
 /**
@@ -88,6 +89,8 @@ export interface OpsApiConfig {
   bans?: Bans;
   /** For `repair/migrations`: the team's repair of dropped database steps (src/app/migration-repair.ts). Without it, 503. */
   migrationRepair?: MigrationRepair;
+  /** For `repair/sources`: audited partial-patch repair of a bot's live sources (src/app/source-repair.ts). Without it, 503. */
+  sourceRepair?: SourceRepair;
 }
 
 /** The most a person's own daily bots pool may be: a guard against a typo ($200 for $20), not a policy. */
@@ -230,7 +233,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (command === "repair") return await repair(rest, request);
     if (command === "budget" && request.method === "POST") return await setBudget(request);
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/dms/pause, /ops/dms/resume and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/dms/pause, /ops/dms/resume and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -345,7 +348,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST repair/migrations", "POST dms/pause", "POST dms/resume", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST repair/migrations", "POST repair/sources", "POST dms/pause", "POST dms/resume", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -396,7 +399,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
    * whatever its status), and in bot_changes as the team's.
    */
   async function repair(rest: string[], request: Request): Promise<Response> {
-    if (rest.length !== 1 || rest[0] !== "migrations") return json({ error: "unknown repair: POST /ops/repair/migrations" }, 404);
+    if (rest.length === 1 && rest[0] === "sources") return repairSources(request);
+    if (rest.length !== 1 || rest[0] !== "migrations") return json({ error: "unknown repair: POST /ops/repair/migrations or /ops/repair/sources" }, 404);
     if (!config.migrationRepair) return json({ error: "the migration repair is off on this node" }, 503);
     if (request.method !== "POST") return json({ error: "POST /ops/repair/migrations" }, 405);
     const body = await request.json().catch(() => null) as { bot?: unknown; reason?: unknown; dryRun?: unknown; steps?: unknown } | null;
@@ -428,6 +432,66 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     } catch (error) {
       if (error instanceof ApiError) return json({ error: error.message, code: error.code }, error.status);
       console.error(JSON.stringify({ type: "ops_api_failed", command: "repair", error: (error as Error).message }));
+      return json({ error: clip(error) }, 500);
+    }
+  }
+
+  /**
+   * POST /ops/repair/sources {bot, expectedVersion, patch, reason, dryRun?, syncDraft?}: audited server-side partial
+   * patch against a bot's full live sources in CamelFS (src/app/source-repair.ts), enforcing typecheck, bundle, and
+   * strict manifest invariance. Applied repairs are recorded in `ops_events` (`sources_repaired`) and `bot_changes`.
+   */
+  async function repairSources(request: Request): Promise<Response> {
+    if (!config.sourceRepair) return json({ error: "source repair is off on this node" }, 503);
+    if (request.method !== "POST") return json({ error: "POST /ops/repair/sources" }, 405);
+    const body = await request.json().catch(() => null) as {
+      bot?: unknown;
+      expectedVersion?: unknown;
+      patch?: unknown;
+      reason?: unknown;
+      dryRun?: unknown;
+      syncDraft?: unknown;
+    } | null;
+    if (!body || typeof body !== "object" || Array.isArray(body)
+      || typeof body.bot !== "string" || !body.bot.trim()
+      || typeof body.expectedVersion !== "number" || !Number.isInteger(body.expectedVersion) || body.expectedVersion < 1
+      || typeof body.reason !== "string" || !body.reason.trim() || body.reason.length > 1000
+      || (body.dryRun !== undefined && typeof body.dryRun !== "boolean")
+      || (body.syncDraft !== undefined && typeof body.syncDraft !== "boolean")) {
+      return json({ error: "a JSON body: {\"bot\": \"<id or name>\", \"expectedVersion\": <positive int>, \"patch\": {\"path\": \"content\" | null}, \"reason\": \"<why>\", \"dryRun\": false, \"syncDraft\": true}" }, 400);
+    }
+    const patch = validateSourcePatch(body.patch);
+    if (typeof patch === "string") return json({ error: patch }, 400);
+    const dryRun = body.dryRun === true;
+    const syncDraft = body.syncDraft !== false;
+    const reason = body.reason.trim();
+    try {
+      const target = await Q.banTarget(db, "bot", body.bot.trim());
+      if ("error" in target) return json({ error: target.error, ...(target.matches ? { matches: target.matches } : {}) }, target.status);
+      const result = await config.sourceRepair.repair(target.id, {
+        expectedVersion: body.expectedVersion,
+        patch,
+        reason,
+        dryRun,
+        syncDraft,
+        by: "operator",
+        via: "ops-api",
+      });
+      if (!dryRun && result.body.ok && result.body.status === "repaired") {
+        await opsEvent(db, "sources_repaired", target.id, {
+          by: "operator",
+          via: "ops-api",
+          reason: scrub(reason, 1000),
+          from: body.expectedVersion,
+          version: result.body.version,
+          files: result.body.patched,
+          draftSynced: result.body.draftSynced,
+        }, config.node ?? null);
+      }
+      return json(result.body, result.httpStatus);
+    } catch (error) {
+      if (error instanceof ApiError) return json({ error: error.message, code: error.code }, error.status);
+      console.error(JSON.stringify({ type: "ops_api_failed", command: "repair/sources", error: (error as Error).message }));
       return json({ error: clip(error) }, 500);
     }
   }

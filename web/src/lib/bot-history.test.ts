@@ -76,6 +76,8 @@ describe("a change in words", () => {
     expect(words("migrations_restored", { byTeam: true }, team)).toBe("The camelBots team published version [?] to fix its database");
     expect(words("migrations_restored", { version: 7, byTeam: true, reason: "dropped steps" }, team)).not.toContain("dropped steps");
     expect(changeWords(change("migrations_restored", { version: 7, byTeam: true }, team)).note).toBeNull();
+    expect(words("sources_repaired", { version: 8, byTeam: true }, team)).toBe("The camelBots team published version [8] with a maintenance fix");
+    expect(words("sources_repaired", { version: 8, byTeam: true, reason: "svg migration" }, team)).not.toContain("svg migration");
   });
 });
 

@@ -184,6 +184,34 @@ interface V2File {
 
 type PromptFile = ({ url: string } | { data: Uint8Array }) & { name?: string; contentType?: string };
 
+/**
+ * Detect raster image MIME type from magic bytes (PNG, JPEG, GIF, WebP), falling back to the declared MIME
+ * (stripped of parameters) or `application/octet-stream`. CamelRun v2 validates image bytes against the declared
+ * MIME type and rejects mismatches (e.g. a JPEG named `.png` with `image/png`) with `422 attachment_invalid`.
+ */
+export function sniffImageMime(bytes: Uint8Array, fallback?: string): string {
+  if (bytes.byteLength >= 8
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return "image/png";
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (bytes.byteLength >= 6
+    && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+    && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61) {
+    return "image/gif";
+  }
+  if (bytes.byteLength >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+    return "image/webp";
+  }
+  const declared = fallback?.split(";")[0]?.trim().toLowerCase();
+  return declared || "application/octet-stream";
+}
+
 interface V2Read {
   commit: string;
   size: number;
@@ -707,7 +735,7 @@ export class BuilderV2 {
       names.add(name);
       const path = folder + "/" + name;
       const downloaded = "url" in file ? await this.downloadDiscordFile(file.url, signal) : { data: file.data, contentType: undefined };
-      const contentType = (file.contentType ?? downloaded.contentType ?? "application/octet-stream").split(";")[0]!.trim().toLowerCase();
+      const contentType = sniffImageMime(downloaded.data, file.contentType ?? downloaded.contentType ?? undefined);
       puts.push({ path, base64: Buffer.from(downloaded.data).toString("base64") });
       files.push({ path, contentType, commit: "" });
     }
@@ -755,7 +783,7 @@ export class BuilderV2 {
     const safe = name.replace(/[^\w.-]+/g, "_").replace(/^[._]+/, "").slice(-80) || "file";
     const path = folder + "/" + randomBytes(4).toString("hex") + "-" + safe;
     const commit = await this.write([{ path, base64: Buffer.from(data).toString("base64") }], signal);
-    return { path: "/workspace/" + path, commit, contentType };
+    return { path: "/workspace/" + path, commit, contentType: sniffImageMime(data, contentType) };
   }
 
   async read(path: string, maxBytes: number, at?: string, signal?: AbortSignal) {

@@ -8,7 +8,7 @@ import { opsEvent } from "../ops/events.ts";
 import { BUILDER_BUCKET, botCreditNow, decideBucket, creditRefused, creditStopped, creditError, noteCreditRefusal, type Credit, type EndUserCredits } from "./credits.ts";
 import { DATA_POLICY } from "./camelrun.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { BUILDER_V2_RUNTIME, type BuilderV2Tenant } from "./builder-v2.ts";
+import { BUILDER_V2_RUNTIME, sniffImageMime, type BuilderV2Tenant } from "./builder-v2.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type AiCallOptions = NonNullable<Parameters<BotHost["ai"]>[1]>;
@@ -734,7 +734,7 @@ export class CamelRunAi implements Ai {
     const images: Array<{ mediaType: string; data: string }> = [];
     for (const [index, file] of files.entries()) {
       if ("data" in file) {
-        images.push({ mediaType: file.contentType, data: Buffer.from(file.data.buffer, file.data.byteOffset, file.data.byteLength).toString("base64") });
+        images.push({ mediaType: sniffImageMime(file.data, file.contentType), data: Buffer.from(file.data.buffer, file.data.byteOffset, file.data.byteLength).toString("base64") });
         continue;
       }
       const left = remaining();
@@ -749,7 +749,7 @@ export class CamelRunAi implements Ai {
         if ((error as Error).name === "TimeoutError" || remaining() <= 100) throw new HostError(AI_TOO_SLOW);
         throw new HostError(`The AI request was refused: could not fetch images[${index}]`);
       }
-      images.push({ mediaType: file.contentType, data: bytes.toString("base64") });
+      images.push({ mediaType: sniffImageMime(bytes, file.contentType), data: bytes.toString("base64") });
     }
     return images;
   }

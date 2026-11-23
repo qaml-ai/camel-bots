@@ -40,7 +40,7 @@ const FAILED_SQL = `not ok and at > now() - interval '24 hours'
  */
 const WAS_LIVE_SQL = `(v.version = (select version from bot_releases where bot = v.bot)
   or exists (select 1 from bot_versions c where c.bot = v.bot and c.parent_version = v.version)
-  or exists (select 1 from bot_changes h where h.bot = v.bot and h.kind in ('released', 'rolled_back', 'migrations_restored') and h.detail->>'version' = v.version::text))`;
+  or exists (select 1 from bot_changes h where h.bot = v.bot and h.kind in ('released', 'rolled_back', 'migrations_restored', 'sources_repaired') and h.detail->>'version' = v.version::text))`;
 
 type Steps = Pick<BotManifest, "storage" | "migrations" | "sharedMigrations">;
 

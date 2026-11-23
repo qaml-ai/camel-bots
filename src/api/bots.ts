@@ -2998,9 +2998,15 @@ export class Bots {
       from bot_versions v join app_bots b using (bot) where v.bot = $1 and v.version = $2`, [bot, version]);
     if (!recorded?.source_ref) throw new Error(`Version ${version}'s source was not recorded`);
     if (clean && !await clean()) return false;
-    const restored = typeof this.deps.drafts.restoreRepo === "function"
-      ? await this.deps.drafts.restoreRepo(bot, recorded.source_ref)
-      : { seq: await this.deps.drafts.restore(bot, recorded.source_ref), commit: undefined };
+    let restored: { seq: number; commit?: string };
+    if (this.deps.drafts.hasV2 && recorded.commit_sha && typeof this.deps.drafts.headCommit === "function"
+      && await this.deps.drafts.headCommit(bot) === recorded.commit_sha) {
+      restored = { seq: 0, commit: recorded.commit_sha };
+    } else {
+      restored = typeof this.deps.drafts.restoreRepo === "function"
+        ? await this.deps.drafts.restoreRepo(bot, recorded.source_ref)
+        : { seq: await this.deps.drafts.restore(bot, recorded.source_ref), commit: undefined };
+    }
     const nextSnapshot = restored.commit ?? recorded.source_ref;
     const { rowCount } = await this.deps.db.query(`
       update app_bots set saved_snapshot = $2, saved_hash = $3, saved_seq = $4, saved_at = now(), updated_at = now()
@@ -3008,6 +3014,9 @@ export class Bots {
         and saved_hash is not distinct from $7`,
       [bot, nextSnapshot, recorded.source_hash, restored.seq, recorded.saved_seq, recorded.saved_snapshot, recorded.saved_hash]);
     if (!rowCount) throw new Error("The saved code changed during the draft restore; its saved snapshot was kept.");
+    if (restored.commit && restored.commit !== recorded.commit_sha) {
+      await this.deps.db.query("update bot_versions set commit_sha = $3, snapshot = coalesce(snapshot, $3) where bot = $1 and version = $2", [bot, version, restored.commit]);
+    }
     return true;
   }
 

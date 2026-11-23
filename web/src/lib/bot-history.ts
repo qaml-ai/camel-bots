@@ -108,6 +108,9 @@ export function changeWords(change: BotHistoryChange, count = 1): { parts: Part[
     // The team's repair of a live version that dropped its database steps: a new version, and never the team's reason.
     case "migrations_restored":
       return say(translateText("The camelBots team published version {version} to fix its database"), { version: { text: text(detail.version) ?? "?" } });
+    // The team's audited source repair: a new version, and never the team's reason.
+    case "sources_repaired":
+      return say(translateText("The camelBots team published version {version} with a maintenance fix"), { version: { text: text(detail.version) ?? "?" } });
     case "schedule_resumed":
       return text(detail.schedule)
         ? say(translateText("{who} restarted its {schedule} schedule"), { schedule: { text: text(detail.schedule)! } })
