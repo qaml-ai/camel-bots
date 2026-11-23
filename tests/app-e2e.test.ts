@@ -213,7 +213,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
     "lib/add.ts": `export function add() {\n  throw new Error("cannot add");\n}\n`,
   }, "bot.ts", { pool: v8 });
   const failed = await b.dispatcher.preview({ ...previewRequest, script: failing.script, sourceMap: failing.sourceMap });
-  assert.match(failed.outcome.error ?? "", /^Error: cannot add\n {4}at add \(lib\/add\.ts:2\)\n {4}at Object\.command \(bot\.ts:3\)/, JSON.stringify(failed.outcome));
+  assert.match(failed.outcome.error ?? "", /^Error: cannot add\n {4}at add \(lib\/add\.ts:2\)\n {4}at (?:Object\.)?command \(bot\.ts:3\)/, JSON.stringify(failed.outcome));
   const owned = async () => (await a.db.query("select node from bot_owners where bot = $1", [store])).rows.map(row => row.node);
   assert.deepEqual(await owned(), ["node-a"]);
   assert.ok(existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));

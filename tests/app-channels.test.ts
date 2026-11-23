@@ -139,7 +139,7 @@ test("a released bot's live error names its own file and line from the stored ma
     return rows[0]!.error;
   };
   const mapped = await failure(true);
-  assert.match(mapped, /^Error: the check broke\n {4}at check \(lib\/check\.ts:2\)\n {4}at Object\.command \(bot\.ts:3\)/);
+  assert.match(mapped, /^Error: the check broke\n {4}at check \(lib\/check\.ts:2\)\n {4}at (?:Object\.)?command \(bot\.ts:3\)/);
   assert.doesNotMatch(mapped, /bot\.js/);
   assert.match(await failure(false), /^Error: the check broke\n {4}at check \(bot\.js:\d+:\d+\)/);
 });

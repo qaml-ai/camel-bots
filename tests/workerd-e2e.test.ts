@@ -15,6 +15,7 @@ import {
   bundleBot,
   loadScript,
   runEvent,
+  workerdBinary,
   WorkerdClient,
   WorkerdExec,
   WorkerdHttpError,
@@ -25,20 +26,8 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WORKERD_DIST = join(ROOT, "workerd", "dist");
 const AUTH_TOKEN = "phase1-e2e-test-token-7f9a3e";
 
-function findWorkerdBinary(): string | null {
-  const candidates = [
-    process.env.WORKERD_BIN,
-    "/tmp/camel-bots-workerd-quickjs-poc/bin/workerd",
-    "/usr/local/bin/workerd",
-  ].filter((x): x is string => Boolean(x));
-  for (const c of candidates) {
-    if (existsSync(c)) return c;
-  }
-  return null;
-}
-
-const workerdBin = findWorkerdBinary();
-const skip = !workerdBin || !existsSync(join(WORKERD_DIST, "worker.js"))
+const workerdBin = workerdBinary() ?? null;
+const skip = (!workerdBin || !existsSync(join(WORKERD_DIST, "worker.js"))) && !process.env.CI
   ? "workerd binary or workerd/dist/worker.js not present"
   : false;
 

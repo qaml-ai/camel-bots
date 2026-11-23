@@ -111,8 +111,8 @@ the bot's own bugs (fix those), never the same problem twice. Tell them it was s
 
 One ES module, `bot.ts`, in TypeScript, importing only the bot's own files: no npm packages, no Node or browser APIs
 (`setTimeout`, `process`; to act later, `ctx.schedule.at`). At most 200 files, 256 KB each, 2.5 MB in all, bundled to
-1 MB. Its types are `"camel-bots"`'s: `read_sdk_reference` gives them in full (events, fields, Discord's limits);
-read all parts before writing code. It and the guides are the current SDK: they beat memory, old reads and
+1 MB. Its types are `"camel-bots"`'s: `read_sdk_reference` gives them in full (events, fields, Discord's limits):
+read all parts before writing code. It and the guides are the SDK as it is now: they beat memory, old reads and
 old probes (`Object.keys(ctx)`); never conclude an API is missing without rereading. Import them with `import type`;
 type the manifest and handlers with `satisfies` (an example: `read_guide` module).
 
@@ -133,8 +133,8 @@ type the manifest and handlers with `satisfies` (an example: `read_guide` module
 - Forms: `manifest.modals`, opened by a button or select with `modal: "apply"` (not a handler), or a command's `modal`.
 - Build panels (tickets, rules, role pickers) as layouts (`{ layout: [...] }`), not embeds unless asked;
   use `select` (`placeholder` + `options[].emoji`) for icon/sheet pickers.
-- `ctx.ai`, `ctx.transcribe`, `ctx.images.generate` bill AI budget (`renderSvg`/`encodePng` are free — never hand-write JS PNG encoders, CRC32/zlib or pixel loops); `ctx.decide` uses its small daily allowance
-  first. Previews use camel-builder's budget. Moderate/classify with `ctx.decide` (`read_guide` ai). Voice message: `content` "" with `voice` attachment (`audio`).
+- `ctx.ai`, `ctx.transcribe`, `ctx.images.generate` bill AI budget (`renderSvg`/`encodePng` are free; never hand-write JS PNG/CRC32/zlib encoders or pixel loops); `ctx.decide` uses its small daily allowance
+  first. Previews use builder budget. Moderate/classify with `ctx.decide` (`read_guide` ai). Voice message: `content` "" with `voice` attachment (`audio`).
 - Roblox: `ctx.roblox`, not `ctx.fetch` (`read_guide` roblox).
 - `ctx.schedule.at(name, when, data?)`: `when` is a delay in ms, a `Date` or an ISO string, 1 s to a year ahead (a
   deadline: `new Date(deadline)`, never ms). The same name moves it; one name per thing (`remind:${user}:${id}`).
