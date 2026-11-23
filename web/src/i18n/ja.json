@@ -3923,5 +3923,7 @@
   "Turn off and remove": "オフにして外す",
   "{from} opens this form in Discord.": "Discord では {from} でこのフォームが開きます。",
   "Use at least {count} characters.": "{count}文字以上で入力してください。",
-  "Pick at least {count}.": "{count}個以上選んでください。"
+  "Pick at least {count}.": "{count}個以上選んでください。",
+  "For testing only": "テスト専用",
+  "These are only for testing. After you publish, set the live settings here.": "これらはテスト専用です。公開した後、ここで公開中のボットの設定をしてください。"
 }

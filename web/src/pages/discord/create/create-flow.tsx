@@ -8,10 +8,9 @@ import { newNameRefusal } from "@shared/known-names";
 import { api, ApiError, type AppPatch, type Bot, type DiscordApp, type Me } from "@/api";
 import { errorText, keys, storeApp, useApps, useBots } from "@/api/queries";
 import { CamelMark } from "@/components/discord/camel-mark";
-import { keyboardOnly } from "@/components/discord/rail";
 import { useGetHelp } from "@/components/discord/use-get-help";
 import { Button } from "@/components/ui/button";
-import { Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { keyboardOnly, Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   appName,
   appNameProblem,

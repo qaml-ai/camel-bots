@@ -124,6 +124,17 @@ type TipProps = {
    * other words.
    */
   describe?: boolean
+  /**
+   * Mounted on the first hover: for an element a page has many of (each message's time, a mention), where a tooltip
+   * each would cost more than the elements. Only for an element that never takes the focus (the first hover draws it
+   * again, inside the tooltip), so never a button or a link.
+   */
+  lazy?: boolean
+  /**
+   * The words are said to a screen reader too, after the element, for one that never takes the focus (a tag, a
+   * mention): a tip shows on hover and focus only, so a screen reader never hears it there.
+   */
+  aloud?: boolean
   children: React.ReactElement
 }
 
@@ -136,25 +147,50 @@ type TipProps = {
  * With no text it draws nothing, and the element stays where it was (a tip that comes and goes never remounts it).
  * On a disabled element, which takes no pointer, the tip is on a box around it, so it can say why it is off.
  */
-function Tip({ text, side = "top", cut = false, delay = 80, describe, children }: TipProps) {
+function Tip({ text, side = "top", cut = false, delay = 80, describe, lazy = false, aloud = false, children }: TipProps) {
   const provided = React.useContext(Provided)
   const [open, setOpen] = React.useState(false)
+  // A lazy tip: drawn once the pointer first comes (`over` while it is on the element).
+  const [wanted, setWanted] = React.useState(!lazy)
+  const over = React.useRef(false)
   const on = React.useRef<HTMLElement>(null)
   const has = !(text === null || text === undefined || text === "" || text === false)
+  // Words gone while it shows (a button that is busy now): it closes, and words back later don't open it unasked.
+  if (!has && open) setOpen(false)
   const props = children.props as { "aria-label"?: unknown; disabled?: unknown }
-  const told = describe ?? !(cut || props["aria-label"] === text)
-  const tip = (
-    <Tooltip open={has && open} onOpenChange={next => setOpen(next && has && (!cut || cutShort(on.current)))} delayDuration={delay} disableHoverableContent>
-      <TooltipTrigger asChild ref={on as React.RefObject<HTMLButtonElement | null>} onFocus={keyboardOnly}>
-        {has && props.disabled ? <span className="inline-flex max-w-full [&>:disabled]:pointer-events-none">{children}</span> : children}
-      </TooltipTrigger>
-      {/* A blank `aria-label` is a blank description: Radix reads the tip from it then. */}
-      {has ? <TooltipContent side={side} collisionPadding={8} aria-label={told ? undefined : " "} className="pointer-events-none max-w-[min(320px,calc(100vw-16px))] text-balance break-words">
-        <TipWords>{text}</TipWords>
-      </TooltipContent> : null}
-    </Tooltip>
+  const told = !aloud && (describe ?? !(cut || props["aria-label"] === text))
+  const show = (next: boolean) => setOpen(next && has && (!cut || cutShort(on.current)))
+  // Drawn on its first hover, it opens after its wait, as it would have, unless the pointer has left meanwhile. From
+  // then on the tooltip hears the pointer itself.
+  React.useEffect(() => {
+    if (!lazy || !wanted || !over.current) return
+    const wait = window.setTimeout(() => { if (over.current) show(true) }, delay)
+    return () => window.clearTimeout(wait)
+  }, [wanted]) // eslint-disable-line react-hooks/exhaustive-deps
+  let tip: React.ReactNode = children
+  if (wanted) {
+    tip = (
+      <Tooltip open={has && open} onOpenChange={show} delayDuration={delay} disableHoverableContent>
+        <TooltipTrigger asChild ref={on as React.RefObject<HTMLButtonElement | null>} onFocus={keyboardOnly}>
+          {has && props.disabled ? <span className="inline-flex max-w-full [&>:disabled]:pointer-events-none">{children}</span> : children}
+        </TooltipTrigger>
+        {/* A blank `aria-label` is a blank description: Radix reads the tip from it then. */}
+        {has ? <TooltipContent side={side} collisionPadding={8} aria-label={told ? undefined : " "} className="pointer-events-none max-w-[min(320px,calc(100vw-16px))] text-balance break-words">
+          <TipWords>{text}</TipWords>
+        </TooltipContent> : null}
+      </Tooltip>
+    )
+    if (!provided) tip = <TooltipPrimitive.Provider delayDuration={delay}>{tip}</TooltipPrimitive.Provider>
+  }
+  // A lazy one's box takes no room: it hears the pointer come and go, around the element and later its tooltip.
+  if (lazy) tip = (
+    <span className="contents" onPointerLeave={() => { over.current = false }} onPointerEnter={event => {
+      if (event.pointerType === "touch") return
+      over.current = true
+      if (has) setWanted(true)
+    }}>{tip}</span>
   )
-  return provided ? tip : <TooltipPrimitive.Provider delayDuration={delay}>{tip}</TooltipPrimitive.Provider>
+  return <>{tip}{aloud && has ? <span className="sr-only">{text}</span> : null}</>
 }
 
 export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, Tip, keyboardOnly }

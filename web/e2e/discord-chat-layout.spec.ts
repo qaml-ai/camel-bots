@@ -85,12 +85,25 @@ test("a select of several sends once it has its fewest, says how many it needs w
   await expect(select).toHaveAttribute("aria-invalid", "true");
   await expect(select).toHaveText("Pick your roles");
   await expect(replies).toHaveCount(1);
+  // The page's next stop after the field, where a Tab from it goes (marked while the field still shows its placeholder).
+  const after = await select.evaluate(field => {
+    // What a Tab from the closed field reaches: the page's next stop (not the open list's, nor Radix's focus guards).
+    const all = [...document.querySelectorAll<HTMLElement>("button, input, textarea, select, a[href], [tabindex]")].filter(element => element.tabIndex >= 0
+      && !element.matches(":disabled, [data-radix-focus-guard]") && !element.closest("[data-radix-popper-content-wrapper]") && element.checkVisibility());
+    const next = all.find(element => field.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING && !field.contains(element));
+    next?.setAttribute("data-next", "");
+    return !!next;
+  });
+  expect(after).toBe(true);
   // Opened again, the line goes.
   await select.click();
   await expect(page.getByText("Pick at least 2.")).toHaveCount(0);
   await page.getByRole("option", { name: "Gamer" }).click();
   await page.getByRole("option", { name: "Artist" }).click();
-  await page.keyboard.press("Escape");
+  // Tab closes it too, and goes on to what comes after the field, as it would from the closed field.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(page.locator("[data-next]")).toBeFocused();
   await expect(replies).toHaveCount(2);
   await expect(replies.last()).toContainText("You picked gamer, artist.");
   // Sent, it's back to its placeholder, so the same picks can be sent again.

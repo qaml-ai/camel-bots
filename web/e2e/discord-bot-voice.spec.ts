@@ -70,6 +70,49 @@ test("Settings → Voice: play a voice, stop it, pick another, and a line of its
   }
 });
 
+test("Settings → Voice: one save at a time, the newest pick after it, so a slow or failed save never puts back an older one; back on its voice sends nothing", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const panel = page.getByRole("tabpanel");
+  const voices = panel.getByRole("radiogroup", { name: /voice$/ });
+  // Every save is counted, and the first takes a second and a half and then fails.
+  await page.evaluate(() => {
+    const w = window as unknown as { api: { updateBot: (...args: unknown[]) => Promise<unknown> }; voiceSaves: unknown[] };
+    const real = w.api.updateBot.bind(w.api);
+    w.voiceSaves = [];
+    w.api.updateBot = async (...args) => {
+      w.voiceSaves.push((args[1] as { voice?: unknown }).voice);
+      if (w.voiceSaves.length > 1) return real(...args);
+      await new Promise((done) => setTimeout(done, 1500));
+      throw new Error("The network went away.");
+    };
+  });
+  const saves = () => page.evaluate(() => (window as unknown as { voiceSaves: unknown[] }).voiceSaves);
+  const radio = (name: string) => voices.getByRole("radio", { name: new RegExp(name) });
+
+  // Away from the voice it has and back: nothing is sent.
+  await radio("Rachel").focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await page.waitForTimeout(800);
+  expect(await saves()).toEqual([]);
+  await expect(radio("Rachel")).toBeChecked();
+
+  // Aria's save goes; Laura, picked while it is on its way, waits for it, and the dot is on Laura meanwhile.
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(saves).toEqual(["aria"]);
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(600);
+  expect(await saves()).toEqual(["aria"]);
+  await expect(radio("Laura")).toBeChecked();
+  // Aria's fails: Laura's goes after it, and stays.
+  await expect(page.getByText("The network went away.")).toBeVisible();
+  await expect.poll(saves).toEqual(["aria", "laura"]);
+  await expect(page.getByText("mochi speaks as Laura now")).toBeVisible();
+  await expect(radio("Laura")).toBeChecked();
+  const saved = await page.evaluate(async () => (await (window as unknown as { api: { bot: (id: string) => Promise<{ voice: string | null }> } }).api.bot("bot_mochi")).voice);
+  expect(saved).toBe("laura");
+});
 
 test("Settings shows the released character provider, name and library preview", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast");

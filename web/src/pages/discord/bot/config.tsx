@@ -28,23 +28,20 @@ const linkButton = "inline-flex min-h-6 items-center justify-self-start rounded-
  * Settings → Configuration: one row, like the tab's others, that opens the settings in a window. The row says how many
  * there are and how many differ from their defaults, or that there are none yet (then nothing opens).
  *
- * The window opens on the live bot's settings. A bot never published has none live: it opens on its draft's, which
- * go live when it is published. So does a bot whose live version has none while its draft has some.
+ * The window opens on the live bot's settings. A bot never published has none live, and neither has one whose live
+ * version has no settings while its draft has changes: its draft may have some, which are only for testing (they are
+ * the preview's, never copied to the live bot when it is published). The row says so and opens the window, which reads
+ * (and builds) the draft only then: a draft that doesn't build says so in the window, never on the tab.
  */
 export function ConfigRow({ bot }: { bot: Bot }) {
   const { t, number } = useI18n();
   const unpublished = bot.releasedVersion === null;
   const [open, setOpen] = useState(false);
-  // The live bot's settings at its defaults (a never-published bot's draft's: it has nothing live).
-  const live = useQuery({ queryKey: keys.config(bot.id, unpublished), queryFn: () => api.botConfig(bot.id, unpublished), refetchOnWindowFocus: false });
-  // A bot with no live settings may have some in a draft not yet released. The draft is read (and built) only then:
-  // a draft unchanged since the release has the live settings, so none either.
-  const asksDraft = !unpublished && bot.draftChanged && !!live.data && !hasSettings(live.data);
-  const draft = useQuery({ queryKey: keys.config(bot.id, true), queryFn: () => api.botConfig(bot.id, true), refetchOnWindowFocus: false, enabled: asksDraft });
-  const onDraft = asksDraft && hasSettings(draft.data);
-  const view = onDraft ? draft.data : hasSettings(live.data) ? live.data : undefined;
-  const failed = live.error ?? (asksDraft ? draft.error : null);
-  const loading = live.isPending || (asksDraft && draft.isPending);
+  // The live bot's settings at its defaults (a bot never published has none).
+  const live = useQuery({ queryKey: keys.config(bot.id, false), queryFn: () => api.botConfig(bot.id, false), refetchOnWindowFocus: false, enabled: !unpublished });
+  const view = hasSettings(live.data) ? live.data : undefined;
+  // Nothing live, but a draft that may have settings to test with.
+  const testing = unpublished || (!view && !!live.data && bot.draftChanged);
   const count = view ? Object.keys(view.schema).length : 0;
   const changed = view ? Object.keys(view.overrides).length : 0;
   return <>
@@ -54,13 +51,14 @@ export function ConfigRow({ bot }: { bot: Bot }) {
         {count === 1 ? t("1 setting") : t("{count} settings", { count: number(count) })}
         {changed ? <>{" "}<span aria-hidden="true">· </span>{t("{count} changed", { count: number(changed) })}</> : null}
       </>} />
+      : testing ? <WindowRow title={t("Configuration")} onOpen={() => setOpen(true)} summary={t("For testing only")} />
       // None (or not read yet): the row says so, and opens nothing.
-      : <WindowRow title={t("Configuration")} summary={failed
-        ? <span role="alert" className="text-dc-red-text">{errorText(failed)} <Button variant="ghost" size="sm" onClick={() => void (live.error ? live.refetch() : draft.refetch())}>{t("Try again")}</Button></span>
-        : loading ? <span role="status">{t("Loading settings…")}</span>
+      : <WindowRow title={t("Configuration")} summary={live.error
+        ? <span role="alert" className="text-dc-red-text">{errorText(live.error)} <Button variant="ghost" size="sm" onClick={() => void live.refetch()}>{t("Try again")}</Button></span>
+        : live.isPending ? <span role="status">{t("Loading settings…")}</span>
         : t("No settings yet. Ask camel-builder to add some, like a welcome message you can change here.")} />}
     {/* Open, it stays open whatever the row shows meanwhile (a publish elsewhere, a read that failed). */}
-    {open ? <ConfigWindow bot={bot} startOnDraft={unpublished || onDraft} onClose={() => setOpen(false)} /> : null}
+    {open ? <ConfigWindow bot={bot} startOnDraft={testing} onClose={() => setOpen(false)} /> : null}
   </>;
 }
 
@@ -123,7 +121,8 @@ export function ConfigSettings({ bot, startOnDraft, onFocusLost }: { bot: Bot; s
   const serverId = `config-server-${bot.id}`, modeId = `config-mode-${bot.id}`;
   const where = guild
     ? preview ? t("Changes here apply only to tests in {server}.", { server: serverName }) : t("Changes here apply only in {server}.", { server: serverName })
-    : unpublished || draftOnly ? t("Used when you test the bot. They go live when you publish it.")
+    // The preview's values are never copied to the live bot: once it is published, its live settings start at their defaults.
+    : unpublished || draftOnly ? t("These are only for testing. After you publish, set the live settings here.")
     : preview ? t("Used when you test the bot before publishing.") : t("Used in DMs and in servers, unless a server changes it. Saved changes apply right away.");
   const pickers = choosing || servers;
   return <>

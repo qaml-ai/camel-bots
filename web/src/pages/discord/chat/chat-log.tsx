@@ -84,7 +84,7 @@ function Message({ who, avatar, at, grouped, children, label }: { who: string; a
     <article aria-label={label} className={cn("group grid grid-cols-[72px_minmax(0,1fr)] py-0.5 pr-12 hover:bg-white/[0.025] max-md:pr-4", grouped ? "mt-0" : "mt-[17px]")}>
       <div className="flex justify-center pt-0.5">
         {grouped ? (
-          <Tip text={fullTime(at, locale)} delay={300}><time className="invisible text-[11px] leading-[22px] text-muted-foreground group-hover:visible">{date(at, { hour: "numeric", minute: "2-digit" })}</time></Tip>
+          <Tip text={fullTime(at, locale)} delay={300} lazy><time className="invisible text-[11px] leading-[22px] text-muted-foreground group-hover:visible">{date(at, { hour: "numeric", minute: "2-digit" })}</time></Tip>
         ) : (
           avatar
         )}
@@ -93,7 +93,7 @@ function Message({ who, avatar, at, grouped, children, label }: { who: string; a
         {grouped ? null : (
           <p className="flex flex-wrap items-baseline gap-x-1.5 leading-[22px]">
             <span className="font-medium text-dc-strong">{who}</span>
-            <Tip text={fullTime(at, locale)} delay={300}><time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at, Date.now(), locale)}</time></Tip>
+            <Tip text={fullTime(at, locale)} delay={300} lazy><time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at, Date.now(), locale)}</time></Tip>
           </p>
         )}
         {children}
@@ -329,7 +329,7 @@ export function TeamMessage({ note, at }: { note: TeamNote; at: number }) {
         <p className="flex flex-wrap items-baseline gap-x-1.5 leading-[22px]">
           <span className="font-medium text-dc-strong"><T source={"camel team"} /></span>
           <span className="rounded-[3px] bg-brand px-1 text-[10px] leading-4 font-semibold tracking-wide text-white uppercase"><T source={"Team"} /></span>
-          <Tip text={fullTime(at, locale)} delay={300}><time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at, Date.now(), locale)}</time></Tip>
+          <Tip text={fullTime(at, locale)} delay={300} lazy><time className="ml-0.5 text-xs text-muted-foreground">{discordTime(at, Date.now(), locale)}</time></Tip>
         </p>
         <div className="mt-0.5 max-w-[640px] rounded-md border border-l-4 border-input border-l-brand bg-dc-embed px-3 py-2">
           {note.report ? (

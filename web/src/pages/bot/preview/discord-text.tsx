@@ -80,7 +80,7 @@ function rendered(text: string, names: ReadonlyMap<string, string>, key: string)
     if (token.kind === "time") {
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       return (
-        <Tip key={`${key}-${index}`} text={translateMessage("{value1} · shown in your time zone ({value2}) · {value3}", { value1: new Date(token.at).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC"), value2: zone, value3: token.token })}>
+        <Tip key={`${key}-${index}`} lazy aloud text={translateMessage("{value1} · shown in your time zone ({value2}) · {value3}", { value1: new Date(token.at).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC"), value2: zone, value3: token.token })}>
           <time dateTime={new Date(token.at).toISOString()} className="rounded-[3px] bg-white/10 px-0.5">
             {timeText(token.at, token.style)}
           </time>
@@ -88,7 +88,7 @@ function rendered(text: string, names: ReadonlyMap<string, string>, key: string)
       );
     }
     return (
-      <Tip key={`${key}-${index}`} text={token.name ? translateMessage("{value1} · in the test server; nobody is pinged", { value1: token.token }) : translateMessage("{value1} · not one of the test server's", { value1: token.token })}>
+      <Tip key={`${key}-${index}`} lazy aloud text={token.name ? translateMessage("{value1} · in the test server; nobody is pinged", { value1: token.token }) : translateMessage("{value1} · not one of the test server's", { value1: token.token })}>
         <span className="rounded-[3px] bg-[#5865f2]/30 px-0.5 font-medium text-[#c9cdfb]">
           {mentionText(token)}
         </span>

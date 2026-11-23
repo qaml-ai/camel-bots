@@ -424,7 +424,9 @@
     transition: border-color 0.12s;
   }
   .dc-field.is-sm { min-height: 32px; padding: 5px 10px; font-size: 14px; }
-  .dc-field.is-off { opacity: 0.5; cursor: not-allowed; }
+  /* Off: by itself, or (a combobox) in a fieldset that is off while its form saves, which only its text box hears. The
+     dashboard's own fields never fade while a call runs (dash-select.tsx). */
+  .dc-field.is-off, .dc-combo:not(.dash-select):has(> input:disabled, > .dc-combo-body > input:disabled) { opacity: 0.5; cursor: not-allowed; }
   :is(input, textarea).dc-field { display: block; outline: none; }
   textarea.dc-field { resize: none; }
   :is(input, textarea).dc-field::placeholder { color: var(--muted-foreground); opacity: 1; }
@@ -438,7 +440,7 @@
   .dc-select[data-state="open"]:not([aria-invalid="true"]) { border-color: var(--brand); }
   @media (hover: hover) {
     /* The dashboard's select keeps the edge of the dashboard's other fields, which don't change under the pointer. */
-    .dc-field:hover:not(:focus-within, [data-state="open"], :disabled, .is-off, [aria-invalid="true"], [data-invalid], .dash-select) {
+    .dc-field:hover:not(:focus-within, [data-state="open"], :disabled, .is-off, :has(input:disabled), [aria-invalid="true"], [data-invalid], .dash-select) {
       border-color: color-mix(in oklab, var(--foreground) 22%, transparent);
     }
   }

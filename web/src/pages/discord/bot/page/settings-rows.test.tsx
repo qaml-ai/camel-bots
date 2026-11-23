@@ -5,10 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { COMMON_TIME_ZONES, TIME_ZONE_OPTIONS, type BotConfigView, type ConfigOption } from "@shared/bot-config";
 import type { ConfigForm } from "../config";
-import type { ConfigEdit } from "../config-pickers";
+import { channelTargets, type ConfigEdit } from "../config-pickers";
 import type { PickerTargets } from "../config-picker-fields";
 import { draftReducer, narrowedTo, NO_DRAFT, settingsPatch, type SettingsDraft } from "./settings-edits";
 import { C1, C2, C3, R1, R2, SCHEMA, view } from "./settings-fixture";
+import { lineDetail } from "./pick";
 import { SettingsRows, SettingsView } from "./settings-rows";
 import { UnsavedBarRoom } from "./unsaved-bar";
 
@@ -18,7 +19,10 @@ vi.mock("@/i18n", async () => {
   return { ...real, useI18n: () => ({ t: (message: string, values?: Record<string, string | number>) => real.formatMessage(message, values) }) };
 });
 
-const CHANNELS = [{ id: C1, name: "#results", detail: "Text channels" }, { id: C2, name: "#game-night", detail: "Text channels" }];
+const LOUNGE = "910000000000000009";
+// The shape the picker gets: a server's channels as `channelTargets` gives them, each with its kind.
+const CHANNELS = channelTargets([{ id: C1, name: "results", kind: "text", category: "Text channels" }, { id: C2, name: "game-night", kind: "text", category: "Text channels" },
+  { id: LOUNGE, name: "Lounge", kind: "voice", category: "Voice channels" }, { id: "910000000000000010", name: "Events", kind: "category", category: null }])!;
 const ROLES = [{ id: R1, name: "@Dungeon Master", detail: null, color: 0xf0b232 }, { id: R2, name: "@Players", detail: null }];
 const targetsFor = (option: ConfigOption): PickerTargets => ({ targets: option.type === "channel" || option.type === "channels" ? CHANNELS : ROLES, loading: false, error: null });
 
@@ -142,6 +146,12 @@ describe("the rows", () => {
     expect(pings).toContain('<span class="dash-pick-more">+1</span>');
     // One that is gone from the server says so, and can still be changed.
     expect(rowOf(draw(view({ results: C3 })), "Results channel")!.control).toContain(`<span class="dash-pick-gone">Unavailable (${C3})</span>`);
+    // Another kind has its own mark, and says its kind on its line in the list, after its category; a category has no mark.
+    const lounge = rowOf(draw(view({ results: LOUNGE })), "Results channel")!.control;
+    expect(lounge).toMatch(/<svg[^>]*class="lucide lucide-volume-2 dash-pick-hash"[^>]*>.*<\/svg><span class="dash-pick-name">Lounge<\/span>/);
+    expect(lounge).not.toContain("lucide-hash");
+    expect(rowOf(draw(view({ results: "910000000000000010" })), "Results channel")!.control).toContain('<span class="dash-pick-value"><span class="dash-pick-name">Events</span>');
+    expect(CHANNELS.map(target => lineDetail(target, "channel"))).toEqual(["Text channels", "Text channels", "Voice channels · voice", "category"]);
   });
   it("never says the old form's words, and has no box to tick before a row can be changed", () => {
     const data = view();

@@ -45,9 +45,15 @@ import { VersionsPanel } from "./versions";
 
 import {T, useI18n} from "@/i18n";
 
-type Section = "activity" | "versions" | "dashboard" | "channels" | "share" | "settings" | "editors";
+const SECTIONS = ["activity", "versions", "dashboard", "channels", "share", "settings", "editors"] as const;
+type Section = (typeof SECTIONS)[number];
 /** The tab a link names. The Dashboard tab was called "page": links made then still open it. */
 const sectionOf = (tab: Section | "page"): Section => (tab === "page" ? "dashboard" : tab);
+/** The tab an address opens (`setup` opens the Dashboard's), or null when it names none (or none there is). */
+const tabOf = (search: { tab?: unknown; setup?: unknown }): Section | null =>
+  search.setup === "discord" ? "dashboard"
+  : search.tab === "page" || SECTIONS.includes(search.tab as Section) ? sectionOf(search.tab as Section | "page")
+  : null;
 /** Discord's small grey count, as beside a list's name. */
 const count = "h-4 min-w-4 rounded-full bg-dc-grey-hover px-1 text-center text-xs leading-4 font-bold text-dc-strong tabular-nums";
 
@@ -118,10 +124,12 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
   const [switching, setSwitching] = useState(false);
   const [setup, setSetup] = useState<Setup | null>(null);
   const [section, setSection] = useState<Section>(search.tab ? sectionOf(search.tab) : "activity");
-  // A link to another tab followed while this page is open (`?tab=editors`) switches to it too.
+  // A link to another tab followed while this page is open (`?tab=editors`) switches to it too. With unsaved edits
+  // that would take them with it (the browser's back to such an address too), it is held back with the page's other
+  // ways out (below), so the address never names a tab other than the one shown.
   useEffect(() => {
-    if (search.setup) setSection("dashboard");
-    else if (search.tab) setSection(sectionOf(search.tab));
+    const named = tabOf({ tab: search.tab, setup: search.setup });
+    if (named) setSection(named);
   }, [search.tab, search.setup]);
   const setupLink = useCallback((hasPages: boolean) => {
     if (hasPages && bot.app && !collaborates(bot)) setSetup({});
@@ -132,20 +140,28 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
   // page is already at, and nothing would happen. With unsaved edits on the Settings tab the press is held back and
   // their unsaved changes bar shakes (unsaved-tabs.tsx): the tab it leaves would take them with it.
   const unsaved = useUnsavedTabs();
-  const press = (next: Section) => unsaved.leave(() => {
-    setSection(next);
+  // `now`: drawn at once, for what is done with the tab right after (a row to scroll to).
+  const openTab = (next: Section, now = false) => {
+    if (now) flushSync(() => setSection(next));
+    else setSection(next);
     setSetup(null);
     if (search.tab && sectionOf(search.tab) !== next) void navigate({ search: (prev) => ({ ...prev, tab: undefined }), replace: true });
-  });
+  };
+  const press = (next: Section) => unsaved.leave(() => openTab(next));
   // Leaving the page with them (the rail, the browser's back, a link elsewhere) is held back the same way: the bar
-  // shakes and the page stays. A change of address that keeps the page (a tab, Settings over it) is not leaving. A
+  // shakes and the page stays. A change of address that keeps the page (Settings over it) is not leaving, unless it
+  // names another tab: the browser's back to `?tab=activity` would open it. Held back, the address stays as it is. A
   // reload or closing the tab can only be asked about the browser's way.
   useBlocker({
-    shouldBlockFn: useCallback(({ current, next }: { current: { pathname: string }; next: { pathname: string } }) => {
-      if (current.pathname === next.pathname || !unsaved.guard.unsaved()) return false;
+    shouldBlockFn: useCallback(({ current, next }: { current: { pathname: string }; next: { pathname: string; search: object } }) => {
+      if (!unsaved.guard.unsaved()) return false;
+      if (current.pathname === next.pathname) {
+        const named = tabOf(next.search);
+        if (named === null || named === section) return false;
+      }
       unsaved.guard.ask();
       return true;
-    }, [unsaved.guard]),
+    }, [unsaved.guard, section]),
     enableBeforeUnload: useCallback(() => unsaved.guard.unsaved(), [unsaved.guard]),
   });
   // Its editors (the Editors tab's list): the tab counts them once anyone besides its owner has access.
@@ -172,11 +188,12 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
     ["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["dashboard", "Dashboard"], ["channels", "Channels"],
     ...(owner && !bot.banned ? [["share", "Share"] as [Section, string]] : []), ["settings", "Settings"], ["editors", "Editors"],
   ];
-  // Share's "Let people use {name}", from another tab: open it there, then scroll to the row and light it up.
-  const showShare = () => {
-    flushSync(() => setSection("share"));
+  // Share's "Let people use {name}", from another tab: open it there, then scroll to the row and light it up. Held back
+  // while the tab it leaves has unsaved edits (the Dashboard's "Open Share"), as a tab press is.
+  const showShare = () => unsaved.leave(() => {
+    openTab("share", true);
     showUseRow();
-  };
+  });
   const shown = sections.some(([id]) => id === section) ? section : "activity";
 
   return (
@@ -307,7 +324,7 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
                 onUse={showShare}
                 // From the add dialog, which closes: after Radix has put the focus back, so it stays on Secrets.
                 onSecrets={() => {
-                  flushSync(() => setSection("settings"));
+                  openTab("settings", true);
                   window.setTimeout(() => showRow(SECRETS_ROW_ID), 0);
                 }}
               />
@@ -338,9 +355,10 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
             void navigate({ search: (prev) => ({ ...prev, installed: undefined, suggest: undefined, added: undefined, guildId: undefined, channelId: undefined, allChannels: undefined, installError: undefined, pick: undefined }), replace: true });
           }
         }}
+        // "See its activity": a tab press, held back the same way (the window closes, and the bar shakes).
         onDashboard={() => {
           setAdding(false);
-          setSection("activity");
+          press("activity");
         }}
       />
       <SwitchAppDialog bot={bot} open={switching} onOpenChange={setSwitching} />

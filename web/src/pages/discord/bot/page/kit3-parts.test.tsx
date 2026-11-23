@@ -67,9 +67,10 @@ describe("stacked bars and x labels (spec 3, round 2)", () => {
     expect(out.match(/data-series="1"/g)).toHaveLength(1);
     expect(out).toContain("#general</li>");
     expect(out).toContain(">b</li>");
-    // A column's words, the total last, are on its shape for a screen reader; the eye gets the app's tip, never the
-    // browser's title.
-    expect(out).toContain('aria-label="Mon, #general: 2, b: 3, Total: 5"');
+    // A column's words, the total last, are in a list a screen reader alone gets (a picture's insides are never read);
+    // the eye gets the app's tip, never the browser's title.
+    expect(out).toContain('<ul class="sr-only"><li>Mon, #general: 2, b: 3, Total: 5</li><li>Tue, #general: 1, b: 0, Total: 1</li></ul>');
+    expect(out).not.toMatch(/<(path|circle|text)[^>]*aria-label/);
     expect(out).not.toContain("<title>");
   });
   it("writes ISO dates and epoch ms short, in the viewer's language, and other values as they are", () => {
@@ -95,7 +96,7 @@ describe("stacked bars and x labels (spec 3, round 2)", () => {
   it("writes a chart's numbers with the viewer's digit groups", () => {
     const out = html({ tree: tree([node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit("n") })], 1), data: { 0: ready([{ d: "a", n: 60000 }, { d: "b", n: 120000 }]) } });
     expect(out).toContain(">40,000<");
-    expect(out).toContain('aria-label="a: 60,000"');
+    expect(out).toContain('<ul class="sr-only"><li>a: 60,000</li><li>b: 120,000</li></ul>');
     expect(out).not.toContain("<title>");
   });
 });

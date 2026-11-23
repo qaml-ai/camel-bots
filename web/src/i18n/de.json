@@ -3923,5 +3923,7 @@
   "Turn off and remove": "Ausschalten und entfernen",
   "{from} opens this form in Discord.": "{from} öffnet dieses Formular in Discord.",
   "Use at least {count} characters.": "Verwende mindestens {count} Zeichen.",
-  "Pick at least {count}.": "Wähle mindestens {count} aus."
+  "Pick at least {count}.": "Wähle mindestens {count} aus.",
+  "For testing only": "Nur zum Testen",
+  "These are only for testing. After you publish, set the live settings here.": "Diese Werte sind nur zum Testen. Nach dem Veröffentlichen legst du hier die Einstellungen des veröffentlichten Bots fest."
 }

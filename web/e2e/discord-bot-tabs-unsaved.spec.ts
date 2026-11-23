@@ -141,6 +141,41 @@ test("leaving the page with an unsaved name: the rail, Build and the browser's b
   await dialog.dismiss();
 });
 
+test("the browser's back to this page on another tab is held back too: the tab and the address stay as they are until Reset", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=other-server&fast&tab=channels");
+  const panel = page.getByRole("tabpanel");
+  const tab = (name: string) => page.getByRole("tab", { name });
+  // A link to Share on this page: a new place in the history, after one that names Channels.
+  await panel.getByRole("link", { name: "Open Share" }).click();
+  await expect(tab("Share")).toHaveAttribute("aria-selected", "true");
+  await tab("Settings").click();
+  await expect(page).not.toHaveURL(/[?&]tab=/);
+  const name = panel.getByLabel("Name", { exact: true });
+  await name.fill("mochi-two");
+
+  // Back would open Channels, and the name would go with Settings: the bar shakes, and the tab and the address stay.
+  await page.evaluate(() => history.back());
+  await expect(panel.locator(".dash-save-box")).toHaveAttribute("data-asked", "");
+  await expect(tab("Settings")).toHaveAttribute("aria-selected", "true");
+  await expect(name).toHaveValue("mochi-two");
+  await expect(page).not.toHaveURL(/[?&]tab=/);
+
+  // After Reset, back goes there.
+  await panel.getByRole("button", { name: "Reset", exact: true }).click();
+  await page.evaluate(() => history.back());
+  await expect(tab("Channels")).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/[?&]tab=channels/);
+});
+
+test("signing out leaves the page whatever is unsaved: there is nobody left to save it for", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=settings");
+  await page.getByRole("tabpanel").getByLabel("Name", { exact: true }).fill("mochi-two");
+  await page.getByRole("button", { name: "Rowan: your account" }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/^[^?]*\/\/[^/]+\/(\?.*)?$/);
+  await expect(page.getByRole("button", { name: "Sign in with Discord" }).first()).toBeVisible();
+});
+
 test("Reset first, then the rail leaves; deleting the bot leaves even with a name typed", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=settings");
   const panel = page.getByRole("tabpanel");

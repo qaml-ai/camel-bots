@@ -17,7 +17,10 @@ export function UserAvatar({ me, className, initialClassName }: { me: Me; classN
   );
 }
 
-/** Sign out, forget the signed-in person and their bots, and go back to the start. */
+/**
+ * Sign out, forget the signed-in person and their bots, and go back to the start: whatever is unsaved (a bot page holds
+ * leaving it back while it is), since there is nobody left to save it for.
+ */
 export function useSignOut() {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -26,6 +29,6 @@ export function useSignOut() {
     resetBuilderChats();
     client.setQueryData(keys.me, null);
     client.removeQueries({ queryKey: keys.bots });
-    void navigate({ to: "/" });
+    void navigate({ to: "/", ignoreBlocker: true });
   };
 }

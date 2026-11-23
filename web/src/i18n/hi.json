@@ -3923,5 +3923,7 @@
   "Turn off and remove": "बंद करें और हटाएँ",
   "{from} opens this form in Discord.": "Discord में {from} यह फ़ॉर्म खोलता है।",
   "Use at least {count} characters.": "कम से कम {count} अक्षर इस्तेमाल करें।",
-  "Pick at least {count}.": "कम से कम {count} चुनें।"
+  "Pick at least {count}.": "कम से कम {count} चुनें।",
+  "For testing only": "सिर्फ़ टेस्ट के लिए",
+  "These are only for testing. After you publish, set the live settings here.": "ये सिर्फ़ टेस्ट के लिए हैं। पब्लिश करने के बाद, लाइव बॉट की सेटिंग्स यहाँ सेट करें।"
 }

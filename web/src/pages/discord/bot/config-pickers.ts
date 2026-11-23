@@ -32,8 +32,8 @@ export function targetsFor(option: ConfigOption, channels: ConfigChannel[] | und
 }
 /**
  * A server's channels as a picker offers them, as Discord's own lists them: of the given kinds (every kind when none
- * are given), each by its name alone (its kind is drawn as its mark, never a "#" or a word) with its category as the
- * grey word at the line's end.
+ * are given), each by its name alone with its kind (drawn as its mark, never a "#" in the name) and its category, the
+ * grey word at the line's end. The dashboard's Settings say a kind other than text in grey too (page/pick.tsx).
  */
 export function channelTargets(channels: ConfigChannel[] | undefined, kinds?: readonly string[]): PickerTarget[] | undefined {
   return channels?.filter(channel => !kinds || kinds.includes(channel.kind))

@@ -262,3 +262,37 @@ test("channel and role pickers, durations and time zones save per server; outsid
   await expect(config.getByRole("alert")).toContainText("isn't a role of that server");
   await page.screenshot({ path: "/tmp/bot-config-pickers.png", fullPage: true });
 });
+
+test("while a save is on its way its fields are off, drop-downs too: a press opens no list, so no pick made then is lost", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=looks&fast&tab=settings");
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  const config = await openConfig(page);
+  await choose(config.getByLabel("Server", { exact: true }), "Cozy Corner");
+  // The save takes a moment.
+  await page.evaluate(() => {
+    const { api } = window as unknown as MockWindow;
+    const real = api.setBotConfig.bind(api);
+    api.setBotConfig = async (...args: Parameters<typeof real>) => {
+      await new Promise((done) => setTimeout(done, 1500));
+      return real(...args);
+    };
+  });
+  await config.getByLabel("Cooldown (seconds)", { exact: true }).fill("45");
+  const save = config.getByRole("button", { name: "Save changes", exact: true });
+  await save.click();
+  // The fieldset is off: a drop-down typed into, pressed on its arrow, and a plain one, open nothing, and both look off.
+  // (Forced: a field that is off would make the click wait for it.)
+  const watched = config.locator(".dc-combo", { has: page.getByLabel("Watched channels", { exact: true }) });
+  await watched.locator(".dc-select-arrow").click({ force: true });
+  const tone = config.getByLabel("Tone", { exact: true });
+  await tone.click({ force: true });
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(watched).toHaveCSS("opacity", "0.5");
+  await expect(tone).toHaveCSS("opacity", "0.5");
+  // Saved: they open again.
+  await expect(save).toHaveCount(0);
+  await expect(watched).toHaveCSS("opacity", "1");
+  // (The arrow takes no pointer itself: the press is the box's, as above.)
+  await watched.locator(".dc-select-arrow").click({ force: true });
+  await expect(page.getByRole("listbox", { name: "Choices for Watched channels", exact: true })).toBeVisible();
+});

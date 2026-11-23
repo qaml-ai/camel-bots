@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import { AlertDialog, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
 import { Dots } from "@/components/discord/dots";
@@ -90,11 +90,16 @@ export function ConfirmDialog({ open, title, text, action, cancel, tone = "defau
 /**
  * A confirm to wait for, where the browser's `window.confirm` was: `const [confirm, confirmDialog] = useConfirm()`,
  * render `{confirmDialog}`, then `if (await confirm({ title, text, action: "Discard", tone: "danger" })) …`. It answers
- * true for the button that acts and false for anything else. A second ask while one is open answers the first false.
+ * true for the button that acts and false for anything else. A second ask while one is open answers the first false,
+ * and so does its owner going away (its window closed, the page left), so nothing waits on it forever.
  */
 export function useConfirm(): [(ask: ConfirmAsk) => Promise<boolean>, ReactNode] {
   const [ask, setAsk] = useState<ConfirmAsk | null>(null);
   const answer = useRef<((yes: boolean) => void) | null>(null);
+  useEffect(() => () => {
+    answer.current?.(false);
+    answer.current = null;
+  }, []);
   const settle = useCallback((yes: boolean) => {
     answer.current?.(yes);
     answer.current = null;

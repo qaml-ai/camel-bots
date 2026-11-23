@@ -108,7 +108,7 @@ export type SelectProps = SelectCommon & (SelectOne | SelectMany);
  * `multiple`: Discord's select of several (a bot's message or form). `value` is a list; the field shows the chosen
  * labels ("Gamer, Artist"), and each line of its list ends on a check box, ticked when chosen. A press ticks or unticks
  * a line and the list stays open; once `max` are ticked the others can't be. Arrows, Home and End move, Space or Enter
- * ticks, Escape, Tab or a press outside closes, and `onClose` hears it.
+ * ticks, Escape, Tab or a press outside closes, and `onClose` hears it. Tab goes on to what is next, as from the field.
  */
 export function Select(props: SelectProps) {
   if (props.multiple) return <SelectSeveral {...props} />;
@@ -144,6 +144,8 @@ function SelectSeveral({ id, value, choices, onChange, onClose, max, placeholder
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLButtonElement>(null);
   const setField = useJoinedRef(field, ref);
+  // Closed by Tab: the focus goes on from the field, so the list doesn't put it back there.
+  const tabbed = useRef(false);
   const listId = useId();
   const chosen = choices.filter(choice => value.includes(choice.value));
   const full = max !== undefined && value.length >= max;
@@ -174,7 +176,14 @@ function SelectSeveral({ id, value, choices, onChange, onClose, max, placeholder
     else if (event.key === "Home") setActive(0);
     else if (event.key === "End") setActive(last);
     else if (event.key === " " || event.key === "Enter") toggle(choices[at]);
-    else if (event.key === "Tab") change(false);
+    else if (event.key === "Tab") {
+      // Tab moves on as it would from the closed field: the focus goes back to the field first, and the key, left to
+      // the browser, takes it to the next thing (or, with Shift, the one before).
+      tabbed.current = true;
+      field.current?.focus();
+      change(false);
+      return;
+    }
     else return;
     event.preventDefault();
   };
@@ -202,7 +211,12 @@ function SelectSeveral({ id, value, choices, onChange, onClose, max, placeholder
     <Popover.Trigger asChild>{button}</Popover.Trigger>
     <Popover.Portal>
       <Popover.Content align="start" sideOffset={4} collisionPadding={8} className={cn("dc-list dc-combo-list", size === "sm" && "is-sm", FADE)}
-        onOpenAutoFocus={event => { event.preventDefault(); list.current?.focus({ preventScroll: true }); }}>
+        onOpenAutoFocus={event => { event.preventDefault(); list.current?.focus({ preventScroll: true }); }}
+        onCloseAutoFocus={event => {
+          if (!tabbed.current) return;
+          tabbed.current = false;
+          event.preventDefault();
+        }}>
         <div className="dc-list-scroll">
           <div ref={list} id={listId} role="listbox" aria-multiselectable="true" aria-label={aria["aria-label"]}
             aria-labelledby={aria["aria-label"] ? undefined : aria["aria-labelledby"]} aria-activedescendant={activeId} tabIndex={0}
@@ -267,7 +281,13 @@ export function SelectField({ size = "md", empty = false, className, children, o
     // A closing list puts focus back on its field from code, which browsers ring like keyboard focus, even after a
     // click. data-pointer marks a field pressed with a mouse or finger until a key, or until focus leaves it with the
     // list closed, and hides its ring meanwhile.
-    onPointerDown={event => { event.currentTarget.dataset.pointer = ""; onPointerDown?.(event); }}
+    // Radix opens the list on a mouse's press unless the field is `disabled` itself: one off in a fieldset that is off
+    // (a form while it saves) is only `:disabled`, so its press is stopped here, before Radix hears it.
+    onPointerDown={event => {
+      if (event.currentTarget.matches(":disabled")) return event.preventDefault();
+      event.currentTarget.dataset.pointer = "";
+      onPointerDown?.(event);
+    }}
     onKeyDown={event => { delete event.currentTarget.dataset.pointer; onKeyDown?.(event); }}
     onBlur={event => {
       if (event.currentTarget.getAttribute("aria-expanded") !== "true") delete event.currentTarget.dataset.pointer;
@@ -440,7 +460,7 @@ export function Combobox(props: ComboboxProps) {
   const shown = typed === null || (many && !typed) ? [...options] : matchOptions(options, typed);
   const at = Math.min(active, shown.length - 1);
   const activeId = open && !sheet && at >= 0 ? `${listId}-${at}` : undefined;
-  const off = (option: ComboboxOption) => !!option.disabled || (full && !chosen.includes(option.value));
+  const blocked = (option: ComboboxOption) => !!option.disabled || (full && !chosen.includes(option.value));
 
   // The lit line stays in view: the list scrolls, never the page (the list may not be in its place yet when it opens).
   // A frame later: an opening list is drawn a moment after the field says it's open.
@@ -456,9 +476,11 @@ export function Combobox(props: ComboboxProps) {
   }, [activeId]);
 
   const begin = () => { openedWith.current = single; closedBy.current = null; };
+  // Off by itself, or in a fieldset that is off (a form while it saves): `:disabled` is the fieldset's too, where the
+  // box's own `disabled` is only its own.
+  const off = () => !!disabled || !!box.current?.matches(":disabled");
   const show = () => {
-    // Off by itself, or in a fieldset that is off (a form while it saves).
-    if (disabled || box.current?.disabled || open) return;
+    if (off() || open) return;
     begin();
     setTyped(null);
     setActive(Math.max(0, options.findIndex(option => chosen.includes(option.value))));
@@ -472,7 +494,7 @@ export function Combobox(props: ComboboxProps) {
   const putBack = () => { if (free && !props.multiple && props.value !== openedWith.current) props.onChange(openedWith.current); };
   const setMany = (next: string[]) => { if (props.multiple) props.onChange(next); };
   const pick = (option: ComboboxOption | undefined) => {
-    if (!option || off(option)) return;
+    if (!option || blocked(option)) return;
     if (props.multiple) {
       setMany(chosen.includes(option.value) ? chosen.filter(value => value !== option.value) : [...chosen, option.value]);
       // The search starts over, the list stays open on the line just picked. In a sheet the search stays: several of
@@ -491,7 +513,7 @@ export function Combobox(props: ComboboxProps) {
   const settle = () => {
     if (!free || props.multiple || !typed?.trim() || options.some(option => option.value === props.value)) return;
     const words = looseText(typed);
-    const match = shown.find(option => !off(option) && looseText(option.value) === words) ?? shown.find(option => !off(option));
+    const match = shown.find(option => !blocked(option) && looseText(option.value) === words) ?? shown.find(option => !blocked(option));
     if (match) props.onChange(match.value);
   };
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -546,7 +568,7 @@ export function Combobox(props: ComboboxProps) {
     // A press on the box or its arrow opens the list and types in it; on the words, the input takes it. On a phone a tap
     // anywhere on it opens the sheet (a touch that scrolls the page doesn't), but on a chip's cross.
     onPointerDown={sheet ? undefined : event => {
-      if (disabled || event.target === box.current) return;
+      if (off() || event.target === box.current) return;
       event.preventDefault();
       box.current?.focus();
       if (open) hide(); else show();
@@ -562,7 +584,7 @@ export function Combobox(props: ComboboxProps) {
       onOpenChange={next => { if (next) return; if (!closedBy.current) settle(); hide(); }}
       onEscapeKeyDown={() => { closedBy.current = "escape"; putBack(); }}
       note={props.multiple && props.max !== undefined ? t("Up to {count}.", { count: props.max }) : undefined}
-      choices={shown.map(option => ({ ...option, disabled: off(option) }))} chosen={chosen} onPick={pick} emptyText={emptyText}
+      choices={shown.map(option => ({ ...option, disabled: blocked(option) }))} chosen={chosen} onPick={pick} emptyText={emptyText}
       search={{
         value: free && !many ? single : typed ?? "",
         onChange: next => { if (free && !props.multiple) props.onChange(next); setTyped(next); },
@@ -584,7 +606,7 @@ export function Combobox(props: ComboboxProps) {
           {shown.length ? <div id={listId} role="listbox" aria-multiselectable={many || undefined}
             aria-label={listLabel ?? aria["aria-label"]} aria-labelledby={listLabel || aria["aria-label"] ? undefined : aria["aria-labelledby"]}>
             {shown.map((option, index) => <div key={option.value} id={`${listId}-${index}`} role="option" aria-selected={chosen.includes(option.value)}
-              aria-disabled={off(option) || undefined} data-disabled={off(option) || undefined}
+              aria-disabled={blocked(option) || undefined} data-disabled={blocked(option) || undefined}
               className={cn("dc-option", `is-${size}`)} data-active={index === at || undefined}
               onPointerMove={() => setActive(index)} onPointerDown={event => event.preventDefault()} onClick={() => pick(option)}>
               {option.icon ? <span className="dc-option-icon">{option.icon}</span> : null}

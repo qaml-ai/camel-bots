@@ -145,34 +145,36 @@ test("Configuration is one row on the tab; its window shows \"Values for\" only 
   const withSettings = await api.botConfig("bot_mochi");
   const count = Object.keys(withSettings.schema).length;
   const without = { ...withSettings, schema: {}, values: {}, overrides: {}, inheritedValues: {}, sources: {}, resetKeys: [] };
-  const markup = (element: ReturnType<typeof createElement>, live: typeof withSettings, draft?: typeof withSettings, releasedVersion: number | null = 1) => {
+  const markup = (element: ReturnType<typeof createElement>, live?: typeof withSettings, draft?: typeof withSettings) => {
     const client = new QueryClient();
-    // A bot never published reads its draft's settings as its own (it has none live).
-    client.setQueryData(keys.config("bot_mochi", releasedVersion === null), releasedVersion === null ? draft : live);
+    if (live) client.setQueryData(keys.config("bot_mochi", false), live);
     if (draft) client.setQueryData(keys.config("bot_mochi", true), draft);
     return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element)).replaceAll("&#x27;", "'");
   };
   const botOf = (draftChanged: boolean, releasedVersion: number | null) => ({ id: "bot_mochi", draftChanged, releasedVersion }) as Parameters<typeof ConfigRow>[0]["bot"];
-  const row = (draftChanged: boolean, live: typeof withSettings, draft?: typeof withSettings, releasedVersion: number | null = 1) =>
-    markup(createElement(ConfigRow, { bot: botOf(draftChanged, releasedVersion) }), live, draft, releasedVersion);
-  const window = (draftChanged: boolean, live: typeof withSettings, draft?: typeof withSettings, releasedVersion: number | null = 1, startOnDraft = false) =>
-    markup(createElement(ConfigSettings, { bot: botOf(draftChanged, releasedVersion), startOnDraft, onFocusLost: () => {} }), live, draft, releasedVersion);
+  const row = (draftChanged: boolean, live?: typeof withSettings, draft?: typeof withSettings, releasedVersion: number | null = 1) =>
+    markup(createElement(ConfigRow, { bot: botOf(draftChanged, releasedVersion) }), live, draft);
+  const window = (draftChanged: boolean, live: typeof withSettings | undefined, draft?: typeof withSettings, releasedVersion: number | null = 1, startOnDraft = false) =>
+    markup(createElement(ConfigSettings, { bot: botOf(draftChanged, releasedVersion), startOnDraft, onFocusLost: () => {} }), live, draft);
 
-  // On the tab, no settings (live or in a draft like it): the row says so, and opens nothing.
+  // On the tab, no settings live and a draft like it: the row says so, and opens nothing.
   const none = row(false, without);
   expect(none).toContain("No settings yet. Ask camel-builder to add some");
   expect(none).not.toContain("<button");
-  expect(row(true, without, without)).toContain("No settings yet.");
-  // A draft with changes is read before anything is decided.
-  expect(row(true, without)).toContain("Loading settings…");
+  // The live bot's settings are read first.
+  expect(row(false)).toContain("Loading settings…");
   // Settings: the whole row is one button that opens the window, named Configuration, with a count.
   const one = row(false, withSettings);
   expect(one).toMatch(new RegExp(`<button type="button" aria-haspopup="dialog"[^>]*>.*>Configuration</b><span[^>]*>${count} settings</span>`));
   expect(one).not.toContain("changed");
   expect(row(false, { ...withSettings, overrides: { greeting: "Hi", tone: "formal" } })).toContain(`${count} settings <span aria-hidden="true">· </span>2 changed`);
-  // The live bot with none, its draft with some (or a bot never published): the row counts the draft's.
-  expect(row(true, without, withSettings)).toContain(`${count} settings`);
-  expect(row(true, without, withSettings, null)).toContain(`${count} settings`);
+  // Nothing live, and a draft with changes (or a bot never published): its settings are only for testing, and the row
+  // opens the window without reading the draft (a draft that doesn't build says so in the window, not on the tab).
+  for (const testing of [row(true, without), row(true, without, withSettings), row(true, undefined, undefined, null), row(true, undefined, withSettings, null)]) {
+    expect(testing).toMatch(/<button type="button" aria-haspopup="dialog"[^>]*>.*>Configuration<\/b><span[^>]*>For testing only<\/span>/);
+    expect(testing).not.toContain(`${count} settings`);
+    expect(testing).not.toContain("No settings yet");
+  }
   // No form on the tab: that is the window's.
   expect(one).not.toContain("<form");
 
@@ -195,13 +197,17 @@ test("Configuration is one row on the tab; its window shows \"Values for\" only 
     const drafted = window(true, without, withSettings, 1, startOnDraft);
     expect(drafted).not.toContain(">Values for</label>");
     expect(drafted).toContain(">Server</label>");
-    expect(drafted).toContain("Used when you test the bot. They go live when you publish it.");
+    expect(drafted).toContain("These are only for testing. After you publish, set the live settings here.");
     expect(drafted).toContain("<form");
     expect(drafted).not.toContain("See them in Preview");
   }
-  // Never published: its draft's settings, no "Values for", and the line says they go live when it's published.
-  const unpublished = window(true, without, withSettings, null, true);
+  // Never published: its draft's settings, no "Values for", and the line says they are only for testing: publishing
+  // never copies them to the live bot.
+  const unpublished = window(true, undefined, withSettings, null, true);
   expect(unpublished).not.toContain(">Values for</label>");
   expect(unpublished).toContain(">Server</label>");
-  expect(unpublished).toContain("Used when you test the bot. They go live when you publish it.");
+  expect(unpublished).toContain("These are only for testing. After you publish, set the live settings here.");
+  expect(unpublished).not.toMatch(/go live|goes live/);
+  // A draft with none: the window says so.
+  expect(window(true, undefined, without, null, true)).toContain("No settings yet. Ask camel-builder to add some");
 });
