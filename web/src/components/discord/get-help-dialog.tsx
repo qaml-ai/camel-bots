@@ -1,11 +1,11 @@
 import { Check, Info, Loader2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { HELP_BLOCKING, HELP_TOPICS, type Bot, type HelpSent, type HelpTopic, type Me } from "@/api";
+import { HELP_BLOCKING, HELP_TOPICS, type Bot, type HelpBlocking, type HelpSent, type HelpTopic, type Me } from "@/api";
 import { errorText, useBots, useMe, useSendHelp } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { RadioGroup, Select, SelectField, SelectList, SelectOption, SelectRoot, SelectSeparator } from "@/components/discord/controls";
 import { Textarea } from "@/components/ui/textarea";
 import {
   BLOCKING_LABELS, CAMELAI_INVITE, clientContext, counterText, DESCRIPTION_MAX, draftProblems, editDraft, forgetDraft, helpRequest, keepDraft, openDraft, readDraft, replyState,
@@ -23,14 +23,14 @@ import {T, useI18n} from "@/i18n";
 
 export { modalBody, modalContent, modalFooter };
 
-/** The modal's ×, where Discord puts it. */
+/** The modal's ×, where Discord puts it, and the app's one cross (ModalX's): 24px, Discord's softer grey, brighter on hover. */
 export function ModalClose({ disabled }: { disabled?: boolean }) {
   return (
     <DialogClose
       disabled={disabled}
-      className="absolute top-[18px] right-[18px] grid size-6 place-items-center rounded-sm text-foreground opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none max-sm:top-4 max-sm:right-3"
+      className="absolute top-3.5 right-3.5 grid size-8 place-items-center rounded-sm text-dc-subtle transition-colors hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none max-sm:top-3 max-sm:right-2"
     >
-      <X aria-hidden className="size-4" />
+      <X aria-hidden className="size-6" />
       <span className="sr-only"><T source={"Close"} /></span>
     </DialogClose>
   );
@@ -125,12 +125,6 @@ function HelpModal({ me, botId, returnFocus, onBusy, onClose }: {
 }
 
 const NO_BOT = "none";
-/** A select's box, as Discord's text fields are, its border blue while its list is open; the list, as wide as the box, just under it. */
-const selectBox =
-  "h-9 w-full rounded-md px-3 text-sm text-foreground data-[placeholder]:text-muted-foreground data-[state=open]:border-ring";
-const selectList = "rounded-md border-input shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
-/** With the list's own 4px nudge, 6px under the box. */
-const listGap = 2;
 
 function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
   me: Me;
@@ -147,10 +141,11 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
   // What's missing shows once they've tried to send, and goes as it's filled in.
   const [tried, setTried] = useState(false);
   const problems = tried ? draftProblems(draft) : {};
-  const topic = useRef<HTMLButtonElement>(null);
   const description = useRef<HTMLTextAreaElement>(null);
+  const topic = useRef<HTMLButtonElement>(null);
   // A bot deleted since the draft was written isn't in the list: none, then.
   const botValue = draft.botId && (!bots.data || bots.data.some((bot) => bot.id === draft.botId)) ? draft.botId : NO_BOT;
+  const chosenBot = bots.data?.find((bot) => bot.id === botValue);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -158,7 +153,8 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
     setTried(true);
     const missing = draftProblems(draft);
     if (missing.topic || missing.description) {
-      (missing.topic ? topic : description).current?.focus();
+      if (missing.topic) topic.current?.focus();
+      else description.current?.focus();
       return;
     }
     onSend(helpRequest({ ...draft, topic: draft.topic! }, clientContext(), bots.data?.map((bot) => bot.id)));
@@ -174,64 +170,51 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
         <div className={modalBody}>
           <InviteCard />
           <Field id={`${id}-topic`} label={t("What do you need help with?")} required error={problems.topic}>
-            <Select value={draft.topic ?? ""} onValueChange={(value) => onChange({ topic: value as HelpTopic })}>
-              <SelectTrigger
-                ref={topic}
-                id={`${id}-topic`}
-                aria-required
-                aria-invalid={!!problems.topic || undefined}
-                aria-describedby={problems.topic ? `${id}-topic-error` : undefined}
-                className={selectBox}
-              >
-                <SelectValue placeholder={t("Make a selection")} />
-              </SelectTrigger>
-              <SelectContent position="popper" sideOffset={listGap} className={selectList}>
-                {HELP_TOPICS.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {t(TOPIC_LABELS[value])}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Select
+              ref={topic}
+              id={`${id}-topic`}
+              size="lg"
+              value={draft.topic ?? ""}
+              placeholder={t("Make a selection")}
+              required
+              invalid={!!problems.topic}
+              describedBy={problems.topic ? `${id}-topic-error` : undefined}
+              choices={HELP_TOPICS.map((value) => ({ value, label: t(TOPIC_LABELS[value]) }))}
+              onChange={(value) => onChange({ topic: value as HelpTopic })}
+            />
           </Field>
           <Field id={`${id}-bot`} label={t("Which bot?")}>
-            <Select value={botValue} onValueChange={(value) => onChange({ botId: value === NO_BOT ? null : value })}>
-              <SelectTrigger id={`${id}-bot`} className={selectBox}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper" sideOffset={listGap} className={cn(selectList, "max-h-[min(var(--radix-select-content-available-height),320px)]")}>
+            {/* Its own parts: each line has the bot's picture, and "Not about a specific bot" sits apart at the end. */}
+            <SelectRoot value={botValue} onChange={(value) => onChange({ botId: value === NO_BOT ? null : value })}>
+              <SelectField id={`${id}-bot`} size="lg">
+                {botValue === NO_BOT ? <NoBotLine /> : chosenBot ? <BotLine bot={chosenBot} /> : null}
+              </SelectField>
+              <SelectList size="lg">
                 {bots.data?.map((bot) => (
-                  <SelectItem key={bot.id} value={bot.id}>
-                    <BotChoice bot={bot} />
-                    {bot.name}
-                  </SelectItem>
+                  <SelectOption key={bot.id} value={bot.id} size="lg">
+                    <BotLine bot={bot} />
+                  </SelectOption>
                 ))}
-                {bots.data?.length ? <SelectSeparator className="bg-input" /> : null}
-                <SelectItem value={NO_BOT}>
-                  <span aria-hidden className="grid size-[22px] flex-none place-items-center rounded-full bg-secondary text-[13px] leading-none text-muted-foreground">
-                    –
-                  </span>
-                   <T source={"Not about a specific bot"} /></SelectItem>
-              </SelectContent>
-            </Select>
+                {bots.data?.length ? <SelectSeparator /> : null}
+                <SelectOption value={NO_BOT} size="lg">
+                  <NoBotLine />
+                </SelectOption>
+              </SelectList>
+            </SelectRoot>
           </Field>
-          <fieldset className="min-w-0">
-            <legend className="mb-1.5 text-sm leading-[1.2] font-medium">
-               <T source={"How much is this blocking you?"} /><span aria-hidden className="text-destructive"> *</span>
-            </legend>
-            <div className="grid gap-1.5">
-              {HELP_BLOCKING.map((value) => (
-                <label
-                  key={value}
-                  className="flex cursor-pointer items-center gap-2.5 rounded-md border border-border bg-white/[3%] px-3 py-[9px] text-sm text-foreground transition-colors hover:bg-white/[5%] has-checked:border-input has-checked:bg-white/[7%] has-checked:text-dc-strong has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
-                >
-                  <input type="radio" name={`${id}-blocking`} value={value} checked={draft.blocking === value} onChange={() => onChange({ blocking: value })} className="peer sr-only" />
-                  <span aria-hidden className="size-5 flex-none rounded-full border-2 border-muted-foreground peer-checked:border-0 peer-checked:bg-[radial-gradient(circle,#fff_0_3.5px,var(--brand)_4.5px)]" />
-                  {t(BLOCKING_LABELS[value])}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <div className="grid min-w-0 gap-1.5">
+            <p id={`${id}-blocking`} className="text-sm leading-[1.2] font-medium">
+              {/* No red star: it always has an answer (it starts on one). */}
+              <T source={"How much is this blocking you?"} />
+            </p>
+            <RadioGroup
+              aria-labelledby={`${id}-blocking`}
+              name={`${id}-blocking`}
+              value={draft.blocking}
+              choices={HELP_BLOCKING.map((value) => ({ value, label: t(BLOCKING_LABELS[value]) }))}
+              onChange={(value) => onChange({ blocking: value as HelpBlocking })}
+            />
+          </div>
           <Field id={`${id}-description`} label={t("What's going on?")} required error={problems.description}>
             <Textarea
               ref={description}
@@ -244,7 +227,8 @@ function HelpForm({ me, draft, sending, error, onChange, onSend, onCancel }: {
               aria-describedby={problems.description ? `${id}-description-error` : undefined}
               placeholder={t("What happened, and what did you expect? If a bot is acting up, tell us what you typed in Discord and what it did.")}
               onChange={(event) => onChange({ description: event.target.value })}
-              className="max-h-[min(40dvh,320px)] min-h-[92px] rounded-md text-sm leading-[1.45]"
+              // The same field as the drop-downs above it (and Report's text box): Discord's field colour, 8px corners, 16px words.
+              className="max-h-[min(40dvh,320px)] min-h-[92px] rounded-[8px] bg-dc-field text-base leading-[1.375] md:text-base dark:bg-dc-field"
             />
             {showCounter(draft.description) ? <p className="justify-self-end text-xs text-muted-foreground tabular-nums">{counterText(draft.description, locale)}</p> : null}
           </Field>
@@ -282,6 +266,28 @@ function Field({ id, label, required, error, children }: { id: string; label: st
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** A bot's line in "Which bot?", on the field and in its list: its picture, then its name. */
+function BotLine({ bot }: { bot: Bot }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <BotChoice bot={bot} />
+      <span className="min-w-0 truncate">{bot.name}</span>
+    </span>
+  );
+}
+
+/** "Not about a specific bot", after a dash where a bot's picture would be. */
+function NoBotLine() {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span aria-hidden className="grid size-[22px] flex-none place-items-center rounded-full bg-secondary text-[13px] leading-none text-muted-foreground">
+        –
+      </span>
+      <span className="min-w-0 truncate"><T source={"Not about a specific bot"} /></span>
+    </span>
   );
 }
 

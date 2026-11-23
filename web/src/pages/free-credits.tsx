@@ -130,7 +130,8 @@ function InviteWay({ invites }: { invites: Referrals }) {
           {invites.thisMonth >= invites.cap ? <p>{t("You've earned credits for 10 friends this month. Friends who start building now still get their {credits} credits. Your count starts again on {date}.", { credits: number(REFERRAL_CREDITS), date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }) })}</p> : null}
           {invites.friends.length ? (
             <details>
-                  <summary className="cursor-pointer text-dc-link hover:underline">{t("See your friends ({count})", { count: number(invites.friends.length) })}</summary>
+              {/* The app's fold chevron comes before the words (index.css); the keyboard's ring as on links. */}
+              <summary className="w-fit rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{t("See your friends ({count})", { count: number(invites.friends.length) })}</summary>
               <ul className="mt-1 divide-y divide-input">
                 {invites.friends.map((friend, index) => (
                   <li key={index} className="flex flex-wrap justify-between gap-2 py-2">

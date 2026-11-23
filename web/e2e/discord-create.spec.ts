@@ -528,7 +528,7 @@ test("when its look in Discord doesn't save, the bot is still made, and a notice
   await notice.getByRole("button", { name: "Open Settings" }).click();
   await expect(page).toHaveURL(/\/bots\/[^/?]+\?tab=settings$/);
   await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tabpanel").getByRole("region", { name: "Look in Discord" })).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByRole("button", { name: "Look in Discord", exact: true })).toBeVisible();
 });
 
 test("when only its banner doesn't save, the notice says just that: the rest of its look did", async ({ page }) => {

@@ -2,12 +2,12 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { settingsLink } from "@/pages/settings/settings-page";
 import { Link, useMatchRoute } from "@tanstack/react-router";
 import { CircleHelp, Gift, Plus, RotateCw, Zap, ZapOff } from "lucide-react";
-import { lazy, Suspense, useRef, useState, type FocusEvent, type ReactElement, type ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { openPaywall, usePaywall } from "@/lib/paywall";
 
 import type { Bot, CreditsToday, Me } from "@/api";
 import { useAppGuilds, useBots, useCreditsToday } from "@/api/queries";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { keyboardOnly, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { railBot, type RailBot } from "@/lib/rail";
 import type { StatusDot } from "@/lib/status";
 import { botsUsage, poolUsage, showUsageRing, type Usage } from "@/lib/usage";
@@ -201,12 +201,6 @@ function BotItem({ bot: full, today, active }: { bot: Bot; today: CreditsToday |
   </RailItem>;
 }
 
-// Tooltips show on mouse hover and on keyboard focus, never after a tap: a tap focuses the link too (after the pointer
-// is up, so the tooltip's own check misses it), and on a phone that would leave the tooltip on screen.
-export const keyboardOnly = (event: FocusEvent<HTMLElement>) => {
-  if (!(event.target as HTMLElement).matches(":focus-visible")) event.preventDefault();
-};
-
 /**
  * One rail icon: the pill on its left edge (short on hover, tall while its page is open), its tooltip and status dot.
  * `card`: today's usage in place of the tooltip's name and status (UsageCard, which has them at its top); the pointer
@@ -235,7 +229,7 @@ function RailItem({ tip, sub, active, dot, card, badge, children }: { tip: strin
             sideOffset={18}
             arrow={false}
             collisionPadding={8}
-            className="w-[min(344px,calc(100vw-96px))] rounded-lg border border-input bg-popover px-3.5 py-3 text-sm text-pretty text-dc-text shadow-[0_8px_24px_rgb(0_0_0/0.5)]"
+            className="w-[min(344px,calc(100vw-96px))] rounded-lg border border-input bg-popover px-3.5 py-3 text-sm font-normal text-pretty text-dc-text shadow-[0_8px_24px_rgb(0_0_0/0.5)]"
           >
             {card}
           </TooltipContent>

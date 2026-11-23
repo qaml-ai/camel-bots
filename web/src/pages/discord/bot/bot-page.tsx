@@ -1,5 +1,5 @@
 import { useI18n as useMessageTranslation } from "@/i18n";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Coins, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -14,7 +14,7 @@ import { BotUsageTile } from "@/components/discord/usage-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { usesToday } from "@/lib/activity";
 import { ALL_CHANNELS } from "@/lib/binding";
 import { botProblem } from "@/lib/bot-problem";
@@ -31,6 +31,7 @@ import { buildInChat } from "../chat/chat-store";
 import { ActivityPanel } from "./activity";
 import type { Setup } from "./page/in-discord/logic";
 import { PageTab } from "./page/page-tab";
+import { UnsavedTabs, useUnsavedTabs } from "./unsaved-tabs";
 import { ChannelsPanel } from "./channels";
 import { BotProblems } from "./problems";
 import { showRow, showUseRow } from "./invite-link";
@@ -44,9 +45,15 @@ import { VersionsPanel } from "./versions";
 
 import {T, useI18n} from "@/i18n";
 
-type Section = "activity" | "versions" | "dashboard" | "channels" | "share" | "settings" | "editors";
+const SECTIONS = ["activity", "versions", "dashboard", "channels", "share", "settings", "editors"] as const;
+type Section = (typeof SECTIONS)[number];
 /** The tab a link names. The Dashboard tab was called "page": links made then still open it. */
 const sectionOf = (tab: Section | "page"): Section => (tab === "page" ? "dashboard" : tab);
+/** The tab an address opens (`setup` opens the Dashboard's), or null when it names none (or none there is). */
+const tabOf = (search: { tab?: unknown; setup?: unknown }): Section | null =>
+  search.setup === "discord" ? "dashboard"
+  : search.tab === "page" || SECTIONS.includes(search.tab as Section) ? sectionOf(search.tab as Section | "page")
+  : null;
 /** Discord's small grey count, as beside a list's name. */
 const count = "h-4 min-w-4 rounded-full bg-dc-grey-hover px-1 text-center text-xs leading-4 font-bold text-dc-strong tabular-nums";
 
@@ -117,10 +124,12 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
   const [switching, setSwitching] = useState(false);
   const [setup, setSetup] = useState<Setup | null>(null);
   const [section, setSection] = useState<Section>(search.tab ? sectionOf(search.tab) : "activity");
-  // A link to another tab followed while this page is open (`?tab=editors`) switches to it too.
+  // A link to another tab followed while this page is open (`?tab=editors`) switches to it too. With unsaved edits
+  // that would take them with it (the browser's back to such an address too), it is held back with the page's other
+  // ways out (below), so the address never names a tab other than the one shown.
   useEffect(() => {
-    if (search.setup) setSection("dashboard");
-    else if (search.tab) setSection(sectionOf(search.tab));
+    const named = tabOf({ tab: search.tab, setup: search.setup });
+    if (named) setSection(named);
   }, [search.tab, search.setup]);
   const setupLink = useCallback((hasPages: boolean) => {
     if (hasPages && bot.app && !collaborates(bot)) setSetup({});
@@ -128,17 +137,38 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
   }, [bot, navigate]);
   // A press on a tab that leaves the one the address names takes `tab` out of the address in the same step (no new
   // history entry). Left in, a link to that tab again (Channels' "Open Share") would lead to the address the
-  // page is already at, and nothing would happen.
-  const press = (next: Section) => {
-    setSection(next);
+  // page is already at, and nothing would happen. With unsaved edits on the Settings tab the press is held back and
+  // their unsaved changes bar shakes (unsaved-tabs.tsx): the tab it leaves would take them with it.
+  const unsaved = useUnsavedTabs();
+  // `now`: drawn at once, for what is done with the tab right after (a row to scroll to).
+  const openTab = (next: Section, now = false) => {
+    if (now) flushSync(() => setSection(next));
+    else setSection(next);
     setSetup(null);
     if (search.tab && sectionOf(search.tab) !== next) void navigate({ search: (prev) => ({ ...prev, tab: undefined }), replace: true });
   };
+  const press = (next: Section) => unsaved.leave(() => openTab(next));
+  // Leaving the page with them (the rail, the browser's back, a link elsewhere) is held back the same way: the bar
+  // shakes and the page stays. A change of address that keeps the page (Settings over it) is not leaving, unless it
+  // names another tab: the browser's back to `?tab=activity` would open it. Held back, the address stays as it is. A
+  // reload or closing the tab can only be asked about the browser's way.
+  useBlocker({
+    shouldBlockFn: useCallback(({ current, next }: { current: { pathname: string }; next: { pathname: string; search: object } }) => {
+      if (!unsaved.guard.unsaved()) return false;
+      if (current.pathname === next.pathname) {
+        const named = tabOf(next.search);
+        if (named === null || named === section) return false;
+      }
+      unsaved.guard.ask();
+      return true;
+    }, [unsaved.guard, section]),
+    enableBeforeUnload: useCallback(() => unsaved.guard.unsaved(), [unsaved.guard]),
+  });
   // Its editors (the Editors tab's list): the tab counts them once anyone besides its owner has access.
   // Only a shared bot has editors (the bot itself says whether it's shared), so an unshared bot's page asks nothing more.
   const editors = useQuery({ queryKey: sharingKey(bot.id), queryFn: () => api.sharing(bot.id), refetchOnWindowFocus: true, enabled: !!bot.sharing }).data?.collaborators.length ?? 0;
   // Share's "Add to a server" (Camel's app) starts what the header's Add to Discord does.
-  const addToDiscord = useAddToDiscord(bot, () => setAdding(true));
+  const addToDiscord = useAddToDiscord(bot, () => setAdding(true), unsaved.leave);
   const { servers, waiting, waitFor } = useAppServers(bot);
   const status = statusLine(bot, servers);
   // Where focus goes once a fix makes the last notice go: the line that now says how it's doing.
@@ -158,11 +188,12 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
     ["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["dashboard", "Dashboard"], ["channels", "Channels"],
     ...(owner && !bot.banned ? [["share", "Share"] as [Section, string]] : []), ["settings", "Settings"], ["editors", "Editors"],
   ];
-  // Share's "Let people use {name}", from another tab: open it there, then scroll to the row and light it up.
-  const showShare = () => {
-    flushSync(() => setSection("share"));
+  // Share's "Let people use {name}", from another tab: open it there, then scroll to the row and light it up. Held back
+  // while the tab it leaves has unsaved edits (the Dashboard's "Open Share"), as a tab press is.
+  const showShare = () => unsaved.leave(() => {
+    openTab("share", true);
     showUseRow();
-  };
+  });
   const shown = sections.some(([id]) => id === section) ? section : "activity";
 
   return (
@@ -171,7 +202,7 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
         <BotPicture {...faceOf(bot)} className="size-6 text-[24px]" />
         <h1 className="truncate text-base font-semibold text-dc-strong">{bot.name}</h1>
         <div className="flex-1" />
-        <HeaderActions bot={bot} onPick={() => setAdding(true)} />
+        <HeaderActions bot={bot} onPick={() => setAdding(true)} leave={unsaved.leave} />
       </header>
       {/* 16px from the edges on a phone, as Discord's own screens. */}
       <main className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-4 pt-4 pb-16 sm:px-6 sm:pt-6">
@@ -202,24 +233,26 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
             {bot.description ? <p className="text-sm text-muted-foreground">{bot.description}</p> : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="grey"
-              size="sm"
-              className="px-3.5"
-              title={t("Opens the chat with camel-builder")}
-              aria-label={translateMessage("Build {value1} in the chat", { value1: bot.name })}
-              // The chat, with "@mochi " in its message box and mochi's test channel beside it.
-              onClick={() => {
-                buildInChat({ id: bot.id, name: bot.name });
-                void navigate({ to: "/" });
-              }}
-            >
-              <MessageSquare />
-               <T source={"Build"} /></Button>
+            <Tip text={t("Opens the chat with camel-builder")}>
+              <Button
+                variant="grey"
+                size="sm"
+                className="px-3.5"
+                aria-label={translateMessage("Build {value1} in the chat", { value1: bot.name })}
+                // The chat, with "@mochi " in its message box and mochi's test channel beside it. Held back while the
+                // Settings tab has unsaved edits (the bar shakes), as a tab press is.
+                onClick={() => unsaved.leave(() => {
+                  buildInChat({ id: bot.id, name: bot.name });
+                  void navigate({ to: "/" });
+                })}
+              >
+                <MessageSquare />
+                 <T source={"Build"} /></Button>
+            </Tip>
           </div>
         </div>
         <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} settingsOpen={shown === "settings"} />
-        <NotInDiscord bot={bot} onPick={() => setAdding(true)} />
+        <NotInDiscord bot={bot} onPick={() => setAdding(true)} leave={unsaved.leave} />
         <PickChannels
           bot={bot}
           onPick={(guildId) => {
@@ -244,7 +277,7 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
           {/* At their own size everywhere: on a phone the row scrolls sideways (TabsList). */}
           <TabsList variant="underline" aria-label={translateMessage("{value1}'s sections", { value1: bot.name })}>
             {sections.map(([id, label]) => (
-              <TabsTrigger key={id} value={id}>
+              <TabsTrigger key={id} value={id} onFocus={unsaved.onTabFocus}>
                 {t(label)}
                 {id === "editors" && editors ? <span className={count}>{editors}</span> : null}
               </TabsTrigger>
@@ -257,13 +290,16 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
             <VersionsPanel bot={bot} />
           </TabsContent>
           <TabsContent value="dashboard">
-            <PageTab
-              bot={bot}
-              // Its link card's "Open Share": the row that turns the link on.
-              onUse={bot.banned ? undefined : showShare}
-              setup={setup} onSetup={setSetup} sharedActivity={me?.sharedActivity}
-              setupLink={loaded && search.setup === "discord" ? setupLink : undefined}
-            />
+            {/* Unsaved edits here hold a tab press back too, as the Settings tab's do. */}
+            <UnsavedTabs guard={unsaved.guard}>
+              <PageTab
+                bot={bot}
+                // Its link card's "Open Share": the row that turns the link on.
+                onUse={bot.banned ? undefined : showShare}
+                setup={setup} onSetup={setSetup} sharedActivity={me?.sharedActivity}
+                setupLink={loaded && search.setup === "discord" ? setupLink : undefined}
+              />
+            </UnsavedTabs>
           </TabsContent>
           <TabsContent value="channels">
             <ChannelsPanel bot={bot} onAdd={() => setAdding(true)} />
@@ -288,20 +324,22 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
                 onUse={showShare}
                 // From the add dialog, which closes: after Radix has put the focus back, so it stays on Secrets.
                 onSecrets={() => {
-                  flushSync(() => setSection("settings"));
+                  openTab("settings", true);
                   window.setTimeout(() => showRow(SECRETS_ROW_ID), 0);
                 }}
               />
             </div>
           </TabsContent>
           <TabsContent value="settings">
-            <SettingsPanel
-              bot={bot}
-              onSwitchApp={() => setSwitching(true)}
-              secret={search.secret}
-              secretHosts={search.hosts}
-              secretInBody={search.inBody === undefined ? undefined : search.inBody === "true"}
-            />
+            <UnsavedTabs guard={unsaved.guard}>
+              <SettingsPanel
+                bot={bot}
+                onSwitchApp={() => setSwitching(true)}
+                secret={search.secret}
+                secretHosts={search.hosts}
+                secretInBody={search.inBody === undefined ? undefined : search.inBody === "true"}
+              />
+            </UnsavedTabs>
           </TabsContent>
         </Tabs>
       </main>
@@ -317,9 +355,10 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
             void navigate({ search: (prev) => ({ ...prev, installed: undefined, suggest: undefined, added: undefined, guildId: undefined, channelId: undefined, allChannels: undefined, installError: undefined, pick: undefined }), replace: true });
           }
         }}
+        // "See its activity": a tab press, held back the same way (the window closes, and the bar shakes).
         onDashboard={() => {
           setAdding(false);
-          setSection("activity");
+          press("activity");
         }}
       />
       <SwitchAppDialog bot={bot} open={switching} onOpenChange={setSwitching} />
@@ -335,14 +374,14 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
  * unless its app has a client secret (we need it for that screen's code grant). None for a banned bot: it can't be
  * added or published.
  */
-function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
+function HeaderActions({ bot, onPick, leave }: { bot: Bot; onPick: () => void; leave: (go: () => void) => void }) {
   const { t: translateMessage } = useMessageTranslation();
   const pending = usePending(bot);
   const release = useRelease(bot);
   const commands = useCheck(bot.id).data?.manifest?.commands?.length ?? 0;
   const ready = commands > 0 || bot.releasedVersion !== null;
   const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
-  const { go, start } = useAddToDiscord(bot, onPick);
+  const { go, start } = useAddToDiscord(bot, onPick, leave);
   if (bot.banned) return null;
   const add = (
     <Button variant="blurple" size="sm" className="px-3.5" disabled={!ready || go.isPending} onClick={start}>
@@ -378,8 +417,11 @@ function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
   );
 }
 
-/** Add to Discord: Discord's own screen, or (its own app without a client secret) the picker here. */
-function useAddToDiscord(bot: Bot, onPick: () => void) {
+/**
+ * Add to Discord: Discord's own screen, or (its own app without a client secret) the picker here. Going to Discord
+ * leaves the page: held back while the Settings tab has unsaved edits (`leave`, the bar shakes).
+ */
+function useAddToDiscord(bot: Bot, onPick: () => void, leave: (go: () => void) => void) {
   const go = useMutation({
     mutationFn: () => api.installUrl(bot.id),
     onSuccess: (url) => window.location.assign(url),
@@ -389,7 +431,7 @@ function useAddToDiscord(bot: Bot, onPick: () => void) {
       toast.error(errorText(error));
     },
   });
-  return { go, start: () => (!bot.app || bot.app.oneScreenInstall ? go.mutate() : onPick()) };
+  return { go, start: () => (!bot.app || bot.app.oneScreenInstall ? leave(() => go.mutate()) : onPick()) };
 }
 
 /**
@@ -398,9 +440,9 @@ function useAddToDiscord(bot: Bot, onPick: () => void) {
  * Discord right there (as the header's). Not while BotProblems has something to say first (its own app's token, the app
  * turned off or not connected, paused): that notice outranks this one.
  */
-function NotInDiscord({ bot, onPick }: { bot: Bot; onPick: () => void }) {
+function NotInDiscord({ bot, onPick, leave }: { bot: Bot; onPick: () => void; leave: (go: () => void) => void }) {
   const { t: translateMessage } = useMessageTranslation();
-  const { go, start } = useAddToDiscord(bot, onPick);
+  const { go, start } = useAddToDiscord(bot, onPick, leave);
   if (bot.releasedVersion === null || bot.bindings.length > 0 || botProblem(bot) || (bot.app && bot.app.status !== "ready")) return null;
   return (
     <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm text-foreground">

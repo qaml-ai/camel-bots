@@ -13,14 +13,12 @@ import { SettingsRows } from "@/pages/discord/bot/page/settings-rows";
 import { UnsavedGuarded, useUnsavedGuard, useUnsavedReport } from "@/pages/discord/bot/page/unsaved-guard";
 
 /**
- * A server manager always sees the live page in this server. Routes prune it for their current rights.
- * `onStateChange`: whether any Settings block on the page has unsaved changes, for the screen's back button. This
- * screen keeps its own way with them: its page select asks what the back button asks, and stays when the answer is no.
+ * A server manager always sees the live page in this server. Routes prune it for their current rights. Another page
+ * while a Settings block on this one has unsaved changes is held back, as every way out of them is: the bar shakes.
  */
-export function ServerPages({ guild, bot, onStateChange }: { guild: string; bot: ConfigurableBot; onStateChange: (dirty: boolean) => void }) {
+export function ServerPages({ guild, bot }: { guild: string; bot: ConfigurableBot }) {
   const { t } = useI18n();
   const guard = useUnsavedGuard();
-  const onChanged = useCallback(() => onStateChange(guard.unsaved()), [guard, onStateChange]);
   const scope = useMemo(() => ({ guild, preview: false }), [guild]);
   const [chosen, setChosen] = useState<string | null>(null);
   const picker = useId();
@@ -30,7 +28,7 @@ export function ServerPages({ guild, bot, onStateChange }: { guild: string; bot:
   if (pages.isError || view.isError) return <div role="alert">{t("Couldn't load this. Try again.")} <Button onClick={() => { void pages.refetch(); void view.refetch(); }}>{t("Retry")}</Button></div>;
   if (pages.data?.length === 0) return <p>{t("No server settings")}</p>;
   const choose = (next: string) => {
-    if (next === selected || !guard.unsaved() || window.confirm(t("Discard unsaved settings?"))) setChosen(next);
+    if (next !== selected) guard.leave(() => setChosen(next));
   };
   return <div className="grid gap-3"><UnsavedGuarded guard={guard}>
     {/* Which page, when the bot has more than one: the dashboard's own drop-down, as wide as the title it shows. */}
@@ -38,13 +36,13 @@ export function ServerPages({ guild, bot, onStateChange }: { guild: string; bot:
       <label htmlFor={picker} className="mb-1 block text-xs leading-4 font-medium text-muted-foreground">{t("Page")}</label>
       <DashSelect id={picker} value={selected ?? ""} choices={pages.data.map(page => ({ value: page.id, label: page.title }))} onChange={choose} />
     </div> : null}
-    {view.data ? <ServerSurface key={`${guild}:${selected}:${view.data.version}`} guild={guild} bot={bot} view={view.data} onChanged={onChanged} reload={() => void view.refetch()} /> : <p role="status">{t("Loading…")}</p>}
+    {view.data ? <ServerSurface key={`${guild}:${selected}:${view.data.version}`} guild={guild} bot={bot} view={view.data} reload={() => void view.refetch()} /> : <p role="status">{t("Loading…")}</p>}
   </UnsavedGuarded></div>;
 }
 
-function ServerSurface({ guild, bot, view, reload, onChanged }: { guild: string; bot: ConfigurableBot; view: BotPageView; reload: () => void; onChanged: () => void }) {
+function ServerSurface({ guild, bot, view, reload }: { guild: string; bot: ConfigurableBot; view: BotPageView; reload: () => void }) {
   const scope = useMemo(() => ({ guild, preview: false }), [guild]);
-  const renderSettings = useCallback((fields?: readonly string[]) => <ServerSettingsForm guild={guild} bot={bot.id} fields={fields} onChanged={onChanged} onSaved={reload} />, [guild, bot.id, onChanged, reload]);
+  const renderSettings = useCallback((fields?: readonly string[]) => <ServerSettingsForm guild={guild} bot={bot.id} fields={fields} onSaved={reload} />, [guild, bot.id, reload]);
   const host = usePageSource(bot.id, view, scope, { isOwner: bot.rights === "owner", renderSettings, reload, botName: bot.name });
   return <PageView host={host} />;
 }

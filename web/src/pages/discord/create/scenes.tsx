@@ -5,6 +5,7 @@ import type { CamelBotProfile, Me } from "@/api";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
 import { AboutMeText } from "@/components/discord/made-with";
 import { Markdown } from "@/components/markdown";
+import { Tip } from "@/components/ui/tooltip";
 import type { KindInfo } from "@/lib/create-flow";
 import { chattingTimes, commandsTimes, dmsTimes, profileTimes, typed, type SceneId } from "@/lib/scene-tour";
 import { cn } from "@/lib/utils";
@@ -340,9 +341,11 @@ function Profile(props: SceneProps) {
             ) : (
               <div className="flex items-center gap-1 text-xs text-muted-foreground">
                 {camel.tag}
-                <span title={tr("Supports commands")} className="rounded-[4px] bg-[#23a55a]/20 px-1 font-mono text-[10px] leading-4 font-bold text-[#3ec27b]">
-                  {"{/}"}
-                </span>
+                <Tip text={tr("Supports commands")}>
+                  <span className="rounded-[4px] bg-[#23a55a]/20 px-1 font-mono text-[10px] leading-4 font-bold text-[#3ec27b]">
+                    {"{/}"}
+                  </span>
+                </Tip>
               </div>
             )}
             {/* Its About me, then the greyed made-with line (just the line without one), as Discord shows it. */}

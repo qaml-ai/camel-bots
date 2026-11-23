@@ -8,9 +8,10 @@ import { api, type Activity, type Bot, type LogLine } from "@/api";
 import { useEvents } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
+import { Tip } from "@/components/ui/tooltip";
+import { Switch } from "@/components/discord/controls";
 import { arrivalText, emptyActivity, eventLine, fixAsk, problemsLabel, reachesBefore, shownEvents, wasIgnored } from "@/lib/activity";
-import { ago, clock } from "@/lib/time";
+import { ago, clock, fullTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { buildInChat } from "../chat/chat-store";
 import { small } from "./problems";
@@ -64,26 +65,27 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
           {problems > 0 || (!showing && (hidden || showIgnored)) ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               {problems > 0 ? (
-                <button
-                  type="button"
-                  aria-pressed={showing}
-                  title={showing ? translateMessage("Show everything") : translateMessage("Show only problems")}
-                  onClick={() => setOnly(!showing)}
-                  className={cn(
-                    "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-semibold text-warning transition-colors hover:bg-warning/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                    showing ? "border-warning/60 bg-warning/15" : "border-warning/35 bg-warning/[0.08]",
-                  )}
-                >
-                  <TriangleAlert aria-hidden className="size-3.5" />
-                  {problemsLabel(problems, showing)}
-                  {showing ? <X aria-hidden className="size-3.5" /> : null}
-                </button>
+                <Tip text={showing ? translateMessage("Show everything") : translateMessage("Show only problems")}>
+                  <button
+                    type="button"
+                    aria-pressed={showing}
+                    onClick={() => setOnly(!showing)}
+                    className={cn(
+                      "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-semibold text-warning transition-colors hover:bg-warning/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                      showing ? "border-warning/60 bg-warning/15" : "border-warning/35 bg-warning/[0.08]",
+                    )}
+                  >
+                    <TriangleAlert aria-hidden className="size-3.5" />
+                    {problemsLabel(problems, showing)}
+                    {showing ? <X aria-hidden className="size-3.5" /> : null}
+                  </button>
+                </Tip>
               ) : null}
               {/* Only problems show: nothing it ignored is one, so the switch would do nothing. */}
               {!showing && (hidden || showIgnored) ? (
                 // Right on a wide screen; on a phone, where it wraps under the problems chip, on the left.
                 <label htmlFor={switchId} className="flex items-center gap-2 text-[13px] text-muted-foreground sm:ml-auto">
-                  <Switch id={switchId} checked={showIgnored} onCheckedChange={setShowIgnored} className="data-[state=checked]:bg-brand" />
+                  <Switch id={switchId} checked={showIgnored} onCheckedChange={setShowIgnored} />
                    <T source={"Show what it didn't respond to"} /></label>
               ) : null}
             </div>
@@ -188,9 +190,11 @@ function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; o
           <Check aria-label={t("Worked")} className="size-3.5" />
         )}
       </span>
-      <time dateTime={new Date(event.at).toISOString()} title={clock(event.at, locale)} className="flex-none text-right text-[13px] whitespace-nowrap text-muted-foreground max-md:ml-auto md:min-w-[72px]">
-        {ago(event.at, Date.now(), locale)}
-      </time>
+      <Tip text={fullTime(event.at, locale, true)} delay={300}>
+        <time dateTime={new Date(event.at).toISOString()} className="flex-none text-right text-[13px] whitespace-nowrap text-muted-foreground max-md:ml-auto md:min-w-[72px]">
+          {ago(event.at, Date.now(), locale)}
+        </time>
+      </Tip>
     </li>
   );
 }

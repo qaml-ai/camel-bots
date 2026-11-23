@@ -2,6 +2,7 @@ import { AtSign, ChevronDown, ExternalLink, Hash, ImageOff, Link as LinkIcon, Me
 import { type Dispatch, type FormEvent, type ReactNode, type SetStateAction, useEffect, useId, useRef, useState } from "react";
 import { ApiError, videoState, type AddCreatorVideo, type CreatorMe } from "@/api";
 import { useAddCreatorVideo, useApplyCreator, useCreatorCodeCheck, useCreatorMe, useWithdrawCreator } from "@/api/queries";
+import { Checkbox, fieldLabel, Select } from "@/components/discord/controls";
 import { modalContent, modalFooter } from "@/components/discord/modal";
 import { useGetHelp } from "@/components/discord/use-get-help";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -11,7 +12,7 @@ import { useCreatorCopy } from "@/lib/creators-copy";
 import { useI18n } from "@/i18n";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { cn } from "@/lib/utils";
-import { BOX, CARD_TITLE, Card, Checkbox, Disc, EYEBROW, Fold, Item, LINK, LaterTag, Quote, ROWS, RowText, Section, Select, StatusTag, StepNumber } from "@/pages/creators/parts";
+import { BOX, CARD_TITLE, Card, Disc, EYEBROW, Fold, Item, LINK, LaterTag, Quote, ROWS, RowText, Section, StatusTag, StepNumber } from "@/pages/creators/parts";
 import { CREATORS, CREATOR_PLATFORMS, CREATOR_PLATFORM_NAMES, DECLINE_WORDS, creatorProfile, type CreatorPlatform, type DeclineReason, type VideoState as State } from "@shared/creators";
 
 /**
@@ -354,11 +355,11 @@ function Script({ live }: { live: Live }) {
   );
 }
 
-/** A form field: Discord's small capitals over the box, and its help under it. */
+/** A form field: its label over the box, and its help under it. */
 function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
     <div className="grid gap-2">
-      <label htmlFor={id} className={EYEBROW}>{label}</label>
+      <label htmlFor={id} className={fieldLabel}>{label}</label>
       {children}
     </div>
   );
@@ -452,13 +453,15 @@ function Profiles({ rows, onChange }: { rows: ProfileRow[]; onChange: (rows: Pro
   };
   return (
     <fieldset aria-describedby="creator-profiles-help" className="grid gap-2">
-      <legend className={cn(EYEBROW, "pb-2")}>{copy.form.profiles}</legend>
+      <legend className={cn(fieldLabel, "pb-2")}>{copy.form.profiles}</legend>
       {rows.map((row, index) => (
-        <div key={index} className="flex gap-2">
-          {/* 132px on phones too: narrower cuts "Instagram". */}
-          <Select aria-label={copy.form.platformLabel(index + 1)} className="w-[132px]" value={row.platform} onChange={(event) => set(index, { platform: event.target.value as CreatorPlatform })}>
-            {CREATOR_PLATFORMS.map((platform) => <option key={platform} value={platform}>{appName(platform, t)}</option>)}
-          </Select>
+        // At 400px and under, the app on a line of its own and the @name under it (side by side, the @name is cut),
+        // and twice the room between one profile and the next, so each @name reads with its app.
+        <div key={index} className="flex gap-2 max-[400px]:flex-wrap max-[400px]:[&:not(:first-of-type)]:mt-2">
+          {/* 132px beside the @name: narrower cuts "Instagram". */}
+          <Select aria-label={copy.form.platformLabel(index + 1)} className="w-[132px] flex-none max-[400px]:w-full" value={row.platform}
+            choices={CREATOR_PLATFORMS.map((platform) => ({ value: platform, label: appName(platform, t) }))}
+            onChange={(platform) => set(index, { platform: platform as CreatorPlatform })} />
           <Input
             {...HANDLE}
             aria-label={copy.form.handleLabel(index + 1)}
@@ -565,7 +568,7 @@ function Apply({ creator, onDone }: { creator: CreatorMe; onDone?: () => void })
             <p id="creator-code-help" className="text-sm leading-5 wrap-anywhere text-dc-subtle">{copy.form.codeHelp(linkOf(code || copy.form.codeHint))}</p>
             <CodeCheck code={code} onUse={setCode} />
           </Field>
-          <Checkbox checked={disclosure} onChange={(value) => { setDisclosure(value); setAdded(null); }}>{copy.form.sponsored}</Checkbox>
+          <Checkbox className="text-sm leading-5 text-dc-text" label={copy.form.sponsored} checked={disclosure} onCheckedChange={(value) => { setDisclosure(value); setAdded(null); }} />
           <ApplyAnswer error={apply.error} added={added} rows={profiles} onAdd={addAccount} />
           <div className="flex flex-wrap gap-2">
             <Button ref={send} type="submit" variant="blurple" className="h-10 min-w-24 rounded-lg px-5" disabled={!ready || apply.isPending}>{apply.isPending ? copy.form.sending : editing ? copy.pending.save : copy.form.send}</Button>

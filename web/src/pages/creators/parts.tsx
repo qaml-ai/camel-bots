@@ -1,4 +1,4 @@
-import { Check, ChevronDown, type LucideIcon } from "lucide-react";
+import { ChevronDown, type LucideIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useId, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { VideoState } from "@shared/creators";
@@ -8,7 +8,7 @@ import type { VideoState } from "@shared/creators";
  * heading over each group, the group on a card with hairline rows, solid status tags, and quotes with a rounded bar.
  */
 
-/** Discord's small heading over a group or a field: bold capitals in its header grey (#b5bac1). */
+/** Discord's small heading over a group: bold capitals in its header grey (#b5bac1). */
 export const EYEBROW = "text-xs leading-4 font-bold tracking-[0.02em] text-dc-subtle uppercase";
 
 /** A link as Discord colours one, with the keyboard's ring. */
@@ -149,38 +149,5 @@ export function Quote({ children, className }: { children: ReactNode; className?
       <span aria-hidden className="w-1 flex-none rounded-full bg-[#4e5058]" />
       <div className="grid min-w-0 gap-0.5 py-px">{children}</div>
     </div>
-  );
-}
-
-/** A native select drawn as Discord's: the text box's shape with its chevron; the keyboard's ring, like buttons. */
-export function Select({ className, children, ...props }: ComponentProps<"select">) {
-  return (
-    <span className={cn("relative flex-none", className)}>
-      <select
-        {...props}
-        className="h-10 w-full appearance-none rounded-lg border border-input bg-dc-field pr-9 pl-3 text-base text-dc-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-      >
-        {children}
-      </select>
-      <ChevronDown aria-hidden className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-dc-subtle" />
-    </span>
-  );
-}
-
-/** Discord's checkbox: a rounded square that fills blurple with a white tick. */
-export function Checkbox({ checked, onChange, children }: { checked: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
-  return (
-    <label className="flex cursor-pointer items-start gap-3">
-      <span className="relative mt-px grid size-5 flex-none place-items-center">
-        <input
-          type="checkbox"
-          checked={checked}
-          onChange={(event) => onChange(event.target.checked)}
-          className="peer size-5 cursor-pointer appearance-none rounded-[6px] border border-[#4e5058] bg-dc-field transition-colors checked:border-brand checked:bg-brand hover:border-dc-subtle checked:hover:border-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-        />
-        <Check aria-hidden strokeWidth={3} className="pointer-events-none absolute size-3.5 text-white opacity-0 peer-checked:opacity-100" />
-      </span>
-      <span className="text-sm leading-5 text-dc-text">{children}</span>
-    </label>
   );
 }

@@ -6,8 +6,9 @@ import { draftReducer, editCounts, groupsOf, hasSaved, isDirty, narrowedTo, NO_D
 import { C1, C2, C3, R1, view } from "./settings-fixture";
 
 /**
- * ConfigForm's own save (../config.tsx, `submit`), copied line for line: what it sends for these edits, or the problem
- * that stops it. The test below it checks the lines are still in that file.
+ * The settings form's save as it was written before it took these rules (../config.tsx, `submit`, up to 2026-11-22),
+ * kept as the reference: what it sent for these edits, or the problem that stopped it. The patch the rules send must
+ * still be the one it sent, so the server sees no difference. The form uses the rules themselves now (checked below).
  */
 function configFormSends(data: BotConfigView, edits: Record<string, ConfigEdit | null>): ConfigPatch | string {
   const guild = data.guild;
@@ -32,15 +33,14 @@ function configFormSends(data: BotConfigView, edits: Record<string, ConfigEdit |
 const edit = (data: BotConfigView, key: string, raw: ConfigEdit, settle: boolean, draft: SettingsDraft = NO_DRAFT) => draftReducer(draft, { type: "edit", latest: data, key, raw, settle });
 
 describe("what a save sends", () => {
-  it("is checked against ConfigForm's save as it is written today", () => {
+  it("is ConfigForm's own: the settings form keeps its edits and sends its patch by these rules", () => {
     const source = readFileSync(new URL("../config.tsx", import.meta.url), "utf8");
     for (const line of [
-      "if (field) values[key] = raw === null ? data.inheritedValues[key]! : valueOf(field, raw);",
-      "const patchBase = () => ({ revision: data.revision, schemaVersion: data.schemaVersion, ...(guild === null ? {} : { baseRevision: data.baseRevision }) });",
-      'const error = field.type === "number" && raw === "" ? "Enter a number" : configValueProblem(field, value);',
-      "patch.values[key] = raw === null ? null : value;",
-      "save.mutate({ ...patchBase(), values: {}, resetAll: true })",
-    ]) expect(source, `ConfigForm's save changed (${line}): bring settings-edits.ts and the copy in this test in line with it`).toContain(line);
+      'import { draftReducer, isDirty, NO_DRAFT, resetAllPatch, rowDiffers, settingsPatch, shownValues } from "./page/settings-edits";',
+      "const [draft, dispatch] = useReducer(draftReducer, NO_DRAFT);",
+      "const { patch, problems: found } = settingsPatch(data, draft.edits);",
+      "save.mutate(resetAllPatch(data))",
+    ]) expect(source, `ConfigForm's save changed (${line}): it should keep using settings-edits.ts, so the form and the dashboard's Settings send the same patch`).toContain(line);
   });
 
   it("sends, for every kind of setting changed in a server, the patch ConfigForm sends for the same changes", () => {

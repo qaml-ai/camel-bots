@@ -5,6 +5,7 @@ import { imageUrl, initialOf, pageDate, tintOf } from "./format";
 import { usePageHost } from "./host";
 import { chatTime, colorOf, CustomEmoji, InlineMarkdown, Markdown, useRevealFocus } from "./markdown-view";
 import { usePictureSrc } from "./pictures";
+import { Tip } from "./tip";
 
 /**
  * `<Message of={…}>` (docs/design/pages.md, Kit 3; spec 6): what a bot passes to `ctx.discord.send`, drawn the way
@@ -287,7 +288,9 @@ function Embed({ embed }: { embed: Obj }) {
   return <div className={cn("dash-dcm-embed", thumb !== undefined && "has-thumb")} style={color ? { "--bar": color } as CSSProperties : undefined}>
     <div className="dash-dcm-embed-grid">
       {author ? <div className="dash-dcm-embed-author"><EmbedIcon url={iconOf(embed.author)} className="dash-dcm-embed-author-icon" /><span>{author}</span></div> : null}
-      {title ? <div className={cn("dash-dcm-embed-title", url && "is-link")} title={url}><InlineMarkdown source={title} /></div> : null}
+      {/* The title's address is its tip, never a link (as a masked link's in its words). */}
+      {title && url ? <Tip text={() => ({ main: url })}><div className="dash-dcm-embed-title is-link"><InlineMarkdown source={title} /></div></Tip>
+        : title ? <div className="dash-dcm-embed-title"><InlineMarkdown source={title} /></div> : null}
       {description ? <Markdown source={description} size="embed" className="dash-dcm-embed-desc" /> : null}
       {fields.length ? <div className="dash-dcm-embed-fields">
         {fields.map((field, at) => <div key={at} className={`dash-dcm-field is-${spans[at]}`}>

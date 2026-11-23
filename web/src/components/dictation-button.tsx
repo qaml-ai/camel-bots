@@ -4,6 +4,7 @@ import { Loader2, Mic, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/api";
+import { Tip } from "@/components/ui/tooltip";
 import { canDictate, MAX_DICTATION_SECONDS, startRecording, type Recording } from "@/lib/dictation";
 import { cn } from "@/lib/utils";
 
@@ -96,23 +97,24 @@ export function DictationButton({ onText, className }: { onText: (text: string) 
       ) : null}
       {/* 32 px (36 on phones, with an invisible strip that makes the tap area 44), as the chips under the box. Never
           disabled, so the keyboard's focus stays on it while it works. */}
-      <button
-        type="button"
-        aria-label={state === "recording" ? translateMessage("Stop recording") : translateMessage("Speak instead of typing")}
-        aria-disabled={busy}
-        title={state === "recording" ? translateMessage("Stop recording") : translateMessage("Speak instead of typing")}
-        onClick={() => {
-          if (state === "idle") void start();
-          else if (state === "recording") void stop();
-        }}
-        className={cn(
-          "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:size-9 max-md:before:absolute max-md:before:-inset-1 max-md:before:content-['']",
-          state === "recording" ? "bg-destructive/20 text-destructive hover:bg-destructive/30" : "text-muted-foreground hover:bg-white/[7%] hover:text-dc-strong",
-          busy && "cursor-default hover:bg-transparent hover:text-muted-foreground",
-        )}
-      >
-        {state === "recording" ? <Square aria-hidden className="size-3.5 fill-current" /> : busy ? <Loader2 aria-hidden className="size-4 animate-spin" /> : <Mic aria-hidden className="size-4" />}
-      </button>
+      <Tip text={state === "recording" ? translateMessage("Stop recording") : translateMessage("Speak instead of typing")}>
+        <button
+          type="button"
+          aria-label={state === "recording" ? translateMessage("Stop recording") : translateMessage("Speak instead of typing")}
+          aria-disabled={busy}
+          onClick={() => {
+            if (state === "idle") void start();
+            else if (state === "recording") void stop();
+          }}
+          className={cn(
+            "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:size-9 max-md:before:absolute max-md:before:-inset-1 max-md:before:content-['']",
+            state === "recording" ? "bg-destructive/20 text-destructive hover:bg-destructive/30" : "text-muted-foreground hover:bg-white/[7%] hover:text-dc-strong",
+            busy && "cursor-default hover:bg-transparent hover:text-muted-foreground",
+          )}
+        >
+          {state === "recording" ? <Square aria-hidden className="size-3.5 fill-current" /> : busy ? <Loader2 aria-hidden className="size-4 animate-spin" /> : <Mic aria-hidden className="size-4" />}
+        </button>
+      </Tip>
     </span>
   );
 }

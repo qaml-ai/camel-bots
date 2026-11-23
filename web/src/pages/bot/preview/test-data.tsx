@@ -7,6 +7,7 @@ import { errorText } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
+import { Tip } from "@/components/ui/tooltip";
 import { askTestData, testDataKey, testDataQueryKey } from "@/lib/test-data";
 import { cn } from "@/lib/utils";
 
@@ -52,11 +53,13 @@ export function TestData({ botId, botName, open, onOpenChange }: { botId: string
           <ul aria-label={t("Tables")} className="flex flex-wrap gap-2">
             {tables.data.tables.map((table) => (
               <li key={table.name}>
-                <Button variant="grey" size="sm" onClick={() => show(`select * from "${table.name.replace(/"/g, '""')}" limit 50`)} title={table.columns.map((column) => `${column.name} ${column.type}`.trim()).join(", ")}>
-                  <Database aria-hidden />
-                  {tableName(table.name)}
-                  <span className="text-xs text-muted-foreground tabular-nums">{table.rows}</span>
-                </Button>
+                <Tip text={table.columns.map((column) => `${column.name} ${column.type}`.trim()).join(", ")}>
+                  <Button variant="grey" size="sm" onClick={() => show(`select * from "${table.name.replace(/"/g, '""')}" limit 50`)}>
+                    <Database aria-hidden />
+                    {tableName(table.name)}
+                    <span className="text-xs text-muted-foreground tabular-nums">{table.rows}</span>
+                  </Button>
+                </Tip>
               </li>
             ))}
           </ul>

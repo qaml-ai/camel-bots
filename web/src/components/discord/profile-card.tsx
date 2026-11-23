@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { Tip } from "@/components/ui/tooltip";
 
 import { useI18n } from "@/i18n";
 const SURFACES = {
@@ -50,9 +51,11 @@ export function ProfileCard({ surface = "field", banner, bannerColor, bannerClas
         {username ? (
           <div className="flex min-w-0 items-center gap-1.5 text-xs text-foreground">
             <span className="truncate">{username}</span>
-            <span aria-hidden title={t("Supports commands")} className="rounded-[4px] bg-[#23a55a] px-[3px] font-mono text-[9px] leading-[14px] font-bold text-white">
-              {"{/}"}
-            </span>
+            <Tip text={t("Supports commands")}>
+              <span aria-hidden className="rounded-[4px] bg-[#23a55a] px-[3px] font-mono text-[9px] leading-[14px] font-bold text-white">
+                {"{/}"}
+              </span>
+            </Tip>
           </div>
         ) : null}
         {bio ? <p className="mt-1 text-[13px] whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]">{bio}</p> : null}

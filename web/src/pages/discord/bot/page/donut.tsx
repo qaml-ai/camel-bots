@@ -9,7 +9,8 @@ import { keyPath, numberFormat, plain } from "./format";
  * middle, and a legend beside it (under it where the card is narrow) with each slice's value and its share. The
  * largest slice starts at the top and the rest follow clockwise from large to small. Past seven slices, the six
  * largest keep their own colour and the rest are one grey "Other". Pointing at a slice or its legend line lights it
- * and puts its number and share in the middle; the legend is a list a screen reader reads, so nothing is only drawn.
+ * and puts its number and name in the middle (its share is lit in the legend's line), so a slice needs no tip of its
+ * own; the legend is a list a screen reader reads, so nothing is only drawn.
  */
 
 /** The slices' colours, in order: the page's own chart colours, then the grey of "Other". */
@@ -69,7 +70,7 @@ export function DonutView({ rows, x, y, label, format, locale, fallbackLabel, t 
   const arcs = slices.map((slice, index) => {
     const start = turn, end = total > 0 ? turn + slice.value / total : turn;
     turn = end;
-    return { slice, index, d: slice.value > 0 ? arc(start, end) : "" };
+    return { index, d: slice.value > 0 ? arc(start, end) : "" };
   });
   const color = (index: number) => (slices[index]?.other ? "var(--chart-other)" : DONUT_COLORS[index % DONUT_COLORS.length]!);
   const on = lit !== null ? slices[lit] : undefined;
@@ -79,8 +80,8 @@ export function DonutView({ rows, x, y, label, format, locale, fallbackLabel, t 
       <svg role="img" aria-label={name} width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`}>
         {/* The empty ring, under the slices: what shows where a total is 0. */}
         <circle cx={SIZE / 2} cy={SIZE / 2} r={SIZE / 2 - RING / 2} fill="none" stroke="var(--chart-grid)" strokeWidth={RING} />
-        {arcs.map(({ slice, index, d }) => (d ? <path key={index} d={d} fill={color(index)} fillRule="evenodd" className={cn("dash-donut-slice", lit === index && "is-on")}
-          onPointerEnter={() => setLit(index)}><title>{`${slice.name}: ${show(slice.value)} (${share(slice.value)})`}</title></path> : null))}
+        {arcs.map(({ index, d }) => (d ? <path key={index} d={d} fill={color(index)} fillRule="evenodd" className={cn("dash-donut-slice", lit === index && "is-on")}
+          onPointerEnter={() => setLit(index)} /> : null))}
       </svg>
       {/* The middle: the total, or the slice pointed at with its name (its share is in the legend's row beside it).
           Read out by the legend, so hidden from a screen reader. */}

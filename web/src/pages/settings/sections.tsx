@@ -1,10 +1,10 @@
-import { Check, ChevronRight, X } from "lucide-react";
-import { Switch as SwitchPrimitive } from "radix-ui";
+import { ChevronRight } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { Me } from "@/api";
 import { useReferrals, useUpdateMe } from "@/api/queries";
 import { DiscordIcon } from "@/components/discord-icon";
+import { RadioGroup, Switch } from "@/components/discord/controls";
 import { Button } from "@/components/ui/button";
 import { UserAvatar } from "@/components/user-menu";
 import { localeNames, locales, translate, useI18n, type Locale } from "@/i18n";
@@ -145,7 +145,7 @@ export function AccountSection({ me }: { me: Me }) {
   );
 }
 
-/** One setting with Discord's switch on its right: its name, and under it what it does. */
+/** One setting with Discord's switch (the app's own, controls.tsx) on its right: its name, and under it what it does. */
 export function SwitchRow({ title, hint, checked, disabled, onChange, className }: { title: string; hint: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void; className?: string }) {
   const id = useId();
   const hintId = useId();
@@ -159,19 +159,7 @@ export function SwitchRow({ title, hint, checked, disabled, onChange, className 
           {hint}
         </p>
       </div>
-      <SwitchPrimitive.Root
-        id={id}
-        checked={checked}
-        disabled={disabled}
-        aria-describedby={hintId}
-        onCheckedChange={onChange}
-        className="group/switch relative inline-flex h-6 w-10 flex-none items-center rounded-full bg-[#80848e] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60 data-[state=checked]:bg-brand"
-      >
-        <SwitchPrimitive.Thumb className="grid size-[18px] translate-x-[3px] place-items-center rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.3)] transition-transform duration-150 data-[state=checked]:translate-x-[19px] motion-reduce:transition-none">
-          <Check aria-hidden strokeWidth={4} className="hidden size-2.5 text-brand group-data-[state=checked]/switch:block" />
-          <X aria-hidden strokeWidth={4} className="size-2.5 text-[#80848e] group-data-[state=checked]/switch:hidden" />
-        </SwitchPrimitive.Thumb>
-      </SwitchPrimitive.Root>
+      <Switch id={id} checked={checked} disabled={disabled} aria-describedby={hintId} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -243,30 +231,25 @@ export function LanguageSection() {
     <div className="grid gap-2">
       <Label id={labelId}>{t("Select a language")}</Label>
       <p className="pb-2 text-sm text-muted-foreground">{t("The app and camel-builder use the language you pick.")}</p>
-      <div role="radiogroup" aria-labelledby={labelId} className="grid gap-2">
-        {locales.map((code: Locale) => {
-          const selected = code === locale;
+      {/* Discord's settings radio list; each row has the language's name in the current language at its right end. */}
+      <RadioGroup
+        name="language"
+        aria-labelledby={labelId}
+        value={locale}
+        onChange={(code) => setLocale(code as Locale)}
+        choices={locales.map((code: Locale) => {
           const here = names?.of(code);
-          return (
-            <label
-              key={code}
-              className={cn(
-                "flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring",
-                selected ? "bg-accent text-dc-strong" : "bg-card text-dc-text hover:bg-white/5",
-              )}
-            >
-              <input type="radio" name="language" value={code} checked={selected} onChange={() => setLocale(code)} className="sr-only" />
-              <span aria-hidden className={cn("grid size-5 flex-none place-items-center rounded-full border-2", selected ? "border-brand bg-brand" : "border-muted-foreground")}>
-                {selected ? <span className="size-2 rounded-full bg-white" /> : null}
+          return {
+            value: code,
+            label: (
+              <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span lang={code}>{localeNames[code]}</span>
+                {here && here !== localeNames[code] ? <span className="text-sm font-normal text-muted-foreground">{here}</span> : null}
               </span>
-              <span lang={code} className="flex-1 font-medium">
-                {localeNames[code]}
-              </span>
-              {here && here !== localeNames[code] ? <span className="text-sm text-muted-foreground">{here}</span> : null}
-            </label>
-          );
+            ),
+          };
         })}
-      </div>
+      />
     </div>
   );
 }

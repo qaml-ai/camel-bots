@@ -5,6 +5,7 @@ import { api, type Guild, type ConfigurableBot } from "@/api";
 import { errorText, keys, useGuilds } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
+import { useUnsavedLeave } from "@/pages/discord/bot/page/unsaved-guard";
 import { ServerPages } from "./server-pages";
 import { Label } from "./sections";
 
@@ -73,17 +74,18 @@ export function ServerBotList({ guild, onBack, onOpen }: { guild: Pick<Guild, "i
   );
 }
 
+/** One bot's settings for one server. Back to the list while something is unsaved: held back, the bar shakes. */
 export function BotServerSettings({ guild, bot, onBack }: { guild: Pick<Guild, "id" | "name">; bot: ConfigurableBot; onBack: () => void }) {
   const { t } = useI18n();
-  const [dirty, setDirty] = useState(false);
+  const leave = useUnsavedLeave();
   return (
     <section aria-label={t("{bot} in {server}", { bot: bot.name, server: guild.name })} className="grid gap-3">
-      <Button variant="ghost" className="justify-self-start" onClick={() => { if (!dirty || window.confirm(t("Discard unsaved settings?"))) onBack(); }}>
+      <Button variant="ghost" className="justify-self-start" onClick={() => leave(onBack)}>
         <ChevronLeft className="size-4" aria-hidden />{t("Bots in {server}", { server: guild.name })}
       </Button>
       <Label>{t("{bot} in {server}", { bot: bot.name, server: guild.name })}</Label>
       <p className="text-xs text-muted-foreground">{t("These settings affect only this server. Other servers and DMs keep using the bot's defaults.")}</p>
-      <ServerPages guild={guild.id} bot={bot} onStateChange={setDirty} />
+      <ServerPages guild={guild.id} bot={bot} />
     </section>
   );
 }

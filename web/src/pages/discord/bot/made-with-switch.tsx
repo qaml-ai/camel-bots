@@ -3,7 +3,7 @@ import { useId } from "react";
 import { ApiError, api, type Bot } from "@/api";
 import { errorText, keys, storeBot } from "@/api/queries";
 import { openPaywall } from "@/lib/paywall";
-import { Switch } from "@/components/ui/switch";
+import { Switch } from "@/components/discord/controls";
 import { madeWithNote, withoutStoreAddress } from "@/lib/made-with";
 
 import { T, useI18n } from "@/i18n";
@@ -42,7 +42,6 @@ export function MadeWithSwitch({ bot }: { bot: Bot }) {
           checked={madeWith.shown}
           disabled={change.isPending}
           aria-describedby={noteId}
-          className="data-[state=checked]:bg-brand"
           onCheckedChange={(shown) => change.mutate(shown)}
         />
       </div>

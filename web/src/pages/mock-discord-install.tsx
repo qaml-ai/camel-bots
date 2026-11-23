@@ -8,8 +8,30 @@ import { GUILDS } from "@/api/mock/db";
 import { ALL_CHANNELS } from "@/lib/binding";
 import { Button } from "@/components/ui/button";
 import { DiscordIcon } from "@/components/discord-icon";
+import { SelectField, SelectList, SelectOption, SelectRoot } from "@/components/discord/controls";
 
 import {T, useI18n} from "@/i18n";
+
+/**
+ * The page's server picker, as Discord's install screen draws it: its own dark field and list (this page keeps
+ * Discord's colours whatever the app's theme), "Select a server" until one is picked.
+ */
+function ServerSelect({ id, value, servers, disabled, onChange }: {
+  id?: string; value: string; servers: ReadonlyArray<{ id: string; name: string }>; disabled?: boolean; onChange: (next: string) => void;
+}) {
+  const { t } = useI18n();
+  const chosen = servers.find((server) => server.id === value);
+  return (
+    <SelectRoot value={value} onChange={onChange} disabled={disabled}>
+      <SelectField id={id} aria-label={t("Server")} empty={!chosen} className="border-[#1e1f22] bg-[#1e1f22] text-[#dbdee1] [&_.dc-select-arrow]:text-[#b5bac1] [&_.dc-select-empty]:text-[#949ba4]">
+        {chosen?.name ?? t("Select a server")}
+      </SelectField>
+      <SelectList size="md" className="border-[#1e1f22] bg-[#2b2d31] text-[#dbdee1] [--accent:#35373c] [--dc-strong:#f2f3f5] [--foreground:#dbdee1] [--brand:#5865f2]">
+        {servers.map((server) => <SelectOption key={server.id} value={server.id} size="md">{server.name}</SelectOption>)}
+      </SelectList>
+    </SelectRoot>
+  );
+}
 
 /**
  * Mock mode only: stands in for Discord's "Add app to server" page, which picks the server (nothing preselected unless
@@ -30,12 +52,9 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
         <div className="flex items-center gap-2 text-xs text-[#949ba4]">
           <DiscordIcon className="size-4" />  <T source={"Discord (pretend, mock mode)"} /></div>
         <h1 className="mt-4 text-lg font-semibold text-white"><T source={"Add camel bots to"} /> {guild?.name ?? translateMessage("your server")}?</h1>
-        <label className="mt-4 block text-xs font-semibold uppercase text-[#b5bac1]">
-           <T source={"Add to server"} /> <select aria-label={t("Server")} value={chosen} disabled={!!guildId} onChange={(event) => setChosen(event.target.value)} className="mt-1 w-full rounded bg-[#1e1f22] p-2 text-sm normal-case">
-            {guildId ? null : <option value=""><T source={"Select a server"} /></option>}
-            {servers.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
-          </select>
-        </label>
+        <label htmlFor="install-server" className="mt-4 mb-2 block text-xs font-semibold uppercase text-[#b5bac1]">
+          <T source={"Add to server"} /></label>
+        <ServerSelect id="install-server" value={chosen} servers={servers} disabled={!!guildId} onChange={setChosen} />
         <ul className="mt-4 space-y-2 text-sm">
           {["Use slash commands", "Send messages", "Read messages in the channels you pick"].map((item) => (
             <li key={item} className="flex gap-2"><Check className="size-4 text-[#23a55a]" />{t(item)}</li>
@@ -116,7 +135,6 @@ export function MockDiscordCamelInstall({ guildId }: { guildId: string }) {
 /** Mock mode only: Discord's "Add app" page for the user's own app, opened in a new tab. */
 export function MockDiscordAppInstall({ appId, name, guildId }: { appId: string; name: string; guildId?: string }) {
   const { t: translateMessage } = useMessageTranslation();
-  const { t } = useI18n();
   const [chosen, setChosen] = useState(guildId ?? GUILDS.find((guild) => guild.canManage)?.id ?? "");
   const [added, setAdded] = useState(false);
   const guild = GUILDS.find((candidate) => candidate.id === chosen);
@@ -131,9 +149,7 @@ export function MockDiscordAppInstall({ appId, name, guildId }: { appId: string;
           <>
             <h1 className="mt-4 text-lg font-semibold text-white"><T source={"Add"} /> {name}  <T source={"to a server"} /></h1>
             {guildId ? null : (
-              <select aria-label={t("Server")} value={chosen} onChange={(event) => setChosen(event.target.value)} className="mt-4 w-full rounded bg-[#1e1f22] p-2 text-sm">
-                {GUILDS.filter((candidate) => candidate.canManage).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
-              </select>
+              <div className="mt-4"><ServerSelect value={chosen} servers={GUILDS.filter((candidate) => candidate.canManage)} onChange={setChosen} /></div>
             )}
             <p className="mt-2 text-sm">{guild ? translateMessage("Server: {value1}", { value1: guild.name }) : ""}</p>
             <div className="mt-6 flex justify-end gap-2">

@@ -3,7 +3,9 @@ import { useState, type ReactNode } from "react";
 import type { LayoutComponent, LayoutMedia, OutgoingMessage } from "@/api";
 import { DiscordMarkdown } from "./discord-text";
 import { cn } from "@/lib/utils";
+import { Tip } from "@/components/ui/tooltip";
 import { ButtonView, ComponentsView, FilesView, type ComponentClick } from "./message-parts";
+import { VideoPlayer } from "./media-player";
 import { accent, attachedFile, galleryColumns, mediaSource, textLines } from "./layout";
 
 import {T, useI18n} from "@/i18n";
@@ -20,7 +22,8 @@ function Spoiler({ children, className }: { children: ReactNode; className?: str
   if (shown) return <div className={className}>{children}</div>;
   return (
     <button type="button" aria-label={t("Spoiler: show it")} onClick={() => setShown(true)} className={cn("relative block overflow-hidden text-left", className)}>
-      <div aria-hidden className="pointer-events-none blur-xl">{children}</div>
+      {/* Inert: a player's buttons under the blur take no Tab. */}
+      <div aria-hidden inert className="pointer-events-none blur-xl">{children}</div>
       <span className="absolute inset-0 grid place-items-center">
         <span className="rounded-full bg-black/70 px-3 py-1 text-xs font-semibold tracking-wide text-white"><T source={"SPOILER"} /></span>
       </span>
@@ -52,9 +55,10 @@ function Media({ media, files, className }: { media: LayoutMedia; files?: readon
   const body = !source ? (
     <div className={cn("grid place-items-center bg-dc-muted/15 p-2 text-center text-xs break-all text-dc-muted", className)}>{media.url.slice("attachment://".length)}</div>
   ) : source.video ? (
-    <video src={source.src} controls preload="none" aria-label={media.description ?? translateMessage("video")} className={cn("bg-black object-cover", className)} />
+    <VideoPlayer src={source.src} label={media.description ?? translateMessage("video")} className={className} />
   ) : (
-    <img src={source.src} alt={media.description ?? ""} title={media.description} className={cn("object-cover", className)} />
+    // Its description on hover, for the eye: a screen reader has it already as the picture's words.
+    <Tip text={media.description} describe={false}><img src={source.src} alt={media.description ?? ""} className={cn("object-cover", className)} /></Tip>
   );
   return <>{spoiled(media.spoiler, body)}</>;
 }

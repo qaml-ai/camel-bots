@@ -23,12 +23,40 @@ test("phone: Versions with a roll back to confirm, and Channels", async ({ page 
 
 test("phone: Settings, on Camel's app and on its own", async ({ page }) => {
   let panel = await open(page, "bot_mochi", "seeded", "Settings");
+  // A row's window is the whole screen, with a back arrow.
   await panel.getByRole("button", { name: "Pause, download or delete" }).tap();
-  await panel.getByLabel("Name", { exact: true }).fill("Mochi Two");
-  await expect(panel.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+  const more = page.getByRole("dialog", { name: "Pause, download or delete" });
+  await expect(more.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
   await noSideScroll(page);
+  await more.getByRole("button", { name: "Close window" }).tap();
+  await expect(more).toHaveCount(0);
+  // The name's bar fits one line: its short words and "Save".
+  await panel.getByLabel("Name", { exact: true }).fill("Mochi Two");
+  const bar = panel.locator(".dash-save-bar");
+  await expect(bar.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+  await expect(bar.getByText("Unsaved changes.", { exact: true })).toBeVisible();
+  const lines = await bar.evaluate((element) => {
+    const text = element.querySelector(".dash-save-text")!.getBoundingClientRect();
+    const acts = element.querySelector(".dash-save-acts")!.getBoundingClientRect();
+    return acts.top < text.bottom;
+  });
+  expect(lines).toBe(true);
+  await noSideScroll(page);
+  // The Look in Discord window: its server list never runs off the screen.
+  await panel.getByRole("button", { name: "Reset", exact: true }).tap();
+  await panel.getByRole("button", { name: "Look in Discord", exact: true }).tap();
+  const look = page.getByRole("dialog", { name: "Look in Discord" });
+  await expect(look.getByRole("listitem").first()).toBeVisible();
+  expect(await look.locator(".dash-window-body").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await look.getByRole("button", { name: "Close window" }).tap();
   panel = await open(page, "bot_juniper", "apps", "Settings");
   await panel.getByRole("button", { name: "More profile options" }).tap();
+  const profile = page.getByRole("dialog", { name: "More profile options" });
+  await profile.getByLabel("About me").fill("I welcome people.");
+  await expect(profile.locator(".dash-save-bar").getByRole("button", { name: "Save", exact: true })).toBeVisible();
+  await noSideScroll(page);
+  await profile.locator(".dash-save-bar").getByRole("button", { name: "Reset", exact: true }).tap();
+  await profile.getByRole("button", { name: "Close window" }).tap();
   await expect(panel.getByRole("button", { name: "Turn it on" })).toBeVisible();
   await noSideScroll(page);
   await panel.getByRole("button", { name: "More for Juniper" }).tap();

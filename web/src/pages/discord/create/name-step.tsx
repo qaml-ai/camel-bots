@@ -5,6 +5,7 @@ import { useCamelBot } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { AboutMeLines } from "@/components/discord/made-with";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
+import { Checkbox } from "@/components/discord/controls";
 import { PicturePicker } from "@/components/discord/picture-picker";
 import { Input } from "@/components/ui/input";
 import { isKnownName, type EmojiPicture, type KindInfo } from "@/lib/create-flow";
@@ -119,17 +120,23 @@ export function NameStep({ me, name, onName, emoji, color, onEmoji, picture, onP
         />
       </div>
       <div className="grid rounded-lg border border-input text-sm">
-        <label className="flex items-start gap-2.5 px-3 py-2.5">
-          <input type="checkbox" checked={look} onChange={(event) => onLook(event.target.checked)} className="mt-0.5 size-4 accent-brand" />
-          <span className="grid gap-0.5">
-            <span className="font-semibold text-dc-strong"><T source={"Use this name and picture in Discord"} /></span>
-            <span className="text-[13px] text-muted-foreground">
-               <T source={"In its servers, camelBot replies as"} /> {slugName(shown) || translateMessage("your bot")}<T source={", with its picture."} /></span>
-          </span>
-        </label>
-        {/* A banner and an About me are part of that look: without it, camelBot's own show. */}
+        {/* Both lines are its words, so both name it, as they always have. */}
+        <Checkbox
+          className="px-3 py-2.5"
+          checked={look}
+          onCheckedChange={(checked) => onLook(checked)}
+          label={
+            <span className="grid gap-0.5">
+              <span className="font-semibold text-dc-strong"><T source={"Use this name and picture in Discord"} /></span>
+              <span className="text-[13px] text-muted-foreground">
+                 <T source={"In its servers, camelBot replies as"} /> {slugName(shown) || translateMessage("your bot")}<T source={", with its picture."} /></span>
+            </span>
+          }
+        />
+        {/* A banner and an About me are part of that look: without it, camelBot's own show. Lined up with the words
+            above: the row's 12px, the box (--dc-box: 24px on a touch screen) and its 8px. */}
         {look ? (
-          <div className="grid gap-3 border-t border-input py-3 pr-3 pl-[38px]">
+          <div className="grid gap-3 border-t border-input py-3 pr-3 pl-[calc(12px+var(--dc-box)+8px)]">
             <LookFields
               banner={banner ?? null}
               onBanner={(value) => onBanner(value ?? undefined)}

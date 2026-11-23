@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, ChevronRight, Search, X } from "lucide-react";
-import { useDeferredValue, useId, useRef, useState, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
+import { useDeferredValue, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot } from "@/api";
 import type { PublicLink, PublicServer } from "@/api/types";
@@ -13,7 +13,7 @@ import { GuildIcon } from "@/pages/bot/add/pickers";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Switch } from "@/components/ui/switch";
+import { Checkbox, SearchField, Switch } from "@/components/discord/controls";
 import { ago } from "@/lib/time";
 import { whole } from "@/lib/usage";
 import { cn } from "@/lib/utils";
@@ -125,7 +125,8 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
   return (
     <>
       <div className="grid gap-3 rounded-[8px] bg-dc-field/60 px-3 py-3">
-        <div className="flex items-center gap-4">
+        {/* The switch on its title's line, as Discord's settings rows (the words under it may wrap). */}
+        <div className="flex items-start gap-4">
           <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
             <label htmlFor={switchId} className="font-semibold text-dc-strong">{t("Anyone can add {name}", { name: bot.name })}</label>
             <span className="text-[13px] text-muted-foreground">
@@ -136,9 +137,10 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
           {owner ? (
             <Switch
               id={switchId}
+              // On the title's 20px line: 2px up (the dashboard's switch keeps its own margin).
+              className="relative -top-0.5"
               checked={found.on}
               disabled={turn.isPending}
-              className="data-[state=checked]:bg-brand"
               onCheckedChange={(next) => setAsking(next ? "on" : "off")}
             />
           ) : null}
@@ -225,34 +227,40 @@ function TurnOnDialog({ name, open, busy, onConfirm, onClose }: { name: string; 
   );
 }
 
-/** Turning it off: the link stops; with other servers, whether it leaves them too (it stays, unless ticked). */
+/**
+ * Turning it off: the link stops; with other servers, whether it leaves them too (it stays, unless ticked). The words
+ * and the button say what the tick does. The box starts unticked each time it opens.
+ */
 function TurnOffDialog({ name, servers, open, busy, onConfirm, onClose }: { name: string; servers: number; open: boolean; busy: boolean; onConfirm: (remove: boolean) => void; onClose: () => void }) {
   const { t, locale } = useI18n();
   const [remove, setRemove] = useState(false);
-  const boxId = useId();
+  // Closed (done, or called off): the box is unticked for next time.
+  useEffect(() => { if (!open) setRemove(false); }, [open]);
+  const leaving = remove && servers > 0;
   return (
-    <AlertDialog open={open} onOpenChange={(next) => { if (!next && !busy) { setRemove(false); onClose(); } }}>
+    <AlertDialog open={open} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
       <AlertDialogContent className={cn(modalContent(false), "data-[size=default]:sm:max-w-[440px]")}>
         <div className="grid gap-3 px-6 pt-[22px] pb-6 max-sm:px-4 max-sm:pt-5 max-sm:pb-5">
           <AlertDialogTitle className="text-xl leading-tight font-semibold text-dc-strong">{t("Turn off {name}'s link?", { name })}</AlertDialogTitle>
           <AlertDialogDescription className="text-base leading-[22px] text-dc-text">
             {servers === 0 ? t("The link stops working now.")
+              : leaving ? servers === 1 ? t("The link stops working now, and {name} leaves the other server.", { name })
+                : t("The link stops working now, and {name} leaves the {count} other servers.", { name, count: whole(servers, locale) })
               : servers === 1 ? t("The link stops working now. The other server keeps {name}.", { name })
               : t("The link stops working now. The {count} other servers keep {name}.", { name, count: whole(servers, locale) })}
           </AlertDialogDescription>
           {servers > 0 ? (
-            <label htmlFor={boxId} className="flex cursor-pointer items-start gap-2.5 rounded-sm text-base leading-[22px] text-dc-text has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring">
-              <input id={boxId} type="checkbox" checked={remove} onChange={(event) => setRemove(event.target.checked)} className="peer sr-only" />
-              <span aria-hidden className={cn("mt-px grid size-5 flex-none place-items-center rounded-[4px] border-2", remove ? "border-brand bg-brand" : "border-muted-foreground")}>
-                {remove ? <Check className="size-3.5 text-white" strokeWidth={3} /> : null}
-              </span>
-              <span>{servers === 1 ? t("Also take it out of that server") : t("Also take it out of those servers")}</span>
-            </label>
+            <Checkbox
+              className="text-base leading-[22px] text-dc-text"
+              label={servers === 1 ? t("Also take it out of that server") : t("Also take it out of those servers")}
+              checked={remove}
+              onCheckedChange={setRemove}
+            />
           ) : null}
         </div>
         <div className={modalFooter}>
           <AlertDialogCancel variant="text-link" disabled={busy}>{t("Cancel")}</AlertDialogCancel>
-          <Button type="button" variant="danger" className="min-w-24" disabled={busy} onClick={() => onConfirm(remove)}>{t("Turn off")}</Button>
+          <Button type="button" variant="danger" className="min-w-24" disabled={busy} onClick={() => onConfirm(leaving)}>{leaving ? t("Turn off and remove") : t("Turn off")}</Button>
         </div>
       </AlertDialogContent>
     </AlertDialog>
@@ -289,7 +297,7 @@ function OtherServersDialog({ bot, open, onClose, onRemoved }: { bot: Pick<Bot, 
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const [query, setQuery] = useState("");
-  const searchRef = useRef<HTMLInputElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const q = useDeferredValue(query.trim());
   const [removing, setRemoving] = useState<PublicServer | null>(null);
   const servers = useInfiniteQuery({
@@ -323,9 +331,9 @@ function OtherServersDialog({ bot, open, onClose, onRemoved }: { bot: Pick<Bot, 
           className={cn(modalContent(true), "sm:max-w-[520px]")}
           onOpenAutoFocus={(event) => {
             // With a mouse, straight into the search; on a phone, nothing, so its keyboard doesn't open.
-            if (!searchRef.current || !window.matchMedia("(pointer: fine)").matches) return;
+            if (!search.current || !window.matchMedia("(pointer: fine)").matches) return;
             event.preventDefault();
-            searchRef.current.focus();
+            search.current.focus();
           }}
         >
           <div className={modalHead}>
@@ -335,24 +343,7 @@ function OtherServersDialog({ bot, open, onClose, onRemoved }: { bot: Pick<Bot, 
           {/* Above the list, so it stays while the list scrolls. */}
           {searchable ? (
             <div className="flex-none px-6 pt-4 max-sm:px-4">
-              <div className="flex h-10 items-center gap-2 rounded-[8px] border border-input bg-dc-field px-3 has-[input:focus]:border-ring">
-                <Search aria-hidden className="size-4 flex-none text-muted-foreground" />
-                <input
-                  ref={searchRef}
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t("Search servers")}
-                  aria-label={t("Search servers")}
-                  className="h-full min-w-0 flex-1 bg-transparent text-sm text-dc-strong outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:appearance-none"
-                />
-                {query ? (
-                  <button type="button" onClick={() => { setQuery(""); searchRef.current?.focus(); }} className="grid size-6 flex-none place-items-center rounded-sm text-dc-subtle hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                    <X aria-hidden className="size-4" />
-                    <span className="sr-only">{t("Clear search")}</span>
-                  </button>
-                ) : null}
-              </div>
+              <SearchField ref={search} value={query} onChange={setQuery} placeholder={t("Search servers")} aria-label={t("Search servers")} />
             </div>
           ) : null}
           <div className={cn(modalBody, "gap-3")}>

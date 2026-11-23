@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { PreviewFile } from "@/api";
 import { errorText } from "@/api/queries";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 import { useI18n } from "@/i18n";
@@ -96,7 +97,7 @@ export function StagedFiles({ staged, onRemove }: { staged: readonly Staged<unkn
       {staged.map((entry) => (
         <li key={entry.key} className={cn("flex max-w-[240px] items-center gap-1.5 rounded-md border bg-dc-embed py-1 pr-1 pl-2 text-xs", entry.failed ? "border-destructive/60" : "border-input")}>
           {entry.file ? <Paperclip aria-hidden className="size-3.5 shrink-0 text-dc-muted" /> : entry.failed ? null : <LoaderCircle aria-label={t("Uploading")} className="size-3.5 shrink-0 animate-spin text-dc-muted" />}
-          <span className="truncate text-dc-text" title={entry.failed ?? entry.name}>{entry.name}</span>
+          <Tip text={entry.failed ?? entry.name} cut={!entry.failed} describe={false}><span className="truncate text-dc-text">{entry.name}</span></Tip>
           {entry.failed ? <span className="sr-only">{entry.failed}</span> : null}
           <button type="button" aria-label={translateMessage("Remove {value1}", { value1: entry.name })} onClick={() => onRemove(entry.key)} className="grid size-5 shrink-0 place-items-center rounded text-dc-muted hover:bg-white/10 hover:text-dc-text">
             <X className="size-3.5" />

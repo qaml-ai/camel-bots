@@ -114,19 +114,36 @@ test("a danger button confirms first, then calls the method and the table refetc
   await page.getByRole("button", { name: "Reset this week" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("Clear every score in this server?");
-  // The window is Discord's: 400px wide, its two buttons one width, the keyboard on Go back.
+  // The window is Discord's: 400px wide, its two buttons at its right end at their own widths (96px at least, as
+  // Discord's footers have them), 8px apart, the one that acts on the right; the keyboard on Go back.
   const cancel = dialog.getByRole("button", { name: "Go back" });
   await expect(cancel).toBeFocused();
   // Its width as laid out: the window is still growing in as this reads it.
   const width = (control: Locator) => control.evaluate((el: HTMLElement) => el.offsetWidth);
   expect(await width(dialog)).toBe(400);
-  // 24px of padding inside its 1px border, and 8px between the two: 171px each.
-  expect(await width(cancel)).toBe(171);
-  expect(await width(dialog.getByRole("button", { name: "Reset this week" }))).toBe(171);
+  // Where a button lies in the window (inside its 1px edge), and its own width: as wide as its words, 96px at least.
+  const place = (control: Locator) => control.evaluate((el: HTMLElement) => {
+    const at = { left: el.offsetLeft, right: el.offsetLeft + el.offsetWidth, top: el.offsetTop, width: el.offsetWidth };
+    const was = el.style.width;
+    el.style.width = "max-content";
+    const own = el.offsetWidth;
+    el.style.width = was;
+    return { ...at, own };
+  });
+  const back = await place(cancel), act = await place(dialog.getByRole("button", { name: "Reset this week" }));
+  // 24px of padding inside its 1px edge (398px across inside it): the action ends 24px from that edge, Go back 8px
+  // before it on the same line, neither stretched.
+  expect(act.right).toBe(398 - 24);
+  expect(act.left - back.right).toBe(8);
+  expect(back.top).toBe(act.top);
+  expect(back.width).toBe(back.own);
+  expect(act.width).toBe(act.own);
+  expect(back.width).toBeGreaterThanOrEqual(96);
   await cancel.click();
   await expect(dialog).toHaveCount(0);
-  // The cross at its top right does what Go back does. A 32px box to press with a 16px drawing in it (the cross itself
-  // is 15px across), its middle 29px from the window's top and right edges.
+  // The cross at its top right does what Go back does. A 32px box to press with an 18px drawing in it (the app's one
+  // close cross), its middle 29px from the window's right edge (28px inside its 1px edge) and on the title's first
+  // line, 37px from its top (24px of padding and half the title's 24px line, inside its 1px edge).
   await page.getByRole("button", { name: "Reset this week" }).click();
   const cross = dialog.getByRole("button", { name: "Close window", exact: true });
   expect(await cross.evaluate((el: HTMLElement) => {
@@ -135,7 +152,7 @@ test("a danger button confirms first, then calls the method and the table refetc
     const scale = win.width / (el.closest(".dash-modal") as HTMLElement).offsetWidth;
     const round = (px: number) => Math.round((px / scale) * 2) / 2;
     return [el.offsetWidth, el.offsetHeight, round(mark.width), round(win.right - (box.left + box.width / 2)), round(box.top + box.height / 2 - win.top)];
-  })).toEqual([32, 32, 16, 29, 29]);
+  })).toEqual([32, 32, 18, 29, 37]);
   await cross.click();
   await expect(dialog).toHaveCount(0);
   await page.getByRole("tab", { name: "This week" }).click();
@@ -420,7 +437,8 @@ test("a narrow page: a Settings field the keyboard brings into view stops above 
   await open(page);
   await page.getByRole("tab", { name: "Manage" }).click();
   await page.getByRole("switch").first().click();
-  await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeVisible();
+  // Narrow, the bar's button says "Save".
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
   // Down every field of Settings with Tab: none of them is left under the bar.
   let fields = 0;
   for (let step = 0; step < 16; step++) {
@@ -538,17 +556,19 @@ test("the unsaved bar never cuts its words: where one line has no room, its butt
     await page.getByRole("switch").first().click();
     await expect(page.locator(".dash-save-bar")).toBeVisible();
   };
-  // English on a phone: the short sentence and both buttons share one line, as tall as the buttons.
+  // English on a phone: the short words ("Unsaved changes.", "Save") and both buttons share one line, as tall as the
+  // buttons.
   await open(page);
   await change();
   await expect(page.getByText("Unsaved changes.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
   expect(await drawn()).toEqual({ whole: true, under: false, fromRight: 0, sentence: 40, buttons: [40, 40], bar: 52 });
   // French, whose words are the longest: no room for one line, so the buttons go under the sentence, packed right, at
   // their own size. The sentence is shorter than the bar and stays on one line.
   await open(page, "&lang=fr");
   await change();
   await expect(page.getByText("Modifications non enregistrées.", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Enregistrer les modifications", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Enregistrer", exact: true })).toBeVisible();
   expect(await drawn()).toMatchObject({ whole: true, under: true, fromRight: 0, sentence: 40, buttons: [40, 40] });
 });
 

@@ -8,10 +8,9 @@ import { newNameRefusal } from "@shared/known-names";
 import { api, ApiError, type AppPatch, type Bot, type DiscordApp, type Me } from "@/api";
 import { errorText, keys, storeApp, useApps, useBots } from "@/api/queries";
 import { CamelMark } from "@/components/discord/camel-mark";
-import { keyboardOnly } from "@/components/discord/rail";
 import { useGetHelp } from "@/components/discord/use-get-help";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { keyboardOnly, Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   appName,
   appNameProblem,
@@ -48,7 +47,8 @@ import { DescribeStep } from "./describe-step";
 import { NameStep } from "./name-step";
 import { OwnNameStep, type TooSoon } from "./own-name-step";
 
-import { LanguagePicker, T, useI18n } from "@/i18n";
+import { T, useI18n } from "@/i18n";
+import { LanguagePicker } from "@/i18n/language-picker";
 
 /**
  * Making a bot in the Discord-style UI (docs/discord-ui.md): one stepped flow for brand-new users and for +, with
@@ -278,15 +278,17 @@ export function CreateFlow({ me }: { me: Me }) {
         </div>
         <Dots steps={steps} at={at} onPick={(to) => go(to)} />
         <div className="flex min-w-0 items-center justify-end gap-2">
-          <LanguagePicker className="[&_span]:sr-only [&_select]:max-w-28" />
+          <LanguagePicker compact />
           {/* Where the rail isn't beside the flow: before the first bot, and on phones (it steps aside there). */}
           <GetHelp className={brandNew ? undefined : "md:hidden"} />
           {brandNew ? null : (
-            <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground">
-              <Link to="/" aria-label={t("Close")} title={t("Close")}>
-                <X className="size-5" />
-              </Link>
-            </Button>
+            <Tip text={t("Close")} side="bottom" describe={false}>
+              <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-foreground">
+                <Link to="/" aria-label={t("Close")}>
+                  <X className="size-5" />
+                </Link>
+              </Button>
+            </Tip>
           )}
         </div>
       </header>
@@ -432,19 +434,22 @@ function Dots({ steps, at, onPick }: { steps: FlowStep[]; at: number; onPick: (s
       <ol className="flex items-center gap-2">
         {steps.map((step, index) => (
           <li key={step} className="flex">
-            <button
-              type="button"
-              disabled={index >= at}
-              aria-current={index === at ? "step" : undefined}
-              aria-label={t(index < at ? "Step {number}: {label}, go back" : "Step {number}: {label}", { number: index + 1, label: t(STEP_LABEL[step]) })}
-              title={index < at ? t("Back to: {label}", { label: t(STEP_LABEL[step]) }) : undefined}
-              onClick={() => onPick(step)}
-              className={cn(
-                "relative h-2 w-2 animate-in rounded-full bg-[#3a3b42] transition-[width,background-color,box-shadow] duration-250 zoom-in before:absolute before:-inset-x-1 before:-inset-y-2 before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default",
-                index === at && "w-6 bg-brand",
-                index < at && "bg-[#9096a8] hover:bg-dc-strong hover:shadow-[0_0_0_4px_rgb(255_255_255/0.08)]",
-              )}
-            />
+            {/* The tip is there for every dot, saying something only on a done one, so a dot never remounts (and
+                zooms in again) as its step is done. */}
+            <Tip text={index < at ? t("Back to: {label}", { label: t(STEP_LABEL[step]) }) : null} side="bottom" describe={false}>
+              <button
+                type="button"
+                disabled={index >= at}
+                aria-current={index === at ? "step" : undefined}
+                aria-label={t(index < at ? "Step {number}: {label}, go back" : "Step {number}: {label}", { number: index + 1, label: t(STEP_LABEL[step]) })}
+                onClick={() => onPick(step)}
+                className={cn(
+                  "relative h-2 w-2 animate-in rounded-full bg-[#3a3b42] transition-[width,background-color,box-shadow] duration-250 zoom-in before:absolute before:-inset-x-1 before:-inset-y-2 before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default",
+                  index === at && "w-6 bg-brand",
+                  index < at && "bg-[#9096a8] hover:bg-dc-strong hover:shadow-[0_0_0_4px_rgb(255_255_255/0.08)]",
+                )}
+              />
+            </Tip>
           </li>
         ))}
       </ol>

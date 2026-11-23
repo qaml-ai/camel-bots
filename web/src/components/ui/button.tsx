@@ -28,7 +28,8 @@ const buttonVariants = cva(
         green: `bg-dc-green hover:bg-dc-green-hover ${discordFilled}`,
         // White on Discord's grey; the theme's own text on the light theme's pale grey.
         grey: `bg-secondary hover:bg-dc-grey-hover ${discordFilled} text-secondary-foreground`,
-        danger: `bg-destructive hover:bg-dc-red-hover ${discordFilled}`,
+        // Discord's own red in every theme (the light and dark themes' destructive is a softer one).
+        danger: `bg-[#da373c] hover:bg-dc-red-hover ${discordFilled}`,
         "text-link":
           "text-foreground underline-offset-4 hover:underline disabled:text-dc-faint disabled:opacity-100",
       },

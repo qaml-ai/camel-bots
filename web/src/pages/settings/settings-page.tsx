@@ -1,7 +1,7 @@
-import { Link, linkOptions, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import { Link, linkOptions, useBlocker, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { Bell, ChevronRight, Coins, ExternalLink, Languages, LifeBuoy, LogOut, Server, UserRound, X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ComponentType, type MouseEvent, type ReactNode } from "react";
 import type { Me } from "@/api";
 import { noDiscordSignIn, useDiscordSignIn } from "@/api/queries";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
@@ -12,6 +12,7 @@ import { PRIVACY_URL, TERMS_URL } from "@/lib/legal";
 import { cn } from "@/lib/utils";
 import { CreditsPage } from "@/pages/credits";
 import { focusSignInNext } from "@/pages/discord/signed-out";
+import { UnsavedGuarded, useUnsavedGuard } from "@/pages/discord/bot/page/unsaved-guard";
 import { AccountSection, LanguageSection, NotificationsSection } from "./sections";
 import { PhoneHeader } from "./phone-header";
 import { ServersSection } from "./servers-section";
@@ -86,7 +87,9 @@ function useWide() {
  * Settings (docs/discord-ui.md), over the page they were on: the sections on the left and the open one on the right,
  * with Close (Escape, or a click beside it) back to where they were. From 1024px wide a large panel, narrower full
  * screen. On a phone /settings is the list and each section is a screen of its own with a back arrow. `section`: none
- * is My account on a wide screen.
+ * is My account on a wide screen. With unsaved changes in a section (a bot's settings for a server), closing it, going
+ * to another section or the browser's back is held back as Discord's own settings do: the unsaved changes bar turns
+ * red and shakes, and nothing moves until Save or Reset.
  */
 export function SettingsPage({ me, section }: { me: Me; section: SettingsSection | undefined }) {
   const { t } = useI18n();
@@ -100,14 +103,33 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
   const fromList = useRouterState({ select: (state) => state.location.state.fromList === true });
   // What had the focus as it opened, where it goes back to. The account menu's item is gone by then: its button instead.
   const [opener] = useState(() => document.activeElement);
+  // What the sections have unsaved (their Settings blocks report it). While something is, a press that would throw it
+  // away is held back and the bar shakes (page/unsaved-guard.tsx).
+  const guard = useUnsavedGuard();
+  const leave = (go: () => void) => guard.leave(go);
+  /** For a link to another section: held back while something is unsaved. */
+  const leaveTo = (event: MouseEvent) => {
+    if (!guard.unsaved()) return;
+    event.preventDefault();
+    guard.ask();
+  };
+  // Any other way out while something is unsaved (the browser's back, a link behind it), and a reload, the browser's way.
+  useBlocker({
+    shouldBlockFn: useCallback(() => {
+      if (!guard.unsaved()) return false;
+      guard.ask();
+      return true;
+    }, [guard]),
+    enableBeforeUnload: useCallback(() => guard.unsaved(), [guard]),
+  });
 
   // Back to the page they opened it from, or camel-builder when they came straight here (a link in a DM), in its place:
   // Back from there doesn't open Settings again.
-  const close = () => {
+  const close = () => leave(() => {
     const index = (window.history.state as { __TSR_index?: number } | null)?.__TSR_index ?? 0;
     if (index > 0) router.history.back();
     else void navigate({ to: "/", replace: true });
-  };
+  });
 
   const title = open ? groups.flatMap((group) => group.items).find((item) => item.section === open)?.label : t("Settings");
 
@@ -135,7 +157,7 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
         >
           {/* A wide screen: the sections down the left. */}
           <aside className="w-[248px] flex-none overflow-y-auto bg-card [scrollbar-width:thin] max-md:hidden">
-            <Sidebar groups={groups} open={open} />
+            <Sidebar groups={groups} open={open} onLeave={leaveTo} />
           </aside>
           {/* A phone without a section: the list. */}
           {!open ? (
@@ -148,13 +170,15 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
               <PhoneHeader
                 title={title ?? ""}
                 back={t("Back to settings")}
-                onBack={() => (fromList ? router.history.back() : void navigate({ ...settingsLink(undefined), replace: true }))}
+                onBack={() => leave(() => (fromList ? router.history.back() : void navigate({ ...settingsLink(undefined), replace: true })))}
                 className="md:hidden"
               />
               {/* The title, the sidebar's first heading and the close share one line, 42px down (the close's middle). */}
               <main className="w-full max-w-[740px] min-w-0 flex-1 px-10 pt-6 pb-20 max-md:px-4 max-md:pt-4 max-md:pb-10">
                 <h1 className="mb-3 text-xl leading-9 font-semibold text-dc-strong max-md:hidden">{title}</h1>
-                <Section section={open} me={me} />
+                <UnsavedGuarded guard={guard}>
+                  <Section section={open} me={me} />
+                </UnsavedGuarded>
               </main>
               {/* In the corner, in a column of its own: the section never runs under it. */}
               <div className="sticky top-0 ml-auto flex-none pt-6 pr-6 pl-2 max-md:hidden">
@@ -209,7 +233,7 @@ const itemClass = (selected: boolean) =>
     selected ? "bg-accent text-dc-strong" : "text-muted-foreground hover:bg-white/5 hover:text-dc-text",
   );
 
-function Sidebar({ groups, open }: { groups: { title: string; items: Item[] }[]; open: SettingsSection | undefined }) {
+function Sidebar({ groups, open, onLeave }: { groups: { title: string; items: Item[] }[]; open: SettingsSection | undefined; onLeave: (event: MouseEvent) => void }) {
   const { t } = useI18n();
   const signOut = useSignOut();
   return (
@@ -223,6 +247,7 @@ function Sidebar({ groups, open }: { groups: { title: string; items: Item[] }[];
               {...settingsLink(item.section)}
               replace
               aria-current={item.section === open ? "page" : undefined}
+              onClick={item.section === open ? undefined : onLeave}
               className={itemClass(item.section === open)}
             >
               {item.label}

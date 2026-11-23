@@ -7,7 +7,7 @@ import { pageErrorOf, type BotPageSummary, type BotPageView, type PageAs, type P
 import { errorText, keys, usePreviewServer } from "@/api/queries";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { keyboardOnly, Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "@/i18n";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
@@ -298,7 +298,7 @@ export function SideSwitch({ channel, side, unseen, onSide }: { channel: string;
     // The button is the tap area (taller on phones); the pill inside it is what shows, so the keyboard's ring goes around the pill.
     return (
       <Tooltip open={tip === value} onOpenChange={(open) => setTip(open && cut(value) ? value : null)}>
-        <TooltipTrigger asChild>
+        <TooltipTrigger asChild onFocus={keyboardOnly}>
           <button type="button" aria-current={on ? "page" : undefined} onClick={() => onSide(value)} className={cn("group/face flex h-7 items-center rounded-lg outline-none max-[900px]:h-10", on ? LAST : FIRST, value === "channel" ? "-ml-0.5" : "-ml-1 max-[900px]:ml-0")}>
             <span
               className={cn(
@@ -340,12 +340,9 @@ export function FullSize({ bot, page, as }: { bot: string; page: string | null; 
   const icon = <Maximize2 aria-hidden className="size-5" />;
   if (!page) return <span role="link" aria-disabled="true" aria-label={t("Open full size")} className={cn(look, "opacity-45")}>{icon}</span>;
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Link to="/bots/$botId/dashboard" params={{ botId: bot }} search={{ preview: true, page, ...(as !== "owner" ? { as } : {}) }} aria-label={t("Open full size")} className={cn(look, "hover:bg-white/5 hover:text-dc-strong", ring)}>{icon}</Link>
-      </TooltipTrigger>
-      <TooltipContent>{t("Open full size")}</TooltipContent>
-    </Tooltip>
+    <Tip text={t("Open full size")}>
+      <Link to="/bots/$botId/dashboard" params={{ botId: bot }} search={{ preview: true, page, ...(as !== "owner" ? { as } : {}) }} aria-label={t("Open full size")} className={cn(look, "hover:bg-white/5 hover:text-dc-strong", ring)}>{icon}</Link>
+    </Tip>
   );
 }
 
@@ -640,11 +637,13 @@ function BotPages({ bot, pages, working, onOpen }: { bot: string; pages: readonl
   return (
     <>
       {titled.slice(0, MOST_BUTTONS).map(({ page, title }) => (
-        // A long title never makes the chat scroll sideways: the button shrinks and its words are cut, whole in `title`.
-        <Button key={`${bot}:${page}`} type="button" variant="grey" size="sm" title={title} className="max-w-full min-w-0 shrink has-[>svg]:pr-3 has-[>svg]:pl-2.5 [&_svg]:text-dc-subtle" onClick={() => onOpen(bot, page)}>
-          <LayoutDashboard aria-hidden />
-          <span className="min-w-0 truncate">{t("Open {page}", { page: title })}</span>
-        </Button>
+        // A long title never makes the chat scroll sideways: the button shrinks and its words are cut, whole in its tip.
+        <Tip key={`${bot}:${page}`} text={title} cut>
+          <Button type="button" variant="grey" size="sm" className="max-w-full min-w-0 shrink has-[>svg]:pr-3 has-[>svg]:pl-2.5 [&_svg]:text-dc-subtle" onClick={() => onOpen(bot, page)}>
+            <LayoutDashboard aria-hidden />
+            <span className="min-w-0 truncate">{t("Open {page}", { page: title })}</span>
+          </Button>
+        </Tip>
       ))}
     </>
   );

@@ -3,6 +3,7 @@ import { ImagePlus } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { errorText } from "@/api/queries";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { freePictures, PICTURE_PALETTE, pictureKey, type EmojiPicture } from "@/lib/create-flow";
 import { profileImage } from "@/lib/look";
 import { cn } from "@/lib/utils";
@@ -120,26 +121,28 @@ export function PicturePicker({ label, value, onEmoji, upload, onUpload, current
               {PICTURE_PALETTE.map(({ color, name }) => {
                 const taken = color !== value.color && used.includes(pictureKey(value.emoji, color));
                 return (
-                  <label key={color} className="relative" title={taken ? translateMessage("Another of your bots has this picture") : name}>
-                    <input
-                      type="radio"
-                      name={`${id}-color`}
-                      className="peer sr-only"
-                      aria-label={taken ? translateMessage("{value1}: another of your bots has this picture", { value1: name }) : name}
-                      checked={value.color === color}
-                      disabled={taken}
-                      onChange={() => onEmoji({ emoji: value.emoji, color })}
-                    />
-                    {/* A light ring, so every dot shows on the dark page (Grey too); one another bot has is struck
-                        through, not faded to near black, so it never reads as an empty slot. */}
-                    <span
-                      aria-hidden
-                      className="relative block size-6 cursor-pointer overflow-hidden rounded-full shadow-[inset_0_0_0_1.5px_rgb(255_255_255/0.45)] outline-2 outline-offset-2 outline-transparent transition-transform peer-checked:outline-white peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed hover:-translate-y-px peer-disabled:hover:translate-y-0"
-                      style={{ background: color }}
-                    >
-                      {taken ? <span className="absolute top-1/2 left-1/2 h-[2px] w-8 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-white/85" /> : null}
-                    </span>
-                  </label>
+                  <Tip key={color} text={taken ? translateMessage("Another of your bots has this picture") : name} describe={false}>
+                    <label className="relative">
+                      <input
+                        type="radio"
+                        name={`${id}-color`}
+                        className="peer sr-only"
+                        aria-label={taken ? translateMessage("{value1}: another of your bots has this picture", { value1: name }) : name}
+                        checked={value.color === color}
+                        disabled={taken}
+                        onChange={() => onEmoji({ emoji: value.emoji, color })}
+                      />
+                      {/* A light ring, so every dot shows on the dark page (Grey too); one another bot has is struck
+                          through, not faded to near black, so it never reads as an empty slot. */}
+                      <span
+                        aria-hidden
+                        className="relative block size-6 cursor-pointer overflow-hidden rounded-full shadow-[inset_0_0_0_1.5px_rgb(255_255_255/0.45)] outline-2 outline-offset-2 outline-transparent transition-transform peer-checked:outline-white peer-focus-visible:outline-ring peer-disabled:cursor-not-allowed hover:-translate-y-px peer-disabled:hover:translate-y-0"
+                        style={{ background: color }}
+                      >
+                        {taken ? <span className="absolute top-1/2 left-1/2 h-[2px] w-8 -translate-x-1/2 -translate-y-1/2 -rotate-45 bg-white/85" /> : null}
+                      </span>
+                    </label>
+                  </Tip>
                 );
               })}
             </div>

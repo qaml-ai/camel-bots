@@ -7,6 +7,7 @@ import { usePageHost, type ServerEmojiList } from "./host";
 import { useAvatar } from "./avatar-queue";
 import { imageUrl } from "./format";
 import { fieldFirst } from "./room";
+import { Tip } from "./tip";
 
 /**
  * An emoji (kit 4, `<Field type="emoji">`), Discord's emoji picker in a popover from a field: a search box, the
@@ -274,9 +275,11 @@ function EmojiPicker({ value, server, required, onPick }: { value: string; serve
         aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeId}
         value={query} onChange={event => { setQuery(event.target.value); setActive(event.target.value.trim() ? 0 : -1); }} onKeyDown={keys} />
       {!typed && sections.length > 1 ? <div className="dash-emoji-tabs" role="toolbar" aria-label={t("Categories")}>
-        {sections.map(section => <button key={section.id} type="button" className="dash-emoji-tab dash-focus" aria-label={section.label} title={section.label} onClick={() => jump(section.id)}>
-          {section.server ? <ServerMark server={section.server} /> : <section.icon aria-hidden="true" />}
-        </button>)}
+        {sections.map(section => <Tip key={section.id} text={() => ({ main: section.label })}>
+          <button type="button" className="dash-emoji-tab dash-focus" aria-label={section.label} onClick={() => jump(section.id)}>
+            {section.server ? <ServerMark server={section.server} /> : <section.icon aria-hidden="true" />}
+          </button>
+        </Tip>)}
       </div> : null}
     </div>
     <div ref={grid} id={listId} role="listbox" tabIndex={-1} className="dash-emoji-grid" aria-label={t("Emojis")} aria-activedescendant={activeId} onKeyDown={keys}

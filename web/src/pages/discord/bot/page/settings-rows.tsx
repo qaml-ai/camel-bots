@@ -5,7 +5,8 @@ import { api } from "@/api";
 import { ApiError } from "@/api/types";
 import { errorText, keys } from "@/api/queries";
 import { useI18n } from "@/i18n";
-import { COMMON_TIME_ZONES, CONFIG_LIMITS, canonicalTimeZone, formatDuration, isPickerField, parseDuration, type BotConfigView, type ConfigOption, type ConfigPatch, type ConfigValue } from "@shared/bot-config";
+import { CONFIG_LIMITS, TIME_ZONE_OPTIONS, canonicalTimeZone, formatDuration, isPickerField, parseDuration, type BotConfigView, type ConfigOption, type ConfigPatch, type ConfigValue } from "@shared/bot-config";
+import { Combobox } from "@/components/discord/controls";
 import { editOf, type ConfigEdit } from "../config-pickers";
 import { usePickerTargets, type PickerTargets } from "../config-picker-fields";
 import { ConfirmWindow } from "./actions";
@@ -18,7 +19,7 @@ import { UnsavedBar } from "./unsaved-bar";
 /**
  * The dashboard's Settings (the Settings board): cards of rows, a row's words on the left and its one control on the
  * right. Changing a row is the change; nothing is saved until "Save changes" in the unsaved changes bar, which saves
- * them all at once. A row that isn't at the bot's default has "Reset" beside it.
+ * them all at once. A row that isn't at the bot's default has "Reset" beside it ("Use bot default" in a server).
  *
  * The rules are the settings form's own (../config.tsx, ConfigForm): the same data in and the same patch out. The
  * draft and the patch live in ./settings-edits.ts, where they are tested without a page.
@@ -195,15 +196,18 @@ export function SettingsView({ formId, idBase, data, draft, saving, failure, ask
     // A picker at the bot's own defaults has no control: a channel or a role belongs to one server.
     const noControl = isPick(option) && guild === null;
 
+    // A time zone as typed, read as one (null while it isn't one yet), and the time there now.
+    const zone = option.type === "timezone" ? canonicalTimeZone(typed) : null;
+    const zoneTime = zone ? timeIn(zone) : "";
     let hint: ReactNode = null;
     if (option.type === "duration") {
       const read = parseDuration(typed);
       const range = option.min !== undefined && option.max !== undefined ? t("From {min} to {max}.", { min: formatDuration(option.min), max: formatDuration(option.max) }) : "";
-      hint = <>{read === null ? t("Type a time like 30s, 10m, 2h or 1d.") : t("Reads as {duration}.", { duration: formatDuration(read) })} {range}</>;
+      // How it reads, only when that isn't what was typed ("90m" reads as 1h 30m; "1h" says nothing new).
+      const reads = read === null ? t("Type a time like 30s, 10m, 2h or 1d.") : formatDuration(read) !== typed.trim() ? t("Reads as {duration}.", { duration: formatDuration(read) }) : "";
+      hint = [reads, range].filter(Boolean).join(" ") || null;
     } else if (option.type === "timezone") {
-      const zone = canonicalTimeZone(typed);
-      const time = zone ? timeIn(zone) : "";
-      hint = time ? t("{time} there now.", { time }) : zone ? null : t("Type a time zone like Europe/London or America/New_York.");
+      hint = zoneTime ? t("{time} there now.", { time: zoneTime }) : zone ? null : t("Type a time zone like Europe/London or America/New_York.");
     }
     const under = problem ? <p id={`${id}-problem`} className="dash-setting-problem">{problem}</p> : hint ? <p id={`${id}-hint`} className="dash-setting-hint">{hint}</p> : null;
     const unfit = data.resetKeys.includes(key) && raw === undefined;
@@ -218,10 +222,13 @@ export function SettingsView({ formId, idBase, data, draft, saving, failure, ask
     else if (option.type === "select") control = <DashSelect id={id} value={String(value)} choices={option.choices} describedBy={describedBy} invalid={invalid} onChange={next => onEdit(key, next, true)} />;
     else if (isPick(option)) control = <SettingsPick id={id} option={option} value={Array.isArray(value) ? value : String(value)} targets={targetsFor(option)} describedBy={describedBy} invalid={invalid} onChange={next => onEdit(key, next, true)} />;
     else if (option.type === "duration") control = <input {...field} type="text" className="dash-input" autoComplete="off" value={typed} placeholder={t("Like 10m, 2h or 1d")} onChange={event => type(event.target.value)} />;
-    else if (option.type === "timezone") control = <>
-      <input {...field} type="text" className="dash-input" list={`${id}-zones`} autoComplete="off" value={typed} placeholder={t("Like Europe/London or America/New_York")} onChange={event => type(event.target.value)} />
-      <datalist id={`${id}-zones`}>{COMMON_TIME_ZONES.map(([zone, places]) => <option key={zone} value={zone}>{places}</option>)}</datalist>
-    </>;
+    else if (option.type === "timezone") {
+      // Typed, with the common zones to pick from (Discord's searchable drop-down), the dashboard's field look as its
+      // selects have it (`dash-select`). Any zone typed works: a list that finds none says whether it does.
+      const listNote = !zone ? t("Type a time zone like Europe/London or America/New_York.") : zoneTime ? t("{zone} works. {time} there now.", { zone, time: zoneTime }) : undefined;
+      control = <Combobox free id={id} className="dash-select" value={typed} options={TIME_ZONE_OPTIONS} describedBy={describedBy} invalid={invalid} placeholder={t("Like Europe/London or America/New_York")}
+        emptyText={listNote} onChange={type} onBlur={() => onLeave(key)} />;
+    }
     else if (option.type === "number") control = <input {...field} type="number" inputMode="decimal" step="any" className="dash-input dash-setting-short" min={option.min} max={option.max} value={typed} onChange={event => type(event.target.value)} />;
     else if (option.multiline) control = <textarea {...field} className="dash-input" rows={3} maxLength={option.max} value={typed} onChange={event => type(event.target.value)} />;
     else control = <input {...field} type="text" className="dash-input" maxLength={option.max} value={typed} onChange={event => type(event.target.value)} />;
@@ -233,8 +240,10 @@ export function SettingsView({ formId, idBase, data, draft, saving, failure, ask
         {option.description ? <p id={`${id}-help`} className="dash-setting-note">{option.description}</p> : null}
         {unfit ? <p id={`${id}-unfit`} className="dash-setting-note">{t("The saved value no longer fits here, so the default is used.")}</p> : null}
       </div>
+      {/* For a server, the way back is to the bot's own value, in Configuration's words. */}
       {!noControl && rowDiffers(data, draft.edits, key)
-        ? <button type="button" className="dash-setting-reset dash-focus" aria-label={t("Reset {setting}", { setting: option.label })} onClick={event => onResetRow(key, event.detail === 0)}>{t("Reset")}</button>
+        ? <button type="button" className="dash-setting-reset dash-focus" aria-label={guild ? t("Use bot default for {setting}", { setting: option.label }) : t("Reset {setting}", { setting: option.label })}
+          onClick={event => onResetRow(key, event.detail === 0)}>{guild ? t("Use bot default") : t("Reset")}</button>
         : null}
       <div className="dash-setting-control">{control}{under}</div>
     </div>;

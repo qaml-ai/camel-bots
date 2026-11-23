@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { authorize, type MockWindow } from "./mock-discord";
+import { authorize, chooseServer, type MockWindow } from "./mock-discord";
 
 /** The Discord-style UI's bot page: its header, the notices with their fixes, and Activity. */
 
@@ -83,9 +83,9 @@ test("Add to Discord, always in the header, picks the server on Discord's own sc
   // last one used was easy to take for another with a near-identical name), and no channel (no webhook.incoming).
   await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
   await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_penny$/);
-  await expect(page.getByRole("combobox", { name: "Server" })).toHaveValue("");
+  await expect(page.getByRole("combobox", { name: "Server" })).toHaveText("Select a server");
   await expect(page.getByRole("combobox", { name: "Channel" })).toHaveCount(0);
-  await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
+  await chooseServer(page, "Dice Goblins");
   await page.getByRole("button", { name: "Authorize" }).click();
 
   // Back on its page, the last step: the server it went to with its picture (and a way to add it to another instead),
@@ -320,6 +320,8 @@ for (const status of ["needs_token", "deleted"] as const) {
     await dialog.getByRole("group", { name: "Remove Pebble?" }).getByRole("button", { name: "Remove it" }).click();
     await expect(page.getByText("Pebble is removed.", { exact: false })).toBeVisible();
     await expect(dialog).toHaveCount(0);
+    // Back in the window it was asked from; closed, the page.
+    await page.getByRole("dialog", { name: "Pause, download or delete" }).getByRole("button", { name: "Close window" }).click();
     await expect(page.getByRole("heading", { name: "pebble", level: 1 })).toBeVisible();
   });
 }
@@ -482,6 +484,9 @@ test("one notice at a time: a token problem comes before a pause", async ({ page
   await page.getByRole("button", { name: "Pause, download or delete" }).click();
   await page.getByRole("switch", { name: "Pause" }).click();
   await expect(page.getByText("pebble is paused", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Close window" }).click();
+  // The row says so too.
+  await expect(page.getByRole("button", { name: "Pause, download or delete" })).toHaveAccessibleDescription("Paused");
   await expect(notice(page, /Discord stopped accepting/)).toBeVisible();
   await expect(notice(page, /ignores messages and commands until you resume it/)).toHaveCount(0);
 });
@@ -657,23 +662,29 @@ test("an own app's client secret makes Add to Discord one Discord screen for its
 
   await page.getByRole("tab", { name: "Settings" }).click();
   const panel = page.getByRole("tabpanel");
-  // Optional, so its steps on Discord's developer site wait behind Set it up.
-  await expect(panel).toContainText("Optional. Without it, Add to Discord still works, and you pick the channel here.");
-  await expect(panel.getByRole("textbox", { name: /\/auth\/install\/callback$/ })).toHaveCount(0);
-  await panel.getByRole("button", { name: /^Set it up/ }).click();
-  await expect(panel.getByRole("textbox", { name: /\/auth\/install\/callback$/ })).toBeVisible();
-  await expect(panel.getByRole("link", { name: /'s OAuth2 page \(opens in a new tab\)/ })).toHaveAttribute("href", /\/oauth2$/);
-  const secret = panel.getByLabel(/'s Client Secret$/);
+  // Optional, so its steps on Discord's developer site wait in a row's window, like the tab's other rows.
+  const row = panel.getByRole("button", { name: "Add to Discord in one screen", exact: true });
+  await expect(row).toHaveAccessibleDescription("Optional. Without it, Add to Discord still works, and you pick the channel here. The same secret lets nimbus's dashboard open inside Discord.");
+  await expect(page.getByRole("textbox", { name: /\/auth\/install\/callback$/ })).toHaveCount(0);
+  await row.click();
+  const steps = page.getByRole("dialog", { name: "Add to Discord in one screen" });
+  await expect(steps.getByRole("textbox", { name: /\/auth\/install\/callback$/ })).toBeVisible();
+  await expect(steps.getByRole("link", { name: /'s OAuth2 page \(opens in a new tab\)/ })).toHaveAttribute("href", /\/oauth2$/);
+  const secret = steps.getByLabel(/'s Client Secret$/);
   await secret.fill("wrong-secret-0123456789");
-  await panel.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(panel.getByRole("alert")).toContainText("Discord didn't accept that secret");
+  await steps.getByRole("button", { name: "Save", exact: true }).click();
+  // Said once, under the box it was typed in.
+  await expect(steps.getByRole("alert")).toContainText("Discord didn't accept that secret");
   await secret.fill("the-right-secret-0123456789");
-  await panel.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(panel).toContainText("Discord's own screen picks the server. Then you pick the channel here");
+  await steps.getByRole("button", { name: "Save", exact: true }).click();
+  // On: the window closes, and Turn off has the focus where the row was.
+  await expect(steps).toHaveCount(0);
+  await expect(panel).toContainText("Discord's own screen picks the server. Then you pick the channel here for nimbus. The same secret lets nimbus's dashboard open inside Discord.");
+  await expect(panel.getByRole("button", { name: "Turn off" })).toBeFocused();
 
   await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
   await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_nimbus/);
-  await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
+  await chooseServer(page, "Dice Goblins");
   await page.getByRole("button", { name: "Authorize" }).click();
   const pick = page.getByRole("dialog", { name: "Where should nimbus work?" });
   await pick.getByRole("combobox", { name: "Channel" }).click();
@@ -912,7 +923,7 @@ test("a voice bot that reads no channel starts on All channels in Add to a chann
 test("a voice bot that reads no channel: no channel to pick, every channel, and what to do next in a call", async ({ page }) => {
   await page.goto("/bots/bot_penny?mock=voice&fast");
   await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
-  await page.getByRole("combobox", { name: "Server" }).selectOption({ label: "Dice Goblins" });
+  await chooseServer(page, "Dice Goblins");
   await page.getByRole("button", { name: "Authorize" }).click();
 
   const done = page.getByRole("dialog");
@@ -1041,7 +1052,10 @@ test("kit 2: keyboard only, a row's window, a confirm on top, and focus back eac
   const window = page.getByRole("dialog", { name: "Case" });
   await expect(window).toBeVisible();
   await expect(window).toBeFocused();
-  // Tab goes through the window and reaches its footer.
+  // Its record comes a moment after it opens (the mock's 30ms, about 90ms on the dev server), and until then the cross
+  // is its only stop: the dialog keeps Tab on it. Thirty presses can all land in that moment (2-6ms each), so the
+  // footer is waited for first. Then Tab goes through the window and reaches it.
+  await expect(window.getByRole("button", { name: "Accept", exact: true })).toBeVisible();
   let reached = false;
   for (let i = 0; i < 30 && !reached; i++) {
     await page.keyboard.press("Tab");

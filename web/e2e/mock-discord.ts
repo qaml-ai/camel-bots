@@ -4,6 +4,12 @@ import type { Api } from "../src/api/contract";
 /** The mock server, reached from inside the page in mock mode: `const { api } = window as unknown as MockWindow`. */
 export type MockWindow = { api: Api };
 
+/** Picks a server on the pretend Discord install page: its Server select, drawn as Discord's (click, then the line). */
+export async function chooseServer(page: Page, name: string) {
+  await page.getByRole("combobox", { name: "Server" }).click();
+  await page.getByRole("listbox").getByRole("option", { name, exact: true }).click();
+}
+
 /**
  * Authorize on the pretend Discord page in its own tab. The page closes its tab as it authorizes (as Discord's can),
  * so the click may not get to return ("Target page… has been closed"): wait for the tab to close instead.

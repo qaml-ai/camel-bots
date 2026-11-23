@@ -5,7 +5,8 @@ import { CornerUpLeft, CornerUpRight, Eye, Pencil, Reply, SmilePlus, Trash2 } fr
 import type { ReactNode } from "react";
 import type { Me } from "@/api";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { discordTime } from "@/lib/time";
+import { Tip } from "@/components/ui/tooltip";
+import { discordTime, fullTime } from "@/lib/time";
 import { DiscordMarkdown } from "./discord-text";
 import { LayoutView } from "./layout-view";
 import { ComponentsView, EmbedView, FilesView } from "./message-parts";
@@ -28,12 +29,11 @@ function Face({ who }: { who: { emoji?: string; name: string; avatarUrl?: string
 function CodeTag({ code }: { code: "saved" | "draft" }) {
   const { t: translateMessage } = useMessageTranslation();
   return (
-    <span
-      title={code === "draft" ? translateMessage("camel-builder's working draft, not saved yet") : translateMessage("The saved code: what publishing would put live")}
-      className={code === "draft" ? "rounded-[3px] bg-dc-blurple-text/15 px-1 py-px text-[10px] font-semibold text-dc-blurple-text" : "text-[10px] text-dc-muted"}
-    >
-      {code === "draft" ? translateMessage("DRAFT") : translateMessage("saved code")}
-    </span>
+    <Tip lazy aloud text={code === "draft" ? translateMessage("camel-builder's working draft, not saved yet") : translateMessage("The saved code: what publishing would put live")}>
+      <span className={code === "draft" ? "rounded-[3px] bg-dc-blurple-text/15 px-1 py-px text-[10px] font-semibold text-dc-blurple-text" : "text-[10px] text-dc-muted"}>
+        {code === "draft" ? translateMessage("DRAFT") : translateMessage("saved code")}
+      </span>
+    </Tip>
   );
 }
 
@@ -41,9 +41,11 @@ function CodeTag({ code }: { code: "saved" | "draft" }) {
 function CostTag({ usd }: { usd: number }) {
   const { t, locale } = useI18n();
   return (
-    <span title={t("AI this cost (ctx.ai, images, transcription), from your camel-builder budget")} className="text-[10px] text-dc-muted tabular-nums">
-       <T source={"AI"} /> {costInCredits(usd, locale)}
-    </span>
+    <Tip lazy aloud text={t("AI this cost (ctx.ai, images, transcription), from your camel-builder budget")}>
+      <span className="text-[10px] text-dc-muted tabular-nums">
+         <T source={"AI"} /> {costInCredits(usd, locale)}
+      </span>
+    </Tip>
   );
 }
 
@@ -149,9 +151,9 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
             <span className="font-medium text-dc-text">{isBot ? author.name : speaker}</span>
             {isBot ? <span className="translate-y-[-1px] rounded-[3px] bg-[#5865f2] px-1 py-px text-[10px] leading-none font-semibold text-white"><T source={"APP"} /></span> : null}
             {!isBot && entry.byBuilder ? <span className="text-xs text-dc-muted"><T source={"sent by camel-builder"} /></span> : null}
-            <time className="text-xs text-dc-muted">{discordTime(entry.at, Date.now(), locale)}</time>
+            <Tip text={fullTime(entry.at, locale)} delay={300} lazy><time className="text-xs text-dc-muted">{discordTime(entry.at, Date.now(), locale)}</time></Tip>
             {entry.channel ? <span className="text-xs text-dc-muted"><T source={"in #"} />{entry.channel}</span> : null}
-            {entry.to ? <span className="text-xs font-medium text-dc-text/80" title={t("Where this goes on Discord: the test channel shows it here")}>→ {entry.to}</span> : null}
+            {entry.to ? <Tip lazy text={t("Where this goes on Discord: the test channel shows it here")}><span className="text-xs font-medium text-dc-text/80">→ {entry.to}</span></Tip> : null}
             {entry.code ? <CodeTag code={entry.code} /> : null}
             {entry.costUsd ? <CostTag usd={entry.costUsd} /> : null}
           </div>
@@ -173,22 +175,24 @@ export function DiscordMessage({ entry, author, me, onClick, onFix, onReply, onR
           {entry.reactions?.length || entry.theirs?.length ? (
             <div className="mt-1 flex flex-wrap gap-1">
               {entry.reactions?.map((emoji, index) => (
-                <span key={index} title={translateMessage("{value1} reacted {value2}", { value1: author.name, value2: emoji })} className="inline-flex h-6 items-center gap-1 rounded-md border border-[#5865f2]/60 bg-[#5865f2]/15 px-1.5 text-sm">
-                  {emoji} <span className="text-xs font-semibold text-dc-text">1</span>
-                </span>
+                <Tip key={index} lazy text={translateMessage("{value1} reacted {value2}", { value1: author.name, value2: emoji })}>
+                  <span className="inline-flex h-6 items-center gap-1 rounded-md border border-[#5865f2]/60 bg-[#5865f2]/15 px-1.5 text-sm">
+                    {emoji} <span className="text-xs font-semibold text-dc-text">1</span>
+                  </span>
+                </Tip>
               ))}
               {entry.theirs?.map((emoji) => (
-                <button
-                  key={`theirs-${emoji}`}
-                  type="button"
-                  disabled={!onReact}
-                  aria-label={translateMessage("Take the {value1} reaction off", { value1: emoji })}
-                  title={t("A reaction tried here: click to take it off")}
-                  onClick={() => onReact?.(entry, emoji, "remove")}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-dc-muted/40 bg-white/5 px-1.5 text-sm hover:border-dc-muted"
-                >
-                  {emoji} <span className="text-xs font-semibold text-dc-text">1</span>
-                </button>
+                <Tip key={`theirs-${emoji}`} text={onReact ? t("A reaction tried here: click to take it off") : null}>
+                  <button
+                    type="button"
+                    disabled={!onReact}
+                    aria-label={translateMessage("Take the {value1} reaction off", { value1: emoji })}
+                    onClick={() => onReact?.(entry, emoji, "remove")}
+                    className="inline-flex h-6 items-center gap-1 rounded-md border border-dc-muted/40 bg-white/5 px-1.5 text-sm hover:border-dc-muted"
+                  >
+                    {emoji} <span className="text-xs font-semibold text-dc-text">1</span>
+                  </button>
+                </Tip>
               ))}
             </div>
           ) : null}

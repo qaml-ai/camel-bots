@@ -5,7 +5,8 @@ import { Pick } from "./pick";
 
 /**
  * A channel or role setting in the dashboard's Settings: a closed field showing what is chosen, which opens the
- * server's list (channels with "#", roles as a pill in the role's colour). A long list gets a search field.
+ * server's list (a channel with its kind's mark, "#" for a text one, its category and other kinds' word in grey; a
+ * role as a pill in the role's colour). A long list gets a search field.
  *
  * The rules are the settings form's own (../config-picker-fields.tsx): one or several, at most `max`, "unavailable"
  * for a chosen one that is gone, and an id to paste when the list can't be had. Only the look differs. The picker

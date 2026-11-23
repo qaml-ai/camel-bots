@@ -1,25 +1,27 @@
 import { translate as translateText } from "@/i18n";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot } from "@/api";
 import { errorText } from "@/api/queries";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { small } from "./problems";
+import { SettingsWindow, WindowRow } from "./settings-window";
 
-import { T } from "@/i18n";
+import { T, useI18n } from "@/i18n";
 
 /**
  * Settings → Webhooks: the bot's inbound webhook URLs (src/app/webhooks.ts), only when it has some. Each is a secret, for
  * its owner alone: copy it into the service, rotate it (asks first: the old URL stops at once), or fire a test POST into
- * the test channel, where the saved code runs it on test data.
+ * the test channel, where the saved code runs it on test data. On the tab, one row naming them, opening them in a
+ * window (settings-window.tsx); each acts at once, so the window has no unsaved changes bar.
  */
 export function WebhooksRow({ bot }: { bot: Bot }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
   const hooks = useQuery({ queryKey: ["webhooks", bot.id], queryFn: () => api.webhooks(bot.id) });
   const [body, setBody] = useState('{"test":true}');
   const [rotating, setRotating] = useState<string | null>(null);
@@ -43,13 +45,10 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
   });
   if (!hooks.data?.length) return null;
   return (
-    <div className="border-t px-4 py-2">
-      <Collapsible>
-        <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm py-1 text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-           <T source={"Webhooks"} /> <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-        </CollapsibleTrigger>
-        <CollapsibleContent className="grid gap-3 py-2">
-          <p className="text-[13px] text-muted-foreground">
+    <>
+      <WindowRow title={t("Webhooks")} summary={hooks.data.map((hook) => hook.name).join(", ")} onOpen={() => setOpen(true)} />
+      {open ? <SettingsWindow title={t("Webhooks")} onClose={() => setOpen(false)}>
+          <p className="text-sm text-muted-foreground">
              <T source={"Paste a URL into the service's webhook settings. Keep them private: anyone with one can send"} /> {bot.name}  <T source={"events."} /></p>
           {hooks.data.map((hook) => (
             <div key={hook.name} className="grid min-w-0 gap-1.5">
@@ -73,8 +72,7 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
             <Textarea id={bodyId} className="font-mono text-xs" value={body} maxLength={4000} onChange={(event) => setBody(event.target.value)} />
             <span className="text-[13px] text-muted-foreground"><T source={"A test has no signature header: code that checks signatures should refuse it."} /></span>
           </div>
-        </CollapsibleContent>
-      </Collapsible>
+        </SettingsWindow> : null}
       <AlertDialog open={rotating !== null} onOpenChange={(open) => !open && setRotating(null)}>
         <AlertDialogContent className="border-input bg-popover">
           <AlertDialogHeader>
@@ -90,6 +88,6 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   );
 }

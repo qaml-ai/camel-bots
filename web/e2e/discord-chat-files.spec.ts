@@ -33,7 +33,11 @@ test("a voice message: recorded here, sent when stopped, playable, and the bot h
   await expect(channel.getByRole("button", { name: "Stop and send the voice message" })).toBeVisible();
   await page.waitForTimeout(1200);
   await channel.getByRole("button", { name: "Stop and send the voice message" }).click();
-  await expect(channel.getByText(/^Voice message · 0:0\d$/)).toBeVisible();
+  // Discord's voice message: its length, and it plays (media-player.tsx; the players have their own spec).
+  const voice = channel.getByRole("group", { name: "Voice message" });
+  await expect(voice).toContainText(/0:0\d/);
+  await voice.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(voice.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   await expect(channel.getByRole("article", { name: "camel" }).last()).toContainText(/Got your voice message \(\d s\)\./);
 });
 

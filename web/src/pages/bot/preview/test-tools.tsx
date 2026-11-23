@@ -5,7 +5,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
   DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tip } from "@/components/ui/tooltip";
 import { copyMenuLabel, copyMenuNote } from "@/lib/server-copy";
 import type { TimerRow } from "@/lib/timer-words";
 import { cn } from "@/lib/utils";
@@ -107,16 +107,14 @@ export function SimulateMenu({ botName, me, members, rows, live, onMember, onFir
       : translateMessage("Run {bot}'s timers now, instead of waiting.", { bot: botName });
   return (
     <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <DropdownMenuTrigger className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-[13px] font-medium hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/5">
-            <FlaskConical aria-hidden className="size-4" />
-            {/* In the chat's preview window, where its row (the `row` container) is under 334px, only the flask shows: the word stays for screen readers. */}
-            <span className="@max-[334px]/row:sr-only"><T source={"Simulate"} /></span>
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-[260px] text-pretty">{hint}</TooltipContent>
-      </Tooltip>
+      {/* The tip shows on hover and from the keyboard, not as the focus comes back to it when its menu closes. */}
+      <Tip text={hint}>
+        <DropdownMenuTrigger className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-[13px] font-medium hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/5">
+          <FlaskConical aria-hidden className="size-4" />
+          {/* In the chat's preview window, where its row (the `row` container) is under 334px, only the flask shows: the word stays for screen readers. */}
+          <span className="@max-[334px]/row:sr-only"><T source={"Simulate"} /></span>
+        </DropdownMenuTrigger>
+      </Tip>
       <DropdownMenuContent align="end" className={cn(toolMenu, "max-w-[min(340px,calc(100vw-2rem))]")}>
         {members ? <MemberItems me={me} onMember={onMember} /> : null}
         {members && rows.length ? <DropdownMenuSeparator className={separator} /> : null}

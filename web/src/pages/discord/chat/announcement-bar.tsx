@@ -5,6 +5,7 @@ import { type MouseEvent, useEffect, useId, useState } from "react";
 import type { Bot } from "@/api";
 import { useMe, useBuilderBudget, useCreditsToday } from "@/api/queries";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { ANNOUNCEMENT_COPY, boxBar, withPrompt, type AnnouncementCopy, type BarAnnouncement } from "@/lib/announcement";
 import { messagesLeft, openPaywall, usageLevel, usePaywall, utcDay } from "@/lib/paywall";
 import { creditsBar, useClosedBars } from "@/lib/usage";
@@ -110,9 +111,11 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Bar
           {t(copy.button)}
         </Button>
         {/* Compact, a finger-sized target: 44 px square around the 32 px button, drawn by nothing, moving nothing. */}
-        <Button variant="ghost" size="icon-sm" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={dismiss} className={cn("relative text-white/80 hover:bg-white/15 hover:text-white @max-lg:after:absolute @max-lg:after:-inset-1.5 @max-lg:after:content-[''] dark:hover:bg-white/15", RING)}>
-          <X />
-        </Button>
+        <Tip text={t("Dismiss")}>
+          <Button variant="ghost" size="icon-sm" aria-label={t("Dismiss")} onClick={dismiss} className={cn("relative text-white/80 hover:bg-white/15 hover:text-white @max-lg:after:absolute @max-lg:after:-inset-1.5 @max-lg:after:content-[''] dark:hover:bg-white/15", RING)}>
+            <X />
+          </Button>
+        </Tip>
       </div>
     </section>
   );

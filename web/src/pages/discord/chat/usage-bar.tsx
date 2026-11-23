@@ -6,6 +6,7 @@ import { useUpdateMe } from "@/api/queries";
 import { CamelMark } from "@/components/discord/camel-mark";
 import { UsageRing } from "@/components/discord/usage-ring";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { resetsIn, timeLeft } from "@/lib/credit-ledger";
 import { closeLowBar, openPaywall, usageBarText } from "@/lib/paywall";
 import { closeCreditsBar, poolUsage, whole, type CreditsBar } from "@/lib/usage";
@@ -26,9 +27,11 @@ export function UsageBar({ level, left }: { level: "low" | "out"; left: number }
       <Button variant="blurple" size="sm" className="h-7 px-3" onClick={() => openPaywall(level)}>
          <T source={"Get more AI"} /></Button>
       {level === "low" ? (
-        <Button variant="ghost" size="icon-sm" aria-label={t("Dismiss")} title={t("Dismiss")} className="-mr-1.5 size-7" onClick={() => closeLowBar()}>
-          <X />
-        </Button>
+        <Tip text={t("Dismiss")}>
+          <Button variant="ghost" size="icon-sm" aria-label={t("Dismiss")} className="-mr-1.5 size-7" onClick={() => closeLowBar()}>
+            <X />
+          </Button>
+        </Tip>
       ) : null}
     </div>
   );
@@ -52,9 +55,11 @@ export function CreditsUsageBar({ level, today, me }: { level: CreditsBar; today
     if (keyboard) focusComposer();
   };
   const close = (
-    <Button variant="ghost" size="icon-sm" aria-label={t("Dismiss")} title={t("Dismiss")} className="-mr-1.5 size-7 flex-none" onClick={dismiss}>
-      <X />
-    </Button>
+    <Tip text={t("Dismiss")}>
+      <Button variant="ghost" size="icon-sm" aria-label={t("Dismiss")} className="-mr-1.5 size-7 flex-none" onClick={dismiss}>
+        <X />
+      </Button>
+    </Tip>
   );
   if (level === "credits_low") {
     const runsOut = today.forecast?.runsOutAt;

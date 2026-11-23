@@ -5,6 +5,7 @@ import { api, type Bot, type Me } from "@/api";
 import { keys, useMe } from "@/api/queries";
 import type { CommunityCardAction } from "@/api/types";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { communityCardOn } from "@/lib/community-card";
 import { CAMELAI_INVITE } from "@/lib/help";
 import { CamelMark } from "./camel-mark";
@@ -72,9 +73,11 @@ export function CommunityCard({ bot }: { bot: Bot }) {
         <a href={CAMELAI_INVITE} target="_blank" rel="noreferrer" onClick={() => close("join_clicked")}>
            <T source={"Join the camelAI Discord"} /></a>
       </Button>
-      <Button variant="ghost" size="icon-xs" aria-label={t("Dismiss")} title={t("Dismiss")} className="absolute top-2 right-2 text-muted-foreground hover:text-dc-strong" onClick={() => close("dismissed")}>
-        <X />
-      </Button>
+      <Tip text={t("Dismiss")}>
+        <Button variant="ghost" size="icon-xs" aria-label={t("Dismiss")} className="absolute top-2 right-2 text-muted-foreground hover:text-dc-strong" onClick={() => close("dismissed")}>
+          <X />
+        </Button>
+      </Tip>
     </section>
   );
 }

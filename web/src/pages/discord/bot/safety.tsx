@@ -2,31 +2,65 @@ import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, ShieldAlert } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot } from "@/api";
 import { errorText, storeBot, useMe } from "@/api/queries";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
+import { Select, Switch } from "@/components/discord/controls";
 import { currentLimits, raises, sameLimits } from "@/lib/safety-limits";
-import { SAFETY_DEFAULTS, SAFETY_KINDS, SAFETY_LABELS, SAFETY_RATE_CEILING, raisedText, safetyChoices, safetyLimitsChanged, safetyLimitsRaised, safetyRateCeiling, safetyRateChoices, type SafetyKind, type SafetyLimits } from "@shared/safety-limits";
+import { SAFETY_DEFAULTS, SAFETY_KINDS, SAFETY_LABELS, raisedText, safetyChoices, safetyLimitsChanged, safetyLimitsRaised, safetyRateCeiling, safetyRateChoices, type SafetyKind, type SafetyLimits } from "@shared/safety-limits";
+import { cn } from "@/lib/utils";
+import { UnsavedBar } from "./page/unsaved-bar";
 import { small } from "./problems";
+import { SettingsWindow, WindowRow } from "./settings-window";
+import { useUnsavedBlock } from "./unsaved-tabs";
 
 import {T, useI18n} from "@/i18n";
 
-const select = "h-8 w-full rounded-md border-input bg-dc-field text-sm text-dc-strong sm:w-28";
+/** A limit's field: the window's width on a phone, under its words; beside them on a wider screen. 40px, as the
+ * Configuration window's fields. */
+const select = "sm:w-44";
+/** The stops' fold's trigger, a thumb's height on a touch screen. */
+const fold = "group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-10";
 
 /**
  * Settings → Safety limits (@shared/safety-limits): what stops a runaway bot or a nuke, for this bot alone: its
  * moderation and role actions a minute, up to its app's ceiling, whether those past it wait for room (on by default),
- * and the moderation breaker's limit for each kind, up to 5 times its default. Raising one asks first, with what it
- * risks; anything else saves at once. Only its owner can: camel-builder explains it and links here.
+ * and the moderation breaker's limit for each kind, up to 5 times its default. On the tab, one row that says how many
+ * differ from the defaults and opens them in a window (settings-window.tsx). There a change shows the unsaved changes
+ * bar (page/unsaved-bar.tsx), whose "Save changes" saves it; raising one asks first, with what it risks. Back to
+ * defaults saves at once. Only its owner can: camel-builder explains it and links here.
  */
 export function SafetyRow({ bot }: { bot: Bot }) {
-  const { t: translateMessage } = useMessageTranslation();
+  const { t, number } = useI18n();
+  const [open, setOpen] = useState(false);
+  const now = currentLimits(bot);
+  // How many limits differ from their defaults, as saved.
+  const changed = Number(now.moderationPerMinute !== SAFETY_DEFAULTS.moderationPerMinute) + Number(now.queue !== SAFETY_DEFAULTS.queue)
+    + SAFETY_KINDS.filter((kind) => now.breaker[kind] !== SAFETY_DEFAULTS.breaker[kind]).length;
+  return (
+    <>
+      <WindowRow title={t("Safety limits")} summary={changed ? t("{count} changed", { count: number(changed) }) : t("Default limits")} onOpen={() => setOpen(true)} />
+      {open ? <SafetyWindow bot={bot} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+function SafetyWindow({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+  const { t } = useI18n();
+  const box = useRef<HTMLDivElement | null>(null);
+  return (
+    <SettingsWindow title={t("Safety limits")} box={box} onClose={onClose}>
+      <SafetyForm bot={bot} box={box} />
+    </SettingsWindow>
+  );
+}
+
+/** The limits, in the window. `box`: the window, where the focus goes when what had it goes with a save. */
+function SafetyForm({ bot, box }: { bot: Bot; box: { current: HTMLDivElement | null } }) {
   const { t, number, date } = useI18n();
   const client = useQueryClient();
   const me = useMe();
@@ -34,13 +68,16 @@ export function SafetyRow({ bot }: { bot: Bot }) {
   const [draft, setDraft] = useState<SafetyLimits>(now);
   const [confirming, setConfirming] = useState(false);
   const queueId = useId();
+  const formId = useId();
+  const saved = useRef(false);
   const save = useMutation({
     mutationFn: (limits: SafetyLimits) => api.setSafetyLimits(bot.id, limits),
-    onSuccess: (saved) => {
-      storeBot(client, saved);
-      setDraft(currentLimits(saved));
+    onSuccess: (saved_) => {
+      saved.current = true;
+      storeBot(client, saved_);
+      setDraft(currentLimits(saved_));
       setConfirming(false);
-      toast.success(saved.safetyLimits ? translateText("{value1}'s safety limits are {value2}", { value1: String(saved.name), value2: String((safetyLimitsRaised(currentLimits(saved)) ? translateText("raised") : translateText("saved"))) }) : translateText("{value1} is back on the default safety limits", { value1: String(saved.name) }), { id: `safety-${bot.id}` });
+      toast.success(saved_.safetyLimits ? translateText("{value1}'s safety limits are {value2}", { value1: String(saved_.name), value2: String((safetyLimitsRaised(currentLimits(saved_)) ? translateText("raised") : translateText("saved"))) }) : translateText("{value1} is back on the default safety limits", { value1: String(saved_.name) }), { id: `safety-${bot.id}` });
     },
     onError: (error) => toast.error(errorText(error), { id: `safety-${bot.id}` }),
   });
@@ -49,57 +86,85 @@ export function SafetyRow({ bot }: { bot: Bot }) {
   const ownApp = Boolean(bot.app);
   const mostRate = safetyRateCeiling(ownApp);
   const setter = own ? t(own.setBy === me.data?.id ? "you" : "another account") : null;
+  // How many runaway-bot stops differ from the default, saved or not.
+  const stopsChanged = SAFETY_KINDS.filter((kind) => draft.breaker[kind] !== SAFETY_DEFAULTS.breaker[kind]).length;
+  const unsaved = !sameLimits(now, draft);
+  // Unsaved limits hold back closing the window and another tab (unsaved-tabs.tsx): the bar shakes instead.
+  useUnsavedBlock(unsaved);
+  const settled = !unsaved && !safetyLimitsChanged(now);
+  // Saved, Save (and Back to defaults) go: the focus they had goes to the window.
+  useEffect(() => {
+    if (!saved.current || unsaved) return;
+    saved.current = false;
+    const at = document.activeElement;
+    if (!at || at === document.body || (at instanceof HTMLElement && at.matches(":disabled"))) box.current?.focus();
+  }, [unsaved, settled, box]);
 
   return (
-    <div className="border-t px-4 py-2">
-      <Collapsible>
-        <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm py-1 text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-           <T source={"Safety limits"} /> <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-        </CollapsibleTrigger>
-        {own ? (
-          <p className="pb-1 text-[13px] text-muted-foreground">
-            {safetyLimitsRaised(now) ? t("Raised") : t("Changed")} {date(own.setAt, { month: "short", day: "numeric", year: "numeric" })}  <T source={"by"} /> {setter}: {raisedText(now)}.
-          </p>
+    <>
+      {own ? (
+        <p className="text-sm text-muted-foreground">
+          {safetyLimitsRaised(now) ? t("Raised") : t("Changed")} {date(own.setAt, { month: "short", day: "numeric", year: "numeric" })}  <T source={"by"} /> {setter}: {raisedText(now)}.
+        </p>
+      ) : null}
+      {own && own.moderationPerMinute > mostRate ? (
+        <p className="text-sm text-muted-foreground">
+           <T source={"It's set to"} /> {number(own.moderationPerMinute)}  <T source={"actions a minute, but a bot on the camel app stops at"} /> {number(mostRate)}<T source={". It's at"} /> {number(mostRate)}  <T source={"now, and back at"} /> {number(own.moderationPerMinute)}  <T source={"if it moves to its own Discord app, unless you save here."} /></p>
+      ) : null}
+      {/* A form, so the bar's "Save changes" saves it. */}
+      <form id={formId} noValidate className="grid gap-4" onSubmit={(event) => { event.preventDefault(); if (unsaved && !save.isPending) submit(draft); }}>
+        <p className="text-sm text-muted-foreground">
+          {t("Camel stops a bot that bans, kicks or deletes too much at once, so a bug or a raid can't wreck a server. Raise these only if {name} does big cleanups on purpose.", { name: bot.name })}
+        </p>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <span className="min-w-0 flex-1 text-sm text-dc-strong"><T source={"Moderation and role actions a minute"} /></span>
+          <LimitSelect label={t("Moderation and role actions a minute")} value={draft.moderationPerMinute} defaultValue={SAFETY_DEFAULTS.moderationPerMinute} choices={safetyRateChoices(ownApp, draft.moderationPerMinute)} onChange={(value) => setDraft({ ...draft, moderationPerMinute: value })} />
+        </div>
+        {/* The switch on its title's line, as Discord's settings rows. */}
+        <div className="flex items-start gap-4">
+          <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
+            <label htmlFor={queueId} className="text-dc-strong">
+               <T source={"Wait instead of failing"} /></label>
+            <span id={`${queueId}-note`} className="text-[13px] text-muted-foreground">{t("When it hits that rate, actions wait their turn.")}</span>
+          </div>
+          {/* On the title's 20px line: 2px up (the dashboard's switch keeps its own margin). */}
+          <Switch id={queueId} className="relative -top-0.5" aria-describedby={`${queueId}-note`} checked={draft.queue} onCheckedChange={(queue) => setDraft({ ...draft, queue })} />
+        </div>
+        {/* The ten stops, one fold deeper: most people never change them. Shut, it says how many differ from the
+            default. */}
+        <Collapsible>
+          <CollapsibleTrigger className={`${fold} text-left font-semibold text-dc-strong`}>
+            <ChevronRight aria-hidden className="size-4 flex-none text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+            <T source={"Runaway-bot stops"} />
+            {stopsChanged ? <>{" "}<span className="font-normal text-muted-foreground"><span aria-hidden="true">· </span>{t("{count} changed", { count: number(stopsChanged) })}</span></> : null}
+          </CollapsibleTrigger>
+          <CollapsibleContent className="grid gap-3 pt-2">
+            <span className="text-[13px] text-muted-foreground"><T source={"Past one of these in 10 minutes,"} /> {bot.name}<T source={"'s bans, kicks and deletes are stopped for 30 minutes and you're told."} /></span>
+            {SAFETY_KINDS.map((kind) => (
+              <div key={kind} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <span className="min-w-0 flex-1 text-sm text-dc-strong first-letter:uppercase">{translateText(SAFETY_LABELS[kind])}</span>
+                <LimitSelect label={translateText(SAFETY_LABELS[kind])} value={draft.breaker[kind]} defaultValue={SAFETY_DEFAULTS.breaker[kind]} onChange={(value) => setDraft({ ...draft, breaker: { ...draft.breaker, [kind as SafetyKind]: value } })} />
+              </div>
+            ))}
+          </CollapsibleContent>
+        </Collapsible>
+        {/* Back to defaults saves at once. While a change is unsaved it would only make the bar shake, so it waits
+            for Save or Reset. */}
+        {safetyLimitsChanged(now) && !unsaved ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="text-link" className={cn(small, "px-0")} disabled={save.isPending} onClick={() => save.mutate(structuredClone(SAFETY_DEFAULTS) as SafetyLimits)}>
+               <T source={"Back to defaults"} /></Button>
+          </div>
         ) : null}
-        {own && own.moderationPerMinute > mostRate ? (
-          <p className="pb-1 text-[13px] text-muted-foreground">
-             <T source={"It's set to"} /> {number(own.moderationPerMinute)}  <T source={"actions a minute, but a bot on the camel app stops at"} /> {number(mostRate)}<T source={". It's at"} /> {number(mostRate)}  <T source={"now, and back at"} /> {number(own.moderationPerMinute)}  <T source={"if it moves to its own Discord app, unless you save here."} /></p>
-        ) : null}
-        <CollapsibleContent className="grid gap-3 py-2">
-          <p className="text-[13px] text-muted-foreground">
-             <T source={"Camel stops a bot that bans, kicks or deletes too much at once, so a bug or someone misusing it can't wreck a server. If"} /> {bot.name}  <T source={"does big cleanups on purpose (an anti-raid bot, a mass rename), you can raise its limits here. Its rate goes up to"} /> {number(mostRate)}  <T source={"a minute"} />{ownApp ? "" : translateMessage(" on the camel app ({value1} on its own Discord app)", { value1: number(SAFETY_RATE_CEILING.ownApp) })}<T source={", the rest up to 5 times the default. This changes"} /> {bot.name}  <T source={"only."} /></p>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <span className="min-w-0 flex-1 text-sm text-dc-strong"><T source={"Moderation and role actions a minute"} /></span>
-            <LimitSelect label={t("Moderation and role actions a minute")} value={draft.moderationPerMinute} defaultValue={SAFETY_DEFAULTS.moderationPerMinute} choices={safetyRateChoices(ownApp, draft.moderationPerMinute)} onChange={(value) => setDraft({ ...draft, moderationPerMinute: value })} />
-          </div>
-          <div className="flex items-center gap-4">
-            <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
-              <label htmlFor={queueId} className="text-dc-strong">
-                 <T source={"Wait instead of failing"} /></label>
-              <span className="text-[13px] text-muted-foreground"><T source={"Past that rate, an action waits for room while its event has time and nobody is waiting behind it, instead of failing at once."} /></span>
-            </div>
-            <Switch id={queueId} checked={draft.queue} className="data-[state=checked]:bg-brand" onCheckedChange={(queue) => setDraft({ ...draft, queue })} />
-          </div>
-          <b className="pt-1 text-sm font-semibold text-dc-strong"><T source={"Runaway-bot stop"} /></b>
-          <span className="-mt-2 text-[13px] text-muted-foreground"><T source={"Past one of these in 10 minutes,"} /> {bot.name}<T source={"'s bans, kicks and deletes are stopped for 30 minutes and you're told."} /></span>
-          {SAFETY_KINDS.map((kind) => (
-            <div key={kind} className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <span className="min-w-0 flex-1 text-sm text-dc-strong first-letter:uppercase">{translateText(SAFETY_LABELS[kind])}</span>
-              <LimitSelect label={translateText(SAFETY_LABELS[kind])} value={draft.breaker[kind]} defaultValue={SAFETY_DEFAULTS.breaker[kind]} onChange={(value) => setDraft({ ...draft, breaker: { ...draft.breaker, [kind as SafetyKind]: value } })} />
-            </div>
-          ))}
-          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-            {safetyLimitsChanged(now) ? (
-              <Button variant="text-link" className={small} disabled={save.isPending} onClick={() => save.mutate(structuredClone(SAFETY_DEFAULTS) as SafetyLimits)}>
-                 <T source={"Back to defaults"} /></Button>
-            ) : null}
-            <Button variant="grey" className={small} disabled={sameLimits(now, draft) || save.isPending} onClick={() => submit(draft)}>
-               <T source={"Save"} /></Button>
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
+      </form>
+      {unsaved ? <UnsavedBar form={formId} saving={save.isPending} onReset={() => setDraft(now)} /> : null}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent className="border-input bg-popover">
+        {/* Raised and saved, the bar's Save it was opened from is gone: the focus goes to the window. */}
+        <AlertDialogContent className="border-input bg-popover" onCloseAutoFocus={(event) => {
+          if (unsaved) return;
+          event.preventDefault();
+          box.current?.focus();
+        }}>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-dc-strong">
               <ShieldAlert aria-hidden className="size-5 text-warning" />
@@ -123,25 +188,19 @@ export function SafetyRow({ bot }: { bot: Bot }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   );
 }
 
 function LimitSelect({ label, value, defaultValue, choices = safetyChoices(defaultValue), onChange }: { label: string; value: number; defaultValue: number; choices?: number[]; onChange: (value: number) => void }) {
   const { t: translateMessage } = useMessageTranslation();
   return (
-    <Select value={String(value)} onValueChange={(next) => onChange(Number(next))}>
-      <SelectTrigger aria-label={label} className={select}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {choices.map((choice) => (
-          <SelectItem key={choice} value={String(choice)}>
-            {choice}
-            {choice === defaultValue ? translateMessage(" (default)") : ""}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <Select
+      aria-label={label}
+      className={select}
+      value={String(value)}
+      choices={choices.map((choice) => ({ value: String(choice), label: `${choice}${choice === defaultValue ? translateMessage(" (default)") : ""}` }))}
+      onChange={(next) => onChange(Number(next))}
+    />
   );
 }

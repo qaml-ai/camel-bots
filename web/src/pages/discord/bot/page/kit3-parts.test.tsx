@@ -54,6 +54,8 @@ describe("donut charts (spec 3)", () => {
     expect(out).toContain(">Total<");
     expect(out.match(/class="dash-donut-key/g)).toHaveLength(2);
     expect(out).toMatch(/Players<\/bdi><\/span><span class="dash-donut-value">900<\/span><span class="dash-donut-share">90%/);
+    // A slice has no browser title: pointing at it puts it in the middle, and the legend says it all.
+    expect(out).not.toContain("<title>");
   });
 });
 
@@ -65,7 +67,11 @@ describe("stacked bars and x labels (spec 3, round 2)", () => {
     expect(out.match(/data-series="1"/g)).toHaveLength(1);
     expect(out).toContain("#general</li>");
     expect(out).toContain(">b</li>");
-    expect(out).toContain("Total: 5");
+    // A column's words, the total last, are in a list a screen reader alone gets (a picture's insides are never read);
+    // the eye gets the app's tip, never the browser's title.
+    expect(out).toContain('<ul class="sr-only"><li>Mon, #general: 2, b: 3, Total: 5</li><li>Tue, #general: 1, b: 0, Total: 1</li></ul>');
+    expect(out).not.toMatch(/<(path|circle|text)[^>]*aria-label/);
+    expect(out).not.toContain("<title>");
   });
   it("writes ISO dates and epoch ms short, in the viewer's language, and other values as they are", () => {
     expect(xLabels(["2026-11-01", "2026-11-02"], "en").short).toEqual(["Nov 1", "Nov 2"]);
@@ -90,7 +96,8 @@ describe("stacked bars and x labels (spec 3, round 2)", () => {
   it("writes a chart's numbers with the viewer's digit groups", () => {
     const out = html({ tree: tree([node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit("n") })], 1), data: { 0: ready([{ d: "a", n: 60000 }, { d: "b", n: 120000 }]) } });
     expect(out).toContain(">40,000<");
-    expect(out).toContain("a: 60,000");
+    expect(out).toContain('<ul class="sr-only"><li>a: 60,000</li><li>b: 120,000</li></ul>');
+    expect(out).not.toContain("<title>");
   });
 });
 
@@ -198,7 +205,9 @@ describe("messages (spec 6)", () => {
       thumbnail: { url: "attachment://logo.png" }, image: { url: "https://cdn.discordapp.com/attachments/1/2/map.png" }, footer: { text: "Dice" }, timestamp: new Date().toISOString() }] });
     expect(out).toContain("--bar:#ff0000");
     expect(out).toContain(">Goblins<");
-    expect(out).toMatch(/dash-dcm-embed-title is-link" title="https:\/\/x.example"/);
+    // Its address is its tip (the app's, on hover), never an href or the browser's title.
+    expect(out).toMatch(/dash-dcm-embed-title is-link" data-state="closed" data-slot="tooltip-trigger">Guide</);
+    expect(out).not.toContain('title="https://x.example"');
     expect(out).toContain('<strong class="dash-dcm-b">Hi</strong>');
     expect(out.match(/dash-dcm-field is-6/g)).toHaveLength(4);
     expect(out.match(/dash-dcm-field is-12/g)).toHaveLength(1);
@@ -274,9 +283,12 @@ describe("markdown drawn (spec 6)", () => {
     expect(out).toContain('<ol class="dash-dcm-list" start="3"');
   });
   it("draws a link as coloured words with its address as a tip, never an href", () => {
+    // The tip is the app's, mounted on the first hover (LazyTip): nothing of the address is in the page until then.
     const out = md("[rules](https://x.example/r) and https://y.example");
-    expect(out).toContain('<span class="dash-dcm-link" title="https://x.example/r">rules</span>');
-    expect(out).toContain('title="https://y.example">https://y.example</span>');
+    expect(out).toContain('<span class="dash-dcm-link">rules</span>');
+    expect(out).toContain('<span class="dash-dcm-link">https://y.example</span>');
+    expect(out).not.toContain("https://x.example/r");
+    expect(out).not.toContain("title=");
     expect(out).not.toContain("href");
   });
   it("hides a spoiler's words behind a button a screen reader calls Spoiler", () => {

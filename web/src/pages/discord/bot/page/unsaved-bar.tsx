@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Dots } from "@/components/discord/dots";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { GREY, Words } from "./actions";
+import { GREY } from "./actions";
 import { useSaveState, useUnsavedAsked } from "./unsaved-guard";
 
 /**
@@ -14,11 +15,13 @@ import { useSaveState, useUnsavedAsked } from "./unsaved-guard";
  * stays where it is drawn and sticks to the bottom of whatever scrolls.
  *
  * Its words are never cut. While the sentence and the buttons fit on one line they share it; when they do not (a
- * narrow page, a language with longer words) the buttons go under the sentence, packed right (index.css).
+ * narrow page, a language with longer words) the buttons go under the sentence, packed right (index.css). Where it is
+ * narrow (a phone) its words are short, "Unsaved changes." and "Save", so in English they share one line.
  *
  * When a press that would throw the changes away is held back (unsaved-guard.tsx), the bar asks for attention the way
- * Discord's does: its box turns red and shakes once, the red holds for a second and eases back (index.css), and a
- * hidden line says what to do, again on every such press. With reduced motion there is no shake, only the red.
+ * Discord's does: its box turns red and shakes once, the red holds for a second and eases back (index.css), its long
+ * sentence says what to do meanwhile, and a hidden line says it too, again on every such press (the sentence itself
+ * stays the same for a screen reader, so it is said once). With reduced motion there is no shake, only the red.
  */
 const Room = createContext<HTMLElement | null>(null);
 
@@ -102,14 +105,19 @@ export function UnsavedBar({ form, who, name, saving = false, waiting = false, s
     const timer = setTimeout(() => setCalm(asked), SHAKE_MS + HOLD_MS);
     return () => clearTimeout(timer);
   }, [asked, calm]);
-  const hide = hidesSave(sight.covered, focused, asked !== calm);
+  const held = asked !== calm;
+  const hide = hidesSave(sight.covered, focused, held);
   const named = sight.many && name !== undefined;
+  const long = named ? t("{form} has unsaved changes.", { form: name }) : t("You have unsaved changes.");
   const bar = <div className="dash-save">
-    <div ref={box} className="dash-save-box" data-asked={asked === calm ? undefined : ""}>
+    <div ref={box} className="dash-save-box" data-asked={held ? "" : undefined}>
       {alert ? <div className="dash-save-alert" role="alert">{alert}</div> : null}
       <div className="dash-save-bar">
         <p className="dash-save-text" role="status">
-          <span className="dash-save-long">{named ? t("{form} has unsaved changes.", { form: name }) : t("You have unsaved changes.")}</span>
+          <span className="dash-save-long">
+            <span className={held ? "sr-only" : undefined}>{long}</span>
+            {held ? <span aria-hidden="true">{t("Save or reset your changes first.")}</span> : null}
+          </span>
           <span className="dash-save-short">{named ? t("{form} changed.", { form: name }) : t("Unsaved changes.")}</span>
         </p>
         <div className="dash-save-acts">
@@ -119,7 +127,11 @@ export function UnsavedBar({ form, who, name, saving = false, waiting = false, s
               <button type="button" className="dash-save-reset dash-focus" disabled={saving || waiting} onClick={onReset}>{t("Reset")}</button>
               {/* While it saves the button stays green at its own width and shows the dots; a second press does nothing. */}
               {save ? <Button type={form && !saving && !waiting ? "submit" : "button"} form={form} size="sm" variant="green" className={cn(DO, hide && "invisible")} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} aria-hidden={hide || undefined} tabIndex={hide ? -1 : undefined} aria-disabled={saving || waiting || undefined} aria-busy={saving || undefined}>
-                <Words busy={saving}>{t("Save changes")}</Words>
+                <span className={saving ? "opacity-0" : undefined}>
+                  <span className="dash-save-long">{t("Save changes")}</span>
+                  <span className="dash-save-short">{t("Save")}</span>
+                </span>
+                {saving ? <span className="absolute inset-0 grid place-items-center"><Dots /></span> : null}
               </Button> : null}
             </>}
         </div>

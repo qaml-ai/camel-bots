@@ -2,10 +2,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { ChevronDown, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
 import { PAGE_LIMITS } from "@shared/pages";
-import { Select, SelectContent, SelectItem } from "@/components/ui/select";
+import { SelectList, SelectOption, SelectRoot } from "@/components/discord/controls";
 import { cn } from "@/lib/utils";
 import { cellsFit } from "./actions";
-import { DASH_LINE, DASH_LIST } from "./dash-select";
 import { plain } from "./format";
 import { usePageHost, type ListState } from "./host";
 
@@ -241,16 +240,16 @@ export function ControlsBar({ controls, state, set, timer, off }: { controls: Li
 function FilterPick({ filter, value, off, onPick }: { filter: Filter; value: string; off?: boolean; onPick: (value: string) => void }) {
   const chosen = filter.choices.find(choice => String(choice.value) === value) ?? filter.choices[0];
   const set = chosen !== undefined && chosen !== filter.choices[0];
-  return <Select value={`=${value}`} onValueChange={next => onPick(next.slice(1))} disabled={off}>
+  return <SelectRoot value={value} onChange={onPick} disabled={off}>
     <SelectPrimitive.Trigger className={cn("dash-filter dash-focus", set && "is-set")} aria-label={chosen ? `${filter.label}: ${chosen.label}` : filter.label}>
       <span>{filter.label}</span>
       {chosen ? <b>{chosen.label}</b> : null}
       <SelectPrimitive.Icon asChild><ChevronDown aria-hidden="true" /></SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
-    <SelectContent position="popper" align="start" sideOffset={4} className={DASH_LIST}>
-      {filter.choices.map(choice => <SelectItem key={String(choice.value)} value={`=${String(choice.value)}`} className={DASH_LINE}>{choice.label}</SelectItem>)}
-    </SelectContent>
-  </Select>;
+    <SelectList title={filter.label}>
+      {filter.choices.map(choice => <SelectOption key={String(choice.value)} value={String(choice.value)}>{choice.label}</SelectOption>)}
+    </SelectList>
+  </SelectRoot>;
 }
 
 /**

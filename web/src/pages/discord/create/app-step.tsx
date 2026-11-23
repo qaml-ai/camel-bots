@@ -160,14 +160,8 @@ export function AppCards({ app, onApp, name, appName, camelName, command, connec
               on && "border-brand bg-[color-mix(in_srgb,var(--brand)_8%,var(--card))] shadow-[0_0_0_1px_var(--brand)] hover:border-brand",
             )}
           >
-            <input type="radio" name="show-up" value={option.kind} className="sr-only" checked={on} onChange={() => onApp(option.kind)} />
-            <span
-              aria-hidden
-              className={cn(
-                "relative mt-px size-5 flex-none rounded-full border-2 border-[#5c5e66] transition-colors after:absolute after:inset-[3px] after:scale-0 after:rounded-full after:bg-brand after:transition-transform after:content-['']",
-                on && "border-brand after:scale-100",
-              )}
-            />
+            {/* The app's own radio (dc-radio); the card's ring is the keyboard's, so the radio shows none of its own. */}
+            <input type="radio" name="show-up" value={option.kind} className="dc-radio mt-px focus-visible:outline-none" checked={on} onChange={() => onApp(option.kind)} />
             <span className="grid min-w-0 flex-1 gap-1">
               <span className="grid">
                 <span className="flex flex-wrap items-center gap-2 text-[15px] text-dc-strong">

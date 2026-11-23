@@ -280,17 +280,31 @@ test("a window of an odd height still draws its edge and its lines one pixel sha
   expect(again.height).toBe(first.height);
 });
 
-test("a confirm whose action is too long for half its line stacks the two at full width, the action on top", async ({ page }) => {
+test("a confirm whose action is too long to share its line with Go back puts the action on top, both at their own widths at the right end", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/bots/bot_mochi/dashboard?page=follow-ups&mock=seeded&fast&mockPages=fixtures");
   await page.getByRole("button", { name: "Clear every strike from this list" }).click();
   const confirm = page.getByRole("alertdialog");
   await expect(confirm).toBeVisible();
   await still(confirm);
-  const act = await rect(confirm.getByRole("button", { name: "Clear every strike from this list" })), cancel = await rect(confirm.getByRole("button", { name: "Go back" }));
+  const action = confirm.getByRole("button", { name: "Clear every strike from this list" }), goBack = confirm.getByRole("button", { name: "Go back" });
+  const act = await rect(action), cancel = await rect(goBack);
   const foot = await rect(confirm.locator(".dash-modal-foot"));
-  expect(act.width).toBe(foot.width);
-  expect(cancel.width).toBe(foot.width);
+  // As wide as its words (Go back: Discord's 96px at least), never stretched to the line, packed right.
+  const own = (of: Locator) => of.evaluate((el: HTMLElement) => {
+    const was = el.style.width;
+    el.style.width = "max-content";
+    const width = el.getBoundingClientRect().width;
+    el.style.width = was;
+    return width;
+  });
+  expect(act.width).toBe(await own(action));
+  expect(act.width).toBeLessThan(foot.width);
+  expect(act.width + 8 + cancel.width).toBeGreaterThan(foot.width);
+  expect(cancel.width).toBe(await own(goBack));
+  expect(cancel.width).toBeGreaterThanOrEqual(96);
+  expect(act.right).toBe(foot.right);
+  expect(cancel.right).toBe(foot.right);
   expect(act.height).toBe(40);
   expect(cancel.top - act.bottom).toBe(8);
 });

@@ -108,8 +108,8 @@ export function useRevealFocus<T extends HTMLElement>(shown: boolean) {
 }
 
 /**
- * A tip mounted only once it is wanted (security review b2, finding 2): a page of messages holds hundreds of time chips,
- * and a tooltip each would cost more than the chips. The first pointer or focus mounts it, open.
+ * A tip mounted only once it is wanted (security review b2, finding 2): a page of messages holds hundreds of time chips
+ * and links, and a tooltip each would cost more than the chips. The first pointer or focus mounts it, open.
  */
 function LazyTip({ text, children }: { text: string; children: ReactElement<{ onPointerEnter?: () => void; onFocus?: () => void }> }) {
   const [wanted, setWanted] = useState(false);
@@ -278,7 +278,7 @@ function pieceOf(piece: LinePiece): ReactNode {
     else if (mark.k === "i") out = <em className="dash-dcm-i">{out}</em>;
     else if (mark.k === "u") out = <u className="dash-dcm-u">{out}</u>;
     else if (mark.k === "s") out = <s className="dash-dcm-s">{out}</s>;
-    else if (mark.k === "link") out = <span className="dash-dcm-link" title={mark.url}>{out}</span>;
+    else if (mark.k === "link") out = <LazyTip text={mark.url}><span className="dash-dcm-link">{out}</span></LazyTip>;
   }
   return out;
 }
@@ -366,8 +366,8 @@ function inline(node: MdInline): ReactNode {
     case "s": return <s className="dash-dcm-s"><Inline nodes={node.c} /></s>;
     case "spoiler": return <Spoiler><Inline nodes={node.c} /></Spoiler>;
     case "code": return <code className="dash-dcm-code">{node.v}</code>;
-    // The address is the words' tip, an attribute; it is never a link's href.
-    case "link": return <span className="dash-dcm-link" title={node.url}><Inline nodes={node.c} /></span>;
+    // The address is the words' tip; it is never a link's href.
+    case "link": return <LazyTip text={node.url}><span className="dash-dcm-link"><Inline nodes={node.c} /></span></LazyTip>;
     case "emoji": return <CustomEmoji name={node.name} id={node.id} animated={node.animated} />;
     case "time": return <TimeChip at={node.at} style={node.style} />;
     default: return <Mention node={node} />;

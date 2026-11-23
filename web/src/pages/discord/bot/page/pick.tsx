@@ -36,6 +36,16 @@ const roleColour = (color: number | undefined): CSSProperties | undefined => (co
 /** A channel's mark by its kind, as Discord's channel list draws it. A thread (a page's field that takes them) is set in under its channel. */
 const KIND_MARK: Readonly<Record<string, LucideIcon>> = { text: Hash, announcement: Megaphone, voice: Volume2, stage: Radio, forum: MessagesSquare, media: Image, category: Folder, thread: MessageSquare };
 
+/**
+ * A line's grey words at its end in Settings' look (not a page's field, which heads channels by their category): a
+ * channel's category, then its kind when it isn't a text channel ("Voice channels · voice"); anyone else's `detail`.
+ */
+export function lineDetail(target: PickerTarget | undefined, look: PickLook): string | null {
+  if (!target) return null;
+  if (look !== "channel") return target.detail;
+  return [target.detail, target.kind && target.kind !== "text" ? target.kind : null].filter(Boolean).join(" · ") || null;
+}
+
 /** The people whose name or username has what was typed (case aside, an "@" before it or not), or whose id it is. */
 export function searchPeople(people: PickerTarget[], query: string): PickerTarget[] {
   const typed = query.trim().toLowerCase().replace(/^@/, "");
@@ -235,14 +245,10 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
       const roleName = <span className={inForm ? "dash-pick-name" : "dash-role-name"}>{found.name.replace(/^@/, "")}</span>;
       return inForm ? <>{dot(found.color)}{roleName}</> : <span className="dash-role" style={roleColour(found.color)}>{roleName}</span>;
     }
-    if (inForm) {
-      const Mark = KIND_MARK[found.kind ?? "text"] ?? Hash;
-      return <><Mark className="dash-pick-hash" aria-hidden="true" /><span className="dash-pick-name">{found.name.replace(/^#/, "")}</span></>;
-    }
-    // A category has no "#" in Discord either.
-    return found.name.startsWith("#")
-      ? <><Hash className="dash-pick-hash" aria-hidden="true" /><span className="dash-pick-name">{found.name.slice(1)}</span></>
-      : <span className="dash-pick-name">{found.name}</span>;
+    // A channel: its kind's mark, then its name. In Settings a category has none, as in Discord's own lists.
+    if (!inForm && found.kind === "category") return <span className="dash-pick-name">{found.name}</span>;
+    const Mark = KIND_MARK[found.kind ?? "text"] ?? Hash;
+    return <><Mark className="dash-pick-hash" aria-hidden="true" /><span className="dash-pick-name">{found.name.replace(/^#/, "")}</span></>;
   };
   const plainName = (entry: string) => {
     const found = find(entry);
@@ -330,7 +336,7 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
                 data-active={index === at || undefined} onPointerMove={() => { if (!blocked(line)) setActive(index); }} onClick={() => pick(line)}>
                 <span className="dash-pick-value">{line.none ? <span className="dash-pick-name">{none}</span> : name(line.id, line.target, "line")}</span>
                 {group ? <span className="sr-only">, {group}</span> : null}
-                {line.target?.detail && look !== "member" && !inForm ? <span className="dash-pick-detail">{line.target.detail}</span> : null}
+                {look !== "member" && !inForm && lineDetail(line.target, look) ? <span className="dash-pick-detail">{lineDetail(line.target, look)}</span> : null}
                 {chips ? <span className={cn("dash-pick-box", picked(line) && "is-on")} aria-hidden="true">{picked(line) ? <Check /> : null}</span>
                   : picked(line) ? <Check className="dash-pick-tick" aria-hidden="true" /> : null}
               </div>

@@ -9,6 +9,7 @@ import { chatsInDms } from "@shared/no-server";
 import { api, type Binding, type Bot } from "@/api";
 import { errorText, keys, storeBot, useApp, useCheck, useGuildIcons, useVersions } from "@/api/queries";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { ALL_CHANNELS, bindingKey, otherServers, ownBindings, placeText } from "@/lib/binding";
 import { howToUse } from "@/lib/bot-settings";
 import { whole } from "@/lib/usage";
@@ -111,18 +112,19 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
                 </a>
               </Button>
               {/* Off while it works, but still focusable: the focus stays on it till the row goes. */}
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground aria-disabled:opacity-60"
-                data-remove={key}
-                aria-label={binding.allChannels ? translateMessage("Remove from {value1}", { value1: binding.guildName }) : translateMessage("Remove from {value1}", { value1: place })}
-                title={binding.allChannels ? translateMessage("Remove from {value1} (it hears every channel there)", { value1: binding.guildName }) : translateMessage("Remove from {value1}", { value1: place })}
-                aria-disabled={leaving || undefined}
-                onClick={() => void remove(binding)}
-              >
-                {leaving ? <Loader2 className="animate-spin" /> : <X />}
-              </Button>
+              <Tip text={binding.allChannels ? translateMessage("Remove from {value1} (it hears every channel there)", { value1: binding.guildName }) : translateMessage("Remove from {value1}", { value1: place })}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground aria-disabled:opacity-60"
+                  data-remove={key}
+                  aria-label={binding.allChannels ? translateMessage("Remove from {value1}", { value1: binding.guildName }) : translateMessage("Remove from {value1}", { value1: place })}
+                  aria-disabled={leaving || undefined}
+                  onClick={() => void remove(binding)}
+                >
+                  {leaving ? <Loader2 className="animate-spin" /> : <X />}
+                </Button>
+              </Tip>
             </li>
           );
         })}
