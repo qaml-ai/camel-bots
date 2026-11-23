@@ -798,7 +798,7 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   dm("ed", "add it to my server");
   const prompt = await prompted("ed", "add it to my server");
   const agent = agentOf("ed")!;
-  const [input, secret, token, uninstall, look, again, other] = camelRun.suspend(agent.id, prompt.requestId, [
+  const [input, secret, token, uninstall, look, again, other, activity] = camelRun.suspend(agent.id, prompt.requestId, [
     { kind: "url", message: "Add @dice to a server", detail: { url: `${publicUrl}/bots/b0000000000000001/add?request=r1` } },
     // A client secret and a bot token: their pages, never pasted into Discord.
     { kind: "url", message: "Add Tally's client secret", detail: { url: `${publicUrl}/client-secret/s1` } },
@@ -808,6 +808,7 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
     { kind: "approval", message: "Allow bot__set_bot_profile to run?", detail: { tool: "bot__set_bot_profile", arguments: { bot: "b0000000000000001", displayName: "Dice Goblin", banner: "none" } } },
     { kind: "approval", message: "Allow?", detail: { tool: "bot__publish_bot", arguments: { bot: "b0000000000000001", version: 1 } } },
     { kind: "approval", message: "Allow?", detail: { tool: "bot__switch_app", arguments: { bot: "b0000000000000001", app: "1300000000000000077" } } },
+    { kind: "url", message: "Put @dice's dashboard inside Discord", detail: { url: `${publicUrl}/bots/b0000000000000001?tab=dashboard&setup=discord` } },
   ]);
   await carded(prompt.requestId, input.id);
   await carded(prompt.requestId, secret.id);
@@ -816,6 +817,9 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   await carded(prompt.requestId, look.id);
   await carded(prompt.requestId, again.id);
   await carded(prompt.requestId, other.id);
+  await carded(prompt.requestId, activity.id);
+  const activityCard = posts("ed").find(request => request.body.content?.startsWith("**Put @dice's dashboard inside Discord**"))!;
+  assert.deepEqual(activityCard.body.components[0].components, [{ type: 2, label: "Set it up", style: 5, url: activity.detail.url }]);
   const card = posts("ed").find(request => request.body.content?.startsWith("**Add @dice to a server**"))!;
   assert.deepEqual(card.body.components[0].components[0], { type: 2, label: "Add to Discord", style: 5, url: `${publicUrl}/bots/b0000000000000001/add?request=r1` });
   assert.equal(card.body.components.length, 1);

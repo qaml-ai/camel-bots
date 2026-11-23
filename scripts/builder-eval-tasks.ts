@@ -37,14 +37,21 @@ export type Ctx = {
   check?: () => Promise<any>;
   /** preview_ui, the code camel-builder's tool calls (Bots.previewUi), on the saved code, as this persona; `page` names one. */
   ui?: (as: "owner" | "manager" | "member", page?: string) => Promise<any>;
+  /**
+   * The build turn as the eval recorded it (scripts/builder-eval.ts, turn): `replies` (each run's answer, in order),
+   * `inputLog` (every card raised and what the harness did with it), `stats` (`activitySetup`: whole tool calls).
+   */
+  build?: any;
 };
 /** A task: its prompt and checks; `bot`, the bot it checks (its name; the task's own by default); `pick`, the bot it
  * checks when the person names none (from their bots, latest changed first); `setup`, run as the person before the build
  * (connecting an own app); `approve`, the approval cards accepted as the person (the rest are declined, as every card was
- * before). */
+ * before); `answerUrl`, for a url input (a card that opens a page): true accepts it, once it has done what the page asks
+ * (false declines it, as before); `released`, the setup released the bot, so no "never released" report. */
 export type Task = {
   prompt: string; check: (ctx: Ctx) => Promise<Check[]>; followups: string[];
   bot?: string; pick?: (bots: any[]) => any; setup?: (person: { cookie: string; user: string }) => Promise<unknown>; approve?: readonly string[];
+  answerUrl?: (input: any, person: { cookie: string; user: string; setup: any }) => Promise<boolean>; released?: boolean;
 };
 
 export const ASK = " Don't ask me questions: pick sensible defaults. Check it, preview the main paths, and save it. Don't publish it.";

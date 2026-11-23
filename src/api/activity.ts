@@ -71,6 +71,7 @@ export interface ActivityConfig {
   fetch?: typeof fetch;
 }
 type Options = ActivityConfig & {
+  onSeen?: (app: string) => void;
   auth: Pick<Auth, "discord">; pages: PageRoutes; apps?: Pick<DiscordApps, "clientSecret" | "dropClientSecret">;
   discord: { clientId: string; clientSecret: string; apiBase?: string }; clock: () => number;
 };
@@ -505,6 +506,7 @@ export class Activities {
         if (app !== discord.clientId) await db.query(markSeen, [app]);
         expiresAt = new Date(clock() + ACTIVITY_SESSION_MS);
       }
+      if (app !== discord.clientId) this.options.onSeen?.(app);
       // A concurrent instance read may have seen a 404 before our insert committed.
       if (this.ended.has(JSON.stringify([app, place.instance]))) {
         await this.deleteEndedSessions(app, place.instance);

@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder } from "../src/api/builder.ts";
+import { activityChecklist, inDiscordBrief } from "../src/api/apps.ts";
+import { compilePages } from "../src/api/pages.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -31,6 +33,49 @@ const USERS = {
 const publicUrl = "https://bots.example";
 const SECRET = "own-client-secret-0123456789";
 
+test("the Discord dashboard brief counts the four setup steps and names the released opening page", () => {
+  const { pages, problems } = compilePages({
+    "ui/staff.tsx": 'import { Page } from "@camel/ui"; export default <Page title="Staff" access="guildAdmin" order={0} />;',
+    "ui/later.tsx": 'import { Page } from "@camel/ui"; export default <Page title="Later" access="member" order={3} />;',
+    "ui/first.tsx": 'import { Page } from "@camel/ui"; export default <Page title="A title" access="member" order={1} />;',
+  }, { commands: [] });
+  assert.deepEqual(problems, []);
+  const bot = { id: "tally", bindings: [
+    { other: true, guildId: "other", channelId: "private" }, { guildId: GUILD, channelId: null }, { guildId: GUILD, channelId: GENERAL },
+  ] };
+  const empty = activityChecklist({ entryPoint: null, redirect: null, clientSecret: false, seen: false });
+  const own = (activity: Partial<typeof empty>, live = pages, draft = false, collaborator = false, smallGuild?: string) => {
+    const brief = inDiscordBrief({ ...bot, app: { id: APP, name: "Tally", activity: { ...empty, ...activity } },
+      ...(collaborator ? { sharing: { role: "collaborator", ownerName: "Ana" } } : {}) }, { live, draft, publicUrl, sharedOn: false, smallGuild });
+    assert.ok("activities" in brief);
+    return brief;
+  };
+  const portal = `https://discord.com/developers/applications/${APP}`;
+  assert.deepEqual(own({}), { opens: false, app: "Tally", activities: "off", redirect: "unknown", clientSecret: false, openedOnce: false, done: "0 of 4",
+    firstPage: "first (none marked: the first page a member may open)", setupUrl: `${publicUrl}/bots/tally?tab=dashboard&setup=discord`,
+    next: { step: 1, do: `In URL Mappings, paste ${new URL(publicUrl).host}/activity into TARGET and press Save Changes. Then turn on Enable Activities, and tick iOS and Android.`, url: portal + "/embedded/url-mappings" } });
+  const seen = own({ seen: true });
+  assert.deepEqual([seen.done, seen.next], ["2 of 4", { step: 2, do: "Turn on Enable Activities, and tick iOS and Android.", url: portal + "/embedded/settings" }]);
+  assert.deepEqual(own({ on: true }).next, { step: 3, do: `On Discord's OAuth2 page, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, under Redirects. Then press Reset Secret, and paste the new Client Secret into the setup window, never into the chat.`, url: portal + "/oauth2" });
+  assert.equal(own({ on: true, clientSecret: true, redirect: "none" }).next?.do, `On Discord's OAuth2 page, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, under Redirects.`);
+  const ready = { on: true, clientSecret: true, redirect: "ours" as const };
+  assert.deepEqual([own(ready).done, own(ready).opens, own(ready).next?.url], ["2 of 4", true, "https://discord.com/app"]);
+  const other = own({ ...ready, redirect: "other" }, pages, false, true, GUILD);
+  assert.ok("onlyOwner" in other && !("setupUrl" in other));
+  assert.deepEqual([other.next?.step, other.next?.url, other.note, other.onlyOwner],
+    [4, `https://discord.com/channels/${GUILD}`, "One more thing. On Discord's OAuth2 page, add camelBots' sign-in link under Redirects too, and keep the one that's there. Then people can add Tally to a server in one step.", "Ana owns the app: only they can set this up."]);
+  const done = own({ ...ready, redirect: null, seen: true });
+  assert.deepEqual([done.done, done.opens, done.next], ["4 of 4", true, undefined]);
+  assert.deepEqual([own(ready, []).firstPage, own(ready, []).pages, own(ready, [], true).pages, own(ready, [], true).opens],
+    [null, "none: it needs a page first (work_on_bot)", "draft only: it opens once a version with a page is published", false]);
+  const camel = (sharedOn: boolean) => inDiscordBrief({ ...bot, app: null }, {
+    live: pages.map(page => page.id === "later" ? { ...page, activity: true } : page), draft: false, publicUrl, sharedOn });
+  assert.deepEqual(camel(true), { app: "camelBot", opens: true, nothingToSetUp: true, firstPage: "later (marked <Page activity>)",
+    how: "Members press the App Launcher next to the message box, pick camelBot, then Launch.", tryUrl: `https://discord.com/channels/${GUILD}/${GENERAL}` });
+  assert.equal(camel(false).opens, false);
+  assert.ok("camelBotOff" in camel(false));
+});
+
 test("uninstall waits for the owner's approval; request_client_secret takes the secret on its own page, never in the chat", { skip, timeout: 120_000 }, async t => {
   let builder: Builder | undefined;
   const toolServer = Builder.prototype.toolServer;
@@ -49,6 +94,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     await Promise.all([discord.stop(), camelRun.close()]);
   });
   discord.handler = async req => {
+    if (req.method === "GET" && req.path === `/applications/${APP}/commands`) return { body: [{ type: 4, name: "Launch" }] };
     const app = await apps.handle(req);
     if (app) return app;
     if (req.method === "POST" && req.path === "/oauth2/token") {
@@ -87,7 +133,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   const tools = `${publicUrl}/builder/mcp`;
   const mcp = camelRun.recorded(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
-  const call = async (name: string, args: Record<string, unknown>, options: { key?: string; approvedBy?: Record<string, unknown>; answer?: { action: "accept" | "decline" } } = {}) => {
+  const call = async (name: string, args: Record<string, unknown>, options: { as?: typeof identity; key?: string; approvedBy?: Record<string, unknown>; answer?: { action: "accept" | "decline" } } = {}) => {
     const message = {
       jsonrpc: "2.0", id: 1, method: "tools/call",
       params: { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}), ...(options.answer ? { inputResponses: { input_1: options.answer } } : {}) },
@@ -100,7 +146,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
           authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
         },
       })
-      : await camelRun.runtime.request(tools, message, identity);
+      : await camelRun.runtime.request(tools, message, options.as ?? identity);
     const result = (await (await mcp(request)).json()).result;
     if (result.resultType === "input_required") return { asked: (result.inputRequests.input_1?.params ?? Object.values(result.inputRequests)[0]) as { mode?: string; url?: string; message: string }, value: null as any };
     const text = (result.content[0] as { text: string }).text;
@@ -422,5 +468,80 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     assert.ok(failures.groups.some((group: { error: string }) => group.error.includes("visitors")), "a failure in an other server is in the answer");
     const listed = (await call("list_bots", {})).value.bots.find((entry: { id: string }) => entry.id === bot);
     assert.equal(listed.notAdded, undefined);
+  });
+
+  await t.test("Activity setup asks only the owner and resumes only their exact URL when ready", async t => {
+    assert.ok(builder);
+    const ready = t.mock.method(builder, "activityReady");
+    const setup = (bot: string, options?: Parameters<typeof call>[2]) => call("request_activity_setup", { bot }, options);
+    const summary = async (id: string) => (await call("list_bots", {})).value.bots.find((entry: { id: string }) => entry.id === id).inDiscord;
+    assert.equal((await setup(tally)).value.needsPage, true);
+    assert.equal(await summary(tally), undefined);
+    const path = "ui/scores.tsx", source = 'import { Page } from "@camel/ui"; export default <Page title="Scores" access="member" activity />;';
+    for (const id of [bot, tally]) await (await builder.drafts.volume(id)).write(path, source);
+    const camel = (await setup(bot)).value;
+    assert.deepEqual([camel.done, camel.onCamelsApp, camel.nothingToSetUp, camel.inDiscord.opens, camel.inDiscord.pages],
+      [true, true, true, false, "draft only: it opens once a version with a page is published"]);
+    // list_bots keeps to what's live: it reads no drafts.
+    assert.equal(await summary(bot), undefined);
+
+    const boIdentity = { ...identity, subject: USERS.bo.id, agent: (await api(bo, "POST", "/api/builder/session")).body.agentId as string };
+    await db.query("insert into bot_shares (bot) values ($1)", [tally]);
+    await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [tally, USERS.bo.id]);
+    const collaborator = (await setup(tally, { as: boIdentity })).value;
+    assert.equal(collaborator.done, false);
+    assert.equal(collaborator.onlyOwner, "Ana");
+    assert.equal(collaborator.inDiscord.setupUrl, undefined);
+    assert.equal((await call("open_bot", { bot: tally }, { as: boIdentity })).value.inDiscord.onlyOwner, collaborator.inDiscord.onlyOwner);
+
+    await db.query("update discord_apps set entry_point_command = null, oauth_redirect = 'none', activity_seen_at = null where application_id = $1", [own.id]);
+    const url = `${publicUrl}/bots/${tally}?tab=dashboard&setup=discord`;
+    const asked = (await setup(tally, { key: "act" })).asked!;
+    assert.deepEqual([asked.url, asked.message], [url, "Put @tally's dashboard inside Discord"]);
+    const closed = (await setup(tally, { key: "act-closed", answer: { action: "decline" } })).value;
+    assert.deepEqual([closed.done, closed.closed, closed.inDiscord.setupUrl], [false, true, url]);
+    const ask = (page: string, as = identity) => camelRun.ask(as.agent, { kind: "url", message: asked.message, detail: { url: page }, audience: [as.subject] });
+    const wrongBot = ask(url.replace(tally, bot)), extra = ask(url + "&extra=1"), wrongOwner = ask(url, boIdentity);
+    const otherAudience = camelRun.ask(identity.agent, { kind: "url", message: asked.message, detail: { url }, audience: [USERS.bo.id] });
+    const wrongKind = camelRun.ask(identity.agent, { kind: "form", message: asked.message, detail: { url }, audience: [USERS.ana.id] });
+    const waiting = ask(url);
+    assert.equal(await builder.activityReady(own.id), false);
+    assert.equal(waiting.state, "pending");
+    own.commands.push({ type: 4, name: "launch" });
+    own.redirects = ["https://example.test/redirect"];
+    await db.query(`insert into app_guilds (app, guild, name, installed, member_count)
+      values ($1, $2, 'Ours', true, 14), ($1, $3, 'Other', true, 2), ($1, $4, 'Left', false, 3)
+      on conflict (app, guild) do update set member_count = excluded.member_count, installed = excluded.installed`, [own.id, GUILD, OTHER, OTHER_ALL]);
+    assert.equal((await api(ana, "POST", `/api/apps/${own.id}/refresh`)).status, 200);
+    assert.equal(await ready.mock.calls.at(-1)?.result, true);
+    assert.equal(waiting.state, "answered");
+    assert.ok([wrongBot, extra, wrongOwner, otherAudience, wrongKind].every(input => input.state === "pending"));
+    assert.deepEqual(waiting.answer?.by, { via: "api", from: { id: USERS.ana.id } });
+    const resumed = (await setup(tally, { key: "act", answer: { action: "accept" } })).value;
+    assert.deepEqual([resumed.done, resumed.already, resumed.inDiscord.opens, resumed.inDiscord.next.url], [true, undefined, false, `https://discord.com/channels/${GUILD}`]);
+    assert.deepEqual((await setup(tally)).value, { done: true, already: true, inDiscord: resumed.inDiscord });
+    const app = (await call("list_apps", {})).value.apps.find((item: { id: string }) => item.id === own.id);
+    assert.deepEqual(app.inDiscord, { activities: "on", clientSecret: true, redirect: "other", openedOnce: false, next: resumed.inDiscord.next });
+    assert.ok(!JSON.stringify(resumed).includes(SECRET));
+
+    const release = compilePages({ [path]: source }, {}).pages;
+    await db.query("update bot_versions set pages = $2 where bot = any($1)", [[bot, tally], JSON.stringify(release)]);
+    assert.equal((await setup(bot)).value.inDiscord.opens, true);
+    assert.equal(await summary(tally), "opens");
+    assert.equal((await call("open_bot", { bot: tally })).value.inDiscord.firstPage, "scores (marked <Page activity>)");
+    for (const via of ["settings", "request"]) {
+      assert.equal((await api(ana, "DELETE", `/api/apps/${own.id}/client-secret`)).status, 200);
+      assert.equal(await summary(tally), "1 of 4 set up");
+      const input = ask(url);
+      if (via === "settings") assert.equal((await api(ana, "PUT", `/api/apps/${own.id}/client-secret`, { secret: SECRET })).status, 200);
+      else {
+        const card = (await call("request_client_secret", { app: own.id }, { key: "act-secret" })).asked!;
+        const id = new URL(card.url!).pathname.split("/").pop();
+        assert.equal((await api(ana, "POST", `/api/builder/secret-requests/${id}`, { secret: SECRET })).status, 200);
+      }
+      assert.equal(await ready.mock.calls.at(-1)?.result, true);
+      assert.equal(input.state, "answered");
+    }
+    assert.ok(!JSON.stringify(camelRun.calls).includes(SECRET));
   });
 });

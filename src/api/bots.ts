@@ -1,7 +1,7 @@
 import { PreviewServerCommands, previewServerManifest } from "../app/preview-server-commands.ts";
 import { otherServerSql } from "./other-servers.ts";
 import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
-import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
+import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, isServerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
 import { posix } from "node:path";
@@ -56,7 +56,7 @@ import { commandPath, fileTypeFits, findCommand, mergeServerCommands, missingPer
 import { commandModal, type ModalValues } from "../discord/modals.ts";
 import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
-import type { AppClient } from "../discord/apps.ts";
+import { SMALL_ACTIVITY_GUILD, type AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { resumeSchedules } from "../ops/schedule-pauses.ts";
@@ -68,7 +68,7 @@ import type { VoiceCalls } from "../app/voice.ts";
 import { HostError, addressedOnly, isSnowflake, userInstallUrl } from "../discord/index.ts";
 import { zip } from "./zip.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
-import { compilePages, hasCustomPageForOthers } from "./pages.ts";
+import { compilePages, hasCustomPageForOthers, isGeneratedPage } from "./pages.ts";
 import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
 import { uiWarnings, type PageRights } from "../shared/bot-ui.ts";
 import type { PageTree } from "../shared/pages/tree.ts";
@@ -812,7 +812,7 @@ export class Bots {
     return { bot, previewGeneration: rows[0].preview_generation, owner: rows[0].owner };
   }
 
-  async list(user: string, only?: string, { ownServers = false } = {}) {
+  async list(user: string, only?: string, { ownServers = false, dashboard = false } = {}) {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
@@ -823,7 +823,7 @@ export class Bots {
         (select count(*)::int from bot_events e where e.bot = b.bot and e.id > (select after from day) and e.at > now() - interval '24 hours'
           and ${LAST_USED_SQL("e")}) as uses_24h,
         v.manifest as released_manifest, v.pages as released_pages, v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
-        b.repo_id, v.commit_sha,
+        b.repo_id, v.commit_sha, ${dashboard ? `b.draft_volume, ${SMALL_ACTIVITY_GUILD} as small_guild,` : ""}
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
@@ -850,8 +850,29 @@ export class Bots {
     const notAdded = await this.notAdded(ids, ownServers);
     const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
     const headCommits = new Map<string, string>();
+    const dashboards = new Map<string, { live: PageTree[]; ui?: BotManifest["ui"]; draft: boolean; smallGuild: string | null }>();
+    if (dashboard) {
+      await Promise.all(rows.map(async row => {
+        const serverSettings = Object.values((row.released_manifest?.config ?? {}) as ConfigSchema).some(isServerField);
+        const pages: PageTree[] = row.released_pages ?? (serverSettings ? compilePages({}, row.released_manifest).pages : []);
+        const live = serverSettings ? pages : pages.filter(page => !isGeneratedPage(page));
+        let draft = false;
+        // One bot (open_bot, the setup tool) reads its draft's file names; a whole list keeps to what's live.
+        if (!live.length && only && (row.repo_id || row.draft_volume)) {
+          try {
+            const listed = await this.deps.drafts.dashboardFiles(row.repo_id, row.draft_volume);
+            draft = listed.hasPage;
+            if (listed.commit) headCommits.set(row.bot, listed.commit);
+          } catch (error) {
+            if (only) throw error;
+            return; // One unreadable draft doesn't hide the person's other bots.
+          }
+        }
+        dashboards.set(row.bot, { live, ui: row.released_manifest?.ui, draft, smallGuild: row.small_guild });
+      }));
+    }
     if (this.deps.drafts?.hasV2) {
-      const repoRows = rows.filter(row => row.repo_id && row.commit_sha);
+      const repoRows = rows.filter(row => row.repo_id && row.commit_sha && !headCommits.has(row.bot));
       await Promise.all(repoRows.map(async row => {
         try {
           const head = await this.deps.drafts.headCommitOfRepo(row.repo_id, AbortSignal.timeout(5_000));
@@ -869,6 +890,7 @@ export class Bots {
       // Banned by the team (src/app/bans.ts): always paused too.
       ...(row.banned_at ? { banned: true as const } : {}),
       releasedVersion: row.version,
+      ...(dashboards.has(row.bot) ? { dashboard: dashboards.get(row.bot)! } : {}),
       ...(row.app_id && row.version !== null && row.released_manifest?.storage !== "server"
         && hasCustomPageForOthers(row.released_pages, row.released_manifest?.ui) ? { strangerPagesHidden: true } : {}),
       // Unreleased, or HEAD commit SHA differs from live release commit_sha, or source hash differs.
@@ -947,7 +969,7 @@ export class Bots {
     return found;
   }
 
-  async get(user: string, bot: string, options: { ownServers?: boolean } = {}) {
+  async get(user: string, bot: string, options: { ownServers?: boolean; dashboard?: boolean } = {}) {
     const [found] = await this.list(user, bot, options);
     if (!found) throw notFound("No such bot");
     return found;

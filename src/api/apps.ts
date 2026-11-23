@@ -1,5 +1,8 @@
 import type { AppInspection, AppRecord } from "../discord/index.ts";
 import { AppFlags, appInstallUrl } from "../discord/index.ts";
+import type { BotUi } from "../shared/bot-ui.ts";
+import type { PageTree } from "../shared/pages/tree.ts";
+import { hasPageAt, sortPages } from "./pages.ts";
 
 /** How the web API shows a bring-your-own Discord app (never its token: only that one is set). */
 
@@ -36,6 +39,60 @@ export function appView(app: AppRecord, interactionsUrl: string, permissions?: b
  */
 export function activityChecklist(app: { entryPoint: string | null; redirect: "ours" | "other" | "none" | null; clientSecret: boolean; seen: boolean }) {
   return { on: app.entryPoint !== null, redirect: app.redirect, clientSecret: app.clientSecret, seen: app.seen };
+}
+
+type Checklist = ReturnType<typeof activityChecklist>;
+type ActivityApp = { id: string; name: string; activity: Checklist };
+
+// Steps 2 and 3 of the setup window (in-discord/logic.ts). A sign-in also proves the redirect works.
+const oauthReady = (a: Checklist) => a.clientSecret && (a.redirect === "ours" || a.redirect === "other" || a.seen);
+export const activityCanOpen = (a: Checklist) => a.on && oauthReady(a);
+export const activityDone = (a: Checklist) => `${[a.seen, a.on, oauthReady(a), a.seen].filter(Boolean).length} of 4`;
+export const activitySetupUrl = (base: string, bot: string) => new URL(`/bots/${encodeURIComponent(bot)}?tab=dashboard&setup=discord`, base).toString();
+
+/**
+ * The first setup step not done, in the window's words (web/.../in-discord/setup.tsx), for camel-builder to pass on with
+ * its exact portal page. `publicUrl`: where the URL mapping and the sign-in redirect point.
+ */
+export function activityNext({ id, name, activity: a }: ActivityApp, publicUrl: string, smallGuild?: string | null) {
+  const portal = `https://discord.com/developers/applications/${id}`;
+  const mapping = `${new URL(publicUrl).host}/activity`;
+  const signIn = new URL("/auth/install/callback", publicUrl).toString();
+  if (!a.on && !a.seen) return { step: 1, do: `In URL Mappings, paste ${mapping} into TARGET and press Save Changes. Then turn on Enable Activities, and tick iOS and Android.`, url: `${portal}/embedded/url-mappings` };
+  if (!a.on) return { step: 2, do: "Turn on Enable Activities, and tick iOS and Android.", url: `${portal}/embedded/settings` };
+  if (!oauthReady(a)) return { step: 3, do: a.clientSecret && a.redirect === "none" ? `On Discord's OAuth2 page, add camelBots' sign-in link, ${signIn}, under Redirects.`
+    : `On Discord's OAuth2 page, add camelBots' sign-in link, ${signIn}, under Redirects. Then press Reset Secret, and paste the new Client Secret into the setup window, never into the chat.`, url: `${portal}/oauth2` };
+  if (!a.seen) return { step: 4, do: `Open it once in Discord, in a server with fewer than 25 members. Press the App Launcher, pick ${name}, then Launch. Until Discord verifies ${name}, it opens only in servers that small.`,
+    url: smallGuild ? `https://discord.com/channels/${smallGuild}` : "https://discord.com/app" };
+}
+
+export function inDiscordBrief(bot: {
+  id: string; app: ActivityApp | null; sharing?: { role: string; ownerName: string | null };
+  bindings: { other?: boolean; guildId: string; channelId: string | null }[];
+}, { live, ui, draft, publicUrl, sharedOn, smallGuild }: {
+  live: readonly PageTree[]; ui?: BotUi; draft: boolean; publicUrl: string; sharedOn: boolean; smallGuild?: string | null;
+}) {
+  const marked = live.find(page => page.activity);
+  const member = !marked && sortPages(live).find(page => page.access === "member" && hasPageAt([page], ui, null, "member"));
+  const page = {
+    firstPage: marked ? `${marked.id} (marked <Page activity>)` : member ? `${member.id} (none marked: the first page a member may open)` : null,
+    ...(!live.length ? { pages: draft ? "draft only: it opens once a version with a page is published" : "none: it needs a page first (work_on_bot)" } : {}),
+  };
+  if (!bot.app) {
+    const channel = bot.bindings.find(binding => !binding.other && binding.channelId);
+    return { opens: sharedOn && !!live.length, app: "camelBot", nothingToSetUp: true, ...page,
+      ...(sharedOn ? { how: "Members press the App Launcher next to the message box, pick camelBot, then Launch." } : { camelBotOff: true }),
+      ...(channel ? { tryUrl: `https://discord.com/channels/${channel.guildId}/${channel.channelId}` } : {}) };
+  }
+  const { activity: a, name } = bot.app;
+  const ready = activityCanOpen(a);
+  const next = activityNext(bot.app, publicUrl, smallGuild);
+  return { opens: ready && !!live.length, app: name, done: activityDone(a),
+    activities: a.on ? "on" : "off", clientSecret: a.clientSecret, redirect: a.redirect ?? "unknown", openedOnce: a.seen, ...page,
+    ...(next ? { next } : {}),
+    ...(ready && a.redirect === "other" ? { note: `One more thing. On Discord's OAuth2 page, add camelBots' sign-in link under Redirects too, and keep the one that's there. Then people can add ${name} to a server in one step.` } : {}),
+    ...(bot.sharing?.role === "collaborator" ? { onlyOwner: `${bot.sharing.ownerName ?? "The bot's owner"} owns the app: only they can set this up.` }
+      : { setupUrl: activitySetupUrl(publicUrl, bot.id) }) };
 }
 
 /** How long a connection may be reconnecting before it counts as a problem (its own retries usually take seconds). */

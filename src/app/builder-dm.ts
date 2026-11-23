@@ -1240,11 +1240,14 @@ export class BuilderDm {
     if (input.kind === "url") {
       const url = String(input.detail.url ?? "");
       // The app's own install page (request_install) is Discord's "add to a server" screen.
-      const path = URL.canParse(url) ? new URL(url).pathname : "";
-      const copyServer = URL.canParse(url) && new URL(url).searchParams.has("copyServer");
+      const page = URL.canParse(url) ? new URL(url) : null;
+      const path = page?.pathname ?? "";
+      const copyServer = page?.searchParams.has("copyServer");
       const label = copyServer ? "Pick the server" : /^\/bots\/[^/]+\/add$/.test(path) ? "Add to Discord" : /^\/client-secret\/[^/]+$/.test(path) ? "Add the client secret" : /^\/connect\/[^/]+$/.test(path) ? "Add the bot token"
-        : /^\/bots\/[^/]+$/.test(path) && new URL(url).searchParams.has("secret") ? "Add it on its page" : "Open";
-      return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([
+        : /^\/bots\/[^/]+$/.test(path) && page?.searchParams.get("setup") === "discord" ? "Set it up"
+        : /^\/bots\/[^/]+$/.test(path) && page?.searchParams.has("secret") ? "Add it on its page" : "Open";
+      const setup = /^\/bots\/[^/]+$/.test(path) && page?.searchParams.get("setup") === "discord";
+      return { content: `**${clipText(input.message, 300)}**\n-# ${setup ? "You set it up on the web. 4 steps, about 5 minutes." : "It opens in your browser."}`, components: url.startsWith("https://") ? [row([
         button(label, ButtonStyle.link, { url }),
         ...(copyServer ? [button("I picked one", ButtonStyle.secondary, { customId: `cb:u:${id}:done` }), button("Not now", ButtonStyle.secondary, { customId: `cb:u:${id}:no` })] : []),
       ])] : [] };

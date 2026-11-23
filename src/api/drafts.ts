@@ -5,6 +5,7 @@ import { BUILDER_V2_RUNTIME } from "../app/builder-v2.ts";
 import { CamelRunError } from "../app/camelrun.ts";
 import type { Db } from "../db.ts";
 import { BUNDLE_LIMITS } from "../runtime/index.ts";
+import { pageIdOf } from "../shared/pages/compile.ts";
 import { ENTRY, filePath, sourceHash, TEMPLATE } from "./bots.ts";
 import { ApiError } from "./http.ts";
 
@@ -229,11 +230,11 @@ export async function mountedDraft(runtime: MountsApi, agentId: string): Promise
   return (await runtime.mounts(agentId)).find(mount => mount.path === DRAFT_MOUNT)?.volumeId ?? null;
 }
 
-async function listAll(volume: VolumeHandle): Promise<Array<{ path: string; size: number }>> {
+async function listAll(volume: VolumeHandle, prefix?: string): Promise<Array<{ path: string; size: number }>> {
   const listed: Array<{ path: string; size: number }> = [];
   let after: string | undefined;
   do {
-    const page = await volume.list(after ? { after } : {});
+    const page = await volume.list({ prefix, after });
     listed.push(...page.files);
     after = page.next;
   } while (after);
@@ -389,6 +390,17 @@ export class Drafts {
   async headCommitOfRepo(repoId: string, signal?: AbortSignal): Promise<string> {
     if (!this.v2) throw new ApiError(503, "source_unavailable", "CamelFS repository backend is not configured.");
     return reach(() => this.v2!.headCommit(repoId, signal));
+  }
+
+  /** Draft paths aren't in Postgres. List names only, without provisioning an empty draft. */
+  async dashboardFiles(repo: string | null, volume: string | null) {
+    const isPage = (path: string) => pageIdOf(path.replace(/^\/+/, "")) !== null;
+    if (this.v2 && repo) {
+      const listed = await reach(() => this.v2!.ls(repo, { glob: "ui/*.tsx" }, AbortSignal.timeout(5_000)));
+      return { hasPage: listed.entries.some(entry => entry.type === "file" && isPage(entry.path)), commit: listed.commit };
+    }
+    const files = volume && !this.v2 ? await reach(() => listAll(this.runtime.volume(volume), "/ui")) : [];
+    return { hasPage: files.some(file => isPage(file.path)), commit: null };
   }
 
   /** Current HEAD commit SHA of the bot's CamelFS repo, or null if the bot has no repo yet. */

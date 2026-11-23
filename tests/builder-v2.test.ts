@@ -20,6 +20,36 @@ const other = {
 const publicUrl = "https://bots.example";
 const toolsUrl = publicUrl + "/builder/mcp/v2";
 
+test("an Activity setup input on a migrated builder is answered on its native v2 agent", async () => {
+  const { pool } = await testDatabase();
+  const db = pool(), bot = "0000000000000001", app = "700000000000000001";
+  await db.query("insert into users (id, name) values ($1, 'App owner'), ($2, 'Another person')", [config.owner, other.owner]);
+  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, client_secret, entry_point_command, activity_seen_at)
+    values ($1, $2, $1, 'Tally', 'test', 'test', 'ready', 'set', 'launch', now())`, [app, config.owner]);
+  await db.query("insert into discord_bots (bot, name, app) values ($1, 'tally', $2)", [bot, app]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, config.owner]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, 'legacy-agent', '', 'v2', $2)", [config.owner, config.agentId]);
+  const inputs = `/v2/agents/${config.agentId}/inputs`, page = `${publicUrl}/bots/${bot}?tab=dashboard&setup=discord`;
+  const run = { id: "run_setup", idempotencyKey: "setup", startedAt: Date.now(), inputs: [
+    { id: "in_setup", kind: "question", prompt: { elicitation: { mode: "url", url: page } }, status: "pending", expiresAt: Date.now() + 60_000 },
+  ] };
+  const paths: string[] = [];
+  const builder = new Builder({ db, bots: {} as never, auth: {} as never, credits: {} as never, publicUrl, v2Tenant: config,
+    camelRun: { url: "https://v1.example", apiKey: "test", fetch: async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (path === inputs) return Response.json({ runs: [run] });
+      assert.equal(path, inputs + "/in_setup");
+      assert.deepEqual(JSON.parse(String(init?.body)), { approved: true, actor: config.owner, wait: false });
+      return Response.json(run);
+    } } });
+  assert.equal(await builder.activityReady(app), true);
+  assert.deepEqual(paths, [inputs, inputs + "/in_setup"]);
+  await db.query("update app_bots set owner = $2 where bot = $1", [bot, other.owner]);
+  assert.equal(await builder.activityReady(app), false);
+  assert.equal(paths.length, 2);
+});
+
 test("a manager answer follows the builder's placement and its native run cannot authorize a Discord app rename", async () => {
   const { pool } = await testDatabase();
   const db = pool();

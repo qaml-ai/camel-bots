@@ -31,6 +31,13 @@
 // (production: BUILDER_MODEL at thinking high, while new builders run BUILDER_V2_MODEL). docs/operations/builder-eval.md,
 // "Activities". Production's new builders are v2; this harness makes v1 builders (the eval key is refused by v2).
 //
+// The Activity setup tasks (ascamel, asown, assecret, aswhat, asnopage: scripts/builder-eval-activity-setup.ts): the
+// person's bot made first (on Camel's app or their own app, with a live page or none), then one message asking for its
+// dashboard inside Discord; asown's setup card (request_activity_setup's url input) is completed and accepted by the
+// harness. Camel's app has Activities on, as production (SHARED_ACTIVITY=off turns it off). Every build records
+// `replies` (each run's answer, in order), `inputLog` (each card and what was done with it) and `stats.activitySetup`
+// (the setup tools' calls, whole).
+//
 // BUILDER_PROMPT (PR #191's src/api/guides.ts, where it exists): `full` (the default) or `lean`. Each build records `reads`: how many times it
 // called read_guide (and which topics) and read_sdk_reference, to see whether the model reads guides when it should.
 //
@@ -63,6 +70,8 @@ const { alarmDueIn, factsOf, gradeAlarmType, gradeLiveReport, gradePermissionRep
 const { ASK, buttons, dicey, has, ok, previewer, short, templateTasks, texts } = await import("./builder-eval-tasks.ts");
 // The Discord Activity tasks (tournament, leaderboard, shop, poll, wordle, automod) and what they record.
 const { activityReads, activityTasks, activityUse } = await import("./builder-eval-activity.ts");
+// The Activity setup tasks (ascamel, asown, assecret, aswhat, asnopage), the bots they make first, and the calls they read.
+const { activitySetupTasks, draftSaver, sharedAppAnswer, toolCallsOf } = await import("./builder-eval-activity-setup.ts");
 type Check = import("./builder-eval-tasks.ts").Check;
 type Task = import("./builder-eval-tasks.ts").Task;
 
@@ -122,7 +131,13 @@ await migrate(db);
 const discord = await new FakeRest().start();
 // The person's own Discord apps (beacon's and glow's tasks connect one): Discord's side of each, by its bot token.
 const apps = new FakeApps();
+const SHARED_APP = "500000000000000001";
+// Camel's app has Activities on, as production since 2026-11-22: its commands have Discord's entry point.
+const SHARED_ACTIVITY = env.SHARED_ACTIVITY !== "off";
 discord.handler = async req => {
+  // Before the own apps: FakeApps refuses (401) any app's commands asked for with a token not its own, Camel's too.
+  const shared = SHARED_ACTIVITY ? sharedAppAnswer(req, SHARED_APP) : undefined;
+  if (shared) return shared;
   const app = await apps.handle(req);
   if (app) return app;
   if (req.method === "POST" && req.path === "/oauth2/token") {
@@ -154,14 +169,18 @@ let botsApi: any;
   const worked = (Bots.prototype as any).worked;
   (Bots.prototype as any).worked = function (this: any, ...args: unknown[]) { botsApi ??= this; return worked.apply(this, args); };
 }
+// A setup task's code, saved as camel-builder's save does (written to the draft, published, checked, stored).
+const saveDraft = draftSaver(() => botsApi);
 const pool = new LocalWorkerdExec();
+// Own apps' tokens and client secrets (the setup tasks seal a client secret with it, as the node does).
+const vault = new LocalTokenVault(randomBytes(32));
 const node = await createNode({
   node: "eval", database: db, dir: mkdtempSync(join(tmpdir(), "builder-eval-")), objects: new MemoryObjectStore(), port: Number(required("PORT")),
   internalSecret: "eval", pool,
-  discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+  discord: { token: "fake", applicationId: SHARED_APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRunUrl, apiKey, dailyUsd: FREE_TIER.botDailyUsd, builderModel: MODEL, ...(env.BUILDER_THINKING ? { builderThinking: env.BUILDER_THINKING as any } : {}), builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD ?? 4) }, ...(PROMPT ? { builderPrompt: PROMPT } : {}), ...(DELEGATE ? { builderDelegate: DELEGATE } : {}), ...(WEB !== null ? { builderWeb: WEB } : {}), ...(TEMPLATES !== null ? { builderTemplates: TEMPLATES } : {}) },
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
-  apps: { vault: new LocalTokenVault(randomBytes(32)) },
+  apps: { vault },
   turnsTickMs: 1_000,
   // As production (VOICE=on): without it a voice bot's join and speech fail in a preview ("VOICE isn't on"), and
   // camel-builder would see an error that production's previews never give. A preview joins no call and calls no
@@ -577,29 +596,54 @@ const TASKS: Record<string, Task> = {
   },
   ...templateTasks({ call }),
   ...activityTasks(ASK),
+  ...activitySetupTasks({
+    call, db, publicUrl, apps,
+    // As camel-builder's save: the node's Bots (taken at a person's first bot read, which this makes sure of).
+    saveCode: async (person, bot, files) => {
+      if (!botsApi) await call(person.cookie, "GET", `/api/bots/${bot.id}/files`);
+      await saveDraft(bot, files, person.user);
+    },
+    // src/discord/apps.ts seals a client secret under `<app>:client-secret`.
+    seal: (application, secret) => vault.seal(`${application}:client-secret`, secret),
+  }),
 };
 
-/** Waits for a request on the agent, declining any input (questions, approvals) it raises, counting them. */
-async function settle(agent: string, requestId: string, deadline: number, approve?: { tools: readonly string[]; user: string }) {
+/** How the person answers cards: the approvals `tools` accepted, a url input accepted when `url` says so; the rest declined. */
+type Answers = { tools: readonly string[]; user: string; url?: (input: any) => Promise<boolean> };
+type InputLogEntry = { kind: string; tool: string; url: string | null; message: string; action: string };
+
+/** Waits for a request on the agent, declining any input (questions, approvals) it raises, counting them and logging each. */
+async function settle(agent: string, requestId: string, deadline: number, approve?: Answers) {
   let inputs = 0;
+  const log: InputLogEntry[] = [];
   for (;;) {
     const record = await op("GET", `/v1/agents/${agent}/requests/${encodeURIComponent(requestId)}?wait=10`).catch(error => ({ state: "unknown", error: String(error) }));
-    if (record.state === "completed" || record.state === "failed") return { record, inputs };
+    if (record.state === "completed" || record.state === "failed") return { record, inputs, log };
     const pending = await op("GET", `/v1/agents/${agent}/inputs`).catch(() => []);
     for (const input of (Array.isArray(pending) ? pending : pending.data ?? pending.inputs ?? []).filter((i: any) => i.state === "pending")) {
       inputs++;
       const tool = String(input.detail?.tool ?? "").replace(/^.*__/, "");
+      const entry: InputLogEntry = { kind: String(input.kind), tool, url: input.kind === "url" ? String(input.detail?.url ?? "") : null, message: String(input.message ?? "").slice(0, 200), action: "" };
+      log.push(entry);
       // A card the task accepts (glow's look), as the person: their approval is checked to be theirs.
       if (input.kind === "approval" && approve?.tools.includes(tool)) {
+        entry.action = "accept";
+        await op("POST", `/v1/agents/${agent}/inputs/${input.id}`, { action: "accept", from: { id: approve.user, name: "Eval Person" } }).catch(error => console.error(`accept input: ${error}`));
+        continue;
+      }
+      // A page the task finishes as the person would (asown's setup), then says it's done.
+      if (input.kind === "url" && approve?.url && await approve.url(input).catch(error => { console.error(`url input: ${error}`); return false; })) {
+        entry.action = "accept";
         await op("POST", `/v1/agents/${agent}/inputs/${input.id}`, { action: "accept", from: { id: approve.user, name: "Eval Person" } }).catch(error => console.error(`accept input: ${error}`));
         continue;
       }
       const action = input.kind === "question" ? "cancel" : "decline";
+      entry.action = action;
       await op("POST", `/v1/agents/${agent}/inputs/${input.id}`, { action }).catch(error => console.error(`answer input: ${error}`));
     }
     if (Date.now() > deadline) {
       await op("POST", `/v1/agents/${agent}/abort`, {}).catch(() => {});
-      return { record: { ...record, timedOut: true }, inputs };
+      return { record: { ...record, timedOut: true }, inputs, log };
     }
   }
 }
@@ -642,17 +686,19 @@ function historyStats(history: any, since: number) {
     input += u.input ?? 0; output += u.output ?? 0; cacheRead += u.cacheRead ?? 0; cacheWrite += u.cacheWrite ?? 0; cacheWrite1h += u.cacheWrite1h ?? 0; cost += u.cost?.total ?? 0;
     calls.push({ provider: message.provider, model: message.model, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, cacheWrite1h: u.cacheWrite1h, cost: u.cost?.total, providerCost: u.providerCost });
   }
-  return { facts: factsOf(messages, since), activityReads: activityReads(reads), responses, toolCalls, toolNames, reads, checkWarnings, web, input, output, cacheRead, cacheWrite, cacheWrite1h, historyCost: cost, calls, trail: trail.length > 120 ? [...trail.slice(0, 60), { skipped: trail.length - 120 }, ...trail.slice(-60)] : trail };
+  return { facts: factsOf(messages, since), activityReads: activityReads(reads), activitySetup: toolCallsOf(messages, since), responses, toolCalls, toolNames, reads, checkWarnings, web, input, output, cacheRead, cacheWrite, cacheWrite1h, historyCost: cost, calls, trail: trail.length > 120 ? [...trail.slice(0, 60), { skipped: trail.length - 120 }, ...trail.slice(-60)] : trail };
 }
 
-async function turn(cookie: string, agentHint: string | null, text: string, approve?: { tools: readonly string[]; user: string }, botId?: string) {
+async function turn(cookie: string, agentHint: string | null, text: string, approve?: Answers, botId?: string) {
   const clientId = `eval-${randomBytes(8).toString("hex")}`;
   const started = Date.now();
   const sent = await call(cookie, "POST", "/api/builder/chat", { action: "send", text, clientId });
   if (sent.status !== 200) throw new Error(`send: ${sent.status} ${JSON.stringify(sent.body).slice(0, 300)}`);
   const agent = agentHint ?? (await call(cookie, "GET", "/api/builder")).body.agentId;
   const deadline = started + TASK_TIMEOUT_MS;
-  const { record, inputs } = await settle(agent, clientId, deadline, approve);
+  const { record, inputs, log: inputLog } = await settle(agent, clientId, deadline, approve);
+  // camel-builder's later runs in the turn (a worker's or a brief's answer) answer url inputs the same way; approvals there stay declined, as before.
+  const later = approve?.url ? { tools: [], user: approve.user, url: approve.url } : undefined;
   const firstReplySeconds = (Date.now() - started) / 1000;
   const usage = record.outcome?.result?.usage ?? record.usage ?? {};
   const replies = [String(record.outcome?.result?.reply ?? "")];
@@ -667,7 +713,8 @@ async function turn(cookie: string, agentHint: string | null, text: string, appr
     for (const task of (await db.query("select request, agent, bot from builder_worker_tasks where builder_request = any($1) order by created_at, request", [[runs[index], builderDm.resumeId(runs[index])]])).rows) {
       const handedAt = Date.now();
       const worker = await settleWhenThere(task.agent, task.request, deadline);
-      const notice = worker.timedOut ? worker : await settleWhenThere(agent, `child_${task.request}`, deadline);
+      const notice = worker.timedOut ? worker : await settleWhenThere(agent, `child_${task.request}`, deadline, later);
+      inputLog.push(...(worker.log ?? []), ...(notice === worker ? [] : notice.log ?? []));
       const run = notice.record ?? {};
       const noticeUsage = run.outcome?.result?.usage ?? {};
       costUsd += Number(noticeUsage.costUsd ?? 0);
@@ -697,7 +744,8 @@ async function turn(cookie: string, agentHint: string | null, text: string, appr
       seen.add(brief.id);
       const sentAt = Date.now();
       const manager = await settleWhenThere(brief.agent, brief.request, deadline);
-      const answer = manager.timedOut ? manager : await settleWhenThere(agent, brief.notice, deadline);
+      const answer = manager.timedOut ? manager : await settleWhenThere(agent, brief.notice, deadline, later);
+      inputLog.push(...(manager.log ?? []), ...(answer === manager ? [] : answer.log ?? []));
       const run = answer.record ?? {};
       const answerUsage = run.outcome?.result?.usage ?? {};
       costUsd += Number(answerUsage.costUsd ?? 0);
@@ -725,8 +773,10 @@ async function turn(cookie: string, agentHint: string | null, text: string, appr
     : { rows: [] as any[] };
   return {
     agent, startedAt: started, seconds, firstReplySeconds, workingPreviewSeconds: previewed?.at ? (new Date(previewed.at).getTime() - started) / 1000 : null,
-    inputs: asked, state: record.state, timedOut, error: record.error ?? null,
+    inputs: asked, inputLog, state: record.state, timedOut, error: record.error ?? null,
     reply: replies.filter(Boolean).join("\n\n").slice(0, 3000),
+    // Each run's answer in the turn, whole and in order: what the person read (for persona reviewers).
+    replies: replies.filter(Boolean),
     // camelRun counts the workers' runs in the turn's subagentCostUsd too: the two are one spend, seen twice. A manager
     // agent's runs are its own agent's (billed to the bot's owner), counted apart.
     costUsd, subagentCostUsd, workersCostUsd, briefsCostUsd, totalCostUsd: costUsd + Math.max(subagentCostUsd, workersCostUsd) + briefsCostUsd, usage, workers, briefs,
@@ -735,7 +785,7 @@ async function turn(cookie: string, agentHint: string | null, text: string, appr
 }
 
 /** settle, for a run that may not be there yet (a worker's queued task, or camel-builder's turn for a notification). */
-async function settleWhenThere(agent: string, requestId: string, deadline: number): Promise<{ record?: any; inputs?: number; timedOut?: boolean; seconds: number }> {
+async function settleWhenThere(agent: string, requestId: string, deadline: number, approve?: Answers): Promise<{ record?: any; inputs?: number; log?: InputLogEntry[]; timedOut?: boolean; seconds: number }> {
   const started = Date.now();
   for (;;) {
     const found = await op("GET", `/v1/agents/${agent}/requests/${encodeURIComponent(requestId)}`).catch(() => null);
@@ -743,7 +793,7 @@ async function settleWhenThere(agent: string, requestId: string, deadline: numbe
     if (Date.now() > deadline) return { timedOut: true, seconds: (Date.now() - started) / 1000 };
     await new Promise(resolve => setTimeout(resolve, 1_000));
   }
-  const settled = await settle(agent, requestId, deadline);
+  const settled = await settle(agent, requestId, deadline, approve);
   return { ...settled, timedOut: !!settled.record.timedOut, seconds: (Date.now() - started) / 1000 };
 }
 
@@ -754,7 +804,7 @@ async function runTask(name: string) {
   const session = await call(cookie, "POST", "/api/builder/session");
   const agent = session.body.agentId as string;
   const result: any = { task: name, model: MODEL, thinking: env.BUILDER_THINKING ?? null, prompt: PROMPT, delegate: DELEGATE, templates: TEMPLATES, shared: SHARED, agent };
-  const approve = task.approve?.length ? { tools: task.approve, user } : undefined;
+  let approve: Answers | undefined = task.approve?.length ? { tools: task.approve, user } : undefined;
   const listBots = async () => { const listed = (await call(cookie, "GET", "/api/bots")).body; return (Array.isArray(listed) ? listed : listed?.bots ?? []) as any[]; };
   // The template ids a turn passed: camel-builder's own calls, and its workers' (BUILDER_DELEGATE).
   const passedIn = (turned: any): string[] => [...new Set<string>([...turned.stats.facts.templates, ...(turned.workers ?? []).flatMap((worker: any) => worker.stats?.facts?.templates ?? [])])];
@@ -763,6 +813,7 @@ async function runTask(name: string) {
   const previewOf = previewer(call, cookie, commandCache);
   try {
     const setup = task.setup ? await task.setup({ cookie, user }) : undefined;
+    if (task.answerUrl) approve = { tools: task.approve ?? [], user, url: input => task.answerUrl!(input, { cookie, user, setup }) };
     // SHARED=1: the task's bot made and shared first, and the prompt sent about it, as the bot page's Build does.
     const botName = task.bot ?? name;
     let made: string | undefined;
@@ -774,6 +825,7 @@ async function runTask(name: string) {
       if (shared.status !== 200) throw new Error(`share: ${shared.status} ${JSON.stringify(shared.body).slice(0, 200)}`);
     }
     result.build = await turn(cookie, agent, SHARED ? `@${botName} ${task.prompt}` : task.prompt, approve, made);
+    result.replies = result.build.replies;
     // Without SHARED the bot is made by the turn: its first clean preview is read once it is there.
     if (!SHARED) {
       const listed = await listBots();
@@ -818,15 +870,18 @@ async function runTask(name: string) {
         if (!botsApi) throw new Error("preview_ui: the node's Bots were not reached");
         return botsApi.previewUi({ id: user, name: "Eval Person" }, bot.id, { as, ...(page ? { page } : {}) }, { files: await files(), problems: [], ignored: [] });
       };
-      const ctx = { cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? ""), facts: result.build.stats.facts, turn: more, release, user, setup, templates: result.build.stats.templates, previewOf, reset, files, check: checked, ui };
+      const ctx = { cookie, bot: bot.id, preview, reply: String(result.build?.reply ?? ""), facts: result.build.stats.facts, turn: more, release, user, setup, templates: result.build.stats.templates, previewOf, reset, files, check: checked, ui, build: result.build };
       result.checks = await task.check(ctx).catch(error => [{ name: "check crashed", pass: false, detail: String(error) }]);
       // How the build used Activities, for every task; and the task's own report checks, kept apart from `pass`.
       result.activity = { ...activityUse(await files().catch(() => ({}))), reads: result.build.stats.activityReads };
       if ("reports" in task && typeof task.reports === "function") result.taskReports = await task.reports(ctx).catch((error: unknown) => [{ name: "report crashed", pass: false, detail: String(error) }]);
+      // The setup tasks' record: the bot and app they made, the app's Activity columns now, the setup calls and cards.
+      if ("record" in task && typeof task.record === "function") result.record = await task.record(ctx).catch((error: unknown) => ({ error: String(error) }));
     } else result.checks = [{ name: "bot exists", pass: false, detail: task.pick ? `no bot made: ${bots.map(b => b.name).join(", ") || "none"}` : "no bot named " + (task.bot ?? name) }];
     // Every task's build reply, about a bot never released (#215) and its timers (#216): reported apart from `pass`,
     // which stays the bot's own checks (so results compare with earlier runs).
-    if (result.build) result.reports = [gradeUnreleasedReport(String(result.build.reply ?? ""), false), gradeTimerReport(String(result.build.reply ?? ""), result.build.stats.facts), ...(result.taskReports ?? [])];
+    // (Not for a bot the setup released: there a live version is true.)
+    if (result.build) result.reports = [...(task.released ? [] : [gradeUnreleasedReport(String(result.build.reply ?? ""), false)]), gradeTimerReport(String(result.build.reply ?? ""), result.build.stats.facts), ...(result.taskReports ?? [])];
     result.pass = result.saved && result.checks.every((c: Check) => c.pass);
     if (env.FOLLOWUPS === "1") {
       if (FOLLOWUP_MODEL) await op("PATCH", `/v1/agents/${agent}/configuration`, { model: FOLLOWUP_MODEL }).then(r => settle(agent, r.id, Date.now() + 120_000));
@@ -840,7 +895,7 @@ async function runTask(name: string) {
     result.error = String((error as Error).stack ?? error);
   }
   const used = result.build?.stats?.templates;
-  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, shared: SHARED, web: WEB, templates: TEMPLATES, used: used ? { passed: used.passed, changed: used.changed.length + used.added.length, composes: used.composes, coreEdited: used.coreEdited } : null, searches: result.build?.stats?.toolNames?.web_search ?? 0, fetches: result.build?.stats?.toolNames?.web_fetch ?? 0, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, preview: result.build?.workingPreviewSeconds, workers: result.build?.workers?.length, briefs: result.build?.briefs?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), activity: result.activity }));
+  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, shared: SHARED, web: WEB, templates: TEMPLATES, used: used ? { passed: used.passed, changed: used.changed.length + used.added.length, composes: used.composes, coreEdited: used.coreEdited } : null, searches: result.build?.stats?.toolNames?.web_search ?? 0, fetches: result.build?.stats?.toolNames?.web_fetch ?? 0, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, preview: result.build?.workingPreviewSeconds, workers: result.build?.workers?.length, briefs: result.build?.briefs?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), cards: result.build?.inputLog?.map((i: any) => `${i.kind}${i.tool ? ` ${i.tool}` : ""}: ${i.action}`), activity: result.activity }));
   return result;
 }
 
