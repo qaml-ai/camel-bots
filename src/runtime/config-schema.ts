@@ -1,18 +1,18 @@
 import { z } from "zod";
 import { CONFIG_CHANNEL_KINDS, CONFIG_LIMITS, configValueProblem, isPickerField, isServerField, type ConfigSchema } from "../shared/bot-config.ts";
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
-const key = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,63}$/, "Use a letter followed by letters, digits or _, up to 64 characters");
+export const ConfigKeySchema = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,63}$/, "Use a letter followed by letters, digits or _, up to 64 characters");
 const base = {
   scope: z.enum(["bot", "guild"]).optional(),
   label: z.string().trim().min(1).max(200), description: z.string().max(1000).optional(), group: z.string().trim().min(1).max(200).optional(),
-  showIf: z.strictObject({ key, equals: z.union([z.string(), z.number(), z.boolean()]) }).optional(),
+  showIf: z.strictObject({ key: ConfigKeySchema, equals: z.union([z.string(), z.number(), z.boolean()]) }).optional(),
 };
 // An array is a `channels` or `roles` value: Discord ids. Its bytes count toward the 32 KiB values bound like any value.
 const ids = z.array(z.string().max(32));
 export const ConfigValueSchema = z.union([z.string().max(CONFIG_LIMITS.text), z.number(), z.boolean(), ids]);
 const channelTypes = z.array(z.enum(CONFIG_CHANNEL_KINDS)).min(1).optional();
 const count = z.number().int().min(1).optional();
-const option = z.discriminatedUnion("type", [
+export const ConfigOptionSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("boolean"), default: z.boolean() }),
   z.strictObject({ ...base, type: z.literal("text"), default: z.string().max(CONFIG_LIMITS.text), multiline: z.boolean().optional(), max: z.number().int().min(1).max(CONFIG_LIMITS.text).optional() }),
   z.strictObject({ ...base, type: z.literal("number"), default: z.number(), min: z.number().optional(), max: z.number().optional() }),
@@ -25,7 +25,7 @@ const option = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("duration"), default: z.number(), min: z.number().optional(), max: z.number().optional() }),
   z.strictObject({ ...base, type: z.literal("timezone"), default: z.string() }),
 ]);
-export const ConfigSchemaSchema: z.ZodType<ConfigSchema> = z.record(key, option).superRefine((schema, ctx) => {
+export const ConfigSchemaSchema: z.ZodType<ConfigSchema> = z.record(ConfigKeySchema, ConfigOptionSchema).superRefine((schema, ctx) => {
   const issue = (name: string, message: string) => ctx.addIssue({ code: "custom", path: [name], message });
   for (const [name, field] of Object.entries(schema)) {
     const problem = configValueProblem(field, field.default);
@@ -65,6 +65,9 @@ export const ConfigPatchSchema = z.strictObject({
   resetAll: z.boolean().optional(),
   baseRevision: z.number().int().nonnegative().optional(),
   // null resets to the inherited value; "" or [] stores "none chosen" for a channel or role setting.
-  values: z.record(key, z.union([z.string(), z.number(), z.boolean(), ids]).nullable()), revision: z.number().int().nonnegative(), schemaVersion: z.string(),
+  values: z.record(ConfigKeySchema, z.union([z.string(), z.number(), z.boolean(), ids]).nullable()), revision: z.number().int().nonnegative(), schemaVersion: z.string(),
 });
 export type ConfigPatch = z.infer<typeof ConfigPatchSchema>;
+export const CopyTestSettingsSchema = z.strictObject({
+  keys: z.array(z.string()).min(1).max(100).refine(keys => new Set(keys).size === keys.length, "Choose each setting once").meta({ uniqueItems: true }),
+});

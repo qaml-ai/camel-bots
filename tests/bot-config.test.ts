@@ -1,7 +1,7 @@
 import { ConfigSchemaSchema } from "../src/runtime/config-schema.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BotConfig, configGuild, configGuilds, configGuildsAmong, type ConfigActor } from "../src/app/bot-config.ts";
+import { BotConfig, configGuild, configGuilds, configGuildsAmong, testSettings, type ConfigActor } from "../src/app/bot-config.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { canonicalTimeZone, COMMON_TIME_ZONES, configValueProblem, configVisible, formatDuration, parseDuration, resolveConfig, resolveConfigLayers, sameConfigValue, type ConfigSchema, type ConfigValues } from "../src/shared/bot-config.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -73,6 +73,47 @@ test("schema evolution preserves compatible values and uses defaults for invalid
   assert.deepEqual(values, { values: { enabled: false, greeting: "hello", count: 2, tone: "warm" }, resetKeys: ["greeting", "count"] });
   assert.equal(configVisible(schema.greeting!, values.values), false);
   assert.equal(values.values.greeting, "hello", "hidden values remain readable");
+});
+
+test("test settings offer only differing, valid bot-wide overrides and copy selected keys atomically", async () => {
+  const { pool } = await testDatabase(), db = pool();
+  const bot = "settings-offer";
+  await db.query("insert into users (id, name) values ('owner', 'Owner')");
+  await db.query("insert into app_bots (bot, owner) values ($1, 'owner')", [bot]);
+  const target: ConfigSchema = {
+    greeting: schema.greeting, enabled: schema.enabled, count: schema.count, tone: schema.tone,
+    channel: { type: "channel", label: "Channel", default: "" },
+    untouched: { type: "text", label: "Untouched", default: "default" },
+  };
+  const test = {
+    enabled: { type: "boolean", value: false }, greeting: { type: "text", value: "hello" },
+    count: { type: "number", value: 11 }, tone: { type: "select", value: "cool" },
+    channel: { type: "channel", value: "100000000000000001" }, removed: { type: "text", value: "old" },
+  };
+  const live = {
+    greeting: { type: "text", value: "live" }, count: { type: "number", value: 3 },
+    tone: test.tone, untouched: { type: "text", value: "keep" },
+  };
+  await db.query("insert into bot_config (bot, scope, overrides) values ($1, 'preview:1', $2), ($1, 'live', $3)", [bot, test, live]);
+  await db.query("insert into bot_guild_config (bot, scope, guild, overrides) values ($1, 'preview:1', 'guild', $2)", [bot, { untouched: { type: "text", value: "per server" } }]);
+  const declaration = { schema: target, version: "2" };
+  assert.deepEqual(await testSettings(db, bot, declaration), [
+    { key: "greeting", field: target.greeting, value: "hello", live: "live" },
+    { key: "enabled", field: target.enabled, value: false, live: true },
+  ]);
+  const copy = (keys: string[]) => new BotConfig(db).update({ bot, actor: OWNER, scope: "live", patch: { keys },
+    declaration: async () => ({ ...declaration, notify: true }) });
+  const copied = await copy(["enabled"]);
+  assert.equal(copied.revision, 1);
+  assert.deepEqual(copied.values, { greeting: "live", enabled: false, count: 3, tone: "cool", channel: "", untouched: "keep" });
+  await assert.rejects(copy(["greeting", "enabled"]), { status: 409, code: "config_conflict" });
+  assert.deepEqual((await db.query("select changed_keys, schema_version from bot_config_audit where bot=$1", [bot])).rows,
+    [{ changed_keys: ["enabled"], schema_version: "2" }]);
+  const { rows: [queued] } = await db.query("select events from event_inbox where key=$1", [`config:${bot}:live:bot:1`]);
+  assert.deepEqual(queued.events[0].changedKeys, ["enabled"]);
+  // The old generation's rows can still exist while resetPreview cleans up.
+  await db.query("update app_bots set preview_generation = 2 where bot = $1", [bot]);
+  assert.deepEqual(await testSettings(db, bot, declaration), []);
 });
 
 test("settings writes are atomic, audited, isolated from previews, and conflict on stale revisions or schema", async () => {

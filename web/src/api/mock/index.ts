@@ -1,6 +1,6 @@
 import { announcementRunning } from "@shared/announcements";
 import { FREE_TIER } from "@shared/free-tier";
-import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
+import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, sameConfigValue, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView, type TestSetting } from "@shared/bot-config";
 import { mockSharing } from "./sharing";
 import { mockPublicLinks } from "./public-links";
 import { mockHistory } from "./history";
@@ -239,11 +239,32 @@ const configKey = (id: string, preview: boolean, guild: string | null = null) =>
 function configRow(id: string, preview: boolean, guild: string | null = null): ConfigState {
   const key = configKey(id, preview, guild);
   let row = configViews.get(key);
+  // A bot with settings of its own keeps them through a reload.
+  const kept = state.bots.find(entry => entry.bot.id === id)?.config?.rows?.[key];
+  if (!row && kept) {
+    row = structuredClone(kept) as ConfigState;
+    configViews.set(key, row);
+  }
   if (!row) {
-    row = { schema: id === "bot_mochi" || id === "b00000000000000aa" ? exampleConfig : {}, overrides: {}, revision: 0, schemaVersion: preview ? `preview:${configGenerations.get(id) ?? 0}` : "1" };
+    const own = state.bots.find(entry => entry.bot.id === id)?.config;
+    const schema = own?.schema ?? (id === "bot_mochi" || id === "b00000000000000aa" ? exampleConfig : {});
+    // Its test values, saved bot-wide while testing it (`?mock=first-publish`).
+    const test = preview && guild === null ? Object.entries(own?.test ?? {}).filter(([name]) => Object.hasOwn(schema, name)) : [];
+    const overrides: ConfigOverrides = Object.fromEntries(test.map(([name, value]) => [name, { type: schema[name]!.type, value }]));
+    row = { schema, overrides, revision: test.length ? 1 : 0, schemaVersion: preview ? `preview:${configGenerations.get(id) ?? 0}` : "1" };
     configViews.set(key, row);
   }
   return row;
+}
+/**
+ * Its bot-wide test settings that differ from the live bot's (src/app/bot-config.ts, the server's offer): saved while
+ * testing, valid, not a channel or role (those have no bot-wide value), and not what the live bot resolves already; in
+ * the settings' order. The mock's schema is the same for every version.
+ */
+function testSettingsOf(id: string): TestSetting[] {
+  const test = configView(id, true), live = configView(id, false);
+  return Object.entries(live.schema).flatMap(([key, field]) => !isPickerField(field) && Object.hasOwn(test.overrides, key) && !test.resetKeys.includes(key)
+    && !sameConfigValue(test.values[key], live.values[key]) ? [{ key, field, value: test.values[key]!, live: live.values[key]! }] : []);
 }
 function configView(id: string, preview: boolean, guild: string | null = null): BotConfigView {
   const entry = state.bots.find(entry => entry.bot.id === id);
@@ -908,6 +929,12 @@ export const mockApi: Api = {
   async resetPreview(id) {
     await latency();
     find(id).testData = {};
+    // Its test settings go with its test data.
+    const own = find(id).config;
+    if (own) {
+      own.test = {};
+      own.rows = Object.fromEntries(Object.entries(own.rows ?? {}).filter(([key]) => !key.startsWith(`${id}:true:`)));
+    }
     configGenerations.set(id, (configGenerations.get(id) ?? 0) + 1);
     for (const key of configViews.keys()) if (key.startsWith(`${id}:true:`)) configViews.delete(key);
     save(state);
@@ -986,11 +1013,15 @@ export const mockApi: Api = {
     return `data:application/json,${encodeURIComponent(JSON.stringify({ bot: entry.bot.name, version, files: entry.versions.find((candidate) => candidate.version === version)?.files ?? {} }, null, 2))}`;
   },
 
-  async installUrl(id, guildId) {
+  async installUrl(id, guildId, testSettings) {
     await latency();
     const app = find(id).bot.app;
     if (app && !app.oneScreenInstall) throw new ApiError(409, "needs_client_secret", "Add the app's client secret first (Settings), or pick the channel here");
-    return `/mock-discord/install?bot=${encodeURIComponent(id)}${guildId ? `&guildId=${encodeURIComponent(guildId)}` : ""}`;
+    if (testSettings && (!testSettings.length || testSettings.length > 20 || new Set(testSettings).size !== testSettings.length || testSettings.some(key => !/^[A-Za-z][A-Za-z0-9_]*$/.test(key))))
+      throw new ApiError(400, "invalid_request", "testSettings must be one comma-separated list of 1 to 20 distinct, valid setting keys");
+    // The test settings to copy once the install has published it, as the server seals them in the install's state.
+    const query = new URLSearchParams({ bot: id, ...(guildId ? { guildId } : {}), ...(testSettings?.length ? { testSettings: testSettings.join(",") } : {}) });
+    return `/mock-discord/install?${query}`;
   },
   async changes(id) {
     await latency();
@@ -1008,7 +1039,9 @@ export const mockApi: Api = {
     if (!files.length && entry.bot.draftChanged) files.push({ path: "bot.ts", change: "changed" });
     const before = live?.commands ?? [];
     const commands = { added: entry.commands.filter((name) => !before.includes(name)), removed: before.filter((name) => !entry.commands.includes(name)) };
-    return { live: entry.bot.releasedVersion, liveLabel: live?.label ?? null, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files, capabilities: [], commands };
+    // Offered at the first publish with settings: in the mock, the first publish.
+    const testSettings = entry.bot.releasedVersion === null ? testSettingsOf(id) : [];
+    return { live: entry.bot.releasedVersion, liveLabel: live?.label ?? null, nextVersion: (entry.versions.at(-1)?.version ?? 0) + 1, files, capabilities: [], commands, testSettings };
   },
   async nextSteps(id) {
     await latency();
@@ -1116,7 +1149,26 @@ export const mockApi: Api = {
       : [];
     const revision = old.revision + (JSON.stringify(overrides) === JSON.stringify(old.overrides) ? 0 : 1);
     configViews.set(key, { ...old, overrides, revision });
+    const own = state.bots.find(entry => entry.bot.id === id)?.config;
+    if (own) {
+      own.rows = { ...own.rows, [key]: structuredClone({ ...old, overrides, revision }) };
+      save(state);
+    }
     return { ...configView(id, preview, guild), overflowingGuilds };
+  },
+  async testSettings(id) {
+    await latency();
+    return find(id).bot.releasedVersion === null ? [] : testSettingsOf(id);
+  },
+  async copyTestSettings(id, keys) {
+    await latency();
+    if (find(id).bot.releasedVersion === null) throw new ApiError(409, "not_published", "Publish the bot first.");
+    if (!keys.length || keys.length > 100 || new Set(keys).size !== keys.length) throw new ApiError(400, "invalid_request", "keys: 1 to 100 different settings");
+    const offered = testSettingsOf(id);
+    if (keys.some(key => !offered.some(setting => setting.key === key))) throw new ApiError(409, "config_conflict", "Test settings changed. Reload and try again.");
+    const live = configRow(id, false);
+    const values = Object.fromEntries(offered.filter(setting => keys.includes(setting.key)).map(setting => [setting.key, setting.value]));
+    return mockApi.setBotConfig(id, { values, revision: live.revision, schemaVersion: live.schemaVersion });
   },
   // Server managers' view (src/api/guild-access.ts): Rowan manages GUILDS with canManage; elsewhere, only their own bots.
   async serverBots(guildId) {
@@ -1449,8 +1501,11 @@ export function mockInstall(guildId: string, botId?: string) {
   save(state);
 }
 
-/** What the install callback does with a channel (every channel, for a voice bot that needs none): release when needed, then bind. */
-export async function mockAdd(botId: string, guildId: string, channelId: string, options: { auto?: boolean } = {}) {
+/**
+ * What the install callback does with a channel (every channel, for a voice bot that needs none): release when needed,
+ * then bind; then copy the test settings its link carried (`testSettings`), best effort, as the server does.
+ */
+export async function mockAdd(botId: string, guildId: string, channelId: string, options: { auto?: boolean; testSettings?: string[] } = {}) {
   const entry = find(botId);
   const live = entry.bot.releasedVersion !== null;
   if (!entry.bot.bindings.some((binding) => binding.channelId === channelId) && (!live || (!entry.bot.bindings.length && entry.bot.draftChanged))) {
@@ -1462,6 +1517,8 @@ export async function mockAdd(botId: string, guildId: string, channelId: string,
     if (binding) binding.auto = true;
     save(state);
   }
+  // A stale key copies nothing, and the install stands.
+  if (options.testSettings?.length) await mockApi.copyTestSettings(botId, options.testSettings).catch(() => {});
 }
 
 /**

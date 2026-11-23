@@ -1892,15 +1892,20 @@
   }
   /* A filled button's edge: 1px of white at 8% inside it, as Discord's has. The red is Discord's own in every theme
      (white words on it read in all three). Hover tints only where a pointer hovers. */
-  .dash-modal-btn:is(.is-action, .is-danger) { border-color: rgb(255 255 255 / 8%); color: var(--brand-foreground); }
+  .dash-modal-btn:is(.is-action, .is-danger, .is-green) { border-color: rgb(255 255 255 / 8%); color: var(--brand-foreground); }
   .dash-modal-btn.is-action { background: var(--brand); }
   .dash-modal-btn.is-danger { background: #da373c; }
+  /* A window's Publish: Discord's green, as the app's Publish buttons. */
+  .dash-modal-btn.is-green { background: var(--dc-green); color: #fff; }
   @media (hover: hover) {
     .dash-modal-btn:hover { background: var(--secondary); }
     .dash-modal-btn.is-action:hover { background: var(--dc-blurple-hover); }
     .dash-modal-btn.is-danger:hover { background: var(--dc-red-hover); }
+    .dash-modal-btn.is-green:hover { background: var(--dc-green-hover); }
   }
   :is(.dash-modal-btn, .dash-modal-close)[aria-disabled="true"] { pointer-events: none; }
+  /* Can't be pressed yet (nothing chosen): grey with faint words, as the app's disabled buttons are, never a faded blurple. */
+  .dash-modal-btn:is(.is-action, .is-danger, .is-green):disabled { border-color: transparent; background: var(--muted); color: var(--dc-faint); cursor: not-allowed; }
   /* The cross, the app's one close cross (ModalX's): Discord's softer grey, brighter under the pointer, 32px to press,
      drawn 18px, its middle on the title's first line (36px down, under 24px of padding) and 28px from the right edge. */
   .dash-modal-close {

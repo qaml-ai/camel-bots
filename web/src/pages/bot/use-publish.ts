@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { api, type Bot, type Version } from "@/api";
 import { errorText, keys, useVersions } from "@/api/queries";
 import { botBehind, pendingChanges, versionsBehind } from "@/lib/release-state";
+import { useReleaseAndCopy, useTestSettingsOffer } from "@/pages/discord/bot/test-settings";
 
 /**
  * What publishing would change: versions newer than the live one (a release that didn't go out), and the draft when it
@@ -48,11 +49,15 @@ function rollBack(client: QueryClient, bot: Bot, version: number) {
   });
 }
 
-/** Release a version (the draft, bundled into a new one, when none is given); with an undo, which rolls back. */
+/**
+ * Release a version (the draft, bundled into a new one, when none is given); with an undo, which rolls back. `copy`:
+ * test settings chosen to go live too (usePublishDraft).
+ */
 export function useRelease(bot: Bot) {
   const client = useQueryClient();
+  const releaseAndCopy = useReleaseAndCopy();
   return useMutation({
-    mutationFn: ({ version }: { version?: number }) => api.release(bot.id, version),
+    mutationFn: ({ version, copy = [] }: { version?: number; copy?: string[] }) => releaseAndCopy(bot, copy, version),
     onSuccess: () => {
       const previous = bot.releasedVersion;
       // Undo rolls back to what ran before, when its code was kept.
@@ -74,6 +79,22 @@ export function useRelease(bot: Bot) {
     },
     onError: (error) => toast.error(errorText(error)),
   });
+}
+
+/**
+ * Publish the saved code (the bot page's Publish changes, its preview's Publish): at its first publish with settings,
+ * a window asks first which test settings go live too (test-settings.tsx). `publish(action)`: the window's green
+ * button says `action`. `pending`: reading what it would publish, or publishing. Render `dialog`. A version of its own
+ * (the Versions tab's) is released with useRelease, and never offers them: the offer is the saved code's.
+ */
+export function usePublishDraft(bot: Bot) {
+  const release = useRelease(bot);
+  const offer = useTestSettingsOffer(bot);
+  return {
+    publish: (action: string) => offer.ask(action, (copy) => release.mutateAsync({ copy })),
+    pending: release.isPending || offer.checking,
+    dialog: offer.dialog,
+  };
 }
 
 export function useRollback(bot: Bot) {

@@ -203,6 +203,8 @@ const botSearch = z.object({
    * camel-builder, src/api/first-users.ts).
    */
   ask: z.string().max(300).optional().catch(undefined),
+  /** With `tab=settings`, `config`: its Configuration window open (a refused copy of test settings' Open Settings). */
+  open: z.enum(["config"]).optional().catch(undefined),
 });
 export const botRoute = createRoute({
   getParentRoute: () => root,
@@ -438,12 +440,12 @@ const MockDiscordInstall =
 const mockInstall = createRoute({
   getParentRoute: () => root,
   path: "/mock-discord/install",
-  validateSearch: z.object({ bot: z.string(), guildId: z.string().optional() }),
+  validateSearch: z.object({ bot: z.string(), guildId: z.string().optional(), testSettings: z.string().optional() }),
   component: function Install() {
     const search = mockInstall.useSearch();
     return (
       <Suspense>
-        <MockDiscordInstall botId={search.bot} guildId={search.guildId} />
+        <MockDiscordInstall botId={search.bot} guildId={search.guildId} testSettings={search.testSettings?.split(",")} />
       </Suspense>
     );
   },

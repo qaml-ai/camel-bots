@@ -42,6 +42,7 @@ import { APP_ERROR_PER_CLIENT, routeOf } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
+import { ConfigKeySchema } from "../runtime/config-schema.ts";
 import type { CopyChoice, CopySource, ServerCopies } from "../app/server-copy.ts";
 import { CREDIT_PRODUCTS, type CreditProduct } from "../shared/paywall.ts";
 import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
@@ -253,13 +254,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    * its app's OAuth2 redirects (else Discord refuses the screen): without either, 409, and its page picks instead.
    * `via`, where the link was made (InstallVia), goes in its state for the callback's logs and its page.
    */
-  const installLink = async (user: string, bot: string, guild: string | undefined, request: string | undefined, all: boolean, via: InstallVia) => {
+  const installLink = async (user: string, bot: string, guild: string | undefined, request: string | undefined, all: boolean, via: InstallVia, testSettings?: string[]) => {
     const app = (await bots.get(user, bot)).app;
     if (app && !app.oneScreenInstall) throw new ApiError(409, "needs_client_secret", "Add the app's client secret first (Settings), or pick the channel here");
     if (app && config.apps && !(await config.apps.hasRedirect(app.id, installRedirect))) {
       throw new ApiError(409, "needs_redirect", `Add ${installRedirect} under Redirects on ${app.name}'s OAuth2 page in Discord's developer portal (https://discord.com/developers/applications/${app.id}/oauth2) and save, or pick the channel here`);
     }
-    const state = auth.seal(Buffer.from(JSON.stringify({ b: bot, u: user, e: Date.now() + INSTALL_MS, v: via, ...(app ? { a: app.id } : {}), ...(request ? { r: request } : {}), ...(all ? { c: 1 } : {}) })).toString("base64url"));
+    const state = auth.seal(Buffer.from(JSON.stringify({
+      b: bot, u: user, e: Date.now() + INSTALL_MS, v: via, ...(app ? { a: app.id } : {}),
+      ...(request ? { r: request } : {}), ...(all ? { c: 1 } : {}), ...(testSettings ? { t: testSettings } : {}),
+    })).toString("base64url"));
     console.log(JSON.stringify({ type: "install_link_made", bot, owner: user, via, app: app?.id ?? null, guild: guild ?? null, ...(request ? { request } : {}) }));
     // On the shared app: every camel bot's in the server too (Discord sets camel's role there to what is ticked); with
     // no server picked, those of the servers the user's bots are in.
@@ -556,7 +560,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    * didn't work (a private channel, say); the list is read again, so it offers what can be picked now.
    */
   type PickClaim = { k: "pick"; g: string; e: number; v?: InstallVia; r?: string; s?: string; n?: string; i?: string; o?: string; h?: string }
-    & ({ b: string; u: string; p?: never; q?: never } | { p: string; q: string; b?: never; u?: never });
+    & ({ b: string; u: string; t?: string[]; p?: never; q?: never } | { p: string; q: string; b?: never; u?: never });
   const pickClaim = (token: string): PickClaim | null => {
     const sealed = auth.unseal(token);
     try {
@@ -614,6 +618,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const claim = pickClaim(new URL(request.url).searchParams.get("t") ?? "");
     return claim ? await pickPage(claim) : pickExpired();
   });
+  const copyInstallTestSettings = async (user: string, bot: string, keys?: string[]) => {
+    if (!keys) return;
+    try {
+      await bots.setConfig(user, bot, { keys });
+      console.log(JSON.stringify({ type: "install_test_settings_copied", bot, count: keys.length }));
+    } catch (error) {
+      const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
+      console.error(JSON.stringify({ type: "install_test_settings_failed", bot, count: keys.length, code,
+        error: error instanceof Error ? error.message : String(error) }));
+    }
+  };
   // The picker's form: a page's own, which can't send X-Requested-With, so it checks where it came from as the held
   // sign-in's does (its Origin, or without one Sec-Fetch-Site same-origin); the token is the rest.
   route("POST", INSTALL_PICK_PATH, async (request, _params, context) => {
@@ -640,6 +655,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       console.error(JSON.stringify({ type: "install_failed", stage: error.code === "draft_invalid" ? "release" : "pick", ...fields, channel, code: error.code, status: error.status }));
       return pickPage(claim, error.message);
     }
+    await copyInstallTestSettings(claim.u, claim.b, claim.t);
     console.log(JSON.stringify({ type: "install_completed", ...fields, app: added.app?.id ?? null, channel, where: "page" }));
     // camel-builder's call that asked for it goes on, told where (the request the link answers, or any it has open).
     const resumed = config.builder
@@ -770,8 +786,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const sealed = auth.unseal(state);
     // b: the bot, u: its owner, e: when the link expires, a: the bot's own app (else the shared one), r: the chat's
     // install request (request_install) it answers, c: every channel of the server (ALL_CHANNELS), not the one picked,
-    // v: where the link was made (InstallVia; links made before it was kept have none).
-    let claim: { b: string; u: string; e: number; a?: string; r?: string; c?: 1; v?: InstallVia; k?: string } | null = null;
+    // v: where the link was made (InstallVia), t: test setting keys chosen on the web.
+    let claim: { b: string; u: string; e: number; a?: string; r?: string; c?: 1; v?: InstallVia; t?: string[]; k?: string } | null = null;
     try { claim = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString("utf8")) : null; } catch {}
     // Someone authorizing a bot's own app (its authorize link), not an install: Discord's screen came back here, as
     // camel's one redirect an own app has.
@@ -858,7 +874,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const web = owner && claim.v !== "mcp";
       console.log(JSON.stringify({ type: "install_link", stage: "pick_channel", bot, owner: claim.u, via: claim.v ?? null, app: app ?? null, guild: guildId, session, linkAgeMs, where: web ? "web" : "page" }));
       if (web) return new Response(null, { status: 302, headers: { location: `${botPage}?installed=1&guildId=${guildId}${guild.systemChannelId ? `&suggest=${guild.systemChannelId}` : ""}` } });
-      return pickPage({ k: "pick", b: bot, u: claim.u, g: guildId, e: Date.now() + INSTALL_MS, ...(claim.v ? { v: claim.v } : {}), ...(claim.r ? { r: claim.r } : {}), ...(guild.systemChannelId ? { s: guild.systemChannelId } : {}), ...(guild.name ? { n: guild.name } : {}), ...(guild.iconUrl ? { i: guild.iconUrl } : {}) });
+      return pickPage({ k: "pick", b: bot, u: claim.u, g: guildId, e: Date.now() + INSTALL_MS,
+        ...(claim.t ? { t: claim.t } : {}), ...(claim.v ? { v: claim.v } : {}), ...(claim.r ? { r: claim.r } : {}),
+        ...(guild.systemChannelId ? { s: guild.systemChannelId } : {}), ...(guild.name ? { n: guild.name } : {}), ...(guild.iconUrl ? { i: guild.iconUrl } : {}) });
     }
     const target = all ? ALL_CHANNELS : legacyWebhook!.channelId;
     let added: Awaited<ReturnType<typeof bots.add>>;
@@ -871,6 +889,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       // In the server, but not in that channel: its page opens the picker there, saying why.
       return fail(error instanceof ApiError ? error.message : "Something went wrong adding it to that channel. Try again, or pick the channel in camel bots.", guildId);
     }
+    await copyInstallTestSettings(claim.u, bot, claim.t);
     console.log(JSON.stringify({ type: "install_completed", bot, owner: claim.u, via: claim.v ?? null, app: app ?? null, guild: guildId, channel: target, ...(all && claim.c !== 1 ? { reason: "voice" } : {}), session, linkAgeMs, where: "callback" }));
     // camel-builder's call that asked for it goes on, told where.
     let resumed = false;
@@ -1524,6 +1543,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   route("GET", "/api/bots/:id/config", async (request, params, context) =>
     ok(S.BotConfig, await bots.config(signedIn(context).user.id, params.id, new URL(request.url).searchParams.get("preview") === "true", new URL(request.url).searchParams.get("guild") ?? undefined)));
+  route("GET", "/api/bots/:id/config/test-settings", async (_request, params, context) =>
+    ok(S.TestSettings, { settings: await bots.testSettings(signedIn(context).user.id, params.id) }));
+  route("POST", "/api/bots/:id/config/test-settings", async (request, params, context) =>
+    ok(S.BotConfig, await bots.setConfig(signedIn(context).user.id, params.id, await body(request, S.CopyTestSettings))));
   route("GET", "/api/bots/:id/config/preview-targets", async (_request, params, context) =>
     ok(PreviewConfigTargets, await bots.previewConfigTargets(signedIn(context).user.id, params.id)));
   route("PATCH", "/api/bots/:id/config", async (request, params, context) => {
@@ -1804,9 +1827,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   route("GET", "/api/bots/:id/install", async (request, params, context) => {
     const { session, bot } = await worked(context, params);
-    const picked = new URL(request.url).searchParams.get("guildId") ?? undefined;
+    const query = new URL(request.url).searchParams;
+    const picked = query.get("guildId") ?? undefined;
     if (picked !== undefined && !/^\d{15,21}$/.test(picked)) throw new ApiError(400, "invalid_request", "guildId: a Discord id");
-    return ok(S.InstallLink, { url: await installLink(session.user.id, bot, picked, undefined, false, "web") });
+    const testSettings = query.getAll("testSettings");
+    const keys = testSettings[0]?.split(",");
+    if (keys && (testSettings.length !== 1 || keys.length > 20 || new Set(keys).size !== keys.length || keys.some(key => !ConfigKeySchema.safeParse(key).success))) {
+      throw badRequest("testSettings must be one comma-separated list of 1 to 20 distinct, valid setting keys");
+    }
+    return ok(S.InstallLink, { url: await installLink(session.user.id, bot, picked, undefined, false, "web", keys) });
   });
   route("GET", "/api/bots/:id/next-steps", async (_request, params, context) => ok(S.NextSteps, await bots.nextSteps((await worked(context, params)).bot)));
   route("GET", "/api/bots/:id/reach", async (_request, params, context) => ok(S.BotReach, await bots.reach(signedIn(context).user.id, params.id)));
@@ -2251,6 +2280,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/activity/api/servers/{guild}/bots/{bot}/members", summary: "Find people for a page picker, as GET /api/servers/{guildId}/bots/{botId}/members, for the session's viewer, on their page budget. Bearer and refusals as for channels", query: { q: "Name to find, or a Discord id. 1 to 100 characters." }, response: S.ConfigMembers },
   { method: "GET", path: "/api/pages/img", summary: "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials", query: { u: "Allowed image URL" }, produces: "image/*" },
   { method: "GET", path: "/api/bots/{id}/config", summary: "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases", response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
+  { method: "GET", path: "/api/bots/{id}/config/test-settings", summary: "Bot-wide test settings that can be copied to the live bot. Empty before publishing", response: S.TestSettings },
+  { method: "POST", path: "/api/bots/{id}/config/test-settings", summary: "Copy the chosen test settings to the live bot. Returns 409 not_published before publishing or 409 config_conflict if a key is no longer offered", body: S.CopyTestSettings, response: S.BotConfig },
   { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels, roles, emojis and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only", response: PreviewConfigTargets },
   { method: "PATCH", path: "/api/bots/{id}/config", summary: "Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values", body: S.SetBotConfig, response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/secrets", summary: "The bot's secrets (ctx.secrets): their names and when each was set, never a value", response: S.BotSecrets },
@@ -2288,7 +2319,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files/{path}", summary: "One file of a version (path may contain /)", response: S.FileContent },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },
   { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix; 409 manager_busy while a shared bot's manager agent works on a brief)", response: S.Version },
-  { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)", query: { guildId: "Only this server, one the person picked (else Discord's dropdown, nothing preselected)" }, response: S.InstallLink },
+  { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)", query: { guildId: "Only this server, one the person picked (else Discord's dropdown, nothing preselected)", testSettings: "Comma-separated list of 1 to 20 distinct config keys to copy from test settings after the server adds the bot. A stale selection skips the whole copy." }, response: S.InstallLink },
   { method: "GET", path: "/api/bots/{id}/next-steps", summary: "What adding it asks next and how people use it: whether it needs a text channel, and for a voice bot its join command, names and how it answers", response: S.NextSteps },
   { method: "GET", path: "/api/bots/{id}/reach", summary: "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to", response: S.BotReach },
   { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version, and the code files and commands changed since the live one", response: S.BotChanges },

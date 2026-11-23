@@ -26,6 +26,8 @@ export const keys = {
   /** Its public page and Camel's app switch (GET /api/bots/:id/public-link): Settings' row and the Dashboard tab's card. */
   publicLink: (id: string) => ["bots", id, "public-link"] as const,
   config: (id: string, preview: boolean, guild: string | null = null) => ["bots", id, "config", preview, guild] as const,
+  /** Its test settings the live bot doesn't use (GET /api/bots/:id/config/test-settings): Configuration's offer. */
+  testSettings: (id: string) => ["bots", id, "test-settings"] as const,
   serverBots: (guildId: string) => ["servers", guildId, "bots"] as const,
   serverSettings: (guildId: string, botId: string) => ["servers", guildId, "bots", botId, "settings"] as const,
   /** A server's channels or roles for a bot's settings pickers (the test server's, for previews: `preview`). */

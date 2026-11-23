@@ -89,9 +89,15 @@ function keyboardOnly(event: React.FocusEvent<HTMLElement>) {
 /** Whether an element's words are cut short where it sits (wider than its box). */
 const isCut = (element: Element | null) => !!element && element.scrollWidth > element.clientWidth
 
-/** Whether the element, or words inside it, are cut short with "…". */
+/** Whether words held to a few lines (`line-clamp-*`) are cut short: taller than the lines shown. */
+const clampedShort = (element: HTMLElement) => {
+  const clamp = getComputedStyle(element).getPropertyValue("-webkit-line-clamp")
+  return !!clamp && clamp !== "none" && element.scrollHeight > element.clientHeight + 1
+}
+
+/** Whether the element, or words inside it, are cut short with "…": on one line, or held to a few. */
 const cutShort = (on: HTMLElement | null) =>
-  !!on && [on, ...on.querySelectorAll<HTMLElement>("*")].some(element => isCut(element) && getComputedStyle(element).textOverflow === "ellipsis")
+  !!on && [on, ...on.querySelectorAll<HTMLElement>("*")].some(element => (isCut(element) && getComputedStyle(element).textOverflow === "ellipsis") || clampedShort(element))
 
 /**
  * The words of a tip. Text that wraps leaves its box as wide as the box may get, with blank space after the lines, so

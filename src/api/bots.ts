@@ -1,6 +1,6 @@
 import { PreviewServerCommands, previewServerManifest } from "../app/preview-server-commands.ts";
 import { otherServerSql } from "./other-servers.ts";
-import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
+import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope, testSettings, type ConfigEdit } from "../app/bot-config.ts";
 import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
@@ -1125,6 +1125,12 @@ export class Bots {
     return { ...await new BotConfig(this.deps.db).read(bot, preview ? previewConfigScope(previewGeneration) : "live", declaration.schema, declaration.version, guild), guilds };
   }
 
+  async testSettings(user: string, bot: string) {
+    await this.worked(user, bot);
+    const live = await liveConfigDeclaration(this.deps.db, bot);
+    return testSettings(this.deps.db, bot, live);
+  }
+
   private checkConfigGuild(guild: string | undefined, guilds: Array<{ id: string; name: string }>) {
     if (guild === undefined) return;
     if (!/^\d{15,21}$/.test(guild)) throw badRequest("Choose a valid server for these settings");
@@ -1161,14 +1167,14 @@ export class Bots {
   }
 
   /** `inServer`: asked only for a refusal, whether the owner is in that server now (GuildAccess.inServer), so it may name its channels. */
-  async setConfig(user: string, bot: string, patch: ConfigPatch, preview = false, guild?: string, inServer?: () => Promise<boolean>) {
+  async setConfig(user: string, bot: string, patch: ConfigEdit, preview = false, guild?: string, inServer?: () => Promise<boolean>) {
     const { previewGeneration } = await this.worked(user, bot);
     let { guilds, selection } = await this.configGuildChoices(user, bot, preview);
     this.checkConfigGuild(guild, guilds);
     // The draft is read once before the transaction, so an edit after that read is not detected (mounted-volume
     // writes never took the bot lock).
     const draft = preview ? await this.previewConfigDeclaration(bot, previewGeneration) : null;
-    if (!preview && guild) await this.checkLiveConfigTargets(bot, guild, patch, inServer);
+    if (!preview && guild && "values" in patch) await this.checkLiveConfigTargets(bot, guild, patch, inServer);
     const saved = await new BotConfig(this.deps.db).update({
       bot, actor: { kind: "camel", id: user, rights: "owner" }, scope: preview ? previewConfigScope(previewGeneration) : "live", patch, guild,
       declaration: async sql => {
@@ -1187,7 +1193,10 @@ export class Bots {
       },
     });
     // A preview's settings are its test data: only the live ones are a change to the bot.
-    if (!preview) await recordChange(this.deps.db, bot, user, "settings", { ...(guild ? { guild } : {}), fields: Object.keys(patch.values), ...(patch.resetAll ? { reset: true } : {}) });
+    if (!preview) {
+      const detail = "keys" in patch ? { fields: patch.keys } : { fields: Object.keys(patch.values), ...(patch.resetAll ? { reset: true } : {}) };
+      await recordChange(this.deps.db, bot, user, "settings", { ...(guild ? { guild } : {}), ...detail });
+    }
     return { ...saved, guilds };
   }
 
@@ -1810,7 +1819,11 @@ export class Bots {
       commands.added = now.filter(name => !before.includes(name));
       commands.removed = before.filter(name => !now.includes(name));
     }
-    return { live: version, liveLabel: version === null ? null : (live.rows[0]?.label ?? null), nextVersion: next, files, capabilities, commands };
+    const schema = bundled?.ok && bundled.manifest.config;
+    const settings = schema && !Object.keys(released?.config ?? {}).length
+      ? await testSettings(this.deps.db, bot, { schema, version: String(next) })
+      : [];
+    return { live: version, liveLabel: version === null ? null : (live.rows[0]?.label ?? null), nextVersion: next, files, capabilities, commands, testSettings: settings };
   }
 
   /** The saved code's sources (its notes left out). */

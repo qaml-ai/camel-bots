@@ -42,6 +42,19 @@ test("openapi.json is generated from the API's schemas (npm run openapi)", () =>
   assert.deepEqual(JSON.parse(readFileSync(new URL("../openapi.json", import.meta.url), "utf8")), JSON.parse(JSON.stringify(openapi())));
 });
 
+test("OpenAPI describes the test settings offer, copy and publish review", () => {
+  const api = openapi();
+  const route = api.paths["/api/bots/{id}/config/test-settings"] as any;
+  const schemas = api.components.schemas as any;
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+  assert.deepEqual(route.get.responses["200"].content["application/json"].schema, ref("TestSettings"));
+  assert.deepEqual(route.post.requestBody.content["application/json"].schema, ref("CopyTestSettings"));
+  assert.deepEqual(route.post.responses["200"].content["application/json"].schema, ref("BotConfig"));
+  assert.deepEqual(schemas.TestSettings.properties.settings.items, ref("TestSetting"));
+  assert.deepEqual(schemas.BotChanges.properties.testSettings.items, ref("TestSetting"));
+  assert.deepEqual(schemas.CopyTestSettings.properties.keys, { type: "array", items: { type: "string" }, minItems: 1, maxItems: 100, uniqueItems: true });
+});
+
 test("OpenAPI describes public links, policies, other servers and anonymous reports", () => {
   const api = openapi();
   for (const path of ["/api/bots/{id}/public-link", "/api/bots/{id}/public-link/code", "/api/bots/{id}/public-servers", "/api/bots/{id}/public-servers/{guild}", "/api/public-bots/{code}", "/api/public-bots/{code}/report"]) {

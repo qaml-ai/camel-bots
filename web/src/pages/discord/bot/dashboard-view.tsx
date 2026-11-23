@@ -7,7 +7,8 @@ import type { PageAs, PageScope } from "@/api/pages";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { faceOf } from "@/lib/rail";
-import { usePending, useRelease } from "../../bot/use-publish";
+import { usePending, usePublishDraft } from "../../bot/use-publish";
+import { changesQuery } from "./test-settings";
 import { buildInChat } from "../chat/chat-store";
 import { DashboardFrame } from "./page/frame";
 import { LoadError, serversOf } from "./page/page-tab";
@@ -146,10 +147,10 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
 function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageAs; onAs: (as: PageAs) => void; onBack: () => void }) {
   const { t } = useI18n();
   const pending = usePending(bot);
-  const release = useRelease(bot);
+  const release = usePublishDraft(bot);
   // A banned bot can't be published until the camelBots team lifts the ban.
   const publishes = bot.releasedVersion !== null && pending > 0 && !bot.banned;
-  const changes = useQuery({ queryKey: [...keys.bot(bot.id), "changes", bot.updatedAt], queryFn: () => api.changes(bot.id), enabled: publishes });
+  const changes = useQuery({ ...changesQuery(bot), enabled: publishes });
   const next = changes.data?.nextVersion;
   return <header className="z-30 flex flex-none flex-wrap items-center gap-x-3 border-b bg-background pr-3 pl-2 max-sm:gap-x-1 max-sm:py-1 max-sm:pr-4 max-sm:pl-1 sm:grid sm:h-[52px] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
     <div className="flex items-center">
@@ -163,9 +164,10 @@ function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageA
     </h1>
     <div className="flex items-center justify-end gap-2 max-sm:ml-auto max-sm:gap-1">
       <ViewAs value={as} onChange={onAs} me={me} />
-      {publishes ? <Button type="button" variant="green" size="sm" className="px-3.5 max-sm:h-10 max-sm:has-[>svg]:px-2" disabled={release.isPending} onClick={() => release.mutate({})}>
+      {publishes ? <Button type="button" variant="green" size="sm" className="px-3.5 max-sm:h-10 max-sm:has-[>svg]:px-2" disabled={release.pending} onClick={() => release.publish(next ? t("Publish v{version}", { version: next }) : t("Publish"))}>
         <Rocket aria-hidden />{next ? t("Publish v{version}", { version: next }) : t("Publish")}
       </Button> : null}
+      {release.dialog}
     </div>
   </header>;
 }

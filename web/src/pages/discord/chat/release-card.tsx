@@ -9,7 +9,9 @@ import { api, type Bot } from "@/api";
 import { errorText, keys } from "@/api/queries";
 import { picksHere } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { type Anchor, dismiss, dismissed as readDismissed, publishSummary, releaseCard } from "@/lib/release-cards";
+import { changesQuery, stillOffered, TestSettingsOffer, useReleaseAndCopy } from "@/pages/discord/bot/test-settings";
 import { BLURPLE, Embed, GREEN } from "./cards";
 
 import { T, useI18n } from "@/i18n";
@@ -83,17 +85,24 @@ const NO_CHANGES = { files: [], commands: { added: [], removed: [] } };
 /**
  * Publish vN: what the saved code changes since live for people using the bot (its files behind Details), and one
  * click to release it (the click is the approval).
+ *
+ * At its first publish with settings, the settings changed while testing are offered under it, none chosen: publishing
+ * without choosing starts the live bot at its defaults, as ever. Those chosen are copied to the live bot once the
+ * release is done, and a toast says how that went; the bot stays published either way (Configuration offers the rest
+ * again).
  */
 function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
-  const changes = useQuery({
-    queryKey: [...keys.bot(bot.id), "changes", bot.updatedAt],
-    queryFn: () => api.changes(bot.id),
-  });
+  const changes = useQuery(changesQuery(bot));
+  const offered = changes.data?.testSettings ?? [];
+  const [ticked, setTicked] = useState<string[]>([]);
+  // A newer read of the changes may offer fewer: only what is still offered is copied.
+  const chosen = stillOffered(ticked, offered);
+  const releaseAndCopy = useReleaseAndCopy();
   const publish = useMutation({
-    mutationFn: () => api.release(bot.id),
+    mutationFn: (copy: string[]) => releaseAndCopy(bot, copy),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
@@ -138,14 +147,18 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             {capabilities.some((capability) => capability.added) ? <strong className="font-semibold text-dc-strong">  <T source={"(new)"} /></strong> : null}
              <T source={". Publishing approves it."} /></p>
         ) : null}
+        {/* Its own block under the summary: a short heading, a line under it, and the check boxes. */}
+        {offered.length ? <TestSettingsOffer name={bot.name} settings={offered} value={chosen} onChange={setTicked} size="card" disabled={publish.isPending} /> : null}
         {publish.isError ? (
           <p role="alert" className="text-sm text-dc-red-text">
             {errorText(publish.error)}
           </p>
         ) : null}
-        <div className="mt-1 flex flex-wrap gap-2">
-          <Button variant="green" size="sm" className="px-3.5" disabled={publish.isPending} onClick={() => publish.mutate()}>
-            {publish.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
+        <div className={cn("mt-1 flex flex-wrap gap-2", offered.length && "mt-2")}>
+          {/* Not before it's known what it publishes: a quick press must never pass the offer by. Not now stays. If the
+              changes can't be read, it publishes as ever, with nothing offered. */}
+          <Button variant="green" size="sm" className="px-3.5" disabled={publish.isPending || changes.isPending} onClick={() => publish.mutate(chosen)}>
+            {publish.isPending || changes.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
             {next ? t("Publish v{version}", { version: next }) : t("Publish")}
           </Button>
           <Button variant="grey" size="sm" className="px-3.5" disabled={publish.isPending} onClick={onClose}>

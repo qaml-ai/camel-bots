@@ -7,6 +7,9 @@ import { managerFixture } from "./manager-fixture.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { Agents } from "@camelai/run";
+import { draftKey } from "../src/api/builder.ts";
+import { Drafts } from "../src/api/drafts.ts";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -112,6 +115,69 @@ async function invite(bot: string, username: string) {
   assert.equal(made.status, 201);
   return { id: made.body.invite.id as string, token: new URL(made.body.url).pathname.replace("/join/", "") };
 }
+
+test("publish offers test settings and an editor can copy selected values after publishing", { skip }, async () => {
+  const bot = (await api("ana", "POST", "/api/bots", { name: "test-welcome", description: "Welcomes people" })).body.id as string;
+  const config = `/api/bots/${bot}/config`, offer = `${config}/test-settings`;
+  const runtime = new Agents({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }).runtime;
+  const volume = await new Drafts(db, runtime, id => draftKey(publicUrl, id)).volume(bot);
+  const schema = {
+    enabled: { type: "boolean", label: "Enabled", default: true },
+    greeting: { type: "text", label: "Greeting", default: "Hello" },
+  };
+  const source = `export const manifest = { storage: "server", config: ${JSON.stringify(schema)} }; export default { async message() {} };`;
+  const save = (code: string) => db.query("update app_bots set saved_snapshot = $2 where bot = $1", [bot, camelRun.snapshot(volume.id, { "bot.ts": code })]);
+  await volume.write("bot.ts", source);
+  const preview = `${config}?preview=true`;
+  const { revision, schemaVersion } = (await api("ana", "GET", preview)).body;
+  assert.equal((await api("ana", "PATCH", preview, { values: { enabled: false, greeting: "Welcome!" }, revision, schemaVersion })).status, 200);
+
+  const review = async () => (await api("ana", "GET", `/api/bots/${bot}/changes`)).body.testSettings;
+  const settings = [
+    { key: "enabled", field: schema.enabled, value: false, live: true },
+    { key: "greeting", field: schema.greeting, value: "Welcome!", live: "Hello" },
+  ];
+  await save("export default {");
+  assert.deepEqual(await review(), [], "a broken saved bundle has no offer, even with a valid preview draft");
+  await save(source);
+  assert.deepEqual(await review(), settings);
+  assert.deepEqual(await api("ana", "GET", offer), { status: 200, body: { settings: [] } });
+  const unpublished = await api("ana", "POST", offer, { keys: ["enabled"] });
+  assert.deepEqual([unpublished.status, unpublished.body.error.code], [409, "not_published"]);
+
+  const first = await node.versions.create(bot, "", { storage: "server" });
+  await node.release(bot, first.version);
+  assert.deepEqual(await review(), settings, "the first version with settings may come after a release");
+  assert.deepEqual((await api("ana", "GET", offer)).body, { settings: [] });
+  const published = await api("ana", "POST", `/api/bots/${bot}/release`, {});
+  assert.equal(published.status, 200, JSON.stringify(published.body));
+  assert.deepEqual(await review(), []);
+  assert.deepEqual((await api("ana", "GET", config)).body.overrides, {});
+  assert.deepEqual((await api("ana", "GET", offer)).body, { settings });
+
+  assert.equal((await api("bo", "GET", offer)).status, 404);
+  assert.equal((await api("bo", "POST", offer, { keys: ["enabled"] })).status, 404);
+  const forBo = await invite(bot, "bo");
+  assert.equal((await api("bo", "POST", `/api/bot-invites/${forBo.token}/join`)).status, 200);
+  assert.deepEqual((await api("bo", "GET", offer)).body, { settings });
+  for (const keys of [[], ["enabled", "enabled"], Array.from({ length: 101 }, (_, i) => String(i))]) {
+    assert.equal((await api("bo", "POST", offer, { keys })).status, 400);
+  }
+  const copied = await api("bo", "POST", offer, { keys: ["enabled"] });
+  assert.equal(copied.status, 200);
+  assert.deepEqual(copied.body.overrides, { enabled: false });
+  assert.deepEqual(copied.body.values, { enabled: false, greeting: "Hello" });
+  assert.deepEqual(copied.body, (await api("bo", "GET", config)).body);
+  assert.deepEqual((await api("bo", "GET", offer)).body, { settings: [settings[1]] });
+  const stale = await api("bo", "POST", offer, { keys: ["greeting", "enabled"] });
+  assert.deepEqual([stale.status, stale.body.error], [409, { code: "config_conflict", message: "Test settings changed. Reload and try again." }]);
+  assert.deepEqual((await api("bo", "GET", config)).body, copied.body, "a stale selection copies nothing");
+  assert.deepEqual((await changes(bot)).filter(([kind]) => kind === "settings"), [["settings", USERS.bo.id, "web", { fields: ["enabled"] }]]);
+  assert.equal((await api("ana", "DELETE", `/api/bots/${bot}/preview`)).status, 204);
+  assert.deepEqual((await api("ana", "GET", offer)).body, { settings: [] });
+  const reset = await api("ana", "POST", offer, { keys: ["greeting"] });
+  assert.deepEqual([reset.status, reset.body.error.code], [409, "config_conflict"]);
+});
 
 test("the web app's changes: who made each, how, and short old and new values", { skip }, async () => {
   const dice = (await api("ana", "POST", "/api/bots", { name: "dice", description: "Rolls dice" })).body.id as string;

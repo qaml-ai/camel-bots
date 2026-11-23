@@ -38,7 +38,7 @@ function ServerSelect({ id, value, servers, disabled, onChange }: {
  * the link names one), then does what the install callback does and redirects back like it would: to the bot's page to
  * pick its channel, or (a voice bot that needs none) into every channel.
  */
-export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?: string }) {
+export function MockDiscordInstall({ botId, guildId, testSettings }: { botId: string; guildId?: string; testSettings?: string[] }) {
   const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -77,7 +77,7 @@ export function MockDiscordInstall({ botId, guildId }: { botId: string; guildId?
               if ((await mockApi.nextSteps(botId)).needsChannel) return back({ installed: "1", guildId: chosen });
               try {
                 // Opened in a tab of its own (from a card in the chat), its mock is that tab's: the bind tells the chat's tab.
-                await mockAdd(botId, chosen, ALL_CHANNELS, { auto: true });
+                await mockAdd(botId, chosen, ALL_CHANNELS, { auto: true, testSettings });
                 back({ added: "1", guildId: chosen, allChannels: "1" });
               } catch (error) {
                 back({ installed: "1", guildId: chosen, installError: (error as Error).message });

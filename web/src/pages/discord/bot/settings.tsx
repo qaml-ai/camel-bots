@@ -88,7 +88,7 @@ function Row({ title, hint, error, column, children }: { title: string; hint?: R
  * it answering shows above the tabs instead, with its fix. How other people get to use it is the Share tab's
  * (share.tsx), and its editors have their own tab.
  */
-export function SettingsPanel({ bot, onSwitchApp, secret, secretHosts, secretInBody }: { bot: Bot; onSwitchApp: () => void; secret?: string | undefined; secretHosts?: string | undefined; secretInBody?: boolean }) {
+export function SettingsPanel({ bot, onSwitchApp, secret, secretHosts, secretInBody, openConfig = false }: { bot: Bot; onSwitchApp: () => void; secret?: string | undefined; secretHosts?: string | undefined; secretInBody?: boolean; openConfig?: boolean }) {
   // A shared bot's collaborator (src/api/sharing.ts) changes its settings, but not its Discord app, its secrets or
   // webhooks, nor deletes it: those are its owner's.
   const collaborator = collaborates(bot);
@@ -103,7 +103,7 @@ export function SettingsPanel({ bot, onSwitchApp, secret, secretHosts, secretInB
         {bot.app ? null : <PictureRow bot={bot} />}
         {bot.app ? null : <ServerProfileRow bot={bot} onSwitchApp={onSwitchApp} />}
         <VoiceRow bot={bot} />
-        <ConfigRow bot={bot} />
+        <ConfigRow bot={bot} startOpen={openConfig} />
         <SafetyRow bot={bot} />
       </div>
     </UnsavedDock>
@@ -119,7 +119,7 @@ export function SettingsPanel({ bot, onSwitchApp, secret, secretHosts, secretInB
         {bot.app && bot.app.status === "ready" && app.data ? <ProfileRow key={app.data.id} bot={bot} app={app.data} /> : null}
         {bot.app ? null : <ServerProfileRow bot={bot} onSwitchApp={onSwitchApp} />}
         <VoiceRow bot={bot} />
-        <ConfigRow bot={bot} />
+        <ConfigRow bot={bot} startOpen={openConfig} />
         <SecretsRow bot={bot} asked={secret} askedHosts={secretHosts} askedInBody={secretInBody} />
         <SafetyRow bot={bot} />
         <WebhooksRow bot={bot} />

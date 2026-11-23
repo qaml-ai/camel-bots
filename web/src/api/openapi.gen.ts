@@ -1397,6 +1397,24 @@ export interface paths {
         patch: operations["patchApiBotsBy_idConfig"];
         trace?: never;
     };
+    "/api/bots/{id}/config/test-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Bot-wide test settings that can be copied to the live bot. Empty before publishing */
+        get: operations["getApiBotsBy_idConfigTestsettings"];
+        put?: never;
+        /** Copy the chosen test settings to the live bot. Returns 409 not_published before publishing or 409 config_conflict if a key is no longer offered */
+        post: operations["postApiBotsBy_idConfigTestsettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/config/preview-targets": {
         parameters: {
             query?: never;
@@ -4071,6 +4089,160 @@ export interface components {
         AppToken: {
             token: string;
         };
+        TestSetting: {
+            key: string;
+            field: {
+                /** @enum {string} */
+                scope?: "bot" | "guild";
+                label: string;
+                description?: string;
+                group?: string;
+                showIf?: {
+                    key: string;
+                    equals: string | number | boolean;
+                };
+                /** @enum {string} */
+                type: "boolean";
+                default: boolean;
+            } | {
+                /** @enum {string} */
+                scope?: "bot" | "guild";
+                label: string;
+                description?: string;
+                group?: string;
+                showIf?: {
+                    key: string;
+                    equals: string | number | boolean;
+                };
+                /** @enum {string} */
+                type: "text";
+                default: string;
+                multiline?: boolean;
+                max?: number;
+            } | {
+                /** @enum {string} */
+                scope?: "bot" | "guild";
+                label: string;
+                description?: string;
+                group?: string;
+                showIf?: {
+                    key: string;
+                    equals: string | number | boolean;
+                };
+                /** @enum {string} */
+                type: "number";
+                default: number;
+                min?: number;
+                max?: number;
+            } | {
+                /** @enum {string} */
+                scope?: "bot" | "guild";
+                label: string;
+                description?: string;
+                group?: string;
+                showIf?: {
+                    key: string;
+                    equals: string | number | boolean;
+                };
+                /** @enum {string} */
+                type: "select";
+                default: string;
+                choices: {
+                    label: string;
+                    value: string;
+                }[];
+            } | {
+                /** @enum {string} */
+                scope?: "bot" | "guild";
+                label: string;
+                description?: string;
+                group?: string;
+                showIf?: {
+                    key: string;
+                    equals: string | number | boolean;
+                };
+                /** @enum {string} */
+                type: "channel";
+                /** @enum {string} */
+                default: "";
+                channelTypes?: ("text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category")[];
+                empty?: string;
+            } | {
+                /** @enum {string} */
+                scope?: "bot" | "guild";
+                label: string;
+                description?: string;
+                group?: string;
+                showIf?: {
+                    key: string;
+                    equals: string | number | boolean;
+                };
+                /** @enum {string} */
+                type: "channels";
+                default: string[];
+                channelTypes?: ("text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category")[];
+                max?: number;
+            } | {
+                /** @enum {string} */
+                scope?: "bot" | "guild";
+                label: string;
+                description?: string;
+                group?: string;
+                showIf?: {
+                    key: string;
+                    equals: string | number | boolean;
+                };
+                /** @enum {string} */
+                type: "role";
+                /** @enum {string} */
+                default: "";
+                empty?: string;
+            } | {
+                /** @enum {string} */
+                scope?: "bot" | "guild";
+                label: string;
+                description?: string;
+                group?: string;
+                showIf?: {
+                    key: string;
+                    equals: string | number | boolean;
+                };
+                /** @enum {string} */
+                type: "roles";
+                default: string[];
+                max?: number;
+            } | {
+                /** @enum {string} */
+                scope?: "bot" | "guild";
+                label: string;
+                description?: string;
+                group?: string;
+                showIf?: {
+                    key: string;
+                    equals: string | number | boolean;
+                };
+                /** @enum {string} */
+                type: "duration";
+                default: number;
+                min?: number;
+                max?: number;
+            } | {
+                /** @enum {string} */
+                scope?: "bot" | "guild";
+                label: string;
+                description?: string;
+                group?: string;
+                showIf?: {
+                    key: string;
+                    equals: string | number | boolean;
+                };
+                /** @enum {string} */
+                type: "timezone";
+                default: string;
+            };
+            value: string | number | boolean | string[];
+            live: string | number | boolean | string[];
+        };
         BotChanges: {
             /** @description The live version, or null */
             live: number | null;
@@ -4096,6 +4268,8 @@ export interface components {
                 added: string[];
                 removed: string[];
             };
+            /** @description Bot-wide test settings available to copy when publishing the first version with settings */
+            testSettings: components["schemas"]["TestSetting"][];
         };
         /** @description Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot */
         BotReach: {
@@ -4309,6 +4483,12 @@ export interface components {
             };
             revision: number;
             schemaVersion: string;
+        };
+        TestSettings: {
+            settings: components["schemas"]["TestSetting"][];
+        };
+        CopyTestSettings: {
+            keys: string[];
         };
         ConfigurableBot: {
             id: string;
@@ -8384,6 +8564,72 @@ export interface operations {
             };
         };
     };
+    getApiBotsBy_idConfigTestsettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestSettings"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idConfigTestsettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyTestSettings"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotConfig"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiBotsBy_idConfigPreviewtargets: {
         parameters: {
             query?: never;
@@ -9276,6 +9522,8 @@ export interface operations {
             query?: {
                 /** @description Only this server, one the person picked (else Discord's dropdown, nothing preselected) */
                 guildId?: string;
+                /** @description Comma-separated list of 1 to 20 distinct config keys to copy from test settings after the server adds the bot. A stale selection skips the whole copy. */
+                testSettings?: string;
             };
             header?: never;
             path: {

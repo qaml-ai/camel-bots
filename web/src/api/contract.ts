@@ -1,4 +1,4 @@
-import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
+import type { BotConfigView, ConfigPatch, TestSetting } from "@shared/bot-config";
 import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PagePicture, PagePictureList, PageScope } from "./pages";
 import type { CreditProduct, PaywallAction, PaywallTrigger } from "@shared/paywall";
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
@@ -205,7 +205,7 @@ export interface Api {
   rollback(id: string, version: number): Promise<Version>;
 
   /** Discord's screen that adds the bot to a server picked there (its channel is picked here after); `guildId`: only that server, one picked here. */
-  installUrl(id: string, guildId?: string): Promise<string>;
+  installUrl(id: string, guildId?: string, testSettings?: string[]): Promise<string>;
   /** What adding it asks next: whether it needs a text channel, and how people use it in a voice call. */
   nextSteps(id: string): Promise<NextSteps>;
   /** Its hello as the success screen offers it now, at its first go-live; null when there's none to offer. */
@@ -238,6 +238,16 @@ export interface Api {
   botPageCall(id: string, request: PageCallRequest): Promise<PageCallResponse>;
   botConfig(id: string, preview?: boolean, guild?: string | null): Promise<BotConfigView>;
   setBotConfig(id: string, patch: ConfigPatch, preview?: boolean, guild?: string | null): Promise<BotConfigView>;
+  /**
+   * Its bot-wide test settings the live bot doesn't use, against the live version's settings (Configuration's offer):
+   * none before its first publish, or while the live version has no settings.
+   */
+  testSettings(id: string): Promise<TestSetting[]>;
+  /**
+   * Copies those test settings to the live bot, bot-wide: the live bot-wide settings after. 409 config_conflict when a
+   * key is no longer offered (read the offer again); 409 not_published before its first publish.
+   */
+  copyTestSettings(id: string, keys: string[]): Promise<BotConfigView>;
   /**
    * The bots in a server whose settings for it the person may change: all of them when they manage it (owner,
    * Administrator or Manage Server), else their own (403 not_a_manager when none; 503 when Discord can't say).

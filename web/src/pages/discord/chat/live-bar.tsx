@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { picksHere } from "@/lib/errors";
 import { liveBar, liveBarSettled, type LiveBarState } from "@/lib/live-bar";
 import { usePending } from "../../bot/use-publish";
+import { useReleaseAndCopy, useTestSettingsOffer } from "../bot/test-settings";
 
 import { T } from "@/i18n";
 
@@ -26,7 +27,8 @@ export function useLiveBar(bot: Bot): { bar: LiveBarState | null; settled: boole
  * Above the message box, for the bot the chat is about, while it isn't what people get in Discord: "2 changes not live"
  * with Publish (or, never published, "isn't live yet"), then, published in no channel, Add to a channel. It stays until
  * done: the cards in the log go by as the chat moves on, and "saved but not published" was the trap nearly everyone hit.
- * `bar`: what useLiveBar says. It goes before any announcement (announcement-bar.tsx).
+ * `bar`: what useLiveBar says. It goes before any announcement (announcement-bar.tsx). At the first publish with
+ * settings, Publish asks first which test settings go live too (test-settings.tsx), as the chat's Publish card does.
  */
 export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
   const { t: translateMessage } = useMessageTranslation();
@@ -37,8 +39,9 @@ export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
     void client.invalidateQueries({ queryKey: keys.bots, exact: true });
     void client.invalidateQueries({ queryKey: keys.versions(bot.id) });
   };
+  const releaseAndCopy = useReleaseAndCopy();
   const publish = useMutation({
-    mutationFn: () => api.release(bot.id),
+    mutationFn: (copy: string[]) => releaseAndCopy(bot, copy),
     onSuccess: (released) => {
       refresh();
       toast.success(translateText("@{value1} version {value2} is live{value3}", { value1: String(bot.name), value2: String(released.version), value3: String((bot.bindings.length ? translateText(" in Discord") : "")) }));
@@ -51,14 +54,15 @@ export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
     onSuccess: (url) => window.open(url, "_blank", "noopener"),
     onError: (error) => (picksHere(error) ? pick() : toast.error(errorText(error))),
   });
-  const busy = publish.isPending || add.isPending;
+  const offer = useTestSettingsOffer(bot);
+  const busy = publish.isPending || add.isPending || offer.checking;
   return (
     <div role="status" aria-label={translateMessage("@{value1} in Discord", { value1: bot.name })} className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-input bg-dc-embed px-3 py-1.5 text-sm">
       <span className="min-w-0 flex-1 text-dc-text">
         <strong className="font-semibold text-dc-strong">@{bot.name}</strong> {bar.text}
       </span>
       {bar.action === "publish" ? (
-        <Button variant="green" size="sm" className="h-7 px-3" disabled={busy} onClick={() => publish.mutate()}>
+        <Button variant="green" size="sm" className="h-7 px-3" disabled={busy} onClick={() => offer.ask(translateText("Publish"), (copy) => publish.mutateAsync(copy))}>
           {publish.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
            <T source={"Publish"} /></Button>
       ) : (
@@ -66,6 +70,7 @@ export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
           {add.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Plug aria-hidden />}
            <T source={"Add to a channel"} /></Button>
       )}
+      {offer.dialog}
     </div>
   );
 }

@@ -198,7 +198,9 @@ export { InWindowContext };
  *
  * The window stays open while its action's call runs (`busy`): the button that acts shows the dots at its own width
  * and fill, and nothing in the window takes a press (Cancel, the cross and Escape included) until the caller closes
- * it. A press that did not work says so in place (`problem`), over the buttons, and the window stays.
+ * it. A press that did not work says so in place (`problem`), over the buttons, and the window stays. `off`: the
+ * button that acts can't be pressed yet (nothing chosen), and is grey, as a disabled button is. `tone="green"`: the
+ * button that acts publishes, green as the app's Publish buttons are.
  *
  * Over a row's window (`InWindowContext`) there is one dim behind both: on a computer the window under it is hidden,
  * so this one adds none (index.css); on a phone the window under it fills the screen and this one dims it.
@@ -206,9 +208,9 @@ export { InWindowContext };
  * When it closes, focus goes back to what had it when the window opened (the button that asked), while that is still
  * in the page. The dialog gives focus back to its own trigger, and this window has none.
  */
-export function ConfirmWindow({ title, text, hidden, body, problem, action, cancel, close, tone, busy = false, first, onConfirm, onCancel }: {
-  title: ReactNode; text?: string; hidden?: string; body?: ReactNode; problem?: Problem | null; action: string; cancel: string; close: string; tone: "default" | "danger";
-  busy?: boolean; first?: () => HTMLElement | null; onConfirm: () => void; onCancel: () => void;
+export function ConfirmWindow({ title, text, hidden, body, problem, action, cancel, close, tone, busy = false, off = false, first, onConfirm, onCancel }: {
+  title: ReactNode; text?: string; hidden?: string; body?: ReactNode; problem?: Problem | null; action: string; cancel: string; close: string; tone: "default" | "danger" | "green";
+  busy?: boolean; off?: boolean; first?: () => HTMLElement | null; onConfirm: () => void; onCancel: () => void;
 }) {
   const stacked = useContext(InWindowContext);
   const leave = () => { if (!busy) onCancel(); };
@@ -252,8 +254,8 @@ export function ConfirmWindow({ title, text, hidden, body, problem, action, canc
         <div className="dash-modal-foot">
           <AlertDialogPrimitive.Cancel className="dash-modal-btn dash-focus" aria-disabled={busy || undefined}>{cancel}</AlertDialogPrimitive.Cancel>
           {/* The press is ours alone: the caller closes the window, when the call has ended. */}
-          <AlertDialogPrimitive.Action className={cn("dash-modal-btn dash-focus", tone === "danger" ? "is-danger" : "is-action")} aria-disabled={busy || undefined} aria-busy={busy || undefined}
-            onClick={event => { event.preventDefault(); if (!busy) onConfirm(); }}>
+          <AlertDialogPrimitive.Action className={cn("dash-modal-btn dash-focus", tone === "danger" ? "is-danger" : tone === "green" ? "is-green" : "is-action")} disabled={off && !busy} aria-disabled={busy || undefined} aria-busy={busy || undefined}
+            onClick={event => { event.preventDefault(); if (!busy && !off) onConfirm(); }}>
             <Words busy={busy}>{action}</Words>
           </AlertDialogPrimitive.Action>
         </div>

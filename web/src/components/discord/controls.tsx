@@ -633,9 +633,10 @@ type BoxProps = Omit<ComponentProps<"input">, "type" | "checked" | "onChange" | 
  * Discord's check box: a rounded square, blurple with a white tick when on. With `label` it is a row whose words are
  * to its right and whose whole width takes a press; `description` is a grey line under them. Without, it is the box
  * alone (name it with a `<label htmlFor>` or `aria-label`). For on/off settings use a Switch.
- * `className` goes on the row when there is one, else on the box.
+ * `className` goes on the row when there is one, else on the box. `after`: under the words, a small button of its own
+ * (CheckboxChoice's), outside the row's name and description.
  */
-export function Checkbox({ label, description, className, checked, onCheckedChange, id, ...props }: BoxProps & { label?: ReactNode; description?: ReactNode }) {
+export function Checkbox({ label, description, after, className, checked, onCheckedChange, id, ...props }: BoxProps & { label?: ReactNode; description?: ReactNode; after?: ReactNode }) {
   const own = useId();
   const note = label && description ? `${id ?? own}-note` : undefined;
   // Named by its words alone: a description is said after the name, not in it.
@@ -645,16 +646,17 @@ export function Checkbox({ label, description, className, checked, onCheckedChan
   if (!label) return box;
   return <label className={cn("dc-check-row", props.disabled && "is-off", className)}>
     {box}
-    <ChoiceText labelId={`${id ?? own}-label`} note={note} label={label} description={description} />
+    <ChoiceText labelId={`${id ?? own}-label`} note={note} label={label} description={description} after={after} />
   </label>;
 }
 
 /** A choice's words: its label (`labelId`: its id, `<id>-label`, which a field beside it may point at), and its grey
  * description, which the input says (`note`) and a screen reader doesn't read a second time. */
-function ChoiceText({ labelId, note, label, description }: { labelId?: string; note?: string; label: ReactNode; description?: ReactNode }) {
+function ChoiceText({ labelId, note, label, description, after }: { labelId?: string; note?: string; label: ReactNode; description?: ReactNode; after?: ReactNode }) {
   return <span className="dc-choice-words">
     <span id={labelId} className="dc-choice-label">{label}</span>
     {description ? <span id={note} className="dc-choice-note" aria-hidden={note ? true : undefined}>{description}</span> : null}
+    {after}
   </span>;
 }
 
@@ -663,6 +665,11 @@ export interface CheckboxChoice {
   label: ReactNode;
   /** A grey line under the label. */
   description?: ReactNode;
+  /**
+   * Under the description, apart from the choice's name and description (a screen reader doesn't hear it as either): a
+   * small button of its own, like "Show all" for words cut short. A press on it is its own, never a tick.
+   */
+  after?: ReactNode;
   disabled?: boolean;
 }
 
@@ -684,7 +691,7 @@ export function CheckboxGroup({ value, choices, onChange, variant = "plain", dis
   "aria-describedby"?: string;
 }) {
   return <div role="group" className={cn("dc-checks", variant === "boxed" && "is-boxed", className)} {...aria}>
-    {choices.map(choice => <Checkbox key={choice.value} label={choice.label} description={choice.description} disabled={disabled || choice.disabled}
+    {choices.map(choice => <Checkbox key={choice.value} label={choice.label} description={choice.description} after={choice.after} disabled={disabled || choice.disabled}
       checked={value.includes(choice.value)}
       onCheckedChange={on => onChange(on ? [...value.filter(one => one !== choice.value), choice.value] : value.filter(one => one !== choice.value))} />)}
   </div>;

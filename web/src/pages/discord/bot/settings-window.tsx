@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { PhoneHeader } from "@/pages/settings/phone-header";
 import { UnsavedBarRoom } from "./page/unsaved-bar";
 import { UnsavedGuarded, useUnsavedGuard } from "./page/unsaved-guard";
-import { holdHead } from "./page/window";
+import { holdHead, liftToFit } from "./page/window";
 
 /**
  * A row of the Settings tab that opens a window (Configuration, Safety limits, Look in Discord, More profile options,
@@ -43,9 +43,12 @@ export function WindowRow({ title, summary, onOpen }: { title: string; summary?:
  * close (Escape, the cross, a press outside, a phone's back arrow) is held back: the bar turns red and shakes, as
  * Discord's does (page/unsaved-guard.tsx). Its guard is under the Settings tab's, so a tab press is held back too.
  * The focus goes into the window as it opens and back to what opened it as it closes. `box`: the window itself, where
- * the focus can go when what had it goes (a Save that went with the bar).
+ * the focus can go when what had it goes (a Save that went with the bar). `loading`: what it shows is still being read;
+ * until its first read is in it has a loading window's height (index.css, `.dash-window.is-loading`, as the
+ * dashboard's row windows), so it opens about where it will stay, and a few pixels short are made up after
+ * (`liftToFit`).
  */
-export function SettingsWindow({ title, box: given, onClose, children }: { title: string; box?: { current: HTMLDivElement | null }; onClose: () => void; children: ReactNode }) {
+export function SettingsWindow({ title, box: given, loading = false, onClose, children }: { title: string; box?: { current: HTMLDivElement | null }; loading?: boolean; onClose: () => void; children: ReactNode }) {
   const { t } = useI18n();
   const guard = useUnsavedGuard();
   const close = () => guard.leave(onClose);
@@ -63,11 +66,20 @@ export function SettingsWindow({ title, box: given, onClose, children }: { title
     unhold.current = element ? holdHead(element) : null;
   }, [box]);
   useEffect(() => () => unhold.current?.(), []);
+  // Its first read only: read again later, it keeps the size it has.
+  const [firstLoad, setFirstLoad] = useState(loading);
+  if (firstLoad && !loading) setFirstLoad(false);
+  const fitted = useRef(!loading);
+  useLayoutEffect(() => {
+    if (firstLoad || fitted.current || !box.current) return;
+    fitted.current = true;
+    liftToFit(box.current);
+  }, [firstLoad, box]);
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogPortal>
       <DialogOverlay className="dash-dim bg-black/85" />
       <DialogPrimitive.Content ref={held} aria-describedby={undefined} tabIndex={-1}
-        className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled")}
+        className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled", firstLoad && "is-loading")}
         onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus(); }}
         onCloseAutoFocus={event => {
           if (!(opener instanceof HTMLElement) || !opener.isConnected) return;

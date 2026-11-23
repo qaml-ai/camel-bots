@@ -15,6 +15,7 @@ import { WAIT_MS } from "@/lib/bot-problem";
 import { lastPlace, rememberPlace, suggestChannel } from "@/lib/last-place";
 import { cn } from "@/lib/utils";
 import { usePending } from "../use-publish";
+import { useReleaseAndCopy, useTestSettingsOffer } from "@/pages/discord/bot/test-settings";
 import { appJoined } from "./app-joined";
 import { ChannelChoice, ChannelPicker, GuildIcon, GuildPicker, NoServer } from "./pickers";
 import { Success } from "./success";
@@ -222,11 +223,15 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
     },
     onError: (error) => toast.error(errorText(error)),
   });
+  // Adding it releases the draft when nothing is released yet, or when it isn't in Discord and the draft moved on;
+  // adding a channel to a live bot changes nothing else. A release at its first publish with settings asks first which
+  // test settings go live too, in a window over this one (test-settings.tsx), its button this one's words.
+  const releases = bot.releasedVersion === null || (!bot.bindings.length && pending !== 0);
+  const offer = useTestSettingsOffer(bot);
+  const releaseAndCopy = useReleaseAndCopy();
   const confirm = useMutation({
-    mutationFn: async ({ guild, channel }: { guild: Guild; channel: Channel | null }) => {
-      // Release the draft when nothing is released yet, or when it isn't in Discord and the draft moved on; adding a
-      // channel to a live bot changes nothing else.
-      if (bot.releasedVersion === null || (!bot.bindings.length && pending !== 0)) await api.release(bot.id);
+    mutationFn: async ({ guild, channel, copy = [] }: { guild: Guild; channel: Channel | null; copy?: string[] }) => {
+      if (releases) await releaseAndCopy(bot, copy);
       return api.bind(bot.id, guild.id, channel ? channel.id : ALL_CHANNELS);
     },
     onSuccess: (next, picked) => {
@@ -244,6 +249,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
 
   // The channel picked under One channel stays while All channels is picked, so which card counts.
   const ready = guild?.botInstalled && (all ? !allHere : channel);
+  const addWords = all ? translateMessage("Add {value1} to all channels", { value1: bot.name }) : channel ? translateMessage("Add {value1} to #{value2}", { value1: bot.name, value2: channel.name }) : translateMessage("Add {value1}", { value1: bot.name });
   const problem = returned && "error" in returned ? returned.error : undefined;
 
   return (
@@ -383,14 +389,20 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
             {noServers ? null : (
               <Button
                 size="lg"
-                disabled={!ready || confirm.isPending}
-                onClick={() => ready && confirm.mutate({ guild, channel: all ? null : channel })}
+                disabled={!ready || confirm.isPending || offer.checking}
+                onClick={() => {
+                  if (!ready) return;
+                  const target = { guild, channel: all ? null : channel };
+                  if (releases) offer.ask(addWords, (copy) => confirm.mutateAsync({ ...target, copy }));
+                  else confirm.mutate(target);
+                }}
                 className="mt-2 w-full gap-2 bg-brand text-brand-foreground hover:bg-brand/90"
               >
-                {confirm.isPending ? <Loader2 className="animate-spin" /> : null}
-                {all ? translateMessage("Add {value1} to all channels", { value1: bot.name }) : channel ? translateMessage("Add {value1} to #{value2}", { value1: bot.name, value2: channel.name }) : translateMessage("Add {value1}", { value1: bot.name })}
+                {confirm.isPending || offer.checking ? <Loader2 className="animate-spin" /> : null}
+                {addWords}
               </Button>
             )}
+            {offer.dialog}
           </>
         )}
       </DialogContent>
