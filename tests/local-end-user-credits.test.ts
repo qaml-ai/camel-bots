@@ -3,13 +3,16 @@ import assert from "node:assert/strict";
 import { migrate } from "../src/db.ts";
 import {
   BUILDER_BUCKET,
+  DEFAULT_GPT_COST_MULTIPLIER,
   EndUserCredits,
   LocalCreditError,
+  V2_RUN_BILLING_CUTOFF_MS,
   botBucket,
   creditError,
   creditRefused,
   decideBucket,
   microUsd,
+  parseGptCostMultiplier,
 } from "../src/app/credits.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -458,4 +461,51 @@ test("local credits: team accounts automatically get $1,000/day allowances even 
   // Regular users remain capped at normal daily allowances.
   assert.equal((await credits.remaining(regular, BUILDER_BUCKET)).rawUsd, 0.6);
   assert.equal((await credits.remaining(regular, botBucket("b1"))).rawUsd, 0.45);
+});
+
+test("local credits: gptCostMultiplier discounts GPT response/decision calls, scales spendLimitUsd and in-flight holds, leaves voice/images full price, and skips pre-cutoff v2 runs", async () => {
+  assert.equal(DEFAULT_GPT_COST_MULTIPLIER, 0.2);
+  assert.equal(parseGptCostMultiplier(undefined, 0.2), 0.2);
+  assert.equal(parseGptCostMultiplier("0.25", 1), 0.25);
+  assert.equal(parseGptCostMultiplier("1", 0.2), 1);
+  assert.throws(() => parseGptCostMultiplier("0", 1), /GPT_CREDIT_MULTIPLIER/);
+  assert.throws(() => parseGptCostMultiplier("1.5", 1), /GPT_CREDIT_MULTIPLIER/);
+  assert.throws(() => parseGptCostMultiplier("abc", 1), /GPT_CREDIT_MULTIPLIER/);
+
+  const owner = "gpt-discount-user";
+  const credits = makeCredits({ gptCostMultiplier: 0.2 });
+  await credits.configure();
+
+  // spendLimitUsd scales remaining rawUsd inversely (5x at 0.2), capped at max(remaining, $5).
+  assert.equal(credits.gptSpendLimitUsd(0.34), 0.34 / 0.2);
+  assert.equal(credits.gptSpendLimitUsd(2.0), 5);
+  assert.equal(credits.gptSpendLimitUsd(10.0), 10.0);
+
+  // Pre-cutoff Nov 20-21 Sol run must NOT be retroactively billed, and is removed from tracking.
+  await credits.trackV2Run("run_old_sol", "agt_old", owner, BUILDER_BUCKET);
+  await credits.settleV2Run("run_old_sol", owner, BUILDER_BUCKET, 24.48, "agt_old", V2_RUN_BILLING_CUTOFF_MS - 1_000);
+  assert.equal((await credits.remaining(owner, BUILDER_BUCKET)).rawUsd, 0.6);
+  const { rows: trackedAfterOld } = await db.query("select run_id from end_user_v2_runs where run_id = 'run_old_sol'");
+  assert.equal(trackedAfterOld.length, 0);
+
+  // Post-cutoff GPT builder run of $0.50 raw list cost debits $0.10 discounted ($0.60 -> $0.50 left).
+  await credits.settleV2Run("run_terra_post", owner, BUILDER_BUCKET, 0.50, "agt_terra", V2_RUN_BILLING_CUTOFF_MS + 60_000);
+  const remAfterTerra = await credits.remaining(owner, BUILDER_BUCKET);
+  assert.ok(Math.abs(remAfterTerra.rawUsd - 0.50) < 1e-6, `expected ~0.50 left, got ${remAfterTerra.rawUsd}`);
+
+  // Non-GPT calls (voice_realtime, image) stay at 1.0x full price.
+  await credits.debit(owner, botBucket("b1"), 0.10, "voice_1", { call: "voice_realtime" });
+  await credits.debit(owner, botBucket("b1"), 0.05, "img_1", { call: "image" });
+  // GPT bot response call of $0.25 raw debits $0.05 discounted.
+  await credits.debit(owner, botBucket("b1"), 0.25, "resp_1", { call: "response" });
+  const remBot = await credits.remaining(owner, botBucket("b1"));
+  assert.ok(Math.abs(remBot.rawUsd - (0.45 - 0.10 - 0.05 - 0.05)) < 1e-6, `expected ~0.25 left, got ${remBot.rawUsd}`);
+
+  // In-flight v2 run hold in remaining() is also scaled by gptCostMultiplier (0.50 * 0.2 = 0.10 held).
+  await credits.trackV2Run("run_inflight_scaled", "agt_terra", owner, BUILDER_BUCKET);
+  credits.useV2Runtime("https://v2.invalid", "tok", (async () =>
+    new Response(JSON.stringify({ status: "running", startedAt: V2_RUN_BILLING_CUTOFF_MS + 120_000, usage: { costUsd: 0.50 } }), { status: 200 })) as typeof fetch);
+  const remInflight = await credits.remaining(owner, BUILDER_BUCKET);
+  assert.ok(Math.abs(remInflight.rawUsd - (0.50 - 0.10)) < 1e-6, `expected ~0.40 left, got ${remInflight.rawUsd}`);
+  await db.query("delete from end_user_v2_runs where run_id = 'run_inflight_scaled'");
 });

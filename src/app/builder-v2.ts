@@ -411,7 +411,7 @@ export class BuilderV2 {
     if (!this.credits?.isLocal || !this.config.owner) return;
     if (run.status !== "completed" && run.status !== "failed" && run.status !== "cancelled") return;
     const costUsd = Number(run.usage?.costUsd ?? 0);
-    void this.credits.settleV2Run(run.id, this.config.owner, BUILDER_BUCKET, costUsd, this.config.agentId).catch(error => {
+    void this.credits.settleV2Run(run.id, this.config.owner, BUILDER_BUCKET, costUsd, this.config.agentId, run.startedAt).catch(error => {
       console.error(JSON.stringify({ type: "local_credit_v2_settle_failed", owner: this.config.owner, run: run.id, error: (error as Error).message }));
     });
   }
@@ -422,7 +422,7 @@ export class BuilderV2 {
       const rem = await this.credits.remaining(this.config.owner, BUILDER_BUCKET);
       if (!rem.allowed && !actor) throw creditError(rem.refusal!);
       if (rem.enabled) {
-        const cap = rem.allowed ? rem.rawUsd : 0.05;
+        const cap = rem.allowed ? this.credits.gptSpendLimitUsd(rem.rawUsd) : 0.05;
         spendLimitUsd = spendLimitUsd === undefined ? cap : Math.min(spendLimitUsd, cap);
       }
     }

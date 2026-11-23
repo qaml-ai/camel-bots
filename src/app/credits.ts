@@ -44,6 +44,28 @@ export const botBucket = (bot: string) => `bot:${bot}`;
 /** Bot ids allow 128 letters, digits, _ and -; camelRun buckets allow 100 characters. The colon prevents aliasing a bot id. */
 export const decideBucket = (bot: string) => bot.length <= 93 ? `decide:${bot}` : `decide:sha256:${createHash("sha256").update(bot).digest("hex")}`;
 
+/**
+ * Earliest `startedAt` (epoch ms) for settling historical CamelRun v2 runs into local end-user credits:
+ * 2026-11-22T04:00:00Z is right after CamelRun v2's cache-billing fix (`ef6bf30a`). Older Nov 20-21 runs
+ * ran without prompt-cache discounting and must never be retroactively billed when a user returns to chat.
+ */
+export const V2_RUN_BILLING_CUTOFF_MS = Date.parse("2026-11-22T04:00:00Z");
+
+/** Production default Azure GPT end-user credit multiplier (0.2 = 80% off / 5x more AI usage on Azure credits). */
+export const DEFAULT_GPT_COST_MULTIPLIER = 0.2;
+
+/** Hard single-run raw USD cap when scaling up `spendLimitUsd` for subsidized Azure GPT runs. */
+const MAX_SUBSIDIZED_RUN_RAW_USD = 5;
+
+export function parseGptCostMultiplier(value: string | undefined, fallback = 1): number {
+  if (value === undefined || value.trim() === "") return fallback;
+  const parsed = Number(value.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1) {
+    throw new Error(`GPT_CREDIT_MULTIPLIER must be in (0, 1], got ${JSON.stringify(value)}`);
+  }
+  return parsed;
+}
+
 // The highest limit camelRun takes ($1,000,000 charged), in effect none; each bucket needs its own or `*`'s 0 applies.
 const NO_PAID_LIMIT = 1_000_000_000_000;
 
@@ -117,6 +139,8 @@ export interface CreditsOptions {
   creatorCovered?: (owner: string) => boolean;
   /** Keep end-user credits directly in camel-bots Postgres instead of calling camelRun /v1/end-user*. */
   local?: boolean;
+  /** Multiplier in (0, 1] applied to end-user credit billing for Azure GPT text/agent runs (default: 1). */
+  gptCostMultiplier?: number;
   /** Team/admin Discord user IDs (OPS_MCP_USERS) that always receive generous daily allowances ($1,000/day). */
   team?: readonly string[];
 }
@@ -138,7 +162,7 @@ interface V2Runtime { baseUrl: string; apiKey: string; fetcher: typeof fetch }
 interface TrackedV2Run { run_id: string; agent_id: string; end_user: string; bucket: string }
 type V2RunRead =
   | { state: "missing" }
-  | { state: "terminal" | "running"; costUsd: number }
+  | { state: "terminal" | "running"; costUsd: number; startedAt?: number }
   | { state: "unknown"; detail: { status: number } | { error: string } };
 
 export class EndUserCredits {
@@ -147,9 +171,15 @@ export class EndUserCredits {
   readonly camelRun: CamelRun;
   readonly endUsers: EndUsers;
   readonly local?: LocalEndUserCredits;
+  readonly gptCostMultiplier: number;
   private v2Runtime?: V2Runtime;
   constructor(options: CreditsOptions) {
     this.options = options;
+    const mult = options.gptCostMultiplier ?? 1;
+    if (!Number.isFinite(mult) || mult <= 0 || mult > 1) {
+      throw new Error(`gptCostMultiplier must be in (0, 1], got ${String(mult)}`);
+    }
+    this.gptCostMultiplier = mult;
     this.team = new Set(options.team ?? []);
     this.camelRun = new CamelRun(options.camelRun);
     if (options.local) {
@@ -317,6 +347,22 @@ export class EndUserCredits {
     this.v2Runtime = { baseUrl, apiKey, fetcher };
   }
 
+  /** Scale raw Azure GPT USD into discounted end-user credit raw USD. */
+  scaleGptCost(usd: number): number {
+    return usd * this.gptCostMultiplier;
+  }
+
+  /**
+   * Convert remaining discounted end-user raw USD into the undiscounted `spendLimitUsd` passed to CamelRun v2
+   * for Azure GPT runs, with a per-run safety ceiling so a subsidized free run cannot loop unboundedly.
+   */
+  gptSpendLimitUsd(remainingRawUsd: number): number {
+    if (!Number.isFinite(remainingRawUsd) || remainingRawUsd <= 0 || this.gptCostMultiplier >= 1) {
+      return remainingRawUsd;
+    }
+    return Math.min(remainingRawUsd / this.gptCostMultiplier, Math.max(remainingRawUsd, MAX_SUBSIDIZED_RUN_RAW_USD));
+  }
+
   /**
    * Remaining raw USD for a v2 run's `spendLimitUsd`. Leave out what this person's unsettled v2 runs in the same
    * bucket have already spent, since a builder turn can start a brief before the turn itself settles.
@@ -345,16 +391,16 @@ export class EndUserCredits {
       } else if (run.state === "terminal") {
         // A settle that fails here must not fail the person's message: hold its cost instead, and the sweep settles it.
         try {
-          await this.settleV2Run(row.run_id, owner, bucket, run.costUsd, row.agent_id);
+          await this.settleV2Run(row.run_id, owner, bucket, run.costUsd, row.agent_id, run.startedAt);
           settled = true;
         } catch (error) {
-          unsettledUsd += run.costUsd;
+          unsettledUsd += this.scaleGptCost(run.costUsd);
           console.error(JSON.stringify({ type: "local_credit_v2_live_settle_failed", owner, run: row.run_id, error: (error as Error).message }));
         }
       } else if (run.state === "unknown") {
         console.error(JSON.stringify({ type: "local_credit_v2_live_read_failed", owner, run: row.run_id, ...run.detail }));
       } else {
-        unsettledUsd += run.costUsd;
+        unsettledUsd += this.scaleGptCost(run.costUsd);
       }
     }));
     if (settled) {
@@ -369,7 +415,12 @@ export class EndUserCredits {
   /** Debit completed usage against local credits (no-op when remote). */
   async debit(owner: string, bucket: string, usd: number, key?: string, metadata: Record<string, unknown> = {}, now = Date.now()): Promise<void> {
     if (!this.local || !(usd > 0)) return;
-    await this.local.debit(owner, bucket, usd, key, metadata, now);
+    const isGpt = metadata.call === "response" || metadata.call === "decision";
+    const billedUsd = isGpt ? this.scaleGptCost(usd) : usd;
+    const meta = isGpt && this.gptCostMultiplier < 1
+      ? { ...metadata, rawCostUsd: usd, gptMultiplier: this.gptCostMultiplier }
+      : metadata;
+    await this.local.debit(owner, bucket, billedUsd, key, meta, now);
   }
 
   /** Track a v2 run whose cost must be debited once terminal (survives browser disconnect / node restart). */
@@ -382,10 +433,11 @@ export class EndUserCredits {
   }
 
   /** Debit a terminal v2 run idempotently by `v2run:<runId>` and clear it from `end_user_v2_runs`. */
-  async settleV2Run(runId: string, owner: string, bucket: string, costUsd: number, agentId: string): Promise<void> {
+  async settleV2Run(runId: string, owner: string, bucket: string, costUsd: number, agentId: string, startedAt?: number): Promise<void> {
     if (!this.local || !runId || !owner) return;
-    if (costUsd > 0) {
-      await this.local.debit(owner, bucket, costUsd, `v2run:${runId}`, { call: "response", agent: agentId });
+    const predatesCutoff = startedAt !== undefined && Number.isFinite(startedAt) && startedAt > 0 && startedAt < V2_RUN_BILLING_CUTOFF_MS;
+    if (costUsd > 0 && !predatesCutoff) {
+      await this.debit(owner, bucket, costUsd, `v2run:${runId}`, { call: "response", agent: agentId });
     }
     await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [runId]);
   }
@@ -398,11 +450,12 @@ export class EndUserCredits {
       );
       if (res.status === 404) return { state: "missing" };
       if (!res.ok) return { state: "unknown", detail: { status: res.status } };
-      const run = await res.json() as { status?: string; usage?: { costUsd?: number } };
+      const run = await res.json() as { status?: string; startedAt?: number; usage?: { costUsd?: number } };
       const terminal = run.status === "completed" || run.status === "failed" || run.status === "cancelled";
       const costUsd = Number(run.usage?.costUsd ?? 0);
       if (!Number.isFinite(costUsd) || costUsd < 0) return { state: "unknown", detail: { error: `bad costUsd ${String(run.usage?.costUsd)}` } };
-      return { state: terminal ? "terminal" : "running", costUsd };
+      const startedAt = typeof run.startedAt === "number" && Number.isFinite(run.startedAt) ? run.startedAt : undefined;
+      return { state: terminal ? "terminal" : "running", costUsd, ...(startedAt !== undefined ? { startedAt } : {}) };
     } catch (error) {
       return { state: "unknown", detail: { error: error instanceof Error ? error.message : String(error) } };
     }
@@ -429,7 +482,7 @@ export class EndUserCredits {
           await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [row.run_id]);
           settled++;
         } else if (run.state === "terminal") {
-          await this.settleV2Run(row.run_id, row.end_user, row.bucket, run.costUsd, row.agent_id);
+          await this.settleV2Run(row.run_id, row.end_user, row.bucket, run.costUsd, row.agent_id, run.startedAt);
           settled++;
         } else if (run.state === "running" && Date.now() - new Date(row.created_at).getTime() > 24 * 3600_000) {
           await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [row.run_id]);

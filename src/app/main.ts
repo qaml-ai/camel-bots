@@ -24,6 +24,7 @@ import { productionOpsAccess } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
 import { WorkerdExec, safeWorkerdUrl, workerdSettings } from "../runtime/index.ts";
 import { createNode } from "./node.ts";
+import { DEFAULT_GPT_COST_MULTIPLIER, parseGptCostMultiplier } from "./credits.ts";
 import { parseCreditSkus } from "./credit-skus.ts";
 import { twitchFromEnv } from "./twitch.ts";
 import { releaseSha } from "./release.ts";
@@ -36,6 +37,7 @@ const builderV2New = env.BUILDER_V2_NEW === "on";
 const nativeBotAiText = env.BOT_AI_V2_TEXT === "on";
 const nativeBotAgents = env.BOT_AGENTS_V2 === "on";
 const localCredits = env.LOCAL_END_USER_CREDITS !== "0";
+const gptCostMultiplier = parseGptCostMultiplier(env.GPT_CREDIT_MULTIPLIER, DEFAULT_GPT_COST_MULTIPLIER);
 const required = (name: string) => {
   const value = env[name];
   if (!value) throw new Error(`Set ${name} (see the README's "Run locally")`);
@@ -205,7 +207,7 @@ const node = await createNode({
   ...(builderV2New ? { builderV2New } : {}),
   ...(nativeBotAiText ? { nativeBotAiText } : {}),
   ...(nativeBotAgents ? { nativeBotAgents } : {}),
-  ...(localCredits ? { localCredits } : {}),
+  ...(localCredits ? { localCredits, gptCostMultiplier } : {}),
   discord: {
     token: required("DISCORD_TOKEN"), applicationId: required("DISCORD_APPLICATION_ID"), publicKey: required("DISCORD_PUBLIC_KEY"),
     ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),

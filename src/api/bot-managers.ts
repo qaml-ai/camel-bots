@@ -423,7 +423,7 @@ export class BotManagers {
             this.follow(brief.id);
             return;
           }
-          if (rem.enabled) spendLimitUsd = rem.rawUsd;
+          if (rem.enabled) spendLimitUsd = this.config.credits.gptSpendLimitUsd(rem.rawUsd);
         }
 
         const run = await this.v2Call<V2Run>("POST", `/agents/${encodeURIComponent(brief.agent)}/runs`, {
@@ -574,7 +574,7 @@ export class BotManagers {
         const objective = typeof answer.objective === "string" ? answer.objective.replace(/\s+/g, " ").trim().slice(0, 200) : "";
         if (objective) await db.query("update bot_managers set objective = $2, objective_at = now() where bot = $1", [row.bot, objective]);
         if (v2Run && this.config.credits?.isLocal) {
-          await this.config.credits.settleV2Run(v2Run.id, row.person, BUILDER_BUCKET, costUsd, row.agent).catch(error => {
+          await this.config.credits.settleV2Run(v2Run.id, row.person, BUILDER_BUCKET, costUsd, row.agent, v2Run.startedAt).catch(error => {
             console.error(JSON.stringify({ type: "local_credit_manager_settle_failed", brief: id, run: v2Run.id, bot: row.bot, person: row.person, error: (error as Error).message }));
           });
         }

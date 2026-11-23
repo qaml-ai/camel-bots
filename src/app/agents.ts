@@ -797,7 +797,7 @@ export class BotAgents {
         limitHit("ai_budget", bot, null);
         throw new HostError(dailyLimit(dailyUsd), "day");
       }
-      if (rem.enabled) creditCap = rem.rawUsd;
+      if (rem.enabled) creditCap = this.options.credits.gptSpendLimitUsd(rem.rawUsd);
     }
     const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? Math.max(TURN_LIMITS.defaultBudgetUsd, dailyUsd * TURN_LIMITS.defaultBudgetShare), config.limits?.maxUsd ?? Infinity, creditCap);
     // In a DM the turn is the person's in it: `user` names a speaker elsewhere (in a voice channel, say), never someone
@@ -891,7 +891,7 @@ export class BotAgents {
         limitHit("builder_budget", bot, null);
         throw new HostError(previewBudgetUsed(daily), "day");
       }
-      if (rem.enabled) previewCreditCap = rem.rawUsd;
+      if (rem.enabled) previewCreditCap = this.options.credits.gptSpendLimitUsd(rem.rawUsd);
     }
     const share = daily * TURN_LIMITS.defaultBudgetShare;
     const budget = Math.min(options.maxUsd ?? config.limits?.maxUsd ?? share, config.limits?.maxUsd ?? Infinity, previewCreditCap);
