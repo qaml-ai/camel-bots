@@ -74,12 +74,20 @@ export function Embed({ accent, className, children }: { accent: string; classNa
   );
 }
 
-/** How a card's call ended, in a line. */
-export function Resolved({ tone = "ok", children }: { tone?: "ok" | "muted" | "warn"; children: ReactNode }) {
+/**
+ * How a card's call ended, in a line. `todo`: not finished, and not failed either (a dashed ring, as Setup details marks
+ * a step to come back to). `top`: a line that can wrap keeps its icon by the first line.
+ */
+export function Resolved({ tone = "ok", top, children }: { tone?: "ok" | "muted" | "warn" | "todo"; top?: boolean; children: ReactNode }) {
   const Icon = tone === "ok" ? Check : tone === "warn" ? TriangleAlert : X;
+  const mark = cn("size-4 flex-none", top && "mt-0.5");
   return (
-    <p className={cn("flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground", tone === "warn" && "text-warning")}>
-      <Icon aria-hidden className={cn("size-4 flex-none", tone === "ok" && "text-dc-green-text")} />
+    <p className={cn("flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground", top && "items-start py-1.5", tone === "warn" && "text-warning")}>
+      {tone === "todo" ? (
+        <span aria-hidden className={cn(mark, "rounded-full border-2 border-dashed border-[#5c5e66]")} />
+      ) : (
+        <Icon aria-hidden className={cn(mark, tone === "ok" && "text-dc-green-text")} />
+      )}
       <span>{children}</span>
     </p>
   );
@@ -616,12 +624,14 @@ function BotSecretCard({ part, chat, bots, onMention }: CardProps) {
   );
 }
 
-/** Where a line's {bot} goes, so the bot can show as its @mention pill there (`named`). */
-const PILL = "\u0000";
-const named = (line: string, pill: ReactNode): ReactNode => {
-  const at = line.indexOf(PILL);
-  return at < 0 ? line : <>{line.slice(0, at)}{pill}{line.slice(at + PILL.length)}</>;
+/** Where a line's {bot} goes, so the bot's @name shows there in bold, as an approval's title names it (`named`). */
+const NAME = "\u0000";
+const named = (line: string, bot: Bot): ReactNode => {
+  const at = line.indexOf(NAME);
+  return at < 0 ? line : <>{line.slice(0, at)}<strong className="font-semibold text-dc-strong">@{bot.name}</strong>{line.slice(at + NAME.length)}</>;
 };
+/** A link-style action at the end of a resolved line: a 32px hit area, for a finger, that doesn't move the line. */
+const LINE_LINK = "-mx-1 -my-1.5 inline-flex items-center gap-0.5 rounded-sm px-1 py-1.5 font-medium text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring";
 
 /** request_activity_setup's result (src/api/builder.ts): hints only, as the card shows the bot as it is now. */
 type ActivitySetupResult = { done?: boolean; needsPage?: boolean; onCamelsApp?: boolean; onlyOwner?: string; already?: boolean; closed?: boolean };
@@ -634,7 +644,7 @@ type ActivitySetupResult = { done?: boolean; needsPage?: boolean; onCamelsApp?: 
  * before then, or Not now, says no for now. The card shows the bot as it is now (its query, which the window's checks
  * read again), never just the call's result.
  */
-function ActivitySetupCard({ part, chat, bots, onMention }: CardProps) {
+function ActivitySetupCard({ part, chat, bots }: CardProps) {
   const { t } = useI18n();
   const input = part.state === "input_required" ? part.input : undefined;
   const data = part.result?.data as ActivitySetupResult | undefined;
@@ -667,45 +677,45 @@ function ActivitySetupCard({ part, chat, bots, onMention }: CardProps) {
   const sheet = bot && app && owner && setup
     ? <SetupWindow bot={bot} app={app} rows={rows} initial={setup} statuses={status} lastChecks={lastChecks} onMark={mark} onClose={close} />
     : null;
-  const pill = bot ? <Mention bot={bot} onMention={onMention} /> : null;
   const { count, next } = bot ? setupProgress(t, bot, status) : { count: 0, next: "" };
-  const open = count ? t("Continue setup") : t("Set it up");
   let body: ReactNode = null;
   if (outcome === "failed") body = <Resolved tone="warn">{part.result?.text || t("The setup request didn't go through")}</Resolved>;
   // Still being worked out on the server (the first round, or the replay after an answer): nothing to say yet.
   else if (!input && (part.state === "running" || part.state === "input_streaming")) body = null;
   else if (!bot || data?.needsPage) body = null;
-  else if (!app) {
+  // It opens inside Discord, whether on camelBot (nothing to set up) or on its own app with all 4 steps done: one look.
+  else if (!app ? me.data?.sharedActivity : done) {
     const channel = firstChannel(bot);
-    body = me.data?.sharedActivity ? (
-      <Embed accent={GREEN}>
-        <p className="text-sm font-semibold text-dc-strong">{named(t("{bot}'s dashboard opens inside Discord", { bot: PILL }), pill)}</p>
-        <p className="text-[13px] text-muted-foreground">{t("Nothing to set up. Members press the App Launcher next to the message box, pick camelBot, then Launch.")}</p>
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          <Button asChild variant="grey" size="sm" className="px-3.5">
-            <a href={channel ? `https://discord.com/channels/${channel.guildId}/${channel.channelId}` : "https://discord.com/app"} target="_blank" rel="noreferrer" onClick={() => remember(sharedKey(bot.id))}>
-              {t("Try it in Discord")}
-              <ArrowUpRight aria-hidden />
-            </a>
-          </Button>
-        </div>
-      </Embed>
-    ) : null;
-  } else if (done) body = <Resolved>{named(t("{bot}'s dashboard opens inside Discord", { bot: PILL }), pill)}</Resolved>;
+    const try_ = (
+      <a href={channel ? `https://discord.com/channels/${channel.guildId}/${channel.channelId}` : "https://discord.com/app"} target="_blank" rel="noreferrer" className={LINE_LINK}
+        onClick={() => { if (!app) remember(sharedKey(bot.id)); }}>
+        {t("Try it in Discord")}
+        <ArrowUpRight aria-hidden className="size-3.5" />
+      </a>
+    );
+    body = (
+      <Resolved top>
+        {named(t("{bot}'s dashboard opens inside Discord.", { bot: NAME }), bot)}{" "}
+        {/* On camelBot, how members open it comes before the link, so the link ends what's said. */}
+        {app ? try_ : <span className="mt-0.5 block text-[13px] leading-[18px]">{t("Nothing to set up. Members press the App Launcher next to the message box, pick camelBot, then Launch.")}{" "}{try_}</span>}
+      </Resolved>
+    );
+  } else if (!app) body = null;
   else if (!owner) {
     const ownerName = bot.sharing?.ownerName || data?.onlyOwner;
     body = <Resolved tone="muted">{ownerName ? t("Only {owner}, its owner, can set this up.", { owner: ownerName }) : t("Only the bot's owner can set this up.")}</Resolved>;
   } else if (input)
     body = (
       <Embed accent={BLURPLE}>
-        <p className="text-sm font-semibold text-dc-strong">{named(t("Put {bot}'s dashboard inside Discord", { bot: PILL }), pill)}</p>
+        <p className="text-sm font-semibold text-dc-strong">{named(t("Put {bot}'s dashboard inside Discord", { bot: NAME }), bot)}</p>
         <p className="text-[13px] text-muted-foreground">
-          {count ? t("{n} of 4 done. {next}", { n: count, next }) : named(t("4 steps in Discord's Developer Portal, its site for bot makers. About 5 minutes. {bot} keeps running.", { bot: PILL }), pill)}
+          {count ? t("{n} of 4 done. {next}", { n: count, next }) : named(t("4 steps in Discord's Developer Portal, its site for bot makers. About 5 minutes. {bot} stays online.", { bot: NAME }), bot)}
         </p>
         <AnswerError input={input} local={problem} />
         <div className="mt-1 flex flex-wrap items-center gap-2">
+          {/* "Continue", short: it sits by Not now on a phone. The line above already says what's next. */}
           <Button variant="blurple" size="sm" className="px-3.5" disabled={input.answering} onClick={() => setSetup({})}>
-            {open}
+            {count ? t("Continue") : t("Set it up")}
           </Button>
           <Button variant="grey" size="sm" className="px-3.5" disabled={input.answering} onClick={() => void answer(input, null)}>
             {t("Not now")}
@@ -716,10 +726,10 @@ function ActivitySetupCard({ part, chat, bots, onMention }: CardProps) {
   // The call is over (Not now, closed, or an older card) and the setup isn't finished: where it stands, a way back in.
   else
     body = (
-      <Resolved tone="muted">
+      <Resolved tone="todo" top>
         {count ? t("{n} of 4 done.", { n: count }) : t("Not set up yet.")}{" "}
-        <button type="button" onClick={() => setSetup({})} className="rounded-sm font-medium text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-          {open}
+        <button type="button" onClick={() => setSetup({})} className={LINE_LINK}>
+          {count ? t("Continue setup") : t("Set it up")}
         </button>
       </Resolved>
     );

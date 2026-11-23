@@ -156,7 +156,7 @@ function Secret(props: AppCheckProps & { admin: boolean; replace?: boolean }) {
         <button className="quiet" onClick={() => setReplacing(true)}>{t("Replace it")}</button></p> : <>
         <p><Markdown text={t("Under **Client Secret**, press **Reset Secret** and confirm. Copy the new secret and paste it here.")} /></p>
         {saved ? <div className="saved" role="status"><Tick />{t("{App}'s Client Secret is saved. Discord accepted it.", vars)}</div> : <>
-          <span className="hint">{t("{App} keeps running. If something else of yours uses the old secret, give it the new one.", vars)}</span>
+          <span className="hint">{t("{App} stays online. If something else of yours uses the old secret, give it the new one.", vars)}</span>
           <SecretBox ref={box} appName={app.name} onSecret={save} onClientId={setCaught} /></>}</>}</Line></ol>
   </>;
 }

@@ -64,7 +64,7 @@ export function activityNext({ id, name, activity: a }: ActivityApp, publicUrl: 
   // The window's order (the redirect, then the secret), one thing a sentence, the reassurance before the reset.
   const redirected = a.redirect === "ours" || a.redirect === "other";
   const addLink = `under Redirects, add camelBots' sign-in link, ${signIn}, and press Save Changes.`;
-  const addSecret = `press Reset Secret. ${name} keeps running. Paste the new Client Secret into the setup window, not into the chat.`;
+  const addSecret = `press Reset Secret. ${name} stays online. Paste the new Client Secret into the setup window, not into the chat.`;
   if (!oauthReady(a)) return { step: 3, do: a.clientSecret ? `On Discord's OAuth2 page, ${addLink}` : redirected ? `On Discord's OAuth2 page, ${addSecret}` : `On Discord's OAuth2 page, ${addLink} Then ${addSecret}`, url: `${portal}/oauth2` };
   if (!a.seen) return { step: 4, do: `Try it in Discord, in a server with fewer than 25 members. Press the App Launcher next to the message box, pick ${name}, then Launch. No small server? Make a test server and add ${name} to it.`,
     url: smallGuild ? `https://discord.com/channels/${smallGuild}` : "https://discord.com/app" };

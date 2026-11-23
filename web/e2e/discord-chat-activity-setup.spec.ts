@@ -24,7 +24,7 @@ test("the card opens the setup window over the chat, which stays open as camel-b
   await expect(card(page)).toContainText("Put @juniper's dashboard inside Discord");
   await expect(card(page)).toContainText("2 of 4 done. Next, add the Client Secret.");
   await expect(status(page)).toHaveAttribute("data-chat-status", "input_required");
-  await card(page).getByRole("button", { name: "Continue setup" }).click();
+  await card(page).getByRole("button", { name: "Continue", exact: true }).click();
 
   const dialog = page.getByRole("dialog", { name: "Put juniper's dashboard inside Discord" });
   await expect(dialog.getByText("Step 3 of 4")).toBeVisible();
@@ -50,7 +50,7 @@ test("the card opens the setup window over the chat, which stays open as camel-b
 
 test("closing the window before it's ready says not now, and the card stays a way back in", async ({ page }) => {
   await ask(page, "&mockActivity=todo", "@juniper set up its dashboard inside Discord");
-  await expect(card(page)).toContainText("4 steps in Discord's Developer Portal, its site for bot makers. About 5 minutes. @juniper keeps running.");
+  await expect(card(page)).toContainText("4 steps in Discord's Developer Portal, its site for bot makers. About 5 minutes. @juniper stays online.");
   await card(page).getByRole("button", { name: "Set it up" }).click();
   const dialog = page.getByRole("dialog", { name: "Put juniper's dashboard inside Discord" });
   await expect(dialog.getByText("Step 1 of 4")).toBeVisible();
@@ -75,12 +75,13 @@ test("closing the window before it's ready says not now, and the card stays a wa
 
 test("on camelBot there's nothing to set up, and a finished setup is one line", async ({ page }) => {
   await ask(page, "", "@mochi set up its dashboard inside Discord");
-  await expect(card(page)).toContainText("@mochi's dashboard opens inside Discord");
+  await expect(card(page)).toContainText("@mochi's dashboard opens inside Discord. Try it in Discord");
   await expect(card(page)).toContainText("Nothing to set up. Members press the App Launcher next to the message box, pick camelBot, then Launch.");
   await expect(card(page).getByRole("link", { name: "Try it in Discord" })).toHaveAttribute("href", "https://discord.com/channels/900000000000000002/920000000000000002");
 
   await ask(page, "&mockActivity=done", "@juniper set up its dashboard inside Discord");
   await expect(page.getByText("@juniper's dashboard already opens inside Discord, as Juniper.")).toBeVisible();
-  await expect(card(page)).toContainText("@juniper's dashboard opens inside Discord");
-  await expect(card(page).getByRole("button", { name: /Set it up|Continue setup|Not now/ })).toHaveCount(0);
+  await expect(card(page)).toContainText("@juniper's dashboard opens inside Discord. Try it in Discord");
+  await expect(card(page).getByRole("link", { name: "Try it in Discord" })).toHaveAttribute("href", "https://discord.com/channels/900000000000000001/910000000000000003");
+  await expect(card(page).getByRole("button", { name: /Set it up|Continue|Not now/ })).toHaveCount(0);
 });

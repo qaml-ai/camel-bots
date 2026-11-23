@@ -57,11 +57,11 @@ test("the Discord dashboard brief counts the four setup steps and names the rele
     unverified: "Until Discord verifies Tally, only its owner, their app team and up to 50 testers can open it, and only in servers with fewer than 25 members. A bigger server's members can't open it yet. To open it for everyone, the owner verifies Tally in the Developer Portal, under App Verification. Discord asks them to prove who they are." });
   const seen = own({ seen: true });
   assert.deepEqual([seen.done, seen.next], ["2 of 4", { step: 2, do: "Turn on Enable Activities, and tick the iOS and Android boxes.", url: portal + "/embedded/settings" }]);
-  assert.deepEqual(own({ on: true }).next, { step: 3, do: `On Discord's OAuth2 page, under Redirects, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, and press Save Changes. Then press Reset Secret. Tally keeps running. Paste the new Client Secret into the setup window, not into the chat.`, url: portal + "/oauth2" });
+  assert.deepEqual(own({ on: true }).next, { step: 3, do: `On Discord's OAuth2 page, under Redirects, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, and press Save Changes. Then press Reset Secret. Tally stays online. Paste the new Client Secret into the setup window, not into the chat.`, url: portal + "/oauth2" });
   assert.equal(own({ on: true, clientSecret: true, redirect: "none" }).next?.do, `On Discord's OAuth2 page, under Redirects, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, and press Save Changes.`);
   // Only what's missing: a saved secret is never reset; a redirect already there isn't added again.
   assert.equal(own({ on: true, clientSecret: true }).next?.do, `On Discord's OAuth2 page, under Redirects, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, and press Save Changes.`);
-  assert.equal(own({ on: true, redirect: "ours" }).next?.do, "On Discord's OAuth2 page, press Reset Secret. Tally keeps running. Paste the new Client Secret into the setup window, not into the chat.");
+  assert.equal(own({ on: true, redirect: "ours" }).next?.do, "On Discord's OAuth2 page, press Reset Secret. Tally stays online. Paste the new Client Secret into the setup window, not into the chat.");
   assert.equal(own({ on: true }, [], null).pages, "unknown: its draft couldn't be read just now");
   const ready = { on: true, clientSecret: true, redirect: "ours" as const };
   assert.deepEqual([own(ready).done, own(ready).opens, own(ready).next?.url], ["2 of 4", true, "https://discord.com/app"]);

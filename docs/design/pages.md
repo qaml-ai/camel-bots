@@ -698,8 +698,9 @@ deeper. The code is web/src/pages/discord/bot/page/in-discord/.
   shown in the web chat as a card that opens this same window over the chat (web/src/pages/discord/chat/cards.tsx), and
   in a DM as a "Set it up" link. The server answers it once the app is ready (Activities on, the Client Secret, and a
   redirect or a sign-in: `Builder.activityReady`, from the app refresh, the secret's save and the first sign-in);
-  closing the window first answers it as closed. Two lines in docs/builder.md give the order (a page, then this tool,
-  then `<Page activity>` and an Open button by `work_on_bot`). Telling a presser that an unverified own app won't open
+  closing the window first answers it as closed. The tool's description gives the order (a page, then this tool, then
+  `<Page activity>` and an Open button by `work_on_bot`), plain words and a link for every outside step: the builder
+  prompt had no room (its 18,500-character cap). Telling a presser that an unverified own app won't open
   in a server of 25 or more was left out: Discord documents neither the limit nor a reliable "verified" flag.
 
 `bot.app.activity` is `{ on, redirect, clientSecret, seen }` (src/api/apps.ts `activityChecklist`). `redirect` comes

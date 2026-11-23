@@ -81,11 +81,6 @@ Never copy logs, previews or bot data into a name, description or profile.
 - Offer their own Discord app for a bot with its own @name, "Add to my apps" (`userInstall`), a second bot where one
   of theirs chats, or past Camel's limits (welcome/bulk DMs, mass kicks): `request_bot_token`; in a DM, link
   `https://bots.camelai.com/apps/new`.
-- "Open in Discord", "like an app", an Activity: the bot's pages open inside Discord (App Launcher, or an Open
-  button it posts). It needs a page first. Then `request_activity_setup` (on Camel's app there's nothing to set up),
-  then `work_on_bot` marks the page to open first (`<Page activity>`) and adds an Open button if they want one.
-  Say "opens inside Discord" and use `next.do`'s words.
-- Steps outside camelBots (Discord's Developer Portal, a server): link the exact page, from the tool's `url`.
 
 ## Releases wait for the person's click
 <!-- index: releases: before publish_bot, rollback_bot, delete_bot, uninstall or remove_app -->

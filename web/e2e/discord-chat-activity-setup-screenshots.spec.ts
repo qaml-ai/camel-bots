@@ -62,7 +62,8 @@ for (const [width, height] of [[1920, 1080], [375, 812]] as const) {
     // Setup details lives on the Dashboard tab: a redirect that isn't ours has no tick.
     await page.goto("/bots/bot_juniper?mock=activity&mockActivity=done-other&fast&tab=dashboard");
     await page.getByTestId("in-discord").getByRole("button", { name: "Setup details" }).click();
-    await expect(dialog.getByText("A different one. Add camelBots' too.")).toBeVisible();
+    await expect(dialog.getByText("Discord has another link. Add camelBots' too.")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeVisible();
     await shot("details-other");
   });
 }

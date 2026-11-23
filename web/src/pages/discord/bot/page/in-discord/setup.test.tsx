@@ -71,12 +71,18 @@ it("setup details tick only our redirect: another one or none is a step to come 
   expect(ticks(ours)).toBe(5);
   expect(ours).toContain("bots.camelai.com/auth/install/callback");
   expect(ours).not.toContain("dl-dash");
-  for (const [redirect, words] of [["other", "A different one. Add camelBots' too."], ["none", "Not added yet."], [null, "Unknown"]] as const) {
+  const add = (html: string) => html.includes('class="replace">Add</button>');
+  expect(add(ours)).toBe(false);
+  for (const [redirect, words] of [["other", "Discord has another link. Add camelBots' too."], ["none", "Not added yet."], [null, "Unknown"]] as const) {
     const html = details(redirect);
     expect(ticks(html)).toBe(4);
     expect(html).toContain('class="dl-dash"');
     expect(html).toContain(words);
+    // Add, beside it as Replace is beside the secret, when there's a link to add.
+    expect(add(html)).toBe(redirect !== null);
+    expect(add(details(redirect, false))).toBe(false);
   }
+  expect(ours).toContain("This Client Secret also lets people add Juniper to a server in one step. If you remove it in Settings, the dashboard stops opening in Discord too.");
   // The owner opens step 3 from the row; an editor only reads it.
   expect(details("other").match(/<button type="button" class="dl-row">/g)).toHaveLength(5);
   expect(details("other", false).match(/<button type="button" class="dl-row" disabled="">/g)).toHaveLength(5);

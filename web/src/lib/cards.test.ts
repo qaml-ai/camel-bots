@@ -146,7 +146,7 @@ describe("camel-builder's card for putting a dashboard inside Discord", () => {
     input: { id: "in", agent: "a", requestId: "r", toolCallId: "t", kind: "url", message: "Put @juniper's dashboard inside Discord", detail: { url }, responders: {}, state: "pending", createdAt: 0, expiresAt: 0, answering: false } as ChatInput,
   };
   const settled = (data: Record<string, unknown>): ToolPart => ({ ...waiting, input: undefined, state: "done", result: { data, text: JSON.stringify(data), content: [] } });
-  /** The card's words as read, the bot's @mention pill in its place, and its buttons' and links' labels. */
+  /** The card's words as read (the bot as its bold @name), and its buttons' and links' labels. */
   const render = (part: ToolPart, bot: Bot, me = { sharedActivity: true }) => {
     const client = new QueryClient();
     client.setQueryData(keys.bot(bot.id), bot);
@@ -158,38 +158,47 @@ describe("camel-builder's card for putting a dashboard inside Discord", () => {
     return { html, text, controls };
   };
 
-  it("asks the owner while it waits: the title, one line, Set it up or Continue setup, and Not now", () => {
+  it("asks the owner while it waits: the title, one line, Set it up or Continue, and Not now", () => {
     const first = render(waiting, juniper());
     expect(first.text).toContain("Put @juniper's dashboard inside Discord");
-    expect(first.text).toContain("4 steps in Discord's Developer Portal, its site for bot makers. About 5 minutes. @juniper keeps running.");
-    expect(first.controls).toEqual(["@juniper", "@juniper", "Set it up", "Not now"]);
+    expect(first.text).toContain("4 steps in Discord's Developer Portal, its site for bot makers. About 5 minutes. @juniper stays online.");
+    // The bot is named in bold, as an approval names it: nothing to press.
+    expect(first.html).toContain('<strong class="font-semibold text-dc-strong">@juniper</strong>');
+    expect(first.controls).toEqual(["Set it up", "Not now"]);
     // Activities on already: where it stands, in the Dashboard card's own words.
     const later = render(waiting, juniper({ ...todo, on: true }));
     expect(later.text).toContain("1 of 4 done. Next, add camelBots' link.");
-    expect(later.controls).toEqual(["@juniper", "Continue setup", "Not now"]);
+    expect(later.controls).toEqual(["Continue", "Not now"]);
   });
 
   it("follows the bot as it is now once the call is over", () => {
-    // Closed before it was ready: a line, and the way back in.
-    expect(render(settled({ done: false, closed: true }), juniper()).controls).toEqual(["Set it up"]);
-    expect(render(settled({ done: false, closed: true }), juniper()).text).toContain("Not set up yet. Set it up");
+    // Closed before it was ready: a line with a dashed ring (not finished, not failed), and the way back in.
+    const closed = render(settled({ done: false, closed: true }), juniper());
+    expect(closed.controls).toEqual(["Set it up"]);
+    expect(closed.text).toBe("Not set up yet. Set it up");
+    expect(closed.html).toContain("border-dashed");
+    expect(closed.html).not.toContain("lucide-x");
     const some = render(settled({ done: false, closed: true }), juniper({ on: true, clientSecret: true, redirect: "ours", seen: false }));
     expect(some.text).toContain("2 of 4 done. Continue setup");
     // The tool said done, but the bot says what's left (step 4 here, after the server answered at step 3).
     expect(render(settled({ done: true }), juniper({ on: true, clientSecret: true, redirect: "ours", seen: false })).controls).toEqual(["Continue setup"]);
-    // All 4: a line with a tick, and nothing to press but the bot.
+    // All 4: a line with a tick, and a link to try it in its first own channel.
     const done = render(settled({ done: true, already: true }), juniper({ on: true, clientSecret: true, redirect: "other", seen: true }));
-    expect(done.text).toBe("@juniper's dashboard opens inside Discord");
-    expect(done.controls).toEqual(["@juniper"]);
+    expect(done.text).toBe("@juniper's dashboard opens inside Discord. Try it in Discord");
+    expect(done.controls).toEqual(["Try it in Discord"]);
+    expect(done.html).toContain('href="https://discord.com/channels/900000000000000001/910000000000000003"');
+    expect(done.html).toContain("lucide-check");
+    expect(render(settled({ done: true }), juniper({ on: true, clientSecret: true, redirect: "ours", seen: true }, { bindings: [] })).html).toContain('href="https://discord.com/app"');
   });
 
   it("on camelBot says there is nothing to set up, with a link to try it, only while camelBot can open it", () => {
     const mochi = juniper(todo, { id: "bot_mochi", name: "mochi", app: null });
     const part = { ...settled({ done: true, onCamelsApp: true, nothingToSetUp: true }), args: { bot: "bot_mochi" } };
     const shown = render(part, mochi);
-    expect(shown.text).toContain("@mochi's dashboard opens inside Discord");
-    expect(shown.text).toContain("Nothing to set up. Members press the App Launcher next to the message box, pick camelBot, then Launch.");
-    expect(shown.controls).toEqual(["@mochi", "Try it in Discord"]);
+    // The same tick line as a finished setup, with what to press under it.
+    expect(shown.text).toBe("@mochi's dashboard opens inside Discord. Nothing to set up. Members press the App Launcher next to the message box, pick camelBot, then Launch. Try it in Discord");
+    expect(shown.controls).toEqual(["Try it in Discord"]);
+    expect(shown.html).toContain("lucide-check");
     expect(shown.html).toContain('href="https://discord.com/channels/900000000000000001/910000000000000003"');
     expect(render(part, mochi, { sharedActivity: false }).html).toBe("");
   });
