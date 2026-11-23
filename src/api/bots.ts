@@ -850,13 +850,13 @@ export class Bots {
     const notAdded = await this.notAdded(ids, ownServers);
     const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
     const headCommits = new Map<string, string>();
-    const dashboards = new Map<string, { live: PageTree[]; ui?: BotManifest["ui"]; draft: boolean; smallGuild: string | null }>();
+    const dashboards = new Map<string, { live: PageTree[]; ui?: BotManifest["ui"]; draft: boolean | null; smallGuild: string | null }>();
     if (dashboard) {
       await Promise.all(rows.map(async row => {
         const serverSettings = Object.values((row.released_manifest?.config ?? {}) as ConfigSchema).some(isServerField);
         const pages: PageTree[] = row.released_pages ?? (serverSettings ? compilePages({}, row.released_manifest).pages : []);
         const live = serverSettings ? pages : pages.filter(page => !isGeneratedPage(page));
-        let draft = false;
+        let draft: boolean | null = false;
         // One bot (open_bot, the setup tool) reads its draft's file names; a whole list keeps to what's live.
         if (!live.length && only && (row.repo_id || row.draft_volume)) {
           try {
@@ -864,8 +864,9 @@ export class Bots {
             draft = listed.hasPage;
             if (listed.commit) headCommits.set(row.bot, listed.commit);
           } catch (error) {
-            if (only) throw error;
-            return; // One unreadable draft doesn't hide the person's other bots.
+            // Unknown, not "no page": a hiccup must not tell camel-builder the bot needs one.
+            draft = null;
+            console.error(JSON.stringify({ type: "bot_draft_pages_failed", bot: row.bot, error: error instanceof Error ? error.message : String(error) }));
           }
         }
         dashboards.set(row.bot, { live, ui: row.released_manifest?.ui, draft, smallGuild: row.small_guild });

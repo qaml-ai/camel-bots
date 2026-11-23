@@ -654,6 +654,15 @@ function ActivitySetupCard({ part, chat, bots, onMention }: CardProps) {
     // Once it can open, the server answers the call; before then, closing the window is a no for now.
     if (input && !setupReady(app?.activity)) void answer(input, null);
   };
+  // Ready before the card was there for the server to answer (it became ready as the call started): say so here, once.
+  // The server reads the app again, so this answer can't make it look ready.
+  const ready = !!input && setupReady(app?.activity);
+  const answered = useRef(false);
+  useEffect(() => {
+    if (!ready || !input || input.answering || answered.current) return;
+    answered.current = true;
+    void answer(input, true);
+  }, [ready, input, answer]);
   // Always the second child, whatever the card shows, so the window stays open as the call settles and the bot changes.
   const sheet = bot && app && owner && setup
     ? <SetupWindow bot={bot} app={app} rows={rows} initial={setup} statuses={status} lastChecks={lastChecks} onMark={mark} onClose={close} />
@@ -663,6 +672,8 @@ function ActivitySetupCard({ part, chat, bots, onMention }: CardProps) {
   const open = count ? t("Continue setup") : t("Set it up");
   let body: ReactNode = null;
   if (outcome === "failed") body = <Resolved tone="warn">{part.result?.text || t("The setup request didn't go through")}</Resolved>;
+  // Still being worked out on the server (the first round, or the replay after an answer): nothing to say yet.
+  else if (!input && (part.state === "running" || part.state === "input_streaming")) body = null;
   else if (!bot || data?.needsPage) body = null;
   else if (!app) {
     const channel = firstChannel(bot);

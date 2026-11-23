@@ -2547,7 +2547,7 @@ export class Builder {
     if (!dashboard?.live.length) return {};
     if (app && !activityCanOpen(app.activity)) return { inDiscord: `${activityDone(app.activity)} set up` };
     if (!app && !this.config.sharedActivity?.()) return { inDiscord: "camelBot's Activities are off" };
-    return { inDiscord: "opens" };
+    return { inDiscord: "opens: members press the App Launcher, then pick it" };
   }
 
   private async requestActivitySetup(owner: string, ref: string, context: ToolContext) {
@@ -2557,18 +2557,23 @@ export class Builder {
     const listed = await read();
     const inDiscord = this.inDiscord(listed);
     const { live, draft } = listed.dashboard!;
-    if (!live.length && !draft) return { done: false, needsPage: true, inDiscord };
-    if (!listed.app) return { done: inDiscord.opens || draft, onCamelsApp: true, nothingToSetUp: true, inDiscord };
+    if (!live.length && draft === false) return { done: false, needsPage: true, inDiscord };
+    const sharedOn = !!this.config.sharedActivity?.();
+    if (!listed.app) return { done: inDiscord.opens || (!!draft && sharedOn), onCamelsApp: true, nothingToSetUp: true, inDiscord };
     if (access.role !== "owner" || listed.sharing?.role === "collaborator") return { done: false, onlyOwner: listed.sharing?.ownerName ?? "The bot's owner", inDiscord };
     // requireUrl consumes the answer on replay. Only a fresh call on an already-ready app skips the card.
     try { await context.requireUrl(activitySetupUrl(this.config.publicUrl, bot.id), `Put @${bot.name}'s dashboard inside Discord`); }
     catch (error) {
-      if (error instanceof InputRequired && activityCanOpen(listed.app.activity)) return { done: true, already: true, inDiscord };
+      // Read again: it may have become ready since, before the card exists for activityReady to answer.
+      if (error instanceof InputRequired) {
+        const now = await read();
+        if (now.app && activityCanOpen(now.app.activity)) return { done: true, already: true, inDiscord: this.inDiscord(now) };
+      }
       throw error;
     }
     const current = await read();
     const brief = this.inDiscord(current);
-    const done = current.app ? activityCanOpen(current.app.activity) : brief.opens || current.dashboard!.draft;
+    const done = current.app ? activityCanOpen(current.app.activity) : brief.opens || (!!current.dashboard!.draft && sharedOn);
     return { done, ...(!done ? { closed: true } : {}), inDiscord: brief };
   }
 

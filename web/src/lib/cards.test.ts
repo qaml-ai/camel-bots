@@ -194,6 +194,13 @@ describe("camel-builder's card for putting a dashboard inside Discord", () => {
     expect(render(part, mochi, { sharedActivity: false }).html).toBe("");
   });
 
+  it("shows nothing while the call is still being worked out", () => {
+    for (const state of ["running", "input_streaming"] as const) {
+      expect(render({ ...waiting, input: undefined, state }, juniper()).html).toBe("");
+      expect(render({ ...waiting, input: undefined, state, args: { bot: "bot_mochi" } }, juniper(todo, { id: "bot_mochi", name: "mochi", app: null })).html).toBe("");
+    }
+  });
+
   it("tells an editor who can set it up, and shows nothing without a bot or a page", () => {
     const editor = juniper(todo, { sharing: { role: "collaborator", owner: "u1", ownerName: "Rowan" } } as Partial<Bot>);
     expect(render(waiting, editor).text).toBe("Only Rowan, its owner, can set this up.");

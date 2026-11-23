@@ -44,7 +44,7 @@ test("the Discord dashboard brief counts the four setup steps and names the rele
     { other: true, guildId: "other", channelId: "private" }, { guildId: GUILD, channelId: null }, { guildId: GUILD, channelId: GENERAL },
   ] };
   const empty = activityChecklist({ entryPoint: null, redirect: null, clientSecret: false, seen: false });
-  const own = (activity: Partial<typeof empty>, live = pages, draft = false, collaborator = false, smallGuild?: string) => {
+  const own = (activity: Partial<typeof empty>, live = pages, draft: boolean | null = false, collaborator = false, smallGuild?: string) => {
     const brief = inDiscordBrief({ ...bot, app: { id: APP, name: "Tally", activity: { ...empty, ...activity } },
       ...(collaborator ? { sharing: { role: "collaborator", ownerName: "Ana" } } : {}) }, { live, draft, publicUrl, sharedOn: false, smallGuild });
     assert.ok("activities" in brief);
@@ -58,6 +58,10 @@ test("the Discord dashboard brief counts the four setup steps and names the rele
   assert.deepEqual([seen.done, seen.next], ["2 of 4", { step: 2, do: "Turn on Enable Activities, and tick iOS and Android.", url: portal + "/embedded/settings" }]);
   assert.deepEqual(own({ on: true }).next, { step: 3, do: `On Discord's OAuth2 page, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, under Redirects. Then press Reset Secret, and paste the new Client Secret into the setup window, never into the chat.`, url: portal + "/oauth2" });
   assert.equal(own({ on: true, clientSecret: true, redirect: "none" }).next?.do, `On Discord's OAuth2 page, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, under Redirects.`);
+  // Only what's missing: a saved secret is never reset; a redirect already there isn't added again.
+  assert.equal(own({ on: true, clientSecret: true }).next?.do, `On Discord's OAuth2 page, add camelBots' sign-in link, ${publicUrl}/auth/install/callback, under Redirects.`);
+  assert.equal(own({ on: true, redirect: "ours" }).next?.do, "On Discord's OAuth2 page, press Reset Secret, and paste the new Client Secret into the setup window, never into the chat.");
+  assert.equal(own({ on: true }, [], null).pages, "unknown: its draft couldn't be read just now");
   const ready = { on: true, clientSecret: true, redirect: "ours" as const };
   assert.deepEqual([own(ready).done, own(ready).opens, own(ready).next?.url], ["2 of 4", true, "https://discord.com/app"]);
   const other = own({ ...ready, redirect: "other" }, pages, false, true, GUILD);

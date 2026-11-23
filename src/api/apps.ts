@@ -60,8 +60,11 @@ export function activityNext({ id, name, activity: a }: ActivityApp, publicUrl: 
   const signIn = new URL("/auth/install/callback", publicUrl).toString();
   if (!a.on && !a.seen) return { step: 1, do: `In URL Mappings, paste ${mapping} into TARGET and press Save Changes. Then turn on Enable Activities, and tick iOS and Android.`, url: `${portal}/embedded/url-mappings` };
   if (!a.on) return { step: 2, do: "Turn on Enable Activities, and tick iOS and Android.", url: `${portal}/embedded/settings` };
-  if (!oauthReady(a)) return { step: 3, do: a.clientSecret && a.redirect === "none" ? `On Discord's OAuth2 page, add camelBots' sign-in link, ${signIn}, under Redirects.`
-    : `On Discord's OAuth2 page, add camelBots' sign-in link, ${signIn}, under Redirects. Then press Reset Secret, and paste the new Client Secret into the setup window, never into the chat.`, url: `${portal}/oauth2` };
+  // Only what's missing: resetting a saved secret would break one-screen Add to Discord until it's pasted again.
+  const redirected = a.redirect === "ours" || a.redirect === "other";
+  const addLink = `On Discord's OAuth2 page, add camelBots' sign-in link, ${signIn}, under Redirects.`;
+  const addSecret = "press Reset Secret, and paste the new Client Secret into the setup window, never into the chat.";
+  if (!oauthReady(a)) return { step: 3, do: a.clientSecret ? addLink : redirected ? `On Discord's OAuth2 page, ${addSecret}` : `${addLink} Then ${addSecret}`, url: `${portal}/oauth2` };
   if (!a.seen) return { step: 4, do: `Open it once in Discord, in a server with fewer than 25 members. Press the App Launcher, pick ${name}, then Launch. Until Discord verifies ${name}, it opens only in servers that small.`,
     url: smallGuild ? `https://discord.com/channels/${smallGuild}` : "https://discord.com/app" };
 }
@@ -70,13 +73,13 @@ export function inDiscordBrief(bot: {
   id: string; app: ActivityApp | null; sharing?: { role: string; ownerName: string | null };
   bindings: { other?: boolean; guildId: string; channelId: string | null }[];
 }, { live, ui, draft, publicUrl, sharedOn, smallGuild }: {
-  live: readonly PageTree[]; ui?: BotUi; draft: boolean; publicUrl: string; sharedOn: boolean; smallGuild?: string | null;
+  live: readonly PageTree[]; ui?: BotUi; /** null: its draft couldn't be read */ draft: boolean | null; publicUrl: string; sharedOn: boolean; smallGuild?: string | null;
 }) {
   const marked = live.find(page => page.activity);
   const member = !marked && sortPages(live).find(page => page.access === "member" && hasPageAt([page], ui, null, "member"));
   const page = {
     firstPage: marked ? `${marked.id} (marked <Page activity>)` : member ? `${member.id} (none marked: the first page a member may open)` : null,
-    ...(!live.length ? { pages: draft ? "draft only: it opens once a version with a page is published" : "none: it needs a page first (work_on_bot)" } : {}),
+    ...(!live.length ? { pages: draft === null ? "unknown: its draft couldn't be read just now" : draft ? "draft only: it opens once a version with a page is published" : "none: it needs a page first (work_on_bot)" } : {}),
   };
   if (!bot.app) {
     const channel = bot.bindings.find(binding => !binding.other && binding.channelId);

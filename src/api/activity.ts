@@ -484,7 +484,9 @@ export class Activities {
       const { bot, page, empty, via } = await this.settle(place, viewer);
       let guild: Contract.ActivitySessionResponse["guild"] = null;
       let expiresAt: Date;
-      const markSeen = "update discord_apps set activity_seen_at = now() where application_id = $1";
+      // Only the first sign-in counts: it is read as "opened once", and the builder waits on nothing after that.
+      const markSeen = "update discord_apps set activity_seen_at = now() where application_id = $1 and activity_seen_at is null";
+      let firstSeen = false;
       if (place.guild) {
         const entry: { id: string; name?: string; icon?: string | null } | undefined =
           (await pages.viewerGuilds(viewer).catch(() => [])).find(entry => entry.id === place.guild);
@@ -498,15 +500,15 @@ export class Activities {
             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now() + $11 * interval '1 millisecond') returning expires_at`,
             [id, app, place.instance, place.guild, place.channel, bot?.id ?? null, page, me.id, user.name, sealed, Math.min(ACTIVITY_SESSION_MS, remaining)]);
           if (bot && via !== "instance") await rememberInstance(sql, place, bot.id, page, me.id);
-          if (app !== discord.clientId) await sql.query(markSeen, [app]);
+          if (app !== discord.clientId) firstSeen = !!(await sql.query(markSeen, [app])).rowCount;
           return row.expires_at;
         });
       } else {
         // A DM Activity can't show pages, so there's nothing to keep a token for.
-        if (app !== discord.clientId) await db.query(markSeen, [app]);
+        if (app !== discord.clientId) firstSeen = !!(await db.query(markSeen, [app])).rowCount;
         expiresAt = new Date(clock() + ACTIVITY_SESSION_MS);
       }
-      if (app !== discord.clientId) this.options.onSeen?.(app);
+      if (firstSeen) this.options.onSeen?.(app);
       // A concurrent instance read may have seen a 404 before our insert committed.
       if (this.ended.has(JSON.stringify([app, place.instance]))) {
         await this.deleteEndedSessions(app, place.instance);

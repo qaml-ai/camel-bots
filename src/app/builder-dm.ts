@@ -1243,10 +1243,11 @@ export class BuilderDm {
       const page = URL.canParse(url) ? new URL(url) : null;
       const path = page?.pathname ?? "";
       const copyServer = page?.searchParams.has("copyServer");
+      // The setup window's own words only on our own site (request_activity_setup builds it from publicUrl).
+      const setup = page?.origin === new URL(this.options.publicUrl).origin && /^\/bots\/[^/]+$/.test(path) && page.searchParams.get("setup") === "discord";
       const label = copyServer ? "Pick the server" : /^\/bots\/[^/]+\/add$/.test(path) ? "Add to Discord" : /^\/client-secret\/[^/]+$/.test(path) ? "Add the client secret" : /^\/connect\/[^/]+$/.test(path) ? "Add the bot token"
-        : /^\/bots\/[^/]+$/.test(path) && page?.searchParams.get("setup") === "discord" ? "Set it up"
+        : setup ? "Set it up"
         : /^\/bots\/[^/]+$/.test(path) && page?.searchParams.has("secret") ? "Add it on its page" : "Open";
-      const setup = /^\/bots\/[^/]+$/.test(path) && page?.searchParams.get("setup") === "discord";
       return { content: `**${clipText(input.message, 300)}**\n-# ${setup ? "You set it up on the web. 4 steps, about 5 minutes." : "It opens in your browser."}`, components: url.startsWith("https://") ? [row([
         button(label, ButtonStyle.link, { url }),
         ...(copyServer ? [button("I picked one", ButtonStyle.secondary, { customId: `cb:u:${id}:done` }), button("Not now", ButtonStyle.secondary, { customId: `cb:u:${id}:no` })] : []),
