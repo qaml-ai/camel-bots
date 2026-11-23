@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, userAgentKey } from "../src/api/builder.ts";
@@ -770,9 +771,25 @@ test("the app event proxy forwards a real idle heartbeat and resumes across two 
   let currentApp = app();
   const server = createServer(nodeListener(request => currentApp.handleChat(request, config.owner)));
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
+  // After each abort, fetch reconnects to drop the aborted request, and the new connection waits with a 4 s timer.
+  // Every connection must close before the test ends: undici clears that timer with the global clearTimeout, the next
+  // tests mock it, and a timer left running fires on a collected parser ("Cannot destructure property 'socket' of
+  // 'parser.deref(...)'").
+  const clientSockets: Promise<unknown>[] = [];
+  const onClientSocket = (message: unknown) => {
+    const { socket } = message as { socket: Socket };
+    clientSockets.push(new Promise(resolve => socket.once("close", resolve)));
+  };
+  subscribe("net.client.socket", onClientSocket);
+  t.after(async () => {
     server.closeAllConnections();
-    return new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    // A connection closing can open the next one (that reconnect), so wait until no new one appears.
+    for (let count = -1; count !== clientSockets.length;) {
+      count = clientSockets.length;
+      await Promise.all(clientSockets);
+    }
+    unsubscribe("net.client.socket", onClientSocket);
   });
   const chatUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/api/builder/chat";
   const attach = async (cursor?: string) => {
