@@ -39,7 +39,8 @@ export type Ctx = {
   ui?: (as: "owner" | "manager" | "member", page?: string) => Promise<any>;
   /**
    * The build turn as the eval recorded it (scripts/builder-eval.ts, turn): `replies` (each run's answer, in order),
-   * `inputLog` (every card raised and what the harness did with it), `stats` (`activitySetup`: whole tool calls).
+   * `inputLog` (every card raised and what the harness did with it), `stats` (`activitySetup`: whole tool calls),
+   * `briefs` (each brief to a manager, with its run's state) and `totalCostUsd`: what the smoke task checks.
    */
   build?: any;
 };

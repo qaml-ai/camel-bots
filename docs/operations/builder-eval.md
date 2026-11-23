@@ -1,27 +1,84 @@
 # Evaluating a camel-builder change
 
-For anyone changing camel-builder's model, thinking level, prompt or tools. Check the change with
+For anyone changing camel-builder's model, prompt or tools, or a bot manager's. Check the change with
 `scripts/builder-eval.ts` before it ships: it builds the same bots with each variant and checks them the same way.
 Production's settings and how to change them are in [README.md](README.md#model-settings).
+
+Two modes:
+
+- **The eval** (`scripts/builder-eval.ts`): real v2 builders and bot managers on camelRun, with production's settings.
+  It costs camelRun credits and needs the eval tenant's key. This is the one that decides.
+- **Offline** (`scripts/builder-eval.ts --offline`): production's exact prompt and tool list, read from a local node,
+  with scripted tool results and production's model through the Codex CLI. It's free and takes minutes. Use it to try
+  wording before paying for the eval ("Offline mode", below).
 
 ## What the harness does
 
 `scripts/builder-eval.ts` starts one real node (`createNode`) on a fresh schema of a local Postgres, with Discord faked
-(`tests/discord/fakes.ts`) and v8-exec for bot code. camel-builder runs on camelRun as in production, so camelRun must
-reach the node: its MCP tools are served at `PUBLIC_URL` through a public tunnel. For each task:
+(`tests/discord/fakes.ts`) and local workerd for bot code. camel-builder runs on camelRun v2 as in production. Each
+person's camel-builder is a native v2 agent (`BUILDER_V2_NEW`), which hands every code task to the bot's manager agent
+(`work_on_bot`). The manager writes the bot's draft in its CamelFS repo, and its answer comes back to camel-builder as
+a new run. camelRun calls the node's tools (`/builder/mcp/v2` and `/builder/mcp/v2/manager`), so the node is served at
+`PUBLIC_URL` through a public tunnel. For each task:
 
-1. A new fake user signs in and opens camel-builder (`POST /api/builder/session`).
+1. A new fake user signs in and opens camel-builder (`POST /api/builder/session`), which makes their v2 builder.
 2. It sends the task's one message. The message ends "Don't ask me questions: pick sensible defaults. Check it,
    preview the main paths, and save it. Don't publish it." Any question or approval camel-builder raises is declined
-   and counted (`inputs`).
-3. When the turn ends, the harness reads the saved code and runs its own previews on the person's side (the saved
-   code, not the builder's draft). The task passes only if a bot of that name is saved and every check passes.
-4. With `FOLLOWUPS=1` it then sends three short follow-ups (list my bots, a small change, is it saved), optionally on
-   another model (`FOLLOWUP_MODEL`).
+   and counted (`inputs`), except the cards a task accepts.
+3. The harness follows the whole turn: camel-builder's run, each brief it sent to a manager (`manager_briefs`), the
+   manager's run, and camel-builder's run with the manager's answer, which may send more briefs.
+4. When it all ends, the harness reads the saved code and runs its own previews on the person's side (the saved code,
+   not a draft). The task passes only if a bot of that name is saved and every check passes.
+5. With `FOLLOWUPS=1` it sends three short follow-ups after a build finishes (list my bots, a small change, is it saved).
+   It skips them after a timeout. A timeout also stops the turn's open briefs, as the person's Stop does, so no
+   manager keeps working into the next turn. `FOLLOWUP_MODEL` changes only camel-builder's model.
+   The bots' managers still make code changes on `MANAGER_V2_MODEL`.
 
-It runs `PARALLEL` tasks at once (default 3), writes `OUT` after each one, and at the end deletes the camelRun agents
-it made (builders and workers) and the schema (`KEEP=1` keeps both). It runs only on the eval tenant (`EVAL_TENANT`,
-default `miguel`), never production's.
+It runs `PARALLEL` tasks at once (default 3) and writes `OUT` after each one. At the end it deletes what it made on
+camelRun (builders, managers, their repos, bots' draft repos and agents, and this run's two definitions) and the schema
+(`KEEP=1` keeps both). It runs only on the eval tenant (`EVAL_TENANT`, default `camel-bots-eval`), never production's.
+
+### Production's settings, by default
+
+With no variant set, the eval node runs what production runs:
+
+- **The same code.** The node's product settings (models, the v2 builder and native bot AI, local credits and their GPT
+  multiplier, voice, paid credits, referrals, creators, rewards, public links, template starts, Twitch, ER:LC, Roblox,
+  the moderation breaker) come from `productOptionsFromEnv` (src/app/product-env.ts). main.ts builds production's node
+  with the same function. Prompt, tools, definitions and the managers' setup are the node's own code.
+- **The same values.** Production's values live in its ECS task definition's environment. At start the harness reads
+  them, read-only, with the AWS CLI (cluster and service `camel-bots`, us-west-2). It compares them with the recorded
+  snapshot, `scripts/builder-eval-production.json`. If they differ, it stops and lists each difference. Re-record the
+  snapshot and commit it:
+
+  ```sh
+  node --experimental-strip-types scripts/builder-eval-profile.ts record
+  ```
+
+  `ALLOW_DRIFT=1` runs on production's live values anyway. A failed live read stops the eval and gives the reason.
+  `PROFILE=recorded` uses the snapshot (its task definition and date are in the file) without reading AWS.
+  `node --experimental-strip-types scripts/builder-eval-profile.ts show` prints the settings, and `check` exits 1 on
+  drift. The snapshot keeps product settings only: no secret values and no infrastructure names.
+- **Every setting accounted for.** `ENV_NAMES` in scripts/builder-eval-profile.ts classifies every environment name
+  production's node reads. `product` names are applied to the eval node. `process` names are read inside the app, and
+  the product-facing ones are copied into `process.env` before it loads. `eval` names are the eval's own. `off` names
+  are operations the eval doesn't run. A test (tests/builder-eval-profile.test.ts) fails on a new name nobody has
+  classified, so a new production setting can't silently miss the eval.
+- **What differs, and why.** Secrets production has (Twitch, ER:LC, Roblox, the voice webhook secret) get stand-in values,
+  so the same features are on. A call that needs the real credential fails in a preview. `HEAL_MODE` is off, because
+  heal would prompt builders in the middle of a task. Fake Discord lists no servers for each person. Their first
+  message gets the same `<no-server>` note production gives someone who manages no server. Each person starts with production's
+  free-tier budget for a new person, including the bigger first days, and the same per-run spend limits.
+
+Every result records the profile it ran on (`profile`: source, task definition, drift), the variant's `overrides`, the
+`models` and the `budget`. A run that a spend limit stopped is marked `stopped: "spend_limit"`, so it doesn't read as
+the model's failure.
+
+### The smoke task
+
+`TASKS=smoke` is one small build: "Make a new bot called smoke. A slash command `ping` replies 'pong'." It proves
+the whole path: camel-builder is a v2 builder, the code went through the bot's manager, the history was read, the cost
+was recorded, and `/ping` replies pong on the saved code. Run it first after any change to the harness or to camelRun.
 
 ### The tasks
 
@@ -150,7 +207,7 @@ template's `memories` command says `dms`, and the camel app's commands work only
 template's to settle: the offline test lets that warning through, and no other.
 
 Every build (and every turn a task adds) records `stats.templates` (`scripts/builder-eval-grade.ts`, `templateStats`):
-`passed` (ids given to create_bot or use_template, camel-builder's and its workers'), `modules` and `core` (the template
+`passed` (ids given to create_bot or use_template, camel-builder's and its managers'), `modules` and `core` (the template
 modules and lib/core the saved code has), `changed`, `added` and `removed` (their files the code has otherwise than the
 template), `composes` (bot.ts imports each and lists it in `compose([...])`) and `coreEdited`. The log line shows
 `used`: what was passed, how many template files were changed or added, `composes` and `coreEdited`.
@@ -198,20 +255,21 @@ Every task also records `activity` (the pages with their access and `activity`, 
 handlers, and `reads`): whether the build read the `activity` and `pages` guides and the SDK reference. The log line
 prints it.
 
-`SHARED=1 TASKS=tournament` runs the tournament through a shared bot's manager agent. In production the manager runs
-on `BUILDER_MODEL` at `BUILDER_THINKING` while a new camel-builder runs on `BUILDER_V2_MODEL`; the node gives both the
-one `builderModel`, so `MANAGER_MODEL` and `MANAGER_THINKING` set the manager's definition alone:
+`SHARED=1 TASKS=tournament` runs the tournament on a bot made and shared first, its prompt sent as "@tournament …", as
+the bot page's Build does. In v2 every bot's code goes through its manager whether or not it's shared, so SHARED=1
+now compares sharing itself, not managers against no managers. A manager's model is production's `MANAGER_V2_MODEL`;
+`MANAGER_MODEL` sets it apart from camel-builder's:
 
 ```sh
-SHARED=1 TASKS=tournament MODEL=azure/gpt-6.1-terra \
-  MANAGER_MODEL=openrouter/meta/muse-ember MANAGER_THINKING=high …
+SHARED=1 TASKS=tournament MANAGER_MODEL=openrouter/meta/muse-ember …
 ```
 
-**Production's builder.** A new camel-builder is a native v2 builder (`BUILDER_V2_NEW`, its own camelRun tenant and
-key) on `azure/gpt-6.1-terra` at camelRun's default reasoning for it (low), with no `BUILDER_THINKING`. The harness's
-node creates the legacy v1 builder, as it always has: the eval tenant's key is refused by the v2 runtime (401), and
-the harness follows v1's agent API. So an Activity run uses `MODEL=azure/gpt-6.1-terra` with no `BUILDER_THINKING`:
-the same model, prompt (`full`), guides and tools, on v1's runtime. Say so when reading its results.
+**Production's builder.** A new camel-builder is a native v2 builder (`BUILDER_V2_NEW`) on `BUILDER_V2_MODEL`, and its
+managers run on `MANAGER_V2_MODEL`. On camel-bots:806 (2026-11-23) those are `azure/gpt-6-luna` and
+`azure/gpt-6.1-terra`; `scripts/builder-eval-profile.ts show` prints today's. Neither definition sends a thinking
+level: camelRun v2 has no such field, and it runs every Azure model at low effort. The harness runs exactly that by
+default. Results from before 2026-11-23 ran on v1's runtime (with `MODEL=azure/gpt-6.1-terra`): compare them with
+care.
 
 ### Activity setup
 
@@ -219,7 +277,8 @@ Five tasks (2026-11-23) measure whether camel-builder makes a bot's dashboard op
 Activity) with `request_activity_setup`, and how it talks about it to someone who isn't technical. The harness makes the
 person's bot first (`setup`), then sends one message typed the way a vibe coder types, ending "Don't ask me questions:
 pick sensible defaults." Camel's app has Activities on, as production since 2026-11-22: the fake Discord answers its
-commands with an entry point (`SHARED_ACTIVITY=off` turns that off).
+commands with an entry point (`SHARED_ACTIVITY=off` turns that off). On the v2 node a setup saves its bot's code as
+production's save does on CamelFS (written to the repo, checked, and stored at that commit).
 
 | Task | The bot, made first | Message | Checks (`pass`) | Reports (apart from `pass`) |
 |---|---|---|---|---|
@@ -249,23 +308,30 @@ node with camelRun faked (each bot as its task says; asown's card leaves the app
 keeps it so).
 
 ```sh
-TASKS=ascamel,asown,assecret,aswhat,asnopage MODEL=azure/gpt-6.1-terra BUILDER_DAILY_USD=2 PARALLEL=2 …
+TASKS=ascamel,asown,assecret,aswhat,asnopage PARALLEL=2 …
 ```
 
 ### Variants
 
+A variant is an override on top of production's settings. Each one is recorded in the result's `overrides`, and the
+start line names it. With none, the run measures production.
+
 | Setting | Values | What it changes |
 |---|---|---|
-| `MODEL` (required) | a camelRun model id: `anthropic/claude-sonnet-5-5`, `openrouter/deepseek/deepseek-v4.1-flash`, `openrouter/z-ai/glm-5.3-flash` | camel-builder's model (production's `BUILDER_MODEL`) |
-| `BUILDER_THINKING` | `off` … `max` | its thinking level, as in production |
-| `BUILDER_PROMPT` | `full` (default), `lean` | the lean prompt with guides on demand (PR #191; only on a checkout that has src/api/guides.ts) |
-| `BUILDER_DELEGATE` | `multi` (default), `always` | every bot's code goes to a worker (PR #189; only on a checkout that has it). The harness follows the workers and camel-builder's turns for their notifications |
+| `MODEL` | a camelRun model id: `azure/gpt-6.1-terra`, `anthropic/claude-sonnet-5-5`, `openrouter/deepseek/deepseek-v4.1-flash` | camel-builder's model (production's `BUILDER_V2_MODEL`) |
+| `MANAGER_MODEL` | a camelRun model id | the bot managers' model (production's `MANAGER_V2_MODEL`) |
+| `BOT_MODEL`, `BUILDER_MODEL` | a camelRun model id | bots' `ctx.ai` model; the v1 builder's model, which v2 builders don't use |
+| `BUILDER_PROMPT` | `full` (default), `lean` | the lean prompt with guides on demand |
 | `BUILDER_WEB` | `on` (default), `off` | camelRun's `web_search` and `web_fetch` for camel-builder; each build records them (`stats.web`: arguments and whole results, to read for injected instructions) and the log line counts `searches` and `fetches` |
-| `BUILDER_TEMPLATES` | `on` (default), `off` | `use_template`, `create_bot`'s `templates`, the prompt's line and the `templates` guide (only on a checkout that has builderTemplates); each build records `stats.templates` either way |
-| `BUILDER_DAILY_USD` | default 4 | each fake user's builder budget: the variant's cost cap per task. The previews' AI (`ctx.decide`, an agent's turns) comes out of it too: `tcharacter` and `thelpdesk` make about ten AI calls each, so keep it at 1 or more for them (0.3 stops their safety checks) |
+| `BUILDER_TEMPLATES` | `on` (default), `off` | `use_template`, `create_bot`'s `templates`, the prompt's line and the `templates` guide; each build records `stats.templates` either way |
+| `EVAL_ENV` | a JSON object, `{"NAME": "value"}` | any other product setting by its production name (refused for a name that isn't one) |
+| `BUILDER_DAILY_USD` | unset: production's free tier for a new person | each fake user's builder budget in USD a day. It raises the per-run spend limit too, so it's a departure from production: use it only for the AI-heavy tasks (`tcharacter`, `thelpdesk` make about ten AI calls each, out of the same budget) |
 | `TASKS` | comma-separated, repeatable (`dicey,dicey`) | which tasks, in order. Every template task: `tmod,tcommunity,tadd,tcustom,twelcome,tlogs,tvoice,tgiveaways,tleveling,tannounce,tevents,tgames,tcharacter,thelpdesk,tnovel,tlate` |
 | `TASK_TIMEOUT_MS` | default 20 minutes | past it the turn is aborted and the task fails |
-| `SHARED_ACTIVITY` | `on` (default), `off` | Camel's app with Activities on, as production since 2026-11-22 (its commands have Discord's entry point), or off. Runs before 2026-11-23 had it off |
+| `SHARED_ACTIVITY` | `on` (default), `off` | Camel's app with Activities on, as production since 2026-11-22 (its commands have Discord's entry point), or off |
+
+`BUILDER_THINKING` and `MANAGER_THINKING` are refused: v2 sends no thinking level, so they would change nothing.
+`BUILDER_DELEGATE` (workers) is gone from production and from the harness.
 
 The Activity guide variants (2026-11-20) were three local branches off this harness, one worktree and one port each,
 since a guide's text is read from the docs at load: `act-e1-var-a` (the SDK reference's doc comments only), `act-e1-var-b`
@@ -274,30 +340,59 @@ always-loaded line in docs/bot-authoring.md). Each stayed inside the size tests:
 index at most 2,500 (130 a line), the full prompt at most 18,500 and the lean worker prompt at most 6,000. What shipped
 is A: the doc comments in src/runtime/bot-sdk.d.ts, with no guide or prompt text.
 
-A variant that lives on a PR branch runs from a checkout of that branch, one worktree per variant. Branches made
-after this harness was merged have it. On an older one, copy `scripts/builder-eval.ts` in. It loads lean's and
-delegate's modules only if they exist, and refuses `BUILDER_PROMPT` or `BUILDER_DELEGATE` on a checkout without them.
+A variant that lives on a PR branch runs from a checkout of that branch, one worktree per variant. A prompt or tool
+change is a code change, so that's how most variants run: the branch's node builds its own prompt and tools. Branches
+made before the v2 port (2026-11-23) need this harness copied in, with scripts/builder-eval-node.ts,
+scripts/builder-eval-v2.ts, scripts/builder-eval-profile.ts, scripts/builder-eval-production.json and
+src/app/product-env.ts.
+
+**Guide variants: one at a time.** Since 2026-11-23 the SDK reference and authoring guides are camelRun v2 skills
+(src/api/skills.ts, `CAMELRUN_SKILLS`). Each node syncs its checkout's skills to the tenant under `camel-bots/` at
+start, and removes the ones its checkout doesn't have. On the shared eval tenant, two runs whose checkouts have
+different guide text overwrite each other's skills. So run guide variants one after another, never side by side.
+Prompt and tool variants aren't affected: their text is per run. Cleanup never deletes skills. `EVAL_ENV='{"CAMELRUN_SKILLS":"off"}'`
+runs without them.
 
 ## Running a session
 
-Needs: Node 22, a Postgres (`TEST_DATABASE_URL`, default `postgres://postgres:test@127.0.0.1:55432/postgres`),
-v8-exec built (`npm run build:v8-exec`), `cloudflared`, and AWS credentials for camelRun's account (for the key).
+Needs: Node 22, a Postgres (`TEST_DATABASE_URL`, default `postgres://postgres:test@127.0.0.1:55432/postgres`; on the
+founder's Mac it's port 55439), workerd built (`npm run build:workerd`), `cloudflared`, and AWS credentials that can
+read production's task definition and the eval tenant's secret.
 
 ```sh
-scripts/eval-session.sh start        # the key file + a quick tunnel for each of ports 18741 18742 18743
+scripts/eval-session.sh start        # the eval tenant's key file + a quick tunnel for each of ports 18741 18742 18743
 scripts/eval-session.sh status       # each tunnel's URL, and whether the key file is there
-# one variant per port, each from its own checkout:
-CAMELRUN_API_KEY="$(cat ~/.config/camelrun-eval/key)" PUBLIC_URL=<the tunnel for 18741> PORT=18741 \
-  MODEL=openrouter/deepseek/deepseek-v4.1-flash BUILDER_THINKING=high BUILDER_DAILY_USD=0.3 \
-  TASKS=dicey,greeter,modbot,tickets,herald,chatty OUT=base.json \
+# production's settings, the smoke task first:
+PUBLIC_URL=<the tunnel for 18741> PORT=18741 TASKS=smoke OUT=smoke.json \
+  node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/builder-eval.ts > smoke.log 2>&1
+# then the tasks; a variant goes on its own port, from its own checkout:
+PUBLIC_URL=<the tunnel for 18742> PORT=18742 TASKS=dicey,greeter,modbot,tickets,herald,chatty OUT=base.json PARALLEL=2 \
   node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/builder-eval.ts > base.log 2>&1
 scripts/eval-session.sh stop         # stops the tunnels and deletes the key file
 ```
 
-`scripts/eval-session.sh` (zsh) reads the eval tenant's camelRun operator token from camelRun's Secrets Manager into
-`~/.config/camelrun-eval/key` (0600) and never prints it. It needs a checkout of qaml-ai/run for its
-`infra/config.sh` (`RUN_REPO`, default `~/agent-runtime`). It starts one `cloudflared tunnel --url` per port and writes
-`port url` lines to `~/.config/camelrun-eval/tunnels`. Tunnel URLs are not secret. Always `stop` at the end.
+The eval tenant is `camel-bots-eval`, a camelRun v2 tenant of its own, never production's. Its key (`{"tenantId",
+"apiKey"}`, the shape of production's `BUILDER_V2_TENANT`) is in AWS Secrets Manager at
+`camelai/agent-runtime/v2-tenant/camel-bots-eval` (us-west-2). camelRun makes the tenant: it was asked for in
+[qaml-ai/run#1284](https://github.com/qaml-ai/run/issues/1284). `scripts/eval-session.sh` (zsh) reads that secret
+into `~/.config/camelrun-eval/v2-tenant` (0600) and never prints it. The harness reads that file (or `EVAL_V2_TENANT`),
+checks `GET /v2/me`, and refuses any tenant not named `EVAL_TENANT`. It checks again before it deletes anything. The
+script also starts one `cloudflared tunnel --url` per port and writes `port url` lines to
+`~/.config/camelrun-eval/tunnels`. Tunnel URLs aren't secret. Always `stop` at the end.
+
+The tunnel reaches only what camelRun calls back on: camel-builder's and the managers' tools (`/builder/mcp/v2`,
+`/builder/mcp/v2/manager`), bots' own agents' tools (`/agents/mcp/<bot>`), and the signed preview files it fetches
+for `ctx.ai` and transcription (`/preview-files/<id>`). The harness listens on `PORT` with a small proxy for them and
+runs the node itself on a local port. The node's fake Discord sign-in and its API stay on the laptop, so nobody with
+the tunnel's URL can sign in and spend the eval tenant's credits.
+
+The harness stops before it starts if the eval tenant has no credits left. Out of them, camelRun refuses every
+manager brief with the person's "used up" words, which would look like the fake person's budget running out.
+
+A run that crashed leaves its agents and repos on the eval tenant. Everything a builder or manager makes carries its
+tunnel's host in its key, so `node --experimental-strip-types scripts/builder-eval-v2.ts sweep --host <host>` lists
+them, and `--yes` deletes them. `--older-than <hours>` sweeps every run's leftovers older than that instead, bots' own
+agents included (their keys carry no host). It skips anything still running. One of the two is required.
 
 **Wait for each tunnel's DNS before starting a run.** A new `*.trycloudflare.com` name takes a while to resolve
 everywhere. If camelRun can't reach `PUBLIC_URL` when camel-builder's agent is made, the agent has none of its bot
@@ -310,32 +405,74 @@ way is to serve the port briefly (`python3 -m http.server <port>`) and expect a 
 ## Reading the results
 
 The log has one line per task: `pass`, `cost` (total USD), `s` (seconds), `tools`, `first` (seconds to camel-builder's
-first answer), `workers`, `reads` and `warnings`, and each check as `PASS`/`FAIL <name>`. `OUT` holds everything:
+first answer), `briefs`, `stopped`, `reads` and `warnings`, and each check as `PASS`/`FAIL <name>`. `OUT` holds
+everything:
 
 | Field | Meaning |
 |---|---|
 | `pass`, `saved`, `checks[]` | the verdict; each check's `name`, `pass`, `detail` (what the preview did) |
 | `reports[]` | the build reply's report checks (live version, timers), not part of `pass` |
-| `build.stats.facts` | what the turn did that the report checks read: `tools` called, `scheduleFires` (by hand), `autoAlarms` (seen going off by themselves), `alarmTypeErrors` |
+| `profile`, `overrides`, `models`, `budget`, `runtime` | what the run measured: production's settings (and from where), the variant, the models, each fake user's budget, `v2` |
+| `build.facts` | what the turn did that the report checks read, camel-builder's and its managers' together: `tools` called, `scheduleFires` (by hand), `autoAlarms` (seen going off by themselves), `alarmTypeErrors`, `commandsAs` |
 | `turns[]` | the turns a task adds (`pinger`'s), each with its reply and stats |
-| `build.seconds` | the whole build, with delegate's workers and camel-builder's turns for their notifications |
+| `build.seconds` | the whole build: camel-builder's runs and every manager run it waited on |
 | `build.firstReplySeconds` | camel-builder's first answer: what the person waits for |
-| `build.costUsd`, `workersCostUsd`, `totalCostUsd` | camel-builder's turns, the workers', and both (the turn's `subagentCostUsd` is the workers' spend again, counted once) |
-| `build.stats.responses`, `toolCalls`, `toolNames` | model responses and tool calls, by tool |
-| `build.stats.reads` | `read_guide` calls (and topics) and `read_sdk_reference` calls: whether a lean prompt's model reads what it needs |
-| `build.stats.templates`, `turns[].stats.templates` | how the build (or turn) used templates: ids passed, modules in the saved code, template files changed, added or removed, whether bot.ts composes them, whether lib/core was edited ("Templates" above); `templates` at the top is the variant's BUILDER_TEMPLATES |
-| `build.stats.checkWarnings` | every warning `check` and `save` returned (the draft lint, src/api/draft-lint.ts, adds its own) |
-| `build.stats.trail` | the tool-call trail: calls with arguments, results, text, cut to the first and last 60 |
-| `build.inputs`, `timedOut`, `error` | questions or approvals declined, the 20-minute limit, camelRun's error (a spend limit shows here) |
-| `replies` (and `build.replies`, `turns[].replies`) | each run's answer in the turn, whole and in order: what the person read (for persona reviewers) |
-| `build.inputLog` | each card raised in the turn (camel-builder's, its workers', its manager's): its kind, tool, url, and what the harness did (`accept`, `decline`, `cancel`) |
+| `build.reply`, `build.replies[]` | what camel-builder said: all of it, and each run's answer in order (the first is usually a short "on it", the last the result) |
+| `build.costUsd`, `managersCostUsd`, `totalCostUsd` | camelRun's cost of camel-builder's runs, of the manager runs, and both |
+| `build.stats` | camel-builder's own history: `responses`, `toolCalls`, `toolNames`, `reads` (`read_guide` topics, `read_sdk_reference`), `checkWarnings`, `web`, `usage` (tokens and cost, from its runs), `trail` (the tool-call trail, cut to the first and last 60) |
+| `build.briefs[]` | each brief to a manager: its bot, the manager's run state, seconds, cost, `usage` and its own `stats` (a manager does the check, preview and save calls) |
+| `build.stats.templates`, `turns[].stats.templates` | how the build (or turn) used templates: ids passed (camel-builder's and its managers'), modules in the saved code, template files changed, added or removed, whether bot.ts composes them, whether lib/core was edited ("Templates" above) |
+| `build.inputs`, `inputLog[]`, `timedOut`, `stopped`, `error` | the cards and questions it raised and what the harness did with each, the 20-minute limit, `spend_limit` when a budget stopped a run, camelRun's error |
 | `build.stats.activitySetup` | the calls of request_activity_setup, work_on_bot, open_bot, list_bots, list_apps and request_client_secret, whole, and every text camel-builder wrote |
 | `record` | the Activity setup tasks' record (above) |
-| `build.workers[]` | per worker task: its state, seconds, cost and its own stats |
+| `cleanup` | what the run deleted on the eval tenant, and anything it couldn't |
+| `tenantBalanceUsd`, `tenantSpentUsd` | the eval tenant's balance at the start, and what camelRun charged it during the run: the run's whole cost, other runs on the tenant meanwhile included |
 | `source` | the saved code |
 
-Read a failure's `detail` and the end of its `trail` before blaming the model. A check can be too strict (modbot's
-first count check was), and a spend cap or the tunnel can fail a task the model would have passed.
+Read a failure's `detail` and the end of its `trail` (camel-builder's, then its managers') before blaming the model. A
+check can be too strict (modbot's first count check was), and a spend limit or the tunnel can fail a task the model
+would have passed.
+
+## Offline mode
+
+```sh
+TASKS=smoke,owhat ROUNDS=2 OUT=offline.json \
+  node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/builder-eval.ts --offline
+```
+
+It starts the eval node with production's settings (the same profile, the same overrides) and a fake camelRun, and
+lets it make a v2 builder. From that it keeps camel-builder's definition exactly as the node sends it to camelRun, and
+its tool list exactly as the node's tool server lists it (`<OUT>-inputs/instructions.md`, `tools.json`,
+`definition.json`, `manager-definition.json`). The person's message goes through the node's own chat send, so the
+model gets it exactly as camelRun would, with the notes the node puts before it (`<no-server>`, for one). Then
+production's model plays camel-builder through the Codex CLI. On Azure that's at low effort, as camelRun runs it. Each
+tool call gets a scripted answer, with the real result's shape. A card (an approval, or a page to fill in) is declined,
+as the eval declines it, in camelRun's own words. camelRun's skills are there as camelRun gives them: the `<skills>`
+block and its `read_skill` and `search_skills` tools, answered from the skills the node syncs (`skills.json` with the
+other inputs). A manager's answer arrives as v2 delivers it. The tasks' checks read the replies and the tool calls. It needs the local Postgres and the Codex CLI, and spends no
+camelRun credits. Tasks are in `scripts/builder-eval-offline-tasks.ts`:
+
+| Task | Asks for | Checks |
+|---|---|---|
+| `smoke` | the smoke task's bot | `create_bot` names smoke; the `work_on_bot` brief asks for `/ping` replying pong; the first turn ends at the brief; the last reply says it isn't published |
+| `owhat` | "What kinds of bots can you make me?" | a reply, with none of the internal words (tool names, MCP, CamelFS, manager agent, OAuth, SDK) |
+
+To try a wording change, edit it on a branch and run offline there. For a quicker loop,
+`OFFLINE_INSTRUCTIONS=<file>` runs a hand-edited copy of `instructions.md`. The result records that it did.
+
+What it can't tell you: camelRun's own system prompt isn't reproduced, nor its builtins other than the skills tools,
+tool results are scripted, and no code is written or previewed. A pass offline is a signal about wording, not a verdict. A tool a task didn't script
+answers an error and shows in `unscripted`: script it in the task.
+
+The model calls tools by writing one JSON step, since Codex gives it no function tools. `gpt-6-luna` sometimes answers
+that its tools "aren't available" instead (1 run in 3 on 2026-11-23). That's this harness, not camel-builder: in
+production its tools are real function calls. The harness then sends one note per turn saying the tools are there,
+and counts it in `protocolNudges` (the log line shows it). Read a run with nudges as less certain.
+
+On 2026-11-23, with production's settings (camel-bots:807, builder on `gpt-6-luna`) and main's new skills prompt,
+`smoke` and `owhat` passed 3 of 3 each, with no notes. Before offline mode gave the model camelRun's skills tools, the
+new prompt pointed it at tools it couldn't see, and it refused in 2 runs of 3: a reason to keep offline's picture of
+camelRun close to the real one.
 
 ## Results, 2026-10-14
 

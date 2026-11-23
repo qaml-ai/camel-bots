@@ -303,3 +303,29 @@ test("the setups on a node: each bot as its task says, asown's card answer leave
     assert.deepEqual(failing(checks), [], said(checks));
   }
 });
+
+// The v2 eval node keeps drafts in CamelFS repos: a setup's code is saved as Builder.saveHead saves HEAD.
+test("draftSaver on CamelFS repos writes, reads back, checks and stores at the commit, as Builder.saveHead", async () => {
+  const steps: string[] = [];
+  const bot = { id: "b0000000000000001", name: "scoreboard" };
+  const files = { "bot.ts": "export default {};" };
+  const drafts = {
+    hasV2: true,
+    write: async (id: string, puts: Array<{ path: string; content: string }>) => { steps.push(`write ${id} ${puts.map(put => put.path).join(",")}`); return { written: ["bot.ts"], changed: [], commit: "c1" }; },
+    read: async (id: string) => { steps.push(`read ${id}`); return { files, commit: "c1", ignored: [] }; },
+    headCommit: async () => assert.fail("the commit comes from the read"),
+  };
+  const api = {
+    deps: { drafts },
+    checkDraft: async () => { steps.push("check"); return { problems: [] }; },
+    saveDraft: async (id: string, saved: unknown, snapshot: { id: string; commit?: string }, by: string) => {
+      steps.push(`save ${id} ${snapshot.commit} ${by}`);
+      assert.deepEqual(saved, files);
+      return { saved: true, files: ["bot.ts"] };
+    },
+  };
+  await draftSaver(() => api)(bot, files, "300000000000000001");
+  assert.deepEqual(steps, [`write ${bot.id} bot.ts`, `read ${bot.id}`, "check", `save ${bot.id} c1 300000000000000001`]);
+  const failing = { ...api, checkDraft: async () => ({ problems: [{ file: "bot.ts", message: "broken" }] }) };
+  await assert.rejects(draftSaver(() => failing)(bot, files, "300000000000000001"), /draftSaver: bot\.ts: broken/);
+});
