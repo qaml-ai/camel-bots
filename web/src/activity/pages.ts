@@ -25,3 +25,13 @@ const WEB_URL = "https://bots.camelai.com";
  */
 export const settingsUrl = (bot: Pick<ActivityBot, "id" | "rights">, guild: string) =>
   bot.rights === "owner" ? `${WEB_URL}/bots/${encodeURIComponent(bot.id)}/dashboard?server=${encodeURIComponent(guild)}` : `${WEB_URL}/settings/servers`;
+
+/**
+ * Where someone makes a bot by chatting: the web's create flow (GET /new), its `ref` kept with a sign-in, so an account
+ * made from an empty Activity counts as theirs at sign-up (`discord-activity`, and `discord-activity-dm` from a DM).
+ */
+export const makeUrl = (ref: "discord-activity" | "discord-activity-dm") => `${WEB_URL}/new?ref=${ref}`;
+
+/** The chat about their own bot, with "@name <ask>" in the box for them to finish and send (the bot page's `ask`). */
+export const askUrl = (bot: Pick<ActivityBot, "id">, ask: string) =>
+  `${WEB_URL}/bots/${encodeURIComponent(bot.id)}?ask=${encodeURIComponent(ask)}`;

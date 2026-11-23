@@ -17,7 +17,7 @@ import { CLASS_ACTOR_MAX, CLASS_INVALID_MAX, discordRoom, noteDiscordResponse, r
 import { DiscordApiError, type DiscordRest } from "../src/discord/rest.ts";
 import { LocalTokenVault } from "../src/discord/vault.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
-import type { ActivitySessionResponse } from "../src/shared/activity.ts";
+import { ACTIVITY_MINE_MAX, type ActivitySessionResponse } from "../src/shared/activity.ts";
 import type { BotManifest, PageEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -352,6 +352,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const seal = t.mock.method(vault, "seal");
     const r = await f.request("/session", { app: OWN, instance: "dm", code: f.people[0].ownCode, guild: G, channel: OTHER_CHANNEL, bot: ALPHA });
     assert.equal(r.status, 200); assert.equal(r.value.guild, null); assert.equal(r.value.bot, null); assert.equal(r.value.empty, "dm");
+    assert.equal(r.value.noBots, null);
     assert.equal(r.value.user.id, MEMBER); assert.ok(r.value.accessToken === f.people[0].token);
     assert.ok(/^[a-f0-9]{64}$/.test(r.value.session)); assert.equal(r.value.expiresAt, new Date(now + 3600_000).toISOString());
     assert.equal(seal.mock.callCount(), 0);
@@ -430,11 +431,13 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const f = fixture(); f.place(APP, "voice:1", SINGLE);
     await joined(OTHER, "img");
     const r = await f.open(); assert.equal(r.bot?.id, ALPHA); assert.equal(r.page, null); assert.equal(r.empty, null);
+    assert.equal(r.noBots, null);
     f.place(APP, "new", SINGLE); await f.open(APP, "new");
     assert.ok((await instances()).some(row => row.bot === ALPHA && row.page === null && row.set_by === MEMBER));
   });
   await t.test("two openable bots give a sorted picker and page reads wait for a choice", async () => {
     const f = fixture(), r = await f.open(); assert.equal(r.bot, null); assert.equal(r.empty, null);
+    assert.equal(r.noBots, null);
     const list = await f.request("/bots", undefined, r.session);
     assert.deepEqual(list.value.bots, [alphaBot, { id: ZEBRA, name: "Zebra", avatarUrl: null, avatarEmoji: "🤖", avatarColor: null, rights: "member" }]);
     for (const [path, input] of [...pages, ...pickerRoutes]) fails(await f.request(path, input, r.session), 409, "activity_no_bot", "Pick a bot first.");
@@ -444,7 +447,63 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
   await t.test("no released member page gives no_bots", async () => {
     const f = fixture(); f.place(APP, "empty", EMPTY);
     const r = await f.open(APP, "empty"); assert.equal(r.bot, null); assert.equal(r.empty, "no_bots");
+    assert.deepEqual(r.noBots, { manages: false, mine: [] });
     assert.deepEqual((await f.request("/bots", undefined, r.session)).value, { bots: [] });
+  });
+  await t.test("a missing guild entry or failed guild read gives no management rights", async () => {
+    const f = fixture(); f.place(APP, "empty", "100000000000000005");
+    f.people[0].guilds[0].permissions = "32";
+    assert.deepEqual((await f.open(APP, "empty")).noBots, { manages: false, mine: [] });
+    f.state.guildFailure = new ApiError(503, "discord_unavailable", "Discord is unavailable", undefined, 5);
+    assert.deepEqual((await f.open(APP, "empty")).noBots, { manages: false, mine: [] });
+  });
+  await t.test("only the owner and editor see their own app's bot without a page", async t => {
+    const f = fixture();
+    await db.query("insert into bot_versions (bot, version, script, manifest) values ($1,3,'','{}')", [OWN_BOT]);
+    t.after(async () => {
+      await db.query("update bot_releases set version = 1 where bot = $1", [OWN_BOT]);
+      await db.query("delete from bot_versions where bot = $1 and version = 3", [OWN_BOT]);
+      await db.query("delete from bot_shares where bot = $1", [OWN_BOT]);
+    });
+    await db.query("update bot_releases set version = 3 where bot = $1", [OWN_BOT]);
+    await db.query("insert into bot_shares (bot) values ($1)", [OWN_BOT]);
+    await db.query("insert into bot_collaborators (bot, person) values ($1,$2)", [OWN_BOT, JOINER]);
+
+    f.people[0].guilds.find(guild => guild.id === G)!.permissions = "32";
+    const manager = await f.open(OWN);
+    assert.equal(manager.empty, "no_bots"); assert.deepEqual(manager.noBots, { manages: true, mine: [] });
+    assert.equal(f.state.guildReads, 1);
+    for (const user of [OWNER, JOINER]) {
+      const r = await f.open(OWN, "voice:1", user);
+      assert.equal(r.empty, "no_bots"); assert.equal(r.bot, null);
+      assert.deepEqual(r.noBots, { manages: false, mine: [{ id: OWN_BOT, name: "Own bot", rights: "owner",
+        avatarUrl: `https://cdn.discordapp.com/avatars/${OWN}/bot-avatar.png?size=256`, avatarEmoji: "🤖", avatarColor: null }] });
+      assert.deepEqual((await f.request("/bots", undefined, r.session)).value, { bots: [] });
+      fails(await f.request("/bot", { bot: OWN_BOT }, r.session), 403, "page_forbidden");
+    }
+  });
+  await t.test("unreleased bots are capped after sorting and counted in the session log", async t => {
+    const lines: string[] = []; t.mock.method(console, "log", (line: string) => lines.push(line));
+    const f = fixture(); f.place(APP, "empty", EMPTY);
+    const drafts = Array.from({ length: ACTIVITY_MINE_MAX + 1 }, (_, i) => ({
+      id: `draft-${i}`, name: `Draft ${String(ACTIVITY_MINE_MAX - i).padStart(2, "0")}`,
+    }));
+    const ids = drafts.map(bot => bot.id);
+    t.after(async () => {
+      await db.query("delete from discord_bots where bot = any($1)", [ids]);
+      await db.query("delete from app_bots where bot = any($1)", [ids]);
+    });
+    for (const { id, name } of drafts) {
+      await db.query("insert into discord_bots (bot, name) values ($1,$2)", [id, name]);
+      await db.query("insert into app_bots (bot, owner) values ($1,$2)", [id, MEMBER]);
+      await db.query("insert into discord_bindings (bot, guild) values ($1,$2)", [id, EMPTY]);
+    }
+    const r = await f.open(APP, "empty");
+    assert.equal(r.empty, "no_bots");
+    assert.deepEqual(r.noBots?.mine.map(bot => bot.name), drafts.map(bot => bot.name).reverse().slice(0, ACTIVITY_MINE_MAX));
+    const started = lines.map(line => JSON.parse(line)).find(l => l.type === "activity_session_started");
+    assert.deepEqual(started, { type: "activity_session_started", app: APP, bot: null, rights: null, empty: "no_bots",
+      via: null, installed: drafts.length + 1, mine: ACTIVITY_MINE_MAX, manages: false });
   });
   await t.test("owner pages can open without Discord's server list and use the installed name", async () => {
     const f = fixture(); f.place(APP, "empty", EMPTY);

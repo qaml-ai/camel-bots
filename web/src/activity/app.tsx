@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeftRight, Check, ChevronRight, CircleAlert, ExternalLink, Hash, Inbox, X } from "lucide-react";
+import { ArrowLeftRight, Check, ChevronRight, CircleAlert, ExternalLink, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { toast } from "sonner";
-import type { ActivityBot, ActivitySessionResponse } from "@shared/activity";
+import type { ActivityBot, ActivityNoBots, ActivitySessionResponse } from "@shared/activity";
 import type { PageScope } from "@/api/pages";
 import { errorText } from "@/api/queries";
+import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Dots } from "@/components/discord/dots";
 import { Button } from "@/components/ui/button";
 import { useI18n, validLocale } from "@/i18n";
@@ -14,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { BTN, GREY } from "@/pages/discord/bot/page/actions";
 import { MemberDashboard } from "@/pages/discord/bot/page/member-dashboard";
 import { useUnsavedGuard } from "@/pages/discord/bot/page/unsaved-guard";
-import { activityBotsKey, activityPagesKey, firstPage, settingsUrl } from "./pages";
+import { activityBotsKey, activityPagesKey, askUrl, firstPage, makeUrl, settingsUrl } from "./pages";
 import type { ActivitySession } from "./session";
 
 /**
@@ -35,8 +36,9 @@ export function ActivityApp({ session }: { session: ActivitySession }) {
 
   if (state.step === "loading" || (wanted && wanted !== locale)) return <Loading />;
   if (state.step === "error") return <Failed onRetry={() => void session.start()} />;
-  if (state.empty === "dm" || !state.guild) return <Notice icon={<Hash aria-hidden="true" />} title={t("Open this in a server")} note={t("Bot screens only open in servers. Open it from a server channel.")} />;
-  if (state.empty === "no_bots") return <NoBots />;
+  if (state.empty === "dm" || !state.guild) return <Offer title={t("Open this in a server")} note={t("Bot pages only open in servers. Open camelBot in a server channel.")}
+    offer={<MakeOwn session={session} from="discord-activity-dm" />} />;
+  if (state.empty === "no_bots") return <NoBots session={session} info={state.noBots} />;
   if (!state.bot) return <Picker session={session} />;
   return <BotScreen key={state.bot.id} session={session} bot={state.bot} user={state.user} guild={state.guild.id} page={state.page} />;
 }
@@ -51,18 +53,47 @@ function Loading() {
   </main>;
 }
 
-/** One card in the middle, in the dashboard's own empty look: an icon, a title, a line, and a button when there is one. */
-function Notice({ icon, title, note, error, children }: { icon: ReactNode; title: string; note: string; error?: boolean; children?: ReactNode }) {
+/**
+ * One card in the middle, in the dashboard's own empty look: an icon (`picture`: a bot's own, in place of the icon's
+ * circle), a title, a line, and a button when there is one.
+ */
+function Notice({ icon, picture, title, note, error, children }: {
+  icon: ReactNode; picture?: boolean; title: string; note: string; error?: boolean; children?: ReactNode;
+}) {
   return <main className={SCREEN}>
     <div className="act-center">
       <div className="dash-page act-card"><div className="dash-card"><div role={error ? "alert" : undefined} className={cn("dash-empty", error && "is-error")}>
-        <span className="dash-empty-icon">{icon}</span>
+        <span className={cn("dash-empty-icon", picture && "is-picture")}>{icon}</span>
         <h1 className="dash-empty-title">{title}</h1>
         <p className="dash-empty-note">{note}</p>
         {children}
       </div></div></div>
     </div>
   </main>;
+}
+
+/**
+ * Nothing to open, and camelBot's offer instead: why, in the card's head (as the picker's), then the offer under it,
+ * all from the left, so the eye goes from the one to the other.
+ */
+function Offer({ title, note, offer }: { title: string; note: string; offer: ReactNode }) {
+  return <main className={SCREEN}>
+    <div className="act-center">
+      <div className="dash-page act-card"><section className="dash-card act-offer" aria-labelledby="act-offer-title">
+        <div className="dash-card-head"><div className="dash-card-words">
+          <h1 id="act-offer-title" className="dash-card-title">{title}</h1>
+          <p className="dash-card-note">{note}</p>
+        </div></div>
+        {offer}
+      </section></div>
+    </div>
+  </main>;
+}
+
+/** Where a button goes when it leaves Discord, under it in small print: Discord asks before it opens. */
+function Away() {
+  const { t } = useI18n();
+  return <p className="act-away">{t("Opens {site}", { site: "bots.camelai.com" })}</p>;
 }
 
 function Failed({ onRetry }: { onRetry: () => void }) {
@@ -73,9 +104,64 @@ function Failed({ onRetry }: { onRetry: () => void }) {
   </Notice>;
 }
 
-function NoBots() {
+/**
+ * No bot here has a page for them. Their own bots here with none (`info.mine`): ask camel-builder for one, in the chat
+ * about that bot on the web. Anyone else: that there is nothing yet, and camelBot's own offer under it (MakeOwn), for
+ * this server when they run it. `info` is null from an older node, and when the picker's list came back empty.
+ */
+function NoBots({ session, info }: { session: ActivitySession; info: ActivityNoBots | null }) {
   const { t } = useI18n();
-  return <Notice icon={<Inbox aria-hidden="true" />} title={t("Nothing to open here")} note={t("No bot in this server has a screen you can open yet.")} />;
+  const mine = info?.mine ?? [];
+  // The words the chat's box opens with, after "@name ", for them to send.
+  const ask = (bot: ActivityBot) => session.openLink(askUrl(bot, t("Add a page that people can open in Discord.")));
+  const [only] = mine;
+  if (only && mine.length === 1) {
+    return <Notice picture icon={<BotPicture bot={only} />} title={t("{name} has no page yet", { name: only.name })}
+      note={t("Ask camel-builder to add one. Then people in this server can open it here.")}>
+      <Button type="button" variant="blurple" className={BTN} onClick={() => ask(only)}>{t("Ask camel-builder")}<ExternalLink aria-hidden="true" /></Button>
+      <Away />
+    </Notice>;
+  }
+  if (mine.length) {
+    return <main className={SCREEN}>
+      <div className="act-center">
+        <div className="dash-page act-card"><BotList bots={mine} busy={null} onPick={bot => ask(mine.find(entry => entry.id === bot)!)} away
+          label={t("Your bots")}
+          title={<div className="dash-card-words">
+            <h1 className="dash-card-title">{t("Your bots here have no page yet")}</h1>
+            <p className="dash-card-note">{t("Pick a bot. Then ask camel-builder to add a page.")}</p>
+            <Away />
+          </div>} /></div>
+      </div>
+    </main>;
+  }
+  return <Offer title={t("No bot pages yet")} note={t("Bots made with camelBot can have a page here. This server has no page you can open yet.")}
+    offer={<MakeOwn session={session} from="discord-activity" manages={info?.manages} />} />;
+}
+
+/**
+ * camelBot's own offer, under a card with nothing to open: make a bot by chatting, on the web's create flow (through
+ * Discord's "leaving Discord" step), as an app is listed: its picture, its line in bold, a line, and the button, the
+ * one thing to do here. `manages`: they run this server, so the bot is for it; anyone else makes one for their own.
+ */
+function MakeOwn({ session, from, manages }: { session: ActivitySession; from: Parameters<typeof makeUrl>[0]; manages?: boolean }) {
+  const { t } = useI18n();
+  return <div className="act-make">
+    <CamelAvatar className="act-make-pic" />
+    <div className="act-make-words">
+      <h2 className="act-make-title">{manages ? t("Make a bot for this server") : t("Make your own bot")}</h2>
+      <p className="act-make-note">
+        {manages ? t("Tell camelBot what you want, and it makes the bot for you.") : t("Tell camelBot what you want, and it makes the bot for your own server.")}
+        {" "}<span className="whitespace-nowrap">{t("Free to start.")}</span>
+      </p>
+      <div className="dash-btns act-make-btns">
+        <Button type="button" variant="blurple" className={BTN} onClick={() => session.openLink(makeUrl(from))}>
+          {t("Make a bot")}<ExternalLink aria-hidden="true" />
+        </Button>
+      </div>
+      <Away />
+    </div>
+  </div>;
 }
 
 /** The bots in this server with a page for this person, as GET /api/bots lists them; one query for the picker and Switch bot. */
@@ -104,7 +190,7 @@ function Picker({ session }: { session: ActivitySession }) {
   const { busy, pick } = usePick(session);
   if (bots.isError) return <Failed onRetry={() => void bots.refetch()} />;
   if (!bots.data) return <Loading />;
-  if (!bots.data.length) return <NoBots />;
+  if (!bots.data.length) return <NoBots session={session} info={null} />;
   return <main className={SCREEN}>
     <div className="act-center">
       <div className="dash-page act-card"><BotList bots={bots.data} busy={busy} onPick={pick} /></div>
@@ -114,13 +200,15 @@ function Picker({ session }: { session: ActivitySession }) {
 
 /**
  * "Pick a bot": each bot's picture and name, the whole row its button. `current`, in Switch bot: the bot on screen,
- * with a check where the others have their chevron. `close`: the X at the end of the head, in Switch bot.
+ * with a check where the others have their chevron. `close`: the X at the end of the head, in Switch bot. `away`: each
+ * row opens a page on the web, so its end is the "opens outside" arrow.
  */
-function BotList({ bots, current, busy, onPick, title, close }: {
+function BotList({ bots, current, busy, onPick, title, close, label, away }: {
   bots: readonly ActivityBot[]; current?: string; busy: string | null; onPick: (bot: string) => void; title?: ReactNode; close?: ReactNode;
+  label?: string; away?: boolean;
 }) {
   const { t } = useI18n();
-  return <section className="dash-card" aria-label={t("Pick a bot")} aria-busy={busy ? true : undefined}>
+  return <section className="dash-card" aria-label={label ?? t("Pick a bot")} aria-busy={busy ? true : undefined}>
     <div className="dash-card-head">
       {title ?? <h1 className="dash-card-title">{t("Pick a bot")}</h1>}
       {close ? <span className="dash-head-act">{close}</span> : null}
@@ -129,7 +217,7 @@ function BotList({ bots, current, busy, onPick, title, close }: {
       {bots.map(bot => <li key={bot.id} className="dash-item is-opens">
         <BotPicture bot={bot} />
         <button type="button" className="dash-open act-pick-name" disabled={busy !== null} aria-current={bot.id === current ? "true" : undefined} onClick={() => onPick(bot.id)}>{bot.name}</button>
-        <span className="dash-msg-go" aria-hidden="true">{busy === bot.id ? <Dots /> : bot.id === current ? <Check className="act-pick-current" /> : <ChevronRight />}</span>
+        <span className="dash-msg-go" aria-hidden="true">{busy === bot.id ? <Dots /> : bot.id === current ? <Check className="act-pick-current" /> : away ? <ExternalLink className="act-pick-away" /> : <ChevronRight />}</span>
       </li>)}
     </ul>
   </section>;

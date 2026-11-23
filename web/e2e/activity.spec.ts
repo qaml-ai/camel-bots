@@ -4,8 +4,8 @@ import { expect, test, type Page } from "@playwright/test";
  * The Discord Activity's shell (src/activity, activity.html) in mock mode: Discord's SDK and the Activity's routes
  * answer in the page (src/activity/mock-discord.ts, src/api/mock/activity.ts says what `?mockActivity=` and the rest
  * mean). The flow (handshake, sign-in, session, authenticate), the pages as a member and a manager, the page that
- * opens first, the picker, a DM, no bots, the error, the person's language, links, renewing the session, and a live
- * page's refresh.
+ * opens first, the picker, a DM, no bots (and what each person can do instead), the error, the person's language,
+ * links, renewing the session, and a live page's refresh.
  */
 
 const open = (page: Page, query = "") => page.goto(`/activity.html?mock=seeded&fast${query ? `&${query}` : ""}`);
@@ -222,15 +222,26 @@ test("Pickers list the server's channels and roles through the Activity's own ro
 });
 
 test("A DM, no bots here, and a session that can't be had each say so in a card of their own", async ({ page }) => {
+  // A DM: why, and camelBot's offer, which opens the web's create flow through Discord, counted as from a DM.
   await open(page, "mockActivity=dm");
   await expect(page.getByRole("heading", { name: "Open this in a server" })).toBeVisible();
-  await expect(page.getByText("Bot screens only open in servers. Open it from a server channel.")).toBeVisible();
-  await expect(page.getByRole("button")).toHaveCount(0);
+  await expect(page.getByText("Bot pages only open in servers. Open camelBot in a server channel.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Make your own bot" })).toBeVisible();
+  await expect(page.getByRole("button")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Make a bot" })).toHaveClass(/bg-brand/);
+  await page.getByRole("button", { name: "Make a bot" }).click();
+  await expect.poll(async () => (await calls(page)).links).toEqual(["https://bots.camelai.com/new?ref=discord-activity-dm"]);
 
+  // A member with nothing to open: the same offer, for their own server.
   await open(page, "mockActivity=none");
-  await expect(page.getByRole("heading", { name: "Nothing to open here" })).toBeVisible();
-  await expect(page.getByText("No bot in this server has a screen you can open yet.")).toBeVisible();
-  await expect(page.getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "No bot pages yet" })).toBeVisible();
+  await expect(page.getByText("Bots made with camelBot can have a page here. This server has no page you can open yet.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Make your own bot" })).toBeVisible();
+  await expect(page.getByText("Tell camelBot what you want, and it makes the bot for your own server. Free to start.")).toBeVisible();
+  await expect(page.getByText("Opens bots.camelai.com")).toBeVisible();
+  await expect(page.getByRole("button")).toHaveCount(1);
+  await page.getByRole("button", { name: "Make a bot" }).click();
+  await expect.poll(async () => (await calls(page)).links).toEqual(["https://bots.camelai.com/new?ref=discord-activity"]);
 
   await open(page, "mockActivity=error");
   const alert = page.getByRole("alert");
@@ -248,6 +259,32 @@ test("A DM, no bots here, and a session that can't be had each say so in a card 
   await open(page, "mockActivity=decline");
   await expect(page.getByRole("heading", { name: "Couldn't open this" })).toBeVisible();
   expect((await calls(page)).sessions).toBe(0);
+});
+
+test("Nothing to open: someone who runs the server makes a bot for it, and a bot's owner asks camel-builder for its page", async ({ page }) => {
+  await open(page, "mockActivity=none-manager");
+  await expect(page.getByRole("heading", { name: "No bot pages yet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Make a bot for this server" })).toBeVisible();
+  await expect(page.getByText("Tell camelBot what you want, and it makes the bot for you. Free to start.")).toBeVisible();
+  await page.getByRole("button", { name: "Make a bot" }).click();
+  await expect.poll(async () => (await calls(page)).links).toEqual(["https://bots.camelai.com/new?ref=discord-activity"]);
+
+  // Their own bot here has no page: the chat about it on the web, the words in its box for them to send.
+  const ask = `?ask=${encodeURIComponent("Add a page that people can open in Discord.")}`;
+  await open(page, "mockActivity=none-owner");
+  await expect(page.getByRole("heading", { name: "Shift Tracker has no page yet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Make a bot for this server" })).toHaveCount(0);
+  await expect(page.getByRole("button")).toHaveCount(1);
+  await page.getByRole("button", { name: "Ask camel-builder" }).click();
+  await expect.poll(async () => (await calls(page)).links).toEqual([`https://bots.camelai.com/bots/bot_shifts${ask}`]);
+
+  // Two of theirs: each row opens its own chat.
+  await open(page, "mockActivity=none-owners");
+  const list = page.getByRole("region", { name: "Your bots" });
+  await expect(list.getByRole("heading", { name: "Your bots here have no page yet" })).toBeVisible();
+  await expect(list.getByRole("button")).toHaveText(["Pebble", "Shift Tracker"]);
+  await list.getByRole("button", { name: "Pebble" }).click();
+  await expect.poll(async () => (await calls(page)).links).toEqual([`https://bots.camelai.com/bots/bot_pebble${ask}`]);
 });
 
 test("The words are in the person's Discord language", async ({ page }) => {

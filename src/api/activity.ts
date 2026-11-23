@@ -11,7 +11,7 @@ import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { TokenVault } from "../discord/vault.ts";
 import { accountBanned, accountBannedError, assertAccountNotBanned } from "../app/bans.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { ACTIVITY_LAUNCH_MS, ACTIVITY_SCOPES, ACTIVITY_SESSION_MS } from "../shared/activity.ts";
+import { ACTIVITY_LAUNCH_MS, ACTIVITY_MINE_MAX, ACTIVITY_SCOPES, ACTIVITY_SESSION_MS } from "../shared/activity.ts";
 import type * as Contract from "../shared/activity.ts";
 import type { PageTree } from "../shared/pages/tree.ts";
 import type { BotManifest } from "../types.ts";
@@ -23,6 +23,7 @@ import { ApiError, badRequest, body, tooMany } from "./http.ts";
 import { clientIp } from "./oauth.ts";
 import { PageGuard, PageSummary, PageView, type PageRoutes } from "./page-routes.ts";
 import { hasPageAt, releasedPageAvailability } from "./pages.ts";
+import { managesGuild } from "./signup-context.ts";
 
 const snowflake = z.string().regex(SNOWFLAKE);
 const ActivityInstance = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/);
@@ -39,6 +40,7 @@ export const ActivitySession = z.object({
   user: z.object({ id: z.string(), name: z.string(), avatarUrl: z.string().nullable(), locale: z.string().nullable() }),
   guild: z.object({ id: z.string(), name: z.string(), iconUrl: z.string().nullable() }).nullable(),
   bot: ActivityBot.nullable(), page: z.string().nullable(), empty: z.enum(["dm", "no_bots"]).nullable(),
+  noBots: z.object({ manages: z.boolean(), mine: ActivityBot.array() }).meta({ id: "ActivityNoBots" }).nullable().optional(),
 }).meta({ id: "ActivitySession" });
 export const ActivityBots = z.object({ bots: ActivityBot.array() }).meta({ id: "ActivityBots" });
 export const ActivityChooseInput = z.object({ bot: z.string() }).meta({ id: "ActivityChooseInput" });
@@ -78,7 +80,9 @@ type Place = { app: string; instance: string; guild: string | null; channel: str
 type SessionRow = Place & { id: string; user_id: string; user_name: string; bot: string | null; discord_token: string };
 type LiveRow = SessionRow & { bot_on_app: boolean };
 type BotRow = { id: string; name: string; bot_user_id: string | null; avatar: string | null; avatar_emoji: string | null; avatar_color: string | null };
-type Choice = { bot: Contract.ActivityBot | null; page: string | null; empty: Contract.ActivityEmpty | null; via: "launch" | "own_app" | "instance" | "only" | null };
+type Choice = { bot: Contract.ActivityBot | null; page: string | null; via: "launch" | "own_app" | "instance" | "only" | null } & (
+  { empty: "dm" | null } | { empty: "no_bots"; mine: Contract.ActivityBot[]; installed: number }
+);
 
 const discordUser = z.object({ id: snowflake, username: z.string(), global_name: z.string().nullish(), avatar: z.string().nullish(), locale: z.string().nullish() });
 const instanceAnswer = z.object({
@@ -378,24 +382,25 @@ export class Activities {
       where b.app is not distinct from $1 and ($2::text[] is null or b.bot = any($2))`,
       [app === this.options.discord.clientId ? null : app, ids ?? null])).rows;
   }
-  private async mayOpen(viewer: GuildViewer, guild: string, row?: BotRow): Promise<Contract.ActivityBot | null> {
-    if (!row) return null;
+  private async judgeBot(viewer: GuildViewer, guild: string, row?: BotRow): Promise<{ bot: Contract.ActivityBot | null; mine: Contract.ActivityBot | null }> {
+    if (!row) return { bot: null, mine: null };
     const { pages, db } = this.options;
     let actor: Awaited<ReturnType<PageRoutes["viewerRights"]>>;
     try { actor = await pages.viewerRights(viewer, row.id, guild); }
     catch (error) {
-      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return null;
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return { bot: null, mine: null };
       throw error;
     }
     const { rights, version, closed } = actor;
-    if (version === null) return null;
+    const bot = { id: row.id, name: row.name, avatarUrl: row.bot_user_id ? appAvatarUrl(row.bot_user_id, row.avatar) : null,
+      avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color, rights };
+    if (version === null) return { bot: null, mine: rights === "owner" ? bot : null };
     if (rights === "owner") {
       const { rows: [release] } = await db.query<{ pages: PageTree[] | null; manifest: BotManifest }>(
         "select pages, manifest from bot_versions where bot = $1 and version = $2", [row.id, version]);
-      if (!release || !hasPageAt(release.pages, release.manifest.ui, release.manifest.config, "owner")) return null;
-    } else if (!(closed && rights === "manager") && !(await releasedPageAvailability(db, row.id, version))[rights]) return null;
-    return { id: row.id, name: row.name, avatarUrl: row.bot_user_id ? appAvatarUrl(row.bot_user_id, row.avatar) : null,
-      avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color, rights };
+      if (!release || !hasPageAt(release.pages, release.manifest.ui, release.manifest.config, "owner")) return { bot: null, mine: bot };
+    } else if (!(closed && rights === "manager") && !(await releasedPageAvailability(db, row.id, version))[rights]) return { bot: null, mine: null };
+    return { bot, mine: null };
   }
   private async candidates(app: string, guild: string, viewer: GuildViewer) {
     // One token before any read, the rest once counted: max(1, min(n, 60)) in all, as the member door's server list.
@@ -403,12 +408,14 @@ export class Activities {
     const installed = await installedBots(this.options.db, guild);
     const rows = await this.botRows(app, installed.map(row => row.bot));
     if (Math.min(rows.length, 60) > 1) this.guard.take("activity", viewer.user.id, Math.min(rows.length, 60) - 1);
-    const bots: Contract.ActivityBot[] = [];
+    const bots: Contract.ActivityBot[] = [], mine: Contract.ActivityBot[] = [];
     for (const row of rows) {
-      const bot = await this.mayOpen(viewer, guild, row);
+      const { bot, mine: own } = await this.judgeBot(viewer, guild, row);
       if (bot) bots.push(bot);
+      if (own) mine.push(own);
     }
-    return bots.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    const byName = (a: Contract.ActivityBot, b: Contract.ActivityBot) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+    return { bots: bots.sort(byName), mine: mine.sort(byName).slice(0, ACTIVITY_MINE_MAX), installed: rows.length };
   }
   private async settle(place: Place, viewer: GuildViewer): Promise<Choice> {
     const { app, guild, channel, instance } = place, { db } = this.options;
@@ -416,20 +423,21 @@ export class Activities {
     const { rows: [launch] } = await db.query<{ bot: string; page: string | null }>(`select bot, page from activity_launches where app = $1 and guild = $2
       and channel = $3 and user_id = $4 and at > now() - $5 * interval '1 millisecond' order by at desc limit 1`, [app, guild, channel, viewer.user.id, ACTIVITY_LAUNCH_MS]);
     if (launch) {
-      const bot = await this.mayOpen(viewer, guild, (await this.botRows(app, [launch.bot]))[0]);
+      const { bot } = await this.judgeBot(viewer, guild, (await this.botRows(app, [launch.bot]))[0]);
       if (bot) return { bot, page: launch.page, empty: null, via: "launch" };
     }
     if (app !== this.options.discord.clientId) {
-      const bot = await this.mayOpen(viewer, guild, (await this.botRows(app))[0]);
+      const { bot } = await this.judgeBot(viewer, guild, (await this.botRows(app))[0]);
       if (bot) return { bot, page: null, empty: null, via: "own_app" };
     }
     const { rows: [joined] } = await db.query<{ bot: string; page: string | null }>("select bot, page from activity_instances where app = $1 and instance = $2", [app, instance]);
     if (joined) {
-      const bot = await this.mayOpen(viewer, guild, (await this.botRows(app, [joined.bot]))[0]);
+      const { bot } = await this.judgeBot(viewer, guild, (await this.botRows(app, [joined.bot]))[0]);
       if (bot) return { bot, page: joined.page, empty: null, via: "instance" };
     }
-    const bots = await this.candidates(app, guild, viewer);
-    return bots.length === 1 ? { bot: bots[0]!, page: null, empty: null, via: "only" } : { bot: null, page: null, empty: bots.length ? null : "no_bots", via: null };
+    const { bots, mine, installed } = await this.candidates(app, guild, viewer);
+    if (!bots.length) return { bot: null, page: null, empty: "no_bots", via: null, mine, installed };
+    return bots.length === 1 ? { bot: bots[0]!, page: null, empty: null, via: "only" } : { bot: null, page: null, empty: null, via: null };
   }
 
   private limited(user: string | null): never {
@@ -480,13 +488,15 @@ export class Activities {
       const bearer = randomBytes(32).toString("hex"), id = sha256(bearer);
       const user = { id: me.id, name: me.global_name ?? me.username, avatarUrl: avatarUrl(me), locale: me.locale ?? null };
       const viewer = this.makeViewer(place, id, user, () => auth.discord(token.access_token, "/users/@me/guilds", { actor: me.id }));
-      const { bot, page, empty, via } = await this.settle(place, viewer);
+      const choice = await this.settle(place, viewer);
+      const { bot, page, empty, via } = choice;
       let guild: Contract.ActivitySessionResponse["guild"] = null;
+      let manages = false;
       let expiresAt: Date;
       const markSeen = "update discord_apps set activity_seen_at = now() where application_id = $1";
       if (place.guild) {
-        const entry: { id: string; name?: string; icon?: string | null } | undefined =
-          (await pages.viewerGuilds(viewer).catch(() => [])).find(entry => entry.id === place.guild);
+        const entry = (await pages.viewerGuilds(viewer).catch(() => [])).find(entry => entry.id === place.guild);
+        if (empty === "no_bots" && entry) manages = managesGuild(entry);
         guild = { id: place.guild, name: entry?.name || (await installedBots(db, place.guild))[0]?.guildName || place.guild,
           iconUrl: entry?.icon ? `https://cdn.discordapp.com/icons/${place.guild}/${entry.icon}.png?size=256` : null };
         const sealed = await vault.seal(viewer.key, token.access_token);
@@ -512,9 +522,11 @@ export class Activities {
       }
       // Only log exact HTTP(S) origins. Paths and query strings can carry private data.
       const ancestors = input.ancestors?.filter(value => /^https?:\/\//.test(value) && URL.canParse(value) && new URL(value).origin === value);
+      const noBots = empty === "no_bots" ? { manages, mine: choice.mine } : null;
       console.log(JSON.stringify({ type: "activity_session_started", app, bot: bot?.id ?? null, rights: bot?.rights ?? null, empty, via,
+        ...(empty === "no_bots" ? { installed: choice.installed, mine: choice.mine.length, manages } : {}),
         ...(input.ancestors?.length ? { ancestors: [...new Set(ancestors)] } : {}) }));
-      return { session: bearer, expiresAt: expiresAt.toISOString(), accessToken: token.access_token, user, guild, bot, page, empty };
+      return { session: bearer, expiresAt: expiresAt.toISOString(), accessToken: token.access_token, user, guild, bot, page, empty, noBots };
     } catch (error) {
       const failure = error instanceof ApiError ? error : stage === "user" ? discordUnavailable() : new ApiError(503, "activity_unavailable", "Couldn't open this Activity. Try again shortly.", undefined, 5);
       console.log(JSON.stringify({ type: "activity_session_failed", app, stage, reason: failure.code }));
@@ -522,7 +534,8 @@ export class Activities {
     }
   }
   async bots(row: SessionRow): Promise<Contract.ActivityBotsResponse> {
-    return { bots: await this.candidates(row.app, activityGuild(row), this.viewer(row)) };
+    const { bots } = await this.candidates(row.app, activityGuild(row), this.viewer(row));
+    return { bots };
   }
   async choose(row: SessionRow, id: string): Promise<Contract.ActivityChooseResponse> {
     const guild = activityGuild(row);
@@ -530,7 +543,7 @@ export class Activities {
       limitHit("activity_choices", null, row.user_id, ACTIVITY_CHOICES_PER_MINUTE);
       throw tooMany("activity_rate_limited", "Too many changes. Wait a minute, then try again.", ClientLimit.retryAfter(this.options.clock()));
     }
-    const bot = await this.mayOpen(this.viewer(row), guild, (await this.botRows(row.app, [id]))[0]);
+    const { bot } = await this.judgeBot(this.viewer(row), guild, (await this.botRows(row.app, [id]))[0]);
     if (!bot) throw forbidden();
     // Only ask about membership for a bot this person can open.
     await this.checkInstance(row, 2000);

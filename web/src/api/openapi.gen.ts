@@ -5100,6 +5100,10 @@ export interface components {
             /** @enum {string} */
             rights: "owner" | "manager" | "member";
         };
+        ActivityNoBots: {
+            manages: boolean;
+            mine: components["schemas"]["ActivityBot"][];
+        };
         ActivitySession: {
             session: string;
             expiresAt: string;
@@ -5119,6 +5123,7 @@ export interface components {
             page: string | null;
             /** @enum {string|null} */
             empty: "dm" | "no_bots" | null;
+            noBots?: components["schemas"]["ActivityNoBots"] | null;
         };
         ActivityBots: {
             bots: components["schemas"]["ActivityBot"][];
