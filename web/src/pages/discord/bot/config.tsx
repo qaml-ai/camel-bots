@@ -14,7 +14,7 @@ import { draftReducer, isDirty, NO_DRAFT, resetAllPatch, rowDiffers, settingsPat
 import { UnsavedBar } from "./page/unsaved-bar";
 import { useUnsavedLeave, useUnsavedReport } from "./page/unsaved-guard";
 import { SettingsWindow, WindowRow } from "./settings-window";
-import { stillOffered, TestSettingChoices } from "./test-settings";
+import { refreshOffers, stillOffered, TestSettingChoices } from "./test-settings";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -107,7 +107,6 @@ function ConfigWindow({ bot, startOnDraft, onClose }: { bot: Bot; startOnDraft: 
  */
 export function ConfigSettings({ bot, startOnDraft, onFocusLost, onLoading }: { bot: Bot; startOnDraft: boolean; onFocusLost: () => void; onLoading?: (loading: boolean) => void }) {
   const { t, number } = useI18n();
-  const client = useQueryClient();
   const leave = useUnsavedLeave();
   const unpublished = bot.releasedVersion === null;
   const changes = !unpublished && bot.draftChanged;
@@ -139,11 +138,7 @@ export function ConfigSettings({ bot, startOnDraft, onFocusLost, onLoading }: { 
     ...(guild && defaults.data && !known ? [{ value: guild, label: t("Unavailable server") }] : [])];
   const serverName = known?.name ?? t("Unavailable server");
   const reportState = useCallback((_dirty: boolean, busy: boolean) => setSaving(busy), []);
-  // A bot-wide save, live or a test one, may change which test settings the live bot lacks.
-  const reportSave = useCallback((saved: BotConfigView) => {
-    setOverflowing(saved.guild === null ? saved.overflowingGuilds : []);
-    if (saved.guild === null) void client.invalidateQueries({ queryKey: keys.testSettings(bot.id) });
-  }, [client, bot.id]);
+  const reportSave = useCallback((saved: BotConfigView) => setOverflowing(saved.guild === null ? saved.overflowingGuilds : []), []);
   // The test settings the live bot doesn't use: offered at the live bot's defaults, once it is published.
   const offering = !unpublished && !preview && guild === null && hasSettings(query.data);
   const offer = useQuery({ queryKey: keys.testSettings(bot.id), queryFn: () => api.testSettings(bot.id), enabled: offering, refetchOnWindowFocus: false });
@@ -251,7 +246,7 @@ function TestSettingsReview({ bot, settings, onClose, onCopied }: { bot: string;
       client.setQueryData(keys.config(bot, false), fresh);
       // Every server that follows the bot's defaults follows these too.
       void client.invalidateQueries({ queryKey: ["bots", bot, "config", false], predicate: query => query.queryKey[4] !== null });
-      void client.invalidateQueries({ queryKey: keys.testSettings(bot) });
+      refreshOffers(client, bot);
       toast.success(picked.length === 1 ? t("1 test setting is live now.") : t("{count} test settings are live now.", { count: number(picked.length) }), { id: `test-settings-${bot}` });
       onClose();
       onCopied(picked);
@@ -319,6 +314,8 @@ export function ConfigForm({ bot, preview, data: latest, onStateChange, onSaved,
       saved.current = fresh.revision;
       onSaved?.(fresh);
       client.setQueryData(keys.config(bot, preview, guild), fresh);
+      // Any save, live or a test one, may change what a publish offers (the card's) or the live bot lacks (the line).
+      refreshOffers(client, bot);
       // A changed bot default also changes every server that inherits it.
       if (guild === null) void client.invalidateQueries({ queryKey: ["bots", bot, "config", preview], predicate: query => query.queryKey[4] !== null });
     },

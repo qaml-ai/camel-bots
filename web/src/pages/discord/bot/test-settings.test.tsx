@@ -239,3 +239,52 @@ test("each row's description: its value, then what it replaces, the second a lin
   expect(row).toContain(`id="${described[1]}" aria-hidden="true"`);
   expect(row).toMatch(/>1 minute<.*Default: 1 day/);
 });
+
+test("ticks carried into a window that takes fewer show only what it sends", async () => {
+  const { setTicks, TestSettingsOffer } = await import("./test-settings");
+  setTicks("bot_penny", ["welcome", "rulesEvery", "cooldown"]);
+  const window = html(createElement(TestSettingsOffer, { bot: { id: "bot_penny", name: "penny" }, settings: [welcome, every, cooldown], size: "window", max: 2 }));
+  // The first 2 in the offer's order, as the link carries them; the third is off, as any past the cap.
+  expect(window.match(/checked=""/g)).toHaveLength(2);
+  expect(window.match(/disabled=""/g)).toHaveLength(1);
+  setTicks("bot_penny", []);
+});
+
+test("a saved setting has the offer read again: the card's changes and Configuration's line", async () => {
+  const { refreshOffers } = await import("./test-settings");
+  const client = new QueryClient();
+  const changes = [...keys.bot("bot_penny"), "changes", "2026-11-23T10:00:00Z"] as const;
+  client.setQueryData(changes, { testSettings: [] });
+  client.setQueryData(keys.testSettings("bot_penny"), []);
+  client.setQueryData([...keys.bot("bot_mochi"), "changes", "x"], { testSettings: [] });
+  refreshOffers(client, "bot_penny");
+  expect(client.getQueryState(changes)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(keys.testSettings("bot_penny"))?.isInvalidated).toBe(true);
+  // Another bot's are left alone.
+  expect(client.getQueryState([...keys.bot("bot_mochi"), "changes", "x"])?.isInvalidated).toBe(false);
+});
+
+test("the ticks stay while the copy runs, and go once it's done, copied or refused", async () => {
+  const { api: stub } = await import("@/api");
+  const { releaseAndCopy, setTicks, useTicks } = await import("./test-settings");
+  let during: string[] = [];
+  const read = () => {
+    let seen: readonly string[] = [];
+    function Probe() { seen = useTicks("bot_penny")[0]; return null; }
+    renderToStaticMarkup(createElement(Probe));
+    return [...seen];
+  };
+  Object.assign(stub, {
+    release: async () => ({ version: 2 }),
+    copyTestSettings: async () => { during = read(); return {}; },
+  });
+  setTicks("bot_penny", ["welcome"]);
+  await releaseAndCopy({ id: "bot_penny" }, [{ key: "welcome", value: "Hi" }]);
+  expect(during).toEqual(["welcome"]);
+  expect(read()).toEqual([]);
+  setTicks("bot_penny", ["welcome"]);
+  Object.assign(stub, { copyTestSettings: async () => { during = read(); throw new Error("config_conflict"); } });
+  await releaseAndCopy({ id: "bot_penny" }, [{ key: "welcome", value: "Hi" }]);
+  expect(during).toEqual(["welcome"]);
+  expect(read()).toEqual([]);
+});

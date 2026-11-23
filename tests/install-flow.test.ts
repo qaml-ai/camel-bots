@@ -7,6 +7,7 @@ import { Agents } from "@camelai/run";
 import { draftKey } from "../src/api/builder.ts";
 import { Bots } from "../src/api/bots.ts";
 import { Drafts } from "../src/api/drafts.ts";
+import { ApiError } from "../src/api/http.ts";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -207,8 +208,8 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   // Back in another browser (Discord's own, say), signed in as nobody or as someone else: the Discord account that
   // authorized must be the owner's. Then a page of its own says how it went, needing no session: which server (so a
   // wrong pick shows), the channel to pick next, and a way to add it to another server instead.
-  const page = async (cookie: string | null, state: string) => {
-    const response = await fetch(`${base}/auth/install/callback?code=install-2&state=${encodeURIComponent(state)}&guild_id=${GUILD}`, { headers: cookie ? { cookie } : {}, redirect: "manual" });
+  const page = async (cookie: string | null, state: string, code = "install-2", guild = GUILD) => {
+    const response = await fetch(`${base}/auth/install/callback?code=${code}&state=${encodeURIComponent(state)}&guild_id=${guild}`, { headers: cookie ? { cookie } : {}, redirect: "manual" });
     return { status: response.status, location: response.headers.get("location"), text: await response.text(), cache: response.headers.get("cache-control") };
   };
   install = { guild: GUILD, system: GENERAL };
@@ -430,9 +431,13 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     const logs = t.mock.method(console, "log");
     const errors = t.mock.method(console, "error");
     const atBind: unknown[] = [];
+    let bindError: ApiError | undefined;
     const bind = Bots.prototype.bind;
     t.mock.method(Bots.prototype, "bind", async function (this: Bots, ...args: Parameters<Bots["bind"]>) {
-      if (args[0] === id) atBind.push(await overrides());
+      if (args[0] === id) {
+        atBind.push(await overrides());
+        if (bindError) throw bindError;
+      }
       return bind.apply(this, args);
     });
     installer = USERS.ana;
@@ -465,11 +470,34 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     assert.equal(picker.status, 200);
     assert.deepEqual(await overrides(), { enabled: false });
     const token = /name="t" value="([^"]+)"/.exec(picker.text)![1]!;
-    const picked = await pick(PLAYGROUND, publicUrl, token);
-    assert.match(picked.text, /@greeter is live in #playground/);
-    assert.match(picked.text, /<p>Your test setting is live too\.<\/p>/);
+    const hidden = await pick(HIDDEN, publicUrl, token);
+    assert.equal(hidden.status, 200);
+    assert.match(hidden.text, /class="notice" role="alert">the camel bots app can&#39;t see that channel: it&#39;s private/);
+    assert.doesNotMatch(hidden.text, /didn&#39;t go live/);
     assert.deepEqual(await overrides(), { enabled: false, greeting: "Welcome!" });
-    assert.match((await pick(PLAYGROUND, publicUrl, token)).text, /Your test settings didn&#39;t go live\. Copy them in camel bots, under Settings\./);
+    const retry = /name="t" value="([^"]+)"/.exec(hidden.text)![1]!;
+    const retryClaim = JSON.parse(Buffer.from(retry.split(".")[0], "base64url").toString());
+    assert.equal(retryClaim.tc, 1);
+    assert.ok(!("t" in retryClaim) && !("th" in retryClaim));
+    for (const form of [retry, token]) {
+      const picked = await pick(PLAYGROUND, publicUrl, form);
+      assert.equal(picked.status, 200);
+      assert.match(picked.text, /@greeter is live in #playground/);
+      assert.equal(picked.text.match(/<p>Your test setting is live too\.<\/p>/g)?.length, 1);
+      assert.doesNotMatch(picked.text, /didn&#39;t go live/);
+    }
+    // The original form is stale again if its selection no longer matches the current test values.
+    const beforeReplay = (await call(ana, "GET", preview)).body;
+    assert.equal((await call(ana, "PATCH", preview, { values: { greeting: "Hello again!" }, revision: beforeReplay.revision, schemaVersion: beforeReplay.schemaVersion })).status, 200);
+    const replayed = await pick(PLAYGROUND, publicUrl, token);
+    assert.match(replayed.text, /Your test settings didn&#39;t go live/);
+    assert.deepEqual(await overrides(), { enabled: false, greeting: "Welcome!" });
+    assert.deepEqual((await db.query("select changed_keys from bot_config_audit where bot = $1 and scope = 'live' order by revision", [id])).rows,
+      [{ changed_keys: ["enabled"] }, { changed_keys: ["greeting"] }]);
+    assert.deepEqual((await db.query("select detail->'fields' as fields from bot_changes where bot = $1 and kind = 'settings' order by id", [id])).rows,
+      [{ fields: ["enabled"] }, { fields: ["greeting"] }]);
+    assert.equal(logs.mock.calls.filter(call => String(call.arguments[0]).includes('"install_test_settings_copied"')).length, 2);
+    assert.equal(errors.mock.calls.filter(call => String(call.arguments[0]).includes('"install_test_settings_failed"')).length, 2);
 
     // A voice bot that reads no channel goes straight back to its page after the install.
     await db.query(`update bot_versions set handlers = '{speech}', manifest = manifest || '{"listen": true}' where bot = $1`, [id]);
@@ -491,6 +519,17 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     const currentState = await state("?testSettings=farewell");
     assert.equal(await back(ana, currentState, "install-7", OTHER_GUILD), `${addedAll}&testSettings=1`);
     assert.deepEqual(await overrides(), { enabled: false, greeting: "Welcome!", farewell: "Goodnight!" });
-    assert.equal(await back(ana, currentState, "install-8", OTHER_GUILD), `${addedAll}&testSettings=failed`);
+    assert.equal(await back(ana, currentState, "install-8", OTHER_GUILD), `${addedAll}&testSettings=1`);
+
+    // The callback reports the copy even when the direct bind fails, in both browsers.
+    const latest = (await call(ana, "GET", preview)).body;
+    assert.equal((await call(ana, "PATCH", preview, { values: { greeting: "Good morning!", enabled: true }, revision: latest.revision, schemaVersion: latest.schemaVersion })).status, 200);
+    bindError = new ApiError(403, "channel_hidden", "That channel is private.");
+    const failedRedirect = await back(ana, await state("?testSettings=greeting"), "install-bind-failed", OTHER_GUILD);
+    assert.equal(failedRedirect, `/bots/${id}?installed=1&guildId=${OTHER_GUILD}&installError=That%20channel%20is%20private.&testSettings=1`);
+    const failedPage = await page(null, await state("?testSettings=enabled"), "install-bind-failed-page", OTHER_GUILD);
+    assert.equal(failedPage.status, 400);
+    assert.match(failedPage.text, /<p>That channel is private\.<\/p><p>Your test setting is live too\.<\/p>/);
+    assert.deepEqual(await overrides(), { enabled: true, greeting: "Good morning!", farewell: "Goodnight!" });
   });
 });

@@ -18,7 +18,7 @@ import { publicTextTitle, type PublicTextKind } from "../shared/bot-legal.ts";
 import { appInstallUrl } from "../discord/apps.ts";
 import { sharedAppPermissions } from "../discord/server-profiles.ts";
 import { botPermissions, grantUrl } from "../discord/install.ts";
-import { addLinkPreview, publicLinkPreview, installPage, isDiscordPreview } from "./install-page.ts";
+import { addLinkPreview, publicLinkPreview, installPage, isDiscordPreview, type InstallPage } from "./install-page.ts";
 import type { RobloxLinkClaim, RobloxLinkPages } from "./roblox-link.ts";
 import { AuthorizationError, type AuthorizeClaim, type BotAuthorizations } from "../discord/authorizations.ts";
 import { avatarUrl } from "../discord/api.ts";
@@ -158,6 +158,8 @@ const INSTALL_MS = 30 * 60_000;
 type InstallVia = "web" | "mcp" | "chat" | "link";
 /** The chosen keys and their digest. A link made before digests has only t, so its copy will be refused. */
 type InstallSelection = { t?: string[]; th?: string };
+const installSettingsQuery = (testSettings: InstallPage["testSettings"]) => testSettings === undefined ? "" : `&testSettings=${testSettings}`;
+const installBindFailed = "Something went wrong adding it to that channel. Try again, or pick the channel in camel bots.";
 /** The callback's channel picker (installPickPage): GET shows it, POST adds the bot to the channel picked. */
 const INSTALL_PICK_PATH = "/auth/install/channel";
 const LIVE_POLL_MS = 1_000;
@@ -565,10 +567,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    * (`k: "pick"`, made only by the callback once the owner, or the Discord account that is theirs, authorized) says
    * whose bot, which server, until when (INSTALL_MS), and where the link was made (`v`), the install request it
    * answers (`r`), and the server's system channel, name and picture (`s`, `n`, `i`). `notice`: why the last pick
-   * didn't work (a private channel, say); the list is read again, so it offers what can be picked now.
+   * didn't work (a private channel, say); the list is read again, so it offers what can be picked now. On a retry,
+   * `tc` is how many test settings were copied before the bind failed.
    */
   type PickClaim = { k: "pick"; g: string; e: number; v?: InstallVia; r?: string; s?: string; n?: string; i?: string; o?: string; h?: string }
-    & (({ b: string; u: string; p?: never; q?: never } & InstallSelection) | { p: string; q: string; b?: never; u?: never });
+    & (({ b: string; u: string; p?: never; q?: never; tc?: number } & InstallSelection) | { p: string; q: string; b?: never; u?: never });
   const pickClaim = (token: string): PickClaim | null => {
     const sealed = auth.unseal(token);
     try {
@@ -626,24 +629,31 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const claim = pickClaim(new URL(request.url).searchParams.get("t") ?? "");
     return claim ? await pickPage(claim) : pickExpired();
   });
-  const installAdd = async (claim: { u: string; b: string } & InstallSelection, guild: string, channel: string, auto = false) => {
+  const installAdd = async (
+    claim: { u: string; b: string; tc?: number } & InstallSelection, guild: string, channel: string,
+    auto = false,
+  ) => {
     const { u: user, b: bot, t: keys, th: hash } = claim;
-    let testSettings: number | "failed" | undefined;
+    const outcome: Pick<InstallPage, "testSettings"> = { testSettings: claim.tc };
     const afterRelease = async () => {
-      if (!keys?.length) return;
+      if (outcome.testSettings !== undefined || !keys?.length) return;
       try {
-        await bots.setConfig(user, bot, { keys, hash: hash ?? "" });
-        testSettings = keys.length;
-        console.log(JSON.stringify({ type: "install_test_settings_copied", bot, count: keys.length }));
+        const result = await bots.copyInstallTestSettings(user, bot, keys, hash ?? "");
+        outcome.testSettings = keys.length;
+        if (result === "copied") console.log(JSON.stringify({ type: "install_test_settings_copied", bot, count: keys.length }));
       } catch (error) {
-        testSettings = "failed";
+        outcome.testSettings = "failed";
         const code = error instanceof ApiError ? error.code : undefined;
         console.error(JSON.stringify({ type: "install_test_settings_failed", bot, count: keys.length, code,
           error: error instanceof Error ? error.message : String(error) }));
       }
     };
-    const added = await bots.add(user, bot, guild, channel, { auto, afterRelease });
-    return { added, testSettings };
+    try {
+      const added = await bots.add(user, bot, guild, channel, { auto, afterRelease });
+      return { ok: true as const, added, ...outcome };
+    } catch (error) {
+      return { ok: false as const, error, ...outcome };
+    }
   };
   // The picker's form: a page's own, which can't send X-Requested-With, so it checks where it came from as the held
   // sign-in's does (its Origin, or without one Sec-Fetch-Site same-origin); the token is the rest.
@@ -663,13 +673,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const session = context.session?.user.id === claim.u ? "owner" : context.session ? "other" : "none";
     const fields = { bot: claim.b, owner: claim.u, via: claim.v ?? null, guild: claim.g, session };
     if (!/^\d{15,21}$/.test(channel)) return pickPage(claim, "Pick a channel from the list.");
-    let result: Awaited<ReturnType<typeof installAdd>>;
-    try { result = await installAdd(claim, claim.g, channel); }
-    catch (error) {
-      if (!(error instanceof ApiError)) throw error;
+    const result = await installAdd(claim, claim.g, channel);
+    if (!result.ok) {
+      const { error, testSettings } = result;
+      const problem = error instanceof ApiError ? error : undefined;
+      if (!problem && typeof testSettings !== "number") throw error;
       // A private channel (channel_hidden), or one gone or not a text channel (invalid_request): the list again, without it.
-      console.error(JSON.stringify({ type: "install_failed", stage: error.code === "draft_invalid" ? "release" : "pick", ...fields, channel, code: error.code, status: error.status }));
-      return pickPage(claim, error.message);
+      console.error(JSON.stringify({ type: "install_failed", stage: problem?.code === "draft_invalid" ? "release" : "pick", ...fields, channel,
+        code: problem?.code, status: problem?.status, ...(problem ? {} : { error: error instanceof Error ? error.message : String(error) }) }));
+      const { t: _keys, th: _hash, ...pick } = claim;
+      return pickPage(typeof testSettings === "number" ? { ...pick, tc: testSettings } : claim, problem?.message ?? installBindFailed);
     }
     const { added, testSettings } = result;
     console.log(JSON.stringify({ type: "install_completed", ...fields, app: added.app?.id ?? null, channel, where: "page" }));
@@ -831,9 +844,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const owner = signedInAs === claim.u;
     const retry = [{ label: "Try again", href: `/bots/${encodeURIComponent(bot)}/add` }, { label: "Pick the channel in camel bots", href: `/bots/${encodeURIComponent(bot)}?pick=1` }];
     /** Something went wrong: the bot's page says so (signed in as its owner), else a page of its own. */
-    const fail = (message: string, guildId?: string) => owner
-      ? new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(bot)}?${guildId ? `installed=1&guildId=${guildId}&` : ""}installError=${encodeURIComponent(message)}` } })
-      : installPage({ ok: false, title: "It wasn't added", detail: message, links: retry }, 400);
+    const fail = (message: string, guildId?: string, copied?: number) => owner
+      ? new Response(null, { status: 302, headers: { location: `/bots/${encodeURIComponent(bot)}?${guildId ? `installed=1&guildId=${guildId}&` : ""}installError=${encodeURIComponent(message)}${installSettingsQuery(copied)}` } })
+      : installPage({ ok: false, title: "It wasn't added", detail: message, testSettings: copied, links: retry }, 400);
     const redirect = readInstallRedirect(url, state);
     if (!redirect.ok) {
       failed("redirect", { discordError: url.searchParams.get("error") });
@@ -895,18 +908,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         ...(guild.systemChannelId ? { s: guild.systemChannelId } : {}), ...(guild.name ? { n: guild.name } : {}), ...(guild.iconUrl ? { i: guild.iconUrl } : {}) });
     }
     const target = all ? ALL_CHANNELS : legacyWebhook!.channelId;
-    let result: Awaited<ReturnType<typeof installAdd>>;
-    try {
-      // A voice bot's every channel is the install's (GuildBot.auto): no messages there until its owner picks channels.
-      result = await installAdd(claim, guildId, target, all && claim.c !== 1);
-    } catch (error) {
+    // A voice bot's every channel is the install's (GuildBot.auto): no messages there until its owner picks channels.
+    const result = await installAdd(claim, guildId, target, all && claim.c !== 1);
+    if (!result.ok) {
+      const { error, testSettings } = result;
       const code = error instanceof ApiError ? error.code : null;
       failed(code === "draft_invalid" ? "release" : "bind", { guild: guildId, channel: target, code, status: error instanceof ApiError ? error.status : null, ...(error instanceof ApiError ? {} : { error: (error as Error).message }) });
       // In the server, but not in that channel: its page opens the picker there, saying why.
-      return fail(error instanceof ApiError ? error.message : "Something went wrong adding it to that channel. Try again, or pick the channel in camel bots.", guildId);
+      return fail(error instanceof ApiError ? error.message : installBindFailed, guildId, typeof testSettings === "number" ? testSettings : undefined);
     }
     const { added, testSettings } = result;
-    const copyQuery = testSettings === undefined ? "" : `&testSettings=${testSettings}`;
+    const copyQuery = installSettingsQuery(testSettings);
     console.log(JSON.stringify({ type: "install_completed", bot, owner: claim.u, via: claim.v ?? null, app: app ?? null, guild: guildId, channel: target, ...(all && claim.c !== 1 ? { reason: "voice" } : {}), session, linkAgeMs, where: "callback" }));
     // camel-builder's call that asked for it goes on, told where.
     let resumed = false;

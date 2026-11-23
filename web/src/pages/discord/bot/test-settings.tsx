@@ -44,7 +44,7 @@ export const changesQuery = (bot: Pick<Bot, "id" | "updatedAt">) => ({
 const ticks = new Map<string, readonly string[]>();
 const tickers = new Set<() => void>();
 const NONE: readonly string[] = [];
-function setTicks(bot: string, next: readonly string[]) {
+export function setTicks(bot: string, next: readonly string[]) {
   if (next.length) ticks.set(bot, next);
   else ticks.delete(bot);
   for (const heard of tickers) heard();
@@ -82,15 +82,29 @@ export function refusedToast(bot: string, openSettings?: () => void) {
  */
 export async function releaseAndCopy(bot: Pick<Bot, "id">, copy: readonly Pick<TestSetting, "key" | "value">[], { version, openSettings }: { version?: number; openSettings?: () => void } = {}): Promise<Released> {
   const released = await api.release(bot.id, version);
-  setTicks(bot.id, NONE);
-  if (!copy.length) return { released, copied: 0, refused: false };
+  // The ticks stay as they are while the copy runs, and go once it's done, whatever it did.
+  if (!copy.length) {
+    setTicks(bot.id, NONE);
+    return { released, copied: 0, refused: false };
+  }
   try {
     await api.copyTestSettings(bot.id, copy.map(({ key, value }) => ({ key, value })));
     return { released, copied: copy.length, refused: false };
   } catch {
     refusedToast(bot.id, openSettings);
     return { released, copied: 0, refused: true };
+  } finally {
+    setTicks(bot.id, NONE);
   }
+}
+
+/**
+ * A test or live setting saved, or copied: what a publish would offer may have changed, so the offer's reads are read
+ * again (the card's changes, under any save; Configuration's line), and nobody ticks a value that is gone.
+ */
+export function refreshOffers(client: QueryClient, bot: string) {
+  void client.invalidateQueries({ queryKey: keys.testSettings(bot) });
+  void client.invalidateQueries({ queryKey: [...keys.bot(bot), "changes"] });
 }
 
 /** Opens the bot's Settings tab with its Configuration window open (`open=config`). */
@@ -240,7 +254,8 @@ export function TestSettingsOffer({ bot, settings, size, disabled, max }: {
   const { t } = useI18n();
   const id = useId();
   const [ticked, setTicked] = useTicks(bot.id);
-  const chosen = stillOffered(ticked, settings);
+  // Ticks carried from the card into a window that takes fewer (an install link's 20): only what it sends shows ticked.
+  const chosen = stillOffered(ticked, settings).slice(0, max);
   if (size === "window") return <div className="mt-4">
     <TestSettingChoices settings={settings} value={chosen} onChange={setTicked} replaces="default" variant="boxed" disabled={disabled} max={max} aria-label={t("Your test settings")} />
   </div>;
@@ -256,23 +271,26 @@ export function TestSettingsOffer({ bot, settings, size, disabled, max }: {
 const offerNote = (t: (source: string, values?: Record<string, string | number>) => string, name: string) =>
   t("You changed these while testing. Choose any to keep when @{name} goes live. The rest start at their defaults.", { name });
 
-/** How long a press waits to know whether there's an offer: past that, it goes on with none, as before. */
-const OFFER_WAIT_MS = 4_000;
-/** A read within `OFFER_WAIT_MS`; null when it fails or takes longer (it goes on filling the cache meanwhile). */
-const within = <T,>(read: Promise<T>): Promise<T | null> =>
-  Promise.race([read, new Promise<null>(done => setTimeout(() => done(null), OFFER_WAIT_MS))]).catch(() => null);
+/**
+ * How long a press waits to know whether there's an offer, all its reads together (the card's Publish too): past that,
+ * it goes on with none, as before.
+ */
+export const OFFER_WAIT_MS = 4_000;
+/** A read done by `deadline` (a time); null when it fails or isn't (it goes on filling the cache meanwhile). */
+const within = <T,>(read: Promise<T>, deadline: number): Promise<T | null> =>
+  Promise.race([read, new Promise<null>(done => setTimeout(() => done(null), Math.max(0, deadline - Date.now())))]).catch(() => null);
 
 /**
  * What a publish of the saved code would offer, never stalling it. A published bot whose live version declares
  * settings has nothing to offer (the live config says so, cheaply, often cached). Otherwise the changes (bundled code,
- * so slower), once, at most `OFFER_WAIT_MS`; failed or slow: nothing offered.
+ * so slower), once. All of it by `deadline`; failed or slow: nothing offered.
  */
-async function offerFor(client: QueryClient, bot: Bot): Promise<TestSetting[]> {
+async function offerFor(client: QueryClient, bot: Bot, deadline: number): Promise<TestSetting[]> {
   if (bot.releasedVersion !== null) {
-    const live = await within(client.fetchQuery({ queryKey: keys.config(bot.id, false), queryFn: () => api.botConfig(bot.id, false), retry: false }));
+    const live = await within(client.fetchQuery({ queryKey: keys.config(bot.id, false), queryFn: () => api.botConfig(bot.id, false), retry: false }), deadline);
     if (live && Object.keys(live.schema).length) return [];
   }
-  return (await within(client.fetchQuery(changesQuery(bot))))?.testSettings ?? [];
+  return (await within(client.fetchQuery(changesQuery(bot)), deadline))?.testSettings ?? [];
 }
 
 /** What a window's press does with the settings chosen. */
@@ -281,7 +299,13 @@ type Run = (chosen: TestSetting[]) => Promise<unknown>;
  * A wrapped button's offer: the window's `title` (the same question as its button: "Publish @penny?", "Add penny to
  * #general?"), its green `action` (the button's own words), and at most `max` ticks (an install link's 20).
  */
-type AskFor = { title: string; action: string; run: Run; max?: number };
+type AskFor = {
+  title: string; action: string; run: Run; max?: number;
+  /** Where the focus goes back to, when what asked read something first (its press, before anything disabled it). */
+  from?: Element | null;
+  /** When the reads must be done by (a time), when what asked read something first: one wait for them all. */
+  deadline?: number;
+};
 type Asking = AskFor & { settings: TestSetting[]; from: Element | null };
 
 /**
@@ -301,9 +325,9 @@ export function useTestSettingsOffer(bot: Bot): { ask: (ask: AskFor) => void; ch
   const ask = (wanted: AskFor) => {
     if (busy.current) return;
     busy.current = true;
-    const from = typeof document === "undefined" ? null : document.activeElement;
+    const from = wanted.from ?? (typeof document === "undefined" ? null : document.activeElement);
     setChecking(true);
-    void offerFor(client, bot).then(settings => {
+    void offerFor(client, bot, wanted.deadline ?? Date.now() + OFFER_WAIT_MS).then(settings => {
       setChecking(false);
       if (settings.length) return setAsking({ ...wanted, settings, from });
       busy.current = false;
@@ -353,13 +377,17 @@ export function useInstallOffer(bot: Bot | undefined): { open: (wanted: { title:
       if (!bot || !releases) return void go([]).catch(() => {});
       if (busy.current) return;
       busy.current = true;
+      // Read at the press, before anything disables the button: where the window gives the focus back. And one wait
+      // for all of its reads.
+      const from = typeof document === "undefined" ? null : document.activeElement;
+      const deadline = Date.now() + OFFER_WAIT_MS;
       setSteps(true);
       // As Add to Discord's dialog reads them (useNextSteps): unknown counts as a channel to pick, as the server's does.
-      void within(client.fetchQuery({ queryKey: keys.nextSteps(bot.id), queryFn: () => api.nextSteps(bot.id), retry: false })).then(next => {
+      void within(client.fetchQuery({ queryKey: keys.nextSteps(bot.id), queryFn: () => api.nextSteps(bot.id), retry: false }), deadline).then(next => {
         busy.current = false;
         setSteps(false);
         if (next?.needsChannel !== false) void go([]).catch(() => {});
-        else offer.ask({ title, action, max: INSTALL_KEYS, run: chosen => go(chosen.map(setting => setting.key)) });
+        else offer.ask({ title, action, max: INSTALL_KEYS, from, deadline, run: chosen => go(chosen.map(setting => setting.key)) });
       });
     },
     checking: steps || offer.checking,

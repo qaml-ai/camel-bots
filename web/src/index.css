@@ -4290,6 +4290,11 @@
 }
 /* ==== end public page ==== */
 
+/* A toast takes presses over a modal window too: the window turns the page's pointer off (the toaster is in the page),
+   and a toast's Open Settings must still work (the press closes the window, then opens Settings). Only a toast that
+   shows: the toaster's empty room, and the toasts sonner hides, still let presses through. */
+[data-sonner-toaster] [data-sonner-toast][data-visible="true"] { pointer-events: auto; }
+
 /* A toast's button (sonner's action: "Open Settings"), as the app's grey buttons, not sonner's white chip. Outside the
    layers, and more particular than sonner's own rule, which it injects unlayered. */
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button] {

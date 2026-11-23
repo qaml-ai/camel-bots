@@ -11,7 +11,7 @@ export interface InstallPage {
   ok: boolean;
   title: string;
   detail: string;
-  /** Outcome of the owner's selected test settings on a successful install. */
+  /** Outcome of copying the owner's selected test settings. */
   testSettings?: number | "failed";
   /** The server it was added to: shown with its picture, so a server with a near-identical name can be told apart. */
   guild?: { id: string; name: string | null; iconUrl: string | null };

@@ -104,20 +104,34 @@ function view(schema: ConfigSchema, schemaVersion: string, base: ConfigRow, laye
     revision: layer?.revision ?? base.revision, baseRevision: base.revision, schemaVersion, guild: guild ?? null, guilds: [], overflowingGuilds: [] };
 }
 
-/** Read both bot-wide rows and the current test generation in one snapshot, then resolve both against the target schema. */
+/** Read both bot-wide rows and the current test generation in one snapshot. */
+async function testSettingsRows(sql: Pick<Sql, "query">, bot: string) {
+  const { rows: [row] } = await sql.query<{ test: ConfigOverrides | null; live: ConfigOverrides | null }>(`
+    select t.overrides as test, l.overrides as live from app_bots b
+    left join bot_config t on t.bot = b.bot and t.scope = 'preview:' || b.preview_generation
+    left join bot_config l on l.bot = b.bot and l.scope = 'live' where b.bot = $1`, [bot]);
+  return row;
+}
+
 export async function testSettings(sql: Pick<Sql, "query">, bot: string, { schema }: ConfigDeclaration): Promise<TestSetting[]> {
   if (!Object.keys(schema).length) return [];
-  const { rows: [row] } = await sql.query<{ test: ConfigOverrides; live: ConfigOverrides | null }>(`
-    select t.overrides as test, l.overrides as live from app_bots b
-    join bot_config t on t.bot = b.bot and t.scope = 'preview:' || b.preview_generation
-    left join bot_config l on l.bot = b.bot and l.scope = 'live' where b.bot = $1`, [bot]);
-  if (!row) return [];
+  const row = await testSettingsRows(sql, bot);
+  if (!row?.test) return [];
   const { overrides } = resolveConfigLayers(schema, row.test);
   const { values } = resolveConfigLayers(schema, row.live ?? {});
   return Object.entries(schema).flatMap(([key, field]) => {
     if (isPickerField(field) || !Object.hasOwn(overrides, key) || sameConfigValue(overrides[key], values[key])) return [];
     return [{ key, field, value: overrides[key], live: values[key] }];
   });
+}
+
+/** Whether all the selected bot-wide settings already have their current test values. */
+export async function testSettingsAreLive(sql: Pick<Sql, "query">, bot: string, { schema }: ConfigDeclaration, keys: string[]): Promise<boolean> {
+  const row = await testSettingsRows(sql, bot);
+  if (!row) return false;
+  const test = resolveConfigLayers(schema, row.test ?? {}).values;
+  const live = resolveConfigLayers(schema, row.live ?? {}).values;
+  return keys.every(key => Object.hasOwn(schema, key) && !isPickerField(schema[key]!) && sameConfigValue(live[key], test[key]));
 }
 
 const testSettingsConflict = () => new ApiError(409, "config_conflict", "Test settings changed. Reload and try again.");

@@ -1,6 +1,6 @@
 import { PreviewServerCommands, previewServerManifest } from "../app/preview-server-commands.ts";
 import { otherServerSql } from "./other-servers.ts";
-import { BotConfig, configGuilds, copyKeys, liveConfigDeclaration, previewConfigScope, testSettings, type ConfigEdit } from "../app/bot-config.ts";
+import { BotConfig, configGuilds, copyKeys, liveConfigDeclaration, previewConfigScope, testSettings, testSettingsAreLive, type ConfigEdit } from "../app/bot-config.ts";
 import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
@@ -1134,6 +1134,19 @@ export class Bots {
       return saved.ok ? testSettings(this.deps.db, bot, { ...live, schema: saved.manifest.config ?? {} }) : [];
     }
     return testSettings(this.deps.db, bot, live);
+  }
+
+  async copyInstallTestSettings(user: string, bot: string, keys: string[], hash: string): Promise<"copied" | "live"> {
+    try {
+      await this.setConfig(user, bot, { keys, hash });
+      return "copied";
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "config_conflict") throw error;
+      // The first attempt or a separate save may have put these settings live. Check with the release held in place.
+      const live = await transaction(this.deps.db, async sql => testSettingsAreLive(sql, bot, await liveConfigDeclaration(sql, bot), keys));
+      if (!live) throw error;
+      return "live";
+    }
   }
 
   private checkConfigGuild(guild: string | undefined, guilds: Array<{ id: string; name: string }>) {

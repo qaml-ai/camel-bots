@@ -14,7 +14,7 @@ import { type Anchor, dismiss, dismissed as readDismissed, publishSummary, relea
 import { toast } from "sonner";
 import type { TestSetting } from "@shared/bot-config";
 import { Dots } from "@/components/discord/dots";
-import { changesQuery, copiedWords, TestSettingsOffer, useReleaseAndCopy, useTicks } from "@/pages/discord/bot/test-settings";
+import { changesQuery, copiedWords, OFFER_WAIT_MS, TestSettingsOffer, useReleaseAndCopy, useTicks } from "@/pages/discord/bot/test-settings";
 import { BLURPLE, Embed, GREEN } from "./cards";
 
 import { T, useI18n } from "@/i18n";
@@ -116,8 +116,16 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   });
   // Waiting to know what it publishes (a quick press must never pass the offer by), or publishing: Publish keeps its
   // fill and width, with dots for its words, and takes no press. Not now stays as it is meanwhile, and only takes no
-  // press while it publishes. If the changes can't be read, it publishes as ever, with nothing offered.
-  const busy = publish.isPending || changes.isPending;
+  // press while it publishes. If the changes can't be read, or take longer than a press waits anywhere
+  // (OFFER_WAIT_MS), it publishes as ever, with nothing offered (an offer that comes in later still shows).
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    setWaited(false);
+    if (!changes.isPending) return;
+    const timer = setTimeout(() => setWaited(true), OFFER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [changes.isPending, bot.updatedAt]);
+  const busy = publish.isPending || (changes.isPending && !waited);
   // Never published: no version number (a "version 2" of a bot nobody has seen live puzzles), and the title doesn't
   // change as the changes come in.
   const first = bot.releasedVersion === null;

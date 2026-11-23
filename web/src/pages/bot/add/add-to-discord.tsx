@@ -237,9 +237,13 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
   const releases = bot.releasedVersion === null || (!bot.bindings.length && pending !== 0);
   const offer = useTestSettingsOffer(bot);
   const releaseAndCopy = useReleaseAndCopy();
+  // Test settings this press made live, kept for the bind's error: they're live whether or not the bind goes.
+  const copiedHere = useRef(0);
   const confirm = useMutation({
     mutationFn: async ({ guild, channel, copy = [] }: { guild: Guild; channel: Channel | null; copy?: TestSetting[] }) => {
+      copiedHere.current = 0;
       const copied = releases ? (await releaseAndCopy(bot, copy)).copied : 0;
+      copiedHere.current = copied;
       return { next: await api.bind(bot.id, guild.id, channel ? channel.id : ALL_CHANNELS), copied };
     },
     onSuccess: ({ next, copied }, picked) => {
@@ -257,7 +261,8 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
       // The app left that server since the list was loaded: show its Install button again.
       if (error instanceof ApiError && error.code === "app_not_installed") void client.invalidateQueries({ queryKey: bot.app ? keys.appGuilds(bot.app.id) : keys.guilds });
-      toast.error(errorText(error));
+      // Published and copied, then the bind failed: the settings did go live, and its one toast says so too.
+      toast.error(errorText(error), copiedHere.current ? { description: copiedWords(copiedHere.current) } : undefined);
     },
   });
 

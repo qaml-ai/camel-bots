@@ -401,6 +401,43 @@ test("Add to Discord for a voice bot whose copy is refused on the way: the bot i
   await expect(page.getByRole("dialog").getByRole("heading", { name: /penny is live/ })).toBeVisible();
   const toast = page.locator("[data-sonner-toast]");
   await expect(toast).toHaveText([/Published, but your test settings didn't go live\./]);
-  await expect(toast.getByRole("button", { name: "Open Settings" })).toBeVisible();
   await expect(page).not.toHaveURL(/testSettings=/);
+  // Its Open Settings works over the success window, at the first press: the window goes, and Configuration opens on
+  // what's left.
+  await toast.getByRole("button", { name: "Open Settings" }).click();
+  const config = page.getByRole("dialog", { name: "Configuration", exact: true });
+  // Its greeting and reminder are still only in testing (the cooldown was set back meanwhile).
+  await expect(config.getByText("2 test settings aren't live.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /penny is live/ })).toHaveCount(0);
+});
+
+test("an install window gives the focus back to Add to Discord on Cancel, read at the press", async ({ page }) => {
+  await page.goto("/bots/bot_penny?mock=first-publish-voice&fast");
+  const add = page.getByRole("banner").getByRole("button", { name: "Add to Discord" });
+  await add.focus();
+  await page.keyboard.press("Enter");
+  const ask = page.getByRole("alertdialog", { name: "Add penny to Discord?" });
+  await expect(ask).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  await expect(add).toBeFocused();
+  // Nothing went to Discord.
+  await expect(page).toHaveURL(/\/bots\/bot_penny/);
+});
+
+test("the card's Publish waits at most a few seconds for the changes, then publishes with nothing offered", async ({ page }) => {
+  await page.addInitScript(() => {
+    let held: { changes: (id: string) => Promise<unknown> } | undefined;
+    Object.defineProperty(window, "api", { configurable: true, get: () => held, set: (api) => {
+      api.changes = () => new Promise(() => {});
+      held = api;
+    } });
+  });
+  await page.goto("/?mock=first-publish&fast");
+  const publish = card(page).getByRole("button", { name: "Publish", exact: true });
+  await expect(publish).toHaveAttribute("aria-busy", "true");
+  await expect(publish).not.toHaveAttribute("aria-busy", "true", { timeout: 6_000 });
+  await publish.click();
+  await expect(page.getByRole("region", { name: "Add @penny to Discord" })).toBeVisible();
+  expect(await live(page)).toMatchObject({ welcome: "Hello!", cooldown: 30 });
 });
