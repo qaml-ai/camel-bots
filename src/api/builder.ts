@@ -9,7 +9,7 @@ import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
-import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
+import { SDK_PARTS, sdkReference, searchSdkReference } from "./sdk-reference.ts";
 import { SDK_LINE, SDK_STAMP, sdkNote } from "./sdk-version.ts";
 import type { BotManifest } from "../types.ts";
 import { otherServerReason, unknownBotReason } from "../shared/card-answers.ts";
@@ -142,6 +142,8 @@ export interface BuilderConfig {
   v2New?: boolean;
   /** The native v2 builder can take a new default while legacy v1 turns drain. */
   v2Model?: string;
+  /** Optional override model for v2 bot managers and workers (`MANAGER_V2_MODEL`); falls back to `v2Model ?? model`. */
+  v2ManagerModel?: string;
   /** Where camelRun reaches this app's tools: `<publicUrl>/builder/mcp`. */
   publicUrl: string;
   /**
@@ -620,6 +622,30 @@ function capped<T extends { problems: unknown[]; ignored?: string[] }>(result: T
 }
 
 /**
+ * Strip compiled JSX page ASTs (`root` / `tree`) from `bot__check` output while keeping page metadata
+ * (`id`, `title`, `access`, `refresh`, `data`, `methods`, `configKeys`, `activity`, `order`, etc.).
+ */
+export function compactCheckResult<T extends { pages?: unknown; manifest?: unknown }>(result: T): T {
+  const stripPages = (pages: unknown) =>
+    Array.isArray(pages)
+      ? pages.map(page => {
+          if (!page || typeof page !== "object" || Array.isArray(page)) return page;
+          const { root: _root, tree: _tree, ...rest } = page as Record<string, unknown>;
+          return rest;
+        })
+      : pages;
+  let next: Record<string, unknown> = result;
+  if ("pages" in result && Array.isArray(result.pages)) {
+    next = { ...next, pages: stripPages(result.pages) };
+  }
+  if (result.manifest && typeof result.manifest === "object" && !Array.isArray(result.manifest) && Array.isArray((result.manifest as Record<string, unknown>).pages)) {
+    const manifest = result.manifest as Record<string, unknown>;
+    next = { ...next, manifest: { ...manifest, pages: stripPages(manifest.pages) } };
+  }
+  return next as T;
+}
+
+/**
  * Who a tool call is for: a person's camel-builder (`owner`, its person), one of its workers or a self-healing attempt's
  * (`bot`, `heal`), or a shared bot's manager agent (`bot`, and `brief`, whose person is `owner`).
  */
@@ -695,6 +721,7 @@ export class Builder {
     );
     const legacyToolsUrl = new URL("/builder/mcp", config.publicUrl).toString();
     const managerToolsUrl = new URL(BUILDER_V2_MANAGER_TOOLS_PATH, config.publicUrl).toString();
+    const managerModel = config.v2Tenant ? (config.v2ManagerModel ?? config.v2Model ?? config.model) : config.model;
     this.workers = new BotWorkers({
       db: config.db,
       agents: this.agents,
@@ -704,7 +731,7 @@ export class Builder {
       ...(config.camelRun.fetch ? { v2Fetch: config.camelRun.fetch } : {}),
       tenantId: () => this.tenantId(),
       call: (...args) => this.operatorCall(...args),
-      ...(config.v2Tenant ? (config.v2Model ?? config.model ? { model: config.v2Model ?? config.model } : {}) : (config.model ? { model: config.model } : {})),
+      ...(managerModel ? { model: managerModel } : {}),
       ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.prompt ? { prompt: config.prompt } : {}),
       ...(config.templates === false ? { templates: false } : {}),
@@ -725,7 +752,7 @@ export class Builder {
       workers: this.workers,
       sendNotice: notice => this.sendManagerNotice(notice),
       credits: config.credits,
-      ...(config.v2Tenant ? (config.v2Model ?? config.model ? { model: config.v2Model ?? config.model } : {}) : (config.model ? { model: config.model } : {})),
+      ...(managerModel ? { model: managerModel } : {}),
       ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
@@ -3898,13 +3925,17 @@ export class Builder {
       }),
       // In parts: camelRun cuts a tool's result at 32,000 characters, and the whole .d.ts is twice that (src/api/sdk-reference.ts).
       read_sdk_reference: tool({
-        description: `The bot SDK's types in full, in ${SDK_PARTS} parts: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx, ctx.discord (the Discord interface) and ctx.voice (Voice)), plus @camel/ui page props. The page compiler checks ui/*.tsx; check typechecks backend code. Read every part (part: 1 to ${SDK_PARTS}) before writing a bot's code; each starts with what every part holds.`,
-        input: schema.Object({ part: nullable(schema.Number({ description: `Which part, 1 to ${SDK_PARTS} (1 by default)` })) }),
+        description: `The bot SDK's types, in ${SDK_PARTS} parts: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx, ctx.discord (the Discord interface) and ctx.voice (Voice)), plus @camel/ui page props. The page compiler checks ui/*.tsx; check typechecks backend code. Pass search: "keyword" to fetch only matching declarations, or read only the specific part (1 to ${SDK_PARTS}) needed from the index (do not read all ${SDK_PARTS} parts unless needed).`,
+        input: schema.Object({
+          part: nullable(schema.Number({ description: `Which part, 1 to ${SDK_PARTS} (1 by default; ignored when search is given)` })),
+          search: nullable(schema.String({ description: "Optional keyword (e.g. \"images\", \"DiscordMessages\", \"Voice\", \"Manifest\") to return only matching declarations instead of a full part" })),
+        }),
         // The .d.ts's own text, not a JSON string of it.
         resultFormat: "content",
         execute: async (args, context) => {
           await this.sdkRead(await this.actor(context.identity));
-          return { content: [{ type: "text", text: sdkReference(args.part ?? 1) }] };
+          const query = optionalText(args.search);
+          return { content: [{ type: "text", text: query ? searchSdkReference(query) : sdkReference(args.part ?? 1) }] };
         },
       }),
       // The guides (src/api/guides.ts), in both prompt modes: `lean`'s prompt indexes them instead of holding them;
@@ -3933,7 +3964,7 @@ export class Builder {
                 ? draftOfRepo((await this.drafts.repoClient.readAll(opened.heal.volume)).files)
                 : draftOf((await this.agents.runtime.volume(opened.heal.volume).readAll()).files))
             : await this.drafts.read(found.id);
-          return { bot: found, ...capped(this.linted(await bots.check(found.id, draft), draft)) };
+          return { bot: found, ...compactCheckResult(capped(this.linted(await bots.check(found.id, draft), draft))) };
         },
       }),
       // Backwards-compatible save: on CamelFS repos (HEAD + live), validates HEAD and records its hash/commit;

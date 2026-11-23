@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
-import { Builder, definitionKey, userAgentKey } from "../src/api/builder.ts";
+import { Builder, compactCheckResult, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { BotManagers, managerDefinitionKey, managerKey } from "../src/api/bot-managers.ts";
 import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH } from "../src/app/builder-v2.ts";
 import { BUILDER_BUCKET, EndUserCredits } from "../src/app/credits.ts";
@@ -352,4 +352,148 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   assert.equal(defCalls[1]!.body.model, "openai/gpt-5");
   assert.equal(agentCalls.length, 3);
   assert.equal(agentCalls[2]!.body.model, "openai/gpt-5");
+});
+
+test("bot__check strips compiled JSX page ASTs (root/tree) while preserving page metadata, and v2ManagerModel splits builder vs manager models", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
+  const botId = "b_check_compact_1";
+  const repoId = "repo_check_1";
+  const managerAgentId = "agt_mgr_split_1";
+  const builderAgentId = "agt_builder_split_1";
+  const managerToolsUrl = PUBLIC_URL + BUILDER_V2_MANAGER_TOOLS_PATH;
+
+  await db.query("insert into users (id, name) values ($1, 'Split Owner')", [OWNER]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'dashbot')", [botId]);
+  await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $2, $3)", [botId, OWNER, repoId]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v2', $2)", [OWNER, builderAgentId]);
+
+  const bigTree = { t: "Page", p: { title: { lit: "Dashboard" } }, c: Array.from({ length: 100 }, (_, i) => ({ t: "Text", c: [{ lit: `row-${i}-${"x".repeat(200)}` }] })) };
+  const samplePage = {
+    v: 1,
+    id: "dashboard",
+    title: { lit: "Dashboard" },
+    access: "guildAdmin",
+    refresh: "live",
+    activity: true,
+    data: [{ name: "stats", args: {} }],
+    methods: ["resetStats"],
+    configKeys: ["prefix"],
+    sourceHash: "abc123",
+    root: bigTree,
+  };
+
+  // Direct helper test (covers both top-level `pages[*].root` and `manifest.pages[*].tree`).
+  const compacted = compactCheckResult({
+    ok: true,
+    pages: [samplePage],
+    manifest: {
+      pages: [{ id: "overview", title: "Overview", icon: "activity", activity: true, data: ["summary"], methods: ["save"], tree: bigTree }],
+    },
+  });
+  assert.equal("root" in (compacted.pages as Array<Record<string, unknown>>)[0]!, false);
+  assert.equal((compacted.pages as Array<Record<string, unknown>>)[0]!.id, "dashboard");
+  assert.deepEqual((compacted.pages as Array<Record<string, unknown>>)[0]!.title, { lit: "Dashboard" });
+  assert.deepEqual((compacted.pages as Array<Record<string, unknown>>)[0]!.data, [{ name: "stats", args: {} }]);
+  assert.deepEqual((compacted.pages as Array<Record<string, unknown>>)[0]!.methods, ["resetStats"]);
+  assert.equal((compacted.pages as Array<Record<string, unknown>>)[0]!.activity, true);
+  const manifestPages = (compacted.manifest as { pages: Array<Record<string, unknown>> }).pages;
+  assert.equal("tree" in manifestPages[0]!, false);
+  assert.equal(manifestPages[0]!.id, "overview");
+  assert.equal(manifestPages[0]!.title, "Overview");
+  assert.deepEqual(manifestPages[0]!.data, ["summary"]);
+  assert.deepEqual(manifestPages[0]!.methods, ["save"]);
+
+  const defModels = new Map<string, string>();
+  const fetchV2: typeof fetch = async (input, init) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+    if (url.pathname.endsWith("/.well-known/jwks.json")) return runtime.fetch(input, init);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (method === "PUT" && url.pathname.startsWith("/v2/definitions/")) {
+      const slug = decodeURIComponent(url.pathname.slice("/v2/definitions/".length));
+      defModels.set(slug, body.model);
+      return Response.json({ slug });
+    }
+    if (method === "PUT" && url.pathname.startsWith("/v2/agents/")) {
+      return Response.json({ id: url.pathname.includes("bot-manager") ? managerAgentId : builderAgentId });
+    }
+    if (method === "POST" && url.pathname === `/v2/agents/${managerAgentId}/runs`) {
+      return Response.json({
+        id: "run_split_1", agentId: managerAgentId, actor: OWNER, idempotencyKey: body.idempotencyKey,
+        startedAt: Date.now(), status: "queued", text: "", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0 }, error: null,
+      });
+    }
+    if (method === "GET" && url.pathname.startsWith(`/v2/agents/${managerAgentId}/runs/`)) {
+      return Response.json({
+        id: "run_split_1", agentId: managerAgentId, actor: OWNER, idempotencyKey: "call_split_1",
+        startedAt: Date.now(), status: "running", text: "", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0 }, error: null,
+      });
+    }
+    if (method === "GET" && url.pathname === `/v2/repos/${repoId}/read-all`) {
+      return Response.json({
+        commit: "sha_check_1",
+        files: [{ path: "bot.ts", size: 42, mode: 0o644, hash: "h1", binary: false, content: "export const manifest = {};", base64: null }],
+      });
+    }
+    assert.fail(`Unexpected fetch: ${method} ${url.pathname}`);
+  };
+
+  const builder = new Builder({
+    db,
+    bots: {
+      check: async () => ({
+        ok: true,
+        problems: [],
+        handlers: ["command"],
+        manifest: {
+          commands: [{ name: "ping", description: "Ping" }],
+          pages: [{ id: "overview", title: "Overview", data: ["summary"], methods: ["save"], tree: bigTree }],
+        },
+        pages: [samplePage],
+      }),
+    } as never,
+    auth: {} as never,
+    credits: {} as never,
+    publicUrl: PUBLIC_URL,
+    v2Model: "azure/gpt-6-luna",
+    v2ManagerModel: "azure/gpt-6.1-terra",
+    camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
+    v2Tenant: V2_TENANT,
+    v2New: true,
+  });
+
+  // Verify builder uses v2Model (luna) while manager & worker use v2ManagerModel (terra).
+  await builder.ensureAgent(OWNER);
+  await builder.managers.send({
+    bot: { id: botId, name: "dashbot" }, owner: OWNER, person: { id: OWNER, name: "Split Owner" },
+    builderAgent: builderAgentId, builderRequest: "req_split_1", task: "Check page", words: null, callKey: "call_split_1",
+  });
+  assert.equal(defModels.get(definitionKey(PUBLIC_URL)), "azure/gpt-6-luna");
+  assert.equal(defModels.get(managerDefinitionKey(PUBLIC_URL)), "azure/gpt-6.1-terra");
+
+  // Verify live `bot__check` MCP tool response strips both `pages[*].root` and `manifest.pages[*].tree`.
+  const mgrToken = await runtime.token(
+    { subject: OWNER, agent: managerAgentId, tenant: V2_TENANT.tenantId, context: { builder: "manager", bot: botId } },
+    managerToolsUrl,
+    { claims: { req: "run_split_1" } },
+  );
+  const checkRes = await builder.managerToolServerV2(new Request(managerToolsUrl, {
+    method: "POST",
+    headers: { authorization: `Bearer ${mgrToken}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check", arguments: { bot: botId } } }),
+  }));
+  assert.equal(checkRes.status, 200);
+  const checkJson = await checkRes.json();
+  const payloadText = String(checkJson.result.content[0].text);
+  assert.ok(payloadText.length < 2_000, `Expected compact check response, got ${payloadText.length} chars`);
+  const payload = JSON.parse(payloadText);
+  assert.equal(payload.pages[0].id, "dashboard");
+  assert.deepEqual(payload.pages[0].title, { lit: "Dashboard" });
+  assert.deepEqual(payload.pages[0].data, [{ name: "stats", args: {} }]);
+  assert.deepEqual(payload.pages[0].methods, ["resetStats"]);
+  assert.equal("root" in payload.pages[0], false);
+  assert.equal(payload.manifest.pages[0].id, "overview");
+  assert.equal("tree" in payload.manifest.pages[0], false);
 });

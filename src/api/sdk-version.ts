@@ -96,8 +96,8 @@ export function sdkNote(read: { stamp: string | null; at: Date | null }, options
     `The bot SDK changed since your conversation last read it (now version \`${stamp}\`).`,
     ...lines.length ? ["New since then:", ...lines, ...more ? [`…and ${more} more: reread the SDK reference`] : []] : [],
     lines.length
-      ? "What you remember of the types, ctx's keys or the guides is out of date: before writing or changing code that touches these, reread `read_sdk_reference` (every part) and the guides named."
-      : "What you remember of the types, ctx's keys or the guides may be out of date: reread `read_sdk_reference` (every part) and the guides you rely on before writing code.",
+      ? "What you remember of the types, ctx's keys or the guides is out of date: before writing or changing code that touches these, reread the relevant parts of `read_sdk_reference` and the guides named."
+      : "What you remember of the types, ctx's keys or the guides may be out of date: reread the relevant parts of `read_sdk_reference` and the guides you rely on before writing code.",
     "</sdk-changed>",
   ].join("\n");
 }

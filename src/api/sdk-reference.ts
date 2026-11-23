@@ -67,7 +67,61 @@ const CONTENTS = BODIES.map((body, i) => `//   part ${i + 1}: ${declared(body).j
 /** Part `part` (1 to SDK_PARTS) of the SDK's types, under a header saying which part it is and what each holds. */
 export function sdkReference(part = 1): string {
   if (!Number.isInteger(part) || part < 1 || part > SDK_PARTS) return `No part ${part}: the bot SDK's types are in parts 1 to ${SDK_PARTS}.`;
-  const header = `// The "camel-bots" module's types, part ${part} of ${SDK_PARTS}. Read every part before writing a bot's code` +
-    ` (read_sdk_reference with part: 1 to ${SDK_PARTS}): @camel/ui holds page props; the page compiler checks ui/*.tsx. ctx, ctx.discord (the Discord interface and the four it extends: DiscordMessages, DiscordChannels, DiscordMembers, DiscordServers), ctx.voice (Voice) and the Manifest are in different parts.\n${CONTENTS}\n`;
+  const header = `// The "camel-bots" module's types, part ${part} of ${SDK_PARTS}. Read only the part(s) relevant to the APIs your bot uses` +
+    ` (use part: 1 to ${SDK_PARTS} from the index below, or search: "keyword" to fetch only matching declarations; do not read every part unless needed): @camel/ui holds page props; the page compiler checks ui/*.tsx. ctx, ctx.discord (the Discord interface and the four it extends: DiscordMessages, DiscordChannels, DiscordMembers, DiscordServers), ctx.voice (Voice) and the Manifest are in different parts.\n${CONTENTS}\n`;
   return `${header}\n${BODIES[part - 1]}\n`;
+}
+
+/**
+ * Search top-level SDK declarations by case-insensitive keyword (or space-separated keywords if no exact substring
+ * matches). Returns matching declarations cleanly under SDK_PART_CHARACTERS, with the part index when nothing matches
+ * or when results exceed the cap.
+ */
+export function searchSdkReference(query: string): string {
+  const trimmed = query.trim();
+  if (!trimmed) return sdkReference(1);
+  const needle = trimmed.toLowerCase();
+  const terms = needle.split(/\s+/).filter(Boolean);
+  const decls = SDK_DECLARATIONS.filter(block => !/^declare module /.test(block.trimStart()));
+  const exact = decls.filter(block => block.toLowerCase().includes(needle));
+  const rawMatches = exact.length > 0 || terms.length <= 1
+    ? exact
+    : decls.filter(block => {
+        const lower = block.toLowerCase();
+        return terms.every(term => lower.includes(term));
+      });
+  if (!rawMatches.length) {
+    return `// No SDK declarations matched ${JSON.stringify(trimmed)}. Try another keyword or read a specific part (1 to ${SDK_PARTS}):\n${CONTENTS}\n`;
+  }
+  // Rank declarations whose exported symbol name matches ahead of body-only matches.
+  const nameMatches = (block: string) => declared(block).some(name => name.toLowerCase().includes(needle));
+  const matches = [...rawMatches.filter(nameMatches), ...rawMatches.filter(block => !nameMatches(block))];
+
+  const headerFor = (shown: number) =>
+    `// SDK declarations matching ${JSON.stringify(trimmed)} (${shown} of ${matches.length}):\n\n`;
+  const footerFor = (omitted: number) =>
+    omitted > 0
+      ? `\n// …and ${omitted} more matching declarations omitted to stay under ${SDK_PART_CHARACTERS} chars. Narrow your search or read a specific part (1 to ${SDK_PARTS}):\n${CONTENTS}\n`
+      : "\n";
+
+  const selected: string[] = [];
+  let bodyLength = 0;
+  for (let i = 0; i < matches.length; i++) {
+    const block = matches[i]!;
+    const sep = selected.length > 0 ? 2 : 0;
+    const nextLength = bodyLength + sep + block.length;
+    const remaining = matches.length - (selected.length + 1);
+    const total = headerFor(selected.length + 1).length + nextLength + footerFor(remaining).length;
+    if (selected.length > 0 && total > SDK_PART_CHARACTERS) break;
+    if (selected.length === 0 && total > SDK_PART_CHARACTERS) {
+      const reserve = headerFor(1).length + footerFor(remaining).length + 32;
+      selected.push(block.slice(0, Math.max(0, SDK_PART_CHARACTERS - reserve)));
+      bodyLength = selected[0]!.length;
+      break;
+    }
+    selected.push(block);
+    bodyLength = nextLength;
+  }
+  const omitted = matches.length - selected.length;
+  return `${headerFor(selected.length)}${selected.join("\n\n")}${footerFor(omitted)}`;
 }

@@ -33,7 +33,7 @@ test("read at another version: only the changes since that read, newest first", 
   const text = note({ stamp: "old", at: at("2026-10-20") })!;
   assert.match(text, /^<sdk-changed>\nThe bot SDK changed since your conversation last read it \(now version `new`\)\.\nNew since then:\n/);
   assert.deepEqual(listed(text), ["- 2026-10-28: `ctx.decide`: typed decisions (`read_guide` ai)", "- 2026-10-21: `userInstall` (`read_guide` module)"]);
-  assert.match(text, /before writing or changing code that touches these, reread `read_sdk_reference` \(every part\) and the guides named\.\n<\/sdk-changed>$/);
+  assert.match(text, /before writing or changing code that touches these, reread the relevant parts of `read_sdk_reference` and the guides named\.\n<\/sdk-changed>$/);
   // Read the day of a change: it counts (it may have deployed after).
   assert.deepEqual(listed(note({ stamp: "old", at: at("2026-10-28") })), ["- 2026-10-28: `ctx.decide`: typed decisions (`read_guide` ai)"]);
   // Read before stamps were kept (unknown day): every listed change of the last 30 days.
@@ -46,7 +46,7 @@ test("changed, but nothing listed that new (or older than 30 days): the generic 
   const text = note({ stamp: "old", at: at("2026-10-29") })!;
   assert.deepEqual(listed(text), []);
   assert.doesNotMatch(text, /New since then/);
-  assert.match(text, /may be out of date: reread `read_sdk_reference` \(every part\) and the guides you rely on before writing code\./);
+  assert.match(text, /may be out of date: reread the relevant parts of `read_sdk_reference` and the guides you rely on before writing code\./);
   assert.deepEqual(listed(note({ stamp: "", at: null }, [{ date: "2026-09-01", what: "old" }])), []);
 });
 

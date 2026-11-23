@@ -2,7 +2,7 @@
 // bot SDK's types go in parts that each fit, and that together are the .d.ts check typechecks against.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SDK_BODIES, SDK_DECLARATION_CHARACTERS, SDK_DECLARATIONS, SDK_PART_CHARACTERS, SDK_PARTS, sdkReference } from "../src/api/sdk-reference.ts";
+import { SDK_BODIES, SDK_DECLARATION_CHARACTERS, SDK_DECLARATIONS, SDK_PART_CHARACTERS, SDK_PARTS, sdkReference, searchSdkReference } from "../src/api/sdk-reference.ts";
 import { BOT_SDK } from "../src/runtime/index.ts";
 
 /** camelRun's SANDBOX_LIMITS.outputCharacters: a direct tool call's text past it is cut. */
@@ -16,7 +16,7 @@ test("the SDK's types in parts: each fits camelRun's 32,000 characters, header i
   for (let part = 1; part <= SDK_PARTS; part++) {
     const text = sdkReference(part);
     assert.ok(text.length <= SDK_PART_CHARACTERS, `part ${part}: ${text.length} characters`);
-    assert.ok(text.startsWith(`// The "camel-bots" module's types, part ${part} of ${SDK_PARTS}. Read every part`), text.slice(0, 120));
+    assert.ok(text.startsWith(`// The "camel-bots" module's types, part ${part} of ${SDK_PARTS}. Read only the part(s) relevant to the APIs your bot uses`), text.slice(0, 140));
     assert.ok(text.includes(SDK_BODIES[part - 1]!));
   }
   assert.equal(SDK_BODIES.join("\n"), BOT_SDK);
@@ -55,4 +55,34 @@ test("page handlers and every @camel/ui component are discoverable in the SDK re
     assert.match(sdkReference(1).split("\n\n")[0]!, new RegExp(`\\b${name}\\b`), name);
   }
   assert.match(reference, /page compiler checks ui\/\*\.tsx/);
+});
+
+test("searchSdkReference returns only matching declarations under SDK_PART_CHARACTERS and falls back cleanly", () => {
+  const voice = searchSdkReference("Voice");
+  assert.ok(voice.length <= SDK_PART_CHARACTERS, `Voice search: ${voice.length}`);
+  assert.match(voice, /^\/\/ SDK declarations matching "Voice" \(\d+ of \d+\):/);
+  assert.match(voice, /export interface Voice extends VoiceOutput/);
+
+  const images = searchSdkReference("renderSvg");
+  assert.ok(images.length <= SDK_PART_CHARACTERS, `renderSvg search: ${images.length}`);
+  assert.match(images, /renderSvg/);
+  assert.ok(images.length < sdkReference(1).length, "keyword search is much smaller than a full part");
+
+  // Case-insensitive match
+  const discordMessages = searchSdkReference("discordmessages");
+  assert.match(discordMessages, /export interface DiscordMessages/);
+
+  // Very broad query stays strictly within SDK_PART_CHARACTERS and includes the part index when truncated
+  const broad = searchSdkReference("string");
+  assert.ok(broad.length <= SDK_PART_CHARACTERS, `broad search: ${broad.length}`);
+  assert.match(broad, /more matching declarations omitted/);
+  assert.match(broad, /\/\/   part 1:/);
+
+  // Unknown keyword returns a helpful no-match header with the part index
+  const missing = searchSdkReference("definitelyNotAnSdkSymbol12345");
+  assert.match(missing, /No SDK declarations matched "definitelyNotAnSdkSymbol12345"/);
+  assert.match(missing, /\/\/   part 1:/);
+
+  // Blank query falls back to part 1
+  assert.equal(searchSdkReference("   "), sdkReference(1));
 });

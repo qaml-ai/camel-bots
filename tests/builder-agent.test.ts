@@ -354,11 +354,14 @@ test("the bot SDK's types are read_sdk_reference's answer, in parts that fit cam
   const listed = await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, asAna()))).json();
   const reference = listed.result.tools.find((entry: { name: string }) => entry.name === "read_sdk_reference");
   assert.match(reference.description, /"camel-bots" module/);
-  assert.match(reference.description, new RegExp(`in ${SDK_PARTS} parts.*Read every part \\(part: 1 to ${SDK_PARTS}\\)`));
+  assert.match(reference.description, new RegExp(`in ${SDK_PARTS} parts.*search: "keyword".*do not read all ${SDK_PARTS} parts unless needed`));
   assert.match(reference.description, /ctx\.discord \(the Discord interface\) and ctx\.voice \(Voice\)/);
   assert.deepEqual(reference.inputSchema.required ?? [], []);
   const read = await camelRun.runtime.callTool(mcp, tools, "read_sdk_reference", {}, asAna());
   assert.deepEqual(read, { content: [{ type: "text", text: sdkReference(1) }] });
+  const searched = await camelRun.runtime.callTool(mcp, tools, "read_sdk_reference", { search: "renderSvg" }, asAna());
+  assert.match(String(searched.content[0]!.text), /SDK declarations matching "renderSvg"/);
+  assert.match(String(searched.content[0]!.text), /renderSvg/);
   const parts: Array<{ content: Array<Record<string, unknown>> }> = [];
   for (let part = 1; part <= SDK_PARTS; part++) parts.push(await camelRun.runtime.callTool(mcp, tools, "read_sdk_reference", { part }, asAna()));
   assert.deepEqual(parts.map(answer => answer.content[0]!.text), Array.from({ length: SDK_PARTS }, (_, i) => sdkReference(i + 1)));
