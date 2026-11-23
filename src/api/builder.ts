@@ -31,6 +31,7 @@ import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/h
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { TEMPLATE_LINE, guideDoc, leanBuilderInstructions, readGuide, topicNames, withoutTemplates, type PromptMode } from "./guides.ts";
+import { BUILDER_SKILL_SLUGS } from "./skills.ts";
 import { offeredCatalog, templateModule } from "../templates/assemble.ts";
 import { templatesVersion } from "../templates/changelog.ts";
 import { recordCopies } from "../templates/record.ts";
@@ -144,6 +145,8 @@ export interface BuilderConfig {
   v2Model?: string;
   /** Optional override model for v2 bot managers and workers (`MANAGER_V2_MODEL`); falls back to `v2Model ?? model`. */
   v2ManagerModel?: string;
+  /** Attach CamelRun v2 First-Class Skills to v2 builder & manager agents and drop redundant guide/SDK MCP tools (default `true`). */
+  v2Skills?: boolean;
   /** Where camelRun reaches this app's tools: `<publicUrl>/builder/mcp`. */
   publicUrl: string;
   /**
@@ -735,6 +738,7 @@ export class Builder {
       ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.prompt ? { prompt: config.prompt } : {}),
       ...(config.templates === false ? { templates: false } : {}),
+      ...(config.v2Skills === false ? { useSkills: false } : {}),
     });
     this.managers = new BotManagers({
       db: config.db,
@@ -755,6 +759,7 @@ export class Builder {
       ...(managerModel ? { model: managerModel } : {}),
       ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
+      ...(config.v2Skills === false ? { useSkills: false } : {}),
     });
     this.sharing = new Sharing({
       db: config.db, publicUrl: config.publicUrl,
@@ -844,10 +849,15 @@ export class Builder {
     return (await this.ownerRoute(owner, sql))?.runtime === "v2" ? "v2" : "v1";
   }
 
+  private get useV2Skills(): boolean {
+    return this.config.v2Skills !== false;
+  }
+
   private v2BuilderDefinitionSpec() {
     const { config } = this;
     const web = config.web !== false;
     const templates = config.templates !== false;
+    const useSkills = this.useV2Skills;
     const model = config.v2Model ?? config.model;
     const toolsUrl = new URL(BUILDER_V2_TOOLS_PATH, config.publicUrl).toString();
     const baseGuide = withMadeWithSwitch(
@@ -858,8 +868,11 @@ export class Builder {
     const creditsSection = config.paidCredits
       ? `\n${creditsNote(config.paidCredits.applicationId, this.freeAmounts(), config.referrals === true, config.creators === true)}\n`
       : "";
+    const skillsGuidance = useSkills
+      ? " Use your attached `<skills>` (`read_skill` / `search_skills`) for SDK types and Discord, Pages, SQL, Voice, AI, integration, and chat-builder guides (instead of `read_guide` / `read_sdk_reference`)."
+      : "";
     const instructions = [
-      "Delegate ALL bot code authoring, editing, template edits, and code debugging asynchronously to the bot's persistent v2 manager agent via `work_on_bot` with a complete brief. `work_on_bot` returns immediately: acknowledge briefly and end your turn; a `<bot-manager>` message arrives when the manager finishes. The workspace file tools (`read_file`, `edit_file`, `write_file`) are ONLY for `/workspace` (user attachments, drawings, and scratch files), never for bot source code — each bot's code lives in its own CamelFS repository managed by its manager agent. You handle orchestration (`list_bots`, `open_bot`, `create_bot`, `update_bot`, `check`, `preview`, `preview_ui`, `preview_data`, `preview_transcript`, `read_test_server`, `logs`, `failures`, `versions`, `read_version_file`), Discord apps, installs, profiles, secrets, and user-approved actions (`publish_bot`, `rollback_bot`, `delete_bot`, etc.).",
+      `Delegate ALL bot code authoring, editing, template edits, and code debugging asynchronously to the bot's persistent v2 manager agent via \`work_on_bot\` with a complete brief. \`work_on_bot\` returns immediately: acknowledge briefly and end your turn; a \`<bot-manager>\` message arrives when the manager finishes. The workspace file tools (\`read_file\`, \`edit_file\`, \`write_file\`) are ONLY for \`/workspace\` (user attachments, drawings, and scratch files), never for bot source code — each bot's code lives in its own CamelFS repository managed by its manager agent. You handle orchestration (\`list_bots\`, \`open_bot\`, \`create_bot\`, \`update_bot\`, \`check\`, \`preview\`, \`preview_ui\`, \`preview_data\`, \`preview_transcript\`, \`read_test_server\`, \`logs\`, \`failures\`, \`versions\`, \`read_version_file\`), Discord apps, installs, profiles, secrets, and user-approved actions (\`publish_bot\`, \`rollback_bot\`, \`delete_bot\`, etc.).${skillsGuidance}`,
       `${baseGuide}${creditsSection}`,
     ].join("\n\n");
     const slug = definitionKey(config.publicUrl);
@@ -873,8 +886,9 @@ export class Builder {
       builtins: web ? ["files", "human", "web_search", "web_fetch"] : ["files", "human"],
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" as const }, audience: toolsUrl }],
     };
-    const setup = `v2:${createHash("sha256").update(JSON.stringify({ slug, ...body })).digest("hex").slice(0, 24)}`;
-    return { slug, body, setup };
+    const skills = useSkills ? [...BUILDER_SKILL_SLUGS] : undefined;
+    const setup = `v2:${createHash("sha256").update(JSON.stringify({ slug, ...body, ...(skills ? { skills } : {}) })).digest("hex").slice(0, 24)}`;
+    return { slug, body, skills, setup };
   }
 
   private ensureV2Definition(tenant: BuilderV2Tenant): Promise<{ slug: string; setup: string }> {
@@ -907,10 +921,11 @@ export class Builder {
   private async syncV2AgentDefinition(owner: string, tenant: BuilderV2Tenant, row: BuilderRoute): Promise<BuilderRoute> {
     try {
       const { slug, setup } = await this.ensureV2Definition(tenant);
-      const { body } = this.v2BuilderDefinitionSpec();
+      const { body, skills } = this.v2BuilderDefinitionSpec();
       const payload = {
         definition: slug,
         ...body,
+        ...(skills ? { skills } : {}),
         toolIdentity: { subject: owner, context: { builder: "user" } },
       };
       const synced = await BuilderV2.upsertAgent(tenant, userAgentKey(this.config.publicUrl, owner), payload, this.config.camelRun.fetch);
@@ -928,11 +943,12 @@ export class Builder {
   private async prepareNewV2(owner: string, tenant: BuilderV2Tenant): Promise<BuilderRoute> {
     await assertAccountNotBanned(this.config.db, owner);
     const { config } = this;
-    const { slug, body, setup } = this.v2BuilderDefinitionSpec();
+    const { slug, body, skills, setup } = this.v2BuilderDefinitionSpec();
     await this.ensureV2Definition(tenant);
     const agent = await BuilderV2.provision(tenant, userAgentKey(config.publicUrl, owner), {
       definition: slug,
       ...body,
+      ...(skills ? { skills } : {}),
       toolIdentity: { subject: owner, context: { builder: "user" } },
     }, config.camelRun.fetch);
     // Upserting the same key and ensuring the repo are idempotent. Publish only the ready destination, under the same
@@ -2754,7 +2770,11 @@ export class Builder {
     if (!this.v2ByAgent.size && !this.config.v2Tenant) return Promise.resolve(new Response(null, { status: 404 }));
     this.v2Tools ??= serveTools(async identity => {
       await this.caller(identity, true);
-      return recordToolErrors({ ...this.toolset(), publish_bot: this.publishBotTool(false) }, this.config.db);
+      const all = { ...this.toolset(), publish_bot: this.publishBotTool(false) };
+      const exposed = this.useV2Skills
+        ? Object.fromEntries(Object.entries(all).filter(([name]) => name !== "read_guide" && name !== "read_sdk_reference"))
+        : all;
+      return recordToolErrors(exposed, this.config.db);
     }, {
       runtime: BUILDER_V2_RUNTIME, tenant: [...new Set([
         ...Array.from(this.v2ByAgent.values(), client => client.config.tenantId),
@@ -2780,8 +2800,11 @@ export class Builder {
       }
       const all = this.toolset();
       const allowed = identity.context.heal === true ? (HEAL_TOOLS as readonly string[]) : (WORKER_TOOLS as readonly string[]);
+      const dropRedundant = this.useV2Skills;
       return recordToolErrors(
-        Object.fromEntries(Object.entries(all).filter(([name]) => allowed.includes(name))),
+        Object.fromEntries(Object.entries(all).filter(([name]) =>
+          allowed.includes(name) && (!dropRedundant || (name !== "read_guide" && name !== "read_sdk_reference")),
+        )),
         this.config.db,
       );
     }, {

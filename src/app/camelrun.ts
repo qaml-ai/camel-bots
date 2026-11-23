@@ -5,7 +5,8 @@
 
 import { setTimeout as pause } from "node:timers/promises";
 import type { EndUser, EndUserLedgerEntry } from "@camelai/run";
-import { BUILDER_V2_RUNTIME, v2RecordFromRun, type BuilderV2, type BuilderV2Tenant, type V2Run } from "./builder-v2.ts";
+import { BUILDER_V2_RUNTIME, v2RecordFromRun, type BuilderV2, type BuilderV2Tenant, type V2AgentUpsert, type V2Run } from "./builder-v2.ts";
+import { encodeSkillSlug, type CamelRunSkillInput, type CamelRunSkillSummary } from "../api/skills.ts";
 
 /** Usage sums for an end user (served by LocalEndUserCredits in Postgres). Micro-USD. */
 export interface EndUserUsage {
@@ -520,6 +521,41 @@ export class CamelRun {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) { await builder.delete(); return; }
     await this.call("DELETE", `${this.useV2 ? "/v2" : "/v1"}/agents/${encodeURIComponent(agentId)}`, { ok404: true });
+  }
+
+  /** Upsert a CamelRun v2 agent (`PUT /v2/agents/:key`), including optional `skills` slugs/globs. */
+  async upsertAgent(key: string, body: V2AgentUpsert, signal?: AbortSignal): Promise<{ id: string; agentToken?: string; repoId?: string | null }> {
+    return (await this.call<{ id: string; agentToken?: string; repoId?: string | null }>(
+      "PUT",
+      `/v2/agents/${encodeURIComponent(key)}`,
+      { body, ...(signal ? { signal } : {}) },
+    ))!;
+  }
+
+  /** List CamelRun v2 skills, optionally filtered by slug prefix (`GET /v2/skills?prefix=...`). */
+  async listSkills(prefix?: string, signal?: AbortSignal): Promise<CamelRunSkillSummary[]> {
+    const query = prefix ? `?prefix=${encodeURIComponent(prefix)}` : "";
+    const res = await this.call<{ skills?: CamelRunSkillSummary[] }>("GET", `/v2/skills${query}`, { ...(signal ? { signal } : {}) });
+    return Array.isArray(res?.skills) ? res.skills : [];
+  }
+
+  /** Upsert a CamelRun v2 skill package (`PUT /v2/skills/:slug`, slash-namespaced). */
+  async upsertSkill(slug: string, input: CamelRunSkillInput, signal?: AbortSignal): Promise<CamelRunSkillSummary> {
+    return (await this.call<CamelRunSkillSummary>(
+      "PUT",
+      `/v2/skills/${encodeSkillSlug(slug)}`,
+      { body: input, ...(signal ? { signal } : {}) },
+    ))!;
+  }
+
+  /** Delete a CamelRun v2 skill (`DELETE /v2/skills/:slug`). */
+  async deleteSkill(slug: string, signal?: AbortSignal): Promise<{ ok: boolean; deleted: boolean }> {
+    const res = await this.call<{ ok?: boolean; deleted?: boolean }>(
+      "DELETE",
+      `/v2/skills/${encodeSkillSlug(slug)}`,
+      { ok404: true, ...(signal ? { signal } : {}) },
+    );
+    return { ok: res?.ok ?? true, deleted: res?.deleted ?? false };
   }
 
   /** Speech synthesis (`POST /v2/speech` when v2 is configured). */

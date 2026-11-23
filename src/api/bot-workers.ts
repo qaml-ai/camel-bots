@@ -6,6 +6,7 @@ import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, type BuilderV2Tenant
 import { CamelRunError, DATA_POLICY } from "../app/camelrun.ts";
 import { mountDraft } from "./drafts.ts";
 import { guideDoc, leanWorkerInstructions, withoutTemplates, type PromptMode } from "./guides.ts";
+import { CODE_SKILL_SLUGS } from "./skills.ts";
 import { HEAL_BUCKET, HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
 export { WORKER_OUTPUT, WORKER_SECTIONS, guideSections };
@@ -83,6 +84,8 @@ export interface WorkersConfig {
   thinking?: NonNullable<DefinitionInput["thinkingLevel"]>;
   prompt?: PromptMode;
   templates?: boolean;
+  /** Attach CamelRun v2 First-Class Skills (`CODE_SKILL_SLUGS`) to v2 worker/heal agents (default `true`). */
+  useSkills?: boolean;
 }
 
 const CALL_MS = 10_000;
@@ -151,9 +154,14 @@ export class BotWorkers {
       };
       return (await this.config.agents.runtime.upsertDefinition(slug, body)).id;
     }
+    const useSkills = this.config.useSkills !== false;
+    const baseInstructions = workerInstructions(prompt, this.config.templates !== false);
+    const instructions = useSkills
+      ? `For exact SDK types (\`references/sdk.d.ts\`) and Discord, Pages, SQL, Voice, AI, and integration guides, use your attached \`<skills>\` via \`read_skill\` and \`search_skills\` (instead of \`read_guide\` / \`read_sdk_reference\`).\n\n${baseInstructions}`
+      : baseInstructions;
     await this.v2Call("PUT", `/definitions/${encodeURIComponent(slug)}`, {
       name: "camel-bot-worker",
-      instructions: workerInstructions(prompt, this.config.templates !== false),
+      instructions,
       ...DATA_POLICY,
       ...(model ? { model } : {}),
       spendLimitUsd: 0,
@@ -173,9 +181,11 @@ export class BotWorkers {
       await mountDraft(this.config.agents.runtime, session.id, { id: draft.id });
       return session.id;
     }
+    const useSkills = this.config.useSkills !== false;
     const made = await this.v2Call<{ id: string }>("PUT", `/agents/${encodeURIComponent(workerKey(this.config.publicUrl, bot))}`, {
       definition,
       repoId: draft.id,
+      ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       toolIdentity: { subject: owner, context: { builder: "worker", bot } },
     });
     return made.id;
@@ -191,9 +201,11 @@ export class BotWorkers {
       await mountDraft(this.config.agents.runtime, session.id, scratch);
       return session.id;
     }
+    const useSkills = this.config.useSkills !== false;
     const made = await this.v2Call<{ id: string }>("PUT", `/agents/${encodeURIComponent(healKey(this.config.publicUrl, bot))}`, {
       definition,
       repoId: scratch.id,
+      ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       toolIdentity: { subject: HEAL_SUBJECT, context: { builder: "worker", bot, heal: true } },
     });
     return made.id;

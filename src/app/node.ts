@@ -86,9 +86,10 @@ import { Auth, sealWith } from "../api/auth.ts";
 import { BotAuthorizations } from "../discord/authorizations.ts";
 import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
-import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, type BuilderLimits, type BuilderThinking } from "../api/builder.ts";
+import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, withMadeWithSwitch, type BuilderLimits, type BuilderThinking } from "../api/builder.ts";
 import { BUILDER_V2_RUNTIME, type BuilderV2Config, type BuilderV2Tenant } from "./builder-v2.ts";
 import type { PromptMode } from "../api/guides.ts";
+import { CAMEL_BOTS_SKILL_PREFIX, buildCamelBotSkills, syncCamelRunSkills } from "../api/skills.ts";
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer, type IssueReportsConfig } from "../api/issue-reports.ts";
 import { ContactEmails } from "../api/contact-email.ts";
@@ -187,6 +188,8 @@ export interface NodeConfig {
     builderWeb?: boolean;
     /** camel-builder's and its workers' use_template, and its prompt lines and guide (BUILDER_TEMPLATES): on unless false. */
     builderTemplates?: boolean;
+    /** Sync and attach CamelRun v2 First-Class Skills (CAMELRUN_SKILLS): on unless false. */
+    skills?: boolean;
     /**
      * The model every bot's AI uses (BOT_MODEL): ctx.ai and its agents, live and in previews. A bot can't choose one (its
      * `model` is ignored), and camel-builder isn't told which it is. camelRun's default without it.
@@ -561,6 +564,19 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
     ...(config.builderV2Tenant ? { v2: config.builderV2Tenant } : {}),
   };
+  // Idempotently sync camel-bots/* First-Class Skills to CamelRun v2 in the background (non-fatal on startup).
+  if (config.builderV2Tenant && config.camelRun.skills !== false) {
+    const skillsClient = new CamelRun(camelRunConfig);
+    const skillsCatalog = buildCamelBotSkills({
+      templates: config.camelRun.builderTemplates !== false,
+      ...(paidOn ? { transformBuilderChat: text => withMadeWithSwitch(text, true, "builder") } : {}),
+    });
+    void syncCamelRunSkills(skillsClient, {
+      prefix: CAMEL_BOTS_SKILL_PREFIX,
+      skills: skillsCatalog,
+      nonFatal: true,
+    }).catch(error => console.error(JSON.stringify({ type: "camelrun_skills_sync_failed", error: (error as Error).message })));
+  }
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
   // End-user credits keep every daily budget (src/app/credits.ts), configured in the background (startCredits).
@@ -951,6 +967,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       creators: creators.options.mode === "on",
       ...(config.camelRun.builderWeb === false ? { web: false } : {}),
       ...(config.camelRun.builderTemplates === false ? { templates: false } : {}),
+      ...(config.camelRun.skills === false ? { v2Skills: false } : {}),
       ...(twitch ? { twitch: true } : {}),
       ...(config.camelRun.builderLimits ? { limits: config.camelRun.builderLimits } : {}),
       ...(apps ? { apps } : {}),

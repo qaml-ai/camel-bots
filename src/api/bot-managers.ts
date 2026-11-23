@@ -9,6 +9,7 @@ import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
 import { mountDraft } from "./drafts.ts";
 import { guideDoc, withoutTemplates } from "./guides.ts";
+import { CODE_SKILL_SLUGS } from "./skills.ts";
 import type { BotWorkers, OperatorCall } from "./bot-workers.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
 import { botAccess } from "./sharing.ts";
@@ -49,6 +50,9 @@ export function managerAudience(tenant: string, publicUrl: string): string {
   return `urn:camelrun:${tenant}:${managerDefinitionKey(publicUrl)}`;
 }
 
+const MANAGER_V2_SKILLS_NOTE =
+  "For exact SDK types (`references/sdk.d.ts`) and Discord, Pages, SQL, Voice, AI, and integration guides, use your attached `<skills>` via `read_skill` and `search_skills` (instead of `read_guide` / `read_sdk_reference`).";
+
 const MANAGER_V2_PREAMBLE = [
   "Your bot's source repository (CamelFS) is mounted directly in your workspace.",
   "Use your built-in file tools (read_file, edit_file, write_file, delete_file, grep, list_files) with relative paths like `bot.ts`, `NOTES.md`, `lib/...`, and `ui/...` (never prefix with `/bot/`).",
@@ -66,7 +70,8 @@ export const MANAGER_INSTRUCTIONS = [
 
 export const managerInstructions = (templates = true) => templates ? MANAGER_INSTRUCTIONS : withoutTemplates(MANAGER_INSTRUCTIONS);
 
-export const managerV2Instructions = (templates = true) => `${MANAGER_V2_PREAMBLE}\n\n${managerInstructions(templates)}`;
+export const managerV2Instructions = (templates = true, useSkills = true) =>
+  `${useSkills ? `${MANAGER_V2_PREAMBLE} ${MANAGER_V2_SKILLS_NOTE}` : MANAGER_V2_PREAMBLE}\n\n${managerInstructions(templates)}`;
 
 /** What a manager agent answers each brief with: a worker's answer, and its objective. */
 export const MANAGER_OUTPUT = {
@@ -173,6 +178,8 @@ export interface ManagersConfig {
   sendNotice: (notice: ManagerNotice) => Promise<void>;
   model?: string;
   templates?: boolean;
+  /** Attach CamelRun v2 First-Class Skills (`CODE_SKILL_SLUGS`) to manager agents (default `true`). */
+  useSkills?: boolean;
   /** What a person hears when their camel-builder day is used up (Builder.dayUsed). */
   dayUsed?: () => string;
   /** Legacy worker hold check (always false once v1 workers are gone). */
@@ -272,9 +279,10 @@ export class BotManagers {
       return (await this.config.agents.runtime.upsertDefinition(slug, body as DefinitionInput)).id;
     }
     const toolsUrl = this.config.managerToolsUrl ?? new URL(BUILDER_V2_MANAGER_TOOLS_PATH, publicUrl).toString();
+    const useSkills = this.config.useSkills !== false;
     await this.v2Call("PUT", `/definitions/${encodeURIComponent(slug)}`, {
       name: "camel-bot-manager",
-      instructions: managerV2Instructions(this.config.templates !== false),
+      instructions: managerV2Instructions(this.config.templates !== false, useSkills),
       ...DATA_POLICY,
       ...(model ? { model } : {}),
       spendLimitUsd: 0,
@@ -308,9 +316,11 @@ export class BotManagers {
       this.definitionId(),
     ]);
     const key = managerKey(this.config.publicUrl, bot);
+    const useSkills = this.config.useSkills !== false;
     const made = await this.v2Call<{ id: string }>("PUT", `/agents/${encodeURIComponent(key)}`, {
       definition,
       repoId,
+      ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       toolIdentity: { subject: owner, context: { builder: "manager", bot } },
     });
     if (!made?.id) throw new Error("CamelRun v2 did not return a manager agent ID");

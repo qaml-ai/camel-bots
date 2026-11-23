@@ -7,6 +7,21 @@ import { BuilderReadUnavailable, readBuilder } from "./builder-read.ts";
 import { BUILDER_BUCKET, LocalCreditError, creditError, type EndUserCredits } from "./credits.ts";
 
 /** One isolated builder. Values come from the server's deployment secret. */
+export interface V2AgentUpsert {
+  definition?: string;
+  name?: string;
+  instructions?: string;
+  model?: string;
+  repoId?: string;
+  spendLimitUsd?: number;
+  builtins?: string[];
+  mcpServers?: Array<Record<string, unknown>>;
+  /** CamelRun v2 First-Class Skills attached to the agent (exact slugs or prefix globs like `camel-bots/*`). */
+  skills?: string[];
+  toolIdentity?: { subject: string; context?: Record<string, unknown> };
+  [key: string]: unknown;
+}
+
 export interface BuilderV2Tenant {
   tenantId: string;
   apiKey: string;
@@ -337,14 +352,14 @@ export class BuilderV2 {
   }
 
   /** Upsert a CamelRun v2 agent (`PUT /v2/agents/:key`) without creating a separate workspace repo (e.g. when binding an explicit `repoId` or syncing a definition). */
-  static async upsertAgent(tenant: BuilderV2Tenant, key: string, setup: Record<string, unknown>, fetcher = fetch): Promise<{ id: string; agentToken?: string; repoId?: string | null }> {
+  static async upsertAgent(tenant: BuilderV2Tenant, key: string, setup: V2AgentUpsert, fetcher = fetch): Promise<{ id: string; agentToken?: string; repoId?: string | null }> {
     const res = await builderRequest<{ id: string; agentToken?: string; repoId?: string | null }>(fetcher, tenant.apiKey, "PUT", "/agents/" + encodeURIComponent(key), setup);
     if (typeof res.id !== "string" || !res.id) throw new Error("Builder v2 did not return an agent ID");
     return res;
   }
 
   /** Provision by stable owner key and return its id + scoped agent token. The repository must be ready before the app admits the first turn. */
-  static async provisionWithToken(tenant: BuilderV2Tenant, key: string, setup: Record<string, unknown>, fetcher = fetch): Promise<{ id: string; agentToken?: string }> {
+  static async provisionWithToken(tenant: BuilderV2Tenant, key: string, setup: V2AgentUpsert, fetcher = fetch): Promise<{ id: string; agentToken?: string }> {
     const { id, agentToken } = await BuilderV2.upsertAgent(tenant, key, setup, fetcher);
     const { repoId } = await builderRequest<{ repoId?: string }>(fetcher, tenant.apiKey, "PUT", `/agents/${encodeURIComponent(id)}/repo`);
     if (!repoId) throw new Error("Builder v2 did not return a workspace repository");
@@ -352,7 +367,7 @@ export class BuilderV2 {
   }
 
   /** Provision by stable owner key. The repository must be ready before the app admits the first turn. */
-  static async provision(tenant: BuilderV2Tenant, key: string, setup: Record<string, unknown>, fetcher = fetch): Promise<string> {
+  static async provision(tenant: BuilderV2Tenant, key: string, setup: V2AgentUpsert, fetcher = fetch): Promise<string> {
     return (await BuilderV2.provisionWithToken(tenant, key, setup, fetcher)).id;
   }
 
