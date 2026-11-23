@@ -691,6 +691,16 @@ deeper. The code is web/src/pages/discord/bot/page/in-discord/.
   only the owner can save the secret).
 - **Settings.** The "Add to Discord in one screen" row keeps its form, with the same secret box, and says the secret
   also opens the dashboard in Discord. Turning it off asks first while Activities are set up.
+- **In camel-builder's chat (2026-11-23).** camel-builder sees each bot's `inDiscord` (open_bot in full, list_bots in
+  a line, list_apps per app: `inDiscordBrief` and `activityNext` in src/api/apps.ts) with the next step in the window's
+  words and its exact portal page. `request_activity_setup({ bot })` answers at once for Camel's app, a bot with no page,
+  an editor (only the owner sets it up) or an app already ready; otherwise it is a url input at the setup link above,
+  shown in the web chat as a card that opens this same window over the chat (web/src/pages/discord/chat/cards.tsx), and
+  in a DM as a "Set it up" link. The server answers it once the app is ready (Activities on, the Client Secret, and a
+  redirect or a sign-in: `Builder.activityReady`, from the app refresh, the secret's save and the first sign-in);
+  closing the window first answers it as closed. Two lines in docs/builder.md give the order (a page, then this tool,
+  then `<Page activity>` and an Open button by `work_on_bot`). Telling a presser that an unverified own app won't open
+  in a server of 25 or more was left out: Discord documents neither the limit nor a reliable "verified" flag.
 
 `bot.app.activity` is `{ on, redirect, clientSecret, seen }` (src/api/apps.ts `activityChecklist`). `redirect` comes
 from the app's last known OAuth2 redirects: `ours` means the install callback is there, `other` means another redirect

@@ -531,7 +531,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     const release = compilePages({ [path]: source }, {}).pages;
     await db.query("update bot_versions set pages = $2 where bot = any($1)", [[bot, tally], JSON.stringify(release)]);
     assert.equal((await setup(bot)).value.inDiscord.opens, true);
-    assert.equal(await summary(tally), "opens");
+    assert.equal(await summary(tally), "opens: members press the App Launcher, then pick it");
     assert.equal((await call("open_bot", { bot: tally })).value.inDiscord.firstPage, "scores (marked <Page activity>)");
     for (const via of ["settings", "request"]) {
       assert.equal((await api(ana, "DELETE", `/api/apps/${own.id}/client-secret`)).status, 200);

@@ -6,7 +6,6 @@
 // that marks a page and fail on the setup's bot left as it is.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import {
   SCOREBOARD_FILES, ROLLER_FILES, activitySetupTasks, appState, draftSaver, entryPoint, gradeStepLinks, linksOf, sharedAppAnswer, toolCallsOf,
   type BuildRecord, type Check, type Setup, type SetupEnv,
