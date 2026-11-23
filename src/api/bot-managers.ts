@@ -3,12 +3,12 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Agents, DefinitionInput } from "@camelai/run";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { BUILDER_BUCKET, type EndUserCredits } from "../app/credits.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, v2RecordFromRun, type BuilderV2Tenant, type V2Run } from "../app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, V2_COMPACT_THRESHOLD_TOKENS, v2RecordFromRun, type BuilderV2Tenant, type V2Run } from "../app/builder-v2.ts";
 import { CamelRunError, DATA_POLICY, type RequestRecord } from "../app/camelrun.ts";
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
 import { mountDraft } from "./drafts.ts";
-import { guideDoc, withoutTemplates } from "./guides.ts";
+import { guideDoc, leanManagerV2Core, withoutTemplates } from "./guides.ts";
 import { CODE_SKILL_SLUGS } from "./skills.ts";
 import type { BotWorkers, OperatorCall } from "./bot-workers.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
@@ -51,11 +51,11 @@ export function managerAudience(tenant: string, publicUrl: string): string {
 }
 
 const MANAGER_V2_SKILLS_NOTE =
-  "For exact SDK types (`references/sdk.d.ts`) and Discord, Pages, SQL, Voice, AI, and integration guides, use your attached `<skills>` via `read_skill` and `search_skills` (instead of `read_guide` / `read_sdk_reference`).";
+  "For exact SDK types (`references/sdk.d.ts`) and Discord, Pages, SQL, Voice, AI, and integration guides, use your attached `<skills>` via `read_skill` and `search_skills`.";
 
 const MANAGER_V2_PREAMBLE = [
   "Your bot's source repository (CamelFS) is mounted directly in your workspace.",
-  "Use your built-in file tools (read_file, edit_file, write_file, delete_file, grep, list_files) with relative paths like `bot.ts`, `NOTES.md`, `lib/...`, and `ui/...` (never prefix with `/bot/`).",
+  "Use your built-in file tools (`read_file`, `edit_file`, `write_file`, `delete_file`, `grep`, `list_files`) with relative paths like `bot.ts`, `NOTES.md`, `lib/...`, and `ui/...` (never prefix with `/bot/`). On large files, pass `offset` and `limit` to `read_file`.",
   "Every edit commits directly to the bot's repository HEAD. `check`, `preview`, `preview_ui`, `preview_data`, and `save` all operate directly on HEAD.",
   "Run `check` (or `save` to validate and record HEAD) and `preview` before finishing a brief, and return the structured JSON answer.",
 ].join(" ");
@@ -70,8 +70,15 @@ export const MANAGER_INSTRUCTIONS = [
 
 export const managerInstructions = (templates = true) => templates ? MANAGER_INSTRUCTIONS : withoutTemplates(MANAGER_INSTRUCTIONS);
 
+/**
+ * Manager instructions for CamelRun v2: when `useSkills` is true, use only the lean core
+ * (`docs/bot-manager.md` + essential safety/workflow rules from `docs/builder-lean.md`) since all 12 code
+ * skills (`CODE_SKILL_SLUGS`) are attached directly; when `useSkills` is false, keep the full legacy guide.
+ */
 export const managerV2Instructions = (templates = true, useSkills = true) =>
-  `${useSkills ? `${MANAGER_V2_PREAMBLE} ${MANAGER_V2_SKILLS_NOTE}` : MANAGER_V2_PREAMBLE}\n\n${managerInstructions(templates)}`;
+  useSkills
+    ? `${MANAGER_V2_PREAMBLE} ${MANAGER_V2_SKILLS_NOTE}\n\n${leanManagerV2Core(templates)}`
+    : `${MANAGER_V2_PREAMBLE}\n\n${managerInstructions(templates)}`;
 
 /** What a manager agent answers each brief with: a worker's answer, and its objective. */
 export const MANAGER_OUTPUT = {
@@ -320,6 +327,7 @@ export class BotManagers {
     const made = await this.v2Call<{ id: string }>("PUT", `/agents/${encodeURIComponent(key)}`, {
       definition,
       repoId,
+      compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
       ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       toolIdentity: { subject: owner, context: { builder: "manager", bot } },
     });

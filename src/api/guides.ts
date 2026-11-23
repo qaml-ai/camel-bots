@@ -193,6 +193,64 @@ export const leanWorkerInstructions = (templates = true) =>
   withTemplates(`${DOCS.worker.trimEnd()}\n\n${leanSection("Working on code")}\n\n${leanSection("Guides")}\n\n${guideIndex("worker", templates)}\n`, templates);
 export const LEAN_WORKER_INSTRUCTIONS = leanWorkerInstructions();
 
+/**
+ * Lean `camel-builder` v2 core prompt when CamelRun v2 First-Class Skills are enabled:
+ * uses `docs/builder-lean.md`'s identity and `## The person` rules, strips the legacy `/bot` direct-editing,
+ * `## Working on code`, and `## Guides` (`read_guide` / `read_sdk_reference`) sections since CamelRun injects
+ * `<skills>` automatically.
+ */
+export function leanBuilderV2Core(templates = true): string {
+  const core = DOCS.lean
+    .replace(/## Delegating code[\s\S]*$/, "")
+    .replace(
+      "Before saying it can't be done: `read_sdk_reference` and the `limits` guide.",
+      "Before saying it can't be done: check your `<skills>` (`read_skill` / `search_skills`, including `camel-bots/drafts-templates`).",
+    )
+    .replace("(`limits` guide)", "(`camel-bots/drafts-templates` skill)")
+    .trimEnd();
+  return withTemplates(`${core}\n`, templates);
+}
+
+/** Essential hard safety and workflow rules from `docs/builder-lean.md`'s `## Working on code`, adapted for v2 workspace agents. */
+export function leanV2CodeRules(templates = true): string {
+  const { bullets } = bulletsOf(leanSections.get("Working on code") ?? "");
+  const kept = bullets.filter(bullet =>
+    !bullet.startsWith("- The bot's draft is at `/bot`")
+    && !bullet.startsWith("- Call your tools directly, by their names"),
+  );
+  kept.push("- Use `read_file` with `offset` and `limit` on large files to avoid reading unnecessary lines.");
+  return withTemplates(`## Working on code\n\n${kept.join("\n")}\n`, templates);
+}
+
+/**
+ * Lean `bot-manager` v2 core prompt when CamelRun v2 First-Class Skills are enabled:
+ * `docs/bot-manager.md` (adapted for workspace-relative CamelFS paths, without the legacy footer)
+ * plus the essential hard safety/workflow rules from `docs/builder-lean.md`'s `## Working on code`.
+ */
+export function leanManagerV2Core(templates = true): string {
+  const base = guideDoc("bot-manager.md")
+    .replace(/\n*The rest is camel-builder's own guide[\s\S]*$/, "")
+    .replaceAll("with its draft at `/bot`", "in its CamelFS workspace")
+    .replaceAll("Reread `/bot/NOTES.md`", "Reread `NOTES.md`")
+    .replaceAll("Your bot is always open at `/bot`", "Your bot's repository is mounted at the workspace root")
+    .trimEnd();
+  return withTemplates(`${base}\n\n${leanV2CodeRules(templates)}`, templates);
+}
+
+/**
+ * Lean v2 `bot-worker` core prompt when CamelRun v2 First-Class Skills are enabled:
+ * `docs/bot-worker.md`'s role and `## Your task` plus the essential hard safety/workflow rules.
+ */
+export function leanWorkerV2Core(templates = true): string {
+  const base = DOCS.worker
+    .replace(/\n*The rest is camel-builder's own guide[\s\S]*$/, "")
+    .replaceAll("whose draft is at `/bot`", "in its CamelFS workspace")
+    .replaceAll("Read `/bot/NOTES.md`", "Read `NOTES.md`")
+    .replaceAll("Your bot is always open at `/bot`", "Your bot's repository is mounted at the workspace root")
+    .trimEnd();
+  return withTemplates(`${base}\n\n${leanV2CodeRules(templates)}`, templates);
+}
+
 function withTemplates(text: string, templates: boolean) {
   return templates ? text : withoutTemplates(text);
 }

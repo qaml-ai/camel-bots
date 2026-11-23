@@ -6,6 +6,9 @@ import { AGENT_FILE_PATH, CamelRunError, type EventFrame, type RequestRecord } f
 import { BuilderReadUnavailable, readBuilder } from "./builder-read.ts";
 import { BUILDER_BUCKET, LocalCreditError, creditError, type EndUserCredits } from "./credits.ts";
 
+/** Default per-agent compaction threshold in input tokens for CamelRun v2 builder/manager/worker agents. */
+export const V2_COMPACT_THRESHOLD_TOKENS = 36_000;
+
 /** One isolated builder. Values come from the server's deployment secret. */
 export interface V2AgentUpsert {
   definition?: string;
@@ -14,6 +17,8 @@ export interface V2AgentUpsert {
   model?: string;
   repoId?: string;
   spendLimitUsd?: number;
+  /** Optional per-agent compaction threshold in input tokens (CamelRun v2). */
+  compactThresholdTokens?: number;
   builtins?: string[];
   mcpServers?: Array<Record<string, unknown>>;
   /** CamelRun v2 First-Class Skills attached to the agent (exact slugs or prefix globs like `camel-bots/*`). */

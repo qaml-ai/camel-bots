@@ -5,89 +5,45 @@ Sections here are guide text no prompt includes; src/api/guides.ts says which to
 ## Messages
 <!-- index: messages: before writing or changing a `message` handler -->
 
-- A bot hears ordinary messages only with a `message` handler; slash commands, buttons and forms come without one.
-- In its channels (and their threads) it gets **every** message, not just those for it. A bot that should answer only
-  when addressed sets `messageEvents: "addressed"`: only those come (`mentionsBot`: its mention, name or prefix, a
-  reply to it, a DM), and the rest cost nothing. Answering everything (a filter, a counter, XP, a chat bot for the
-  whole channel) is the exception: say why in `NOTES.md`; one that answers skips `event.message.forOtherBot`.
-- Other bots' messages (and webhooks') arrive only with `hearBots: true` in the manifest (`"camel"`: camel bots'
-  only), with `event.message.fromBot` set (`camelBot`, the camel bot's id; `depth`); never the bot's own. Use it for
-  bots that work together (a game master and a dice bot) or react to another app's posts; skip what it shouldn't
-  answer (`if (event.message.fromBot && !event.message.mentionsBot) return;`). Camel stops loops itself: no bot's
-  message of depth 3 or more is delivered (a person, A, B, A: B doesn't hear A's last), and past 20 bots' messages a
-  minute in a channel or 6 from one bot to another, bots' messages there pause 5 minutes (a line in the bot's logs).
-  Each is an event on the bot's budget. Preview: `kind: "message", content: "hello", as: "pip"` (another camel bot;
-  `depth`); outcome `not_delivered` if live wouldn't deliver it.
-- A voice message's `content` is "" with one `voice` attachment.
-- **DMs with the camel app** (one chat: camel-builder and every camel bot): people's DMs reach a bot only with
-  `dmChat: true` (needs a message handler). They talk to one at a time, camel-builder until they press **Talk to
-  mochi** on its newest DM message or **Chat in DMs** on its server message; a reply to its message reaches it
-  once. A DM camel holds to ask who it's for arrives later than written. Set it for one-to-one chat, not reminders.
-  Each DM message starts with `-# mochi` (no dmChat: `· can't read replies`): content cut to fit with "…", a layout has
-  one component less; camel's button takes a row (use 4). Bots that answered DMs in the 30 days before dmChat came
-  have it on until set. Own app: none of this.
-- On an own app without Message Content, a preview message not mentioning the bot arrives blank.
-- **All channels**: every channel and thread its app can view in a server, voice channels' text chat and channels
-  made later too; ones its role can't view stay unheard. It reads every message there (AI on them costs its budget),
-  so it answers only what it must (`messageEvents`, `forOtherBot`). **An own-app bot starts in
-  All channels in each server that adds its app** (its invite link) unless it has channels there, so it works there
-  with no setup; channels picked there replace that. Else only when the person asks (a moderation bot, a logger;
-  Manage Server): own app, `add_all_channels` (they approve a card); camel app, `request_install` with `allChannels`;
-  or the bot's page, or `/camel add bot:<name> all_channels:True`. It replaces the bot's channels there; channels
-  added later change nothing. Back to some channels: `uninstall` with `channel` "all" (it leaves the server, an own
-  app's until its app is added again), then add the channels.
-- In `preview`, a message is one in its channel, addressing the bot when it starts with its name ("mochi, roll") or
-  `replyTo` one of its messages. Preview one not for it too, and see it stay quiet.
+- Ordinary messages require a `message` handler; commands, buttons, and forms do not.
+- In its channels/threads a bot gets every message. A bot answering only when addressed sets `messageEvents: "addressed"`: only those come (`mentionsBot`: mention, name/prefix, reply, or DM); others cost nothing. Whole-channel handlers (filter, counter, XP) are exceptions: note why in `NOTES.md`, and skip `if (event.message.forOtherBot) return;`.
+- Other bots/webhooks require `hearBots: true` (`"camel"` for camel bots only), setting `event.message.fromBot` (`camelBot`, `depth`), never self. Loop guard: depth >= 3 dropped; > 20 bot msgs/min/channel or > 6 bot-to-bot pauses 5m. Preview: `{ kind: "message", content: "hello", as: "pip", depth }` (`not_delivered` if blocked).
+- Voice messages: `content: ""` + one `voice` attachment.
+- **DMs (camel app)**: need `dmChat: true` (+ `message` handler; for 1:1 chat, not reminders). Users switch via **Talk to mochi**, **Chat in DMs**, or replying once. Prefixed `-# mochi` (`· can't read replies` without `dmChat`), 1 fewer layout component, max 4 rows. Own app: unaffected.
+- Own app without Message Content: unaddressed preview messages arrive blank.
+- **All channels**: every viewable channel/thread (own-app default until channels picked). Enable only when asked (Manage Server): own app `add_all_channels`; camel app `request_install` (`allChannels`) or `/camel add bot:<name> all_channels:True`. Revert via `uninstall` (`channel: "all"`), then add channels.
+- Preview both an addressed message ("mochi, roll" or `replyTo`) and an unaddressed one.
 
 ## Messages and mentions
 
-`ctx.reply`, `ctx.discord.send` and `ctx.discord.edit` take a string, content with embeds/components, or a layout.
-Select role pings with `pingRoles: [roleId]` and `<@&roleId>` in the content or layout text:
+`ctx.reply`, `ctx.discord.send`, and `ctx.discord.edit` take a string, content/embeds/components, or a layout. Role pings use `pingRoles: [roleId]` + `<@&roleId>`:
 
 ```ts
 await ctx.discord.send(channel, { content: `<@&${roleId}> An alert needs your attention.`, pingRoles: [roleId] });
 ```
 
-No capability needed; at most 10 role ids (duplicates dropped; invalid values fail). Only listed roles ping (Discord
-still checks `mentionable` and permissions; personas keep only mentionable roles and drop pings if roles can't be read;
-@everyone is excluded). DMs never ping roles; edits accept `pingRoles` without re-pinging.
-`mentionRoles: true` keeps bot-wide role pings on app messages; @everyone/@here need `mentionEveryone: true` (3/channel/hour; never personas).
-`ctx.discord.getRole(guild, role)` returns `{ id, name, mentionable }` or null (`undefined` guild: event's or only server); `listRoles` needs `roles` or `moderation`.
+No capability needed; max 10 role ids (deduped; invalid fails; no `@everyone`/DMs; edits don't re-ping; personas keep only mentionable roles). `mentionRoles: true`: bot-wide role pings; `mentionEveryone: true`: `@everyone`/`@here` (3/ch/hr; never personas). `getRole(guild, role)` returns `{ id, name, mentionable } | null`; `listRoles` needs `roles` or `moderation`.
 
 ## Owner DMs
 
-`ctx.discord.dm(user, message, options?)` needs `messages`, except a Chat in DMs click or a server owner (pass `{ guild }`
-from timers; 1/10m cooldown per bot and owner across restarts). Ordinary DM limits still apply.
+`ctx.discord.dm(user, message, options?)` needs `messages`, except a Chat in DMs click or a server owner (pass `{ guild }` from timers; 1/10m cooldown per bot and owner across restarts). Ordinary DM limits still apply.
 
 ## Previews
 <!-- index: drafts: open_bot, check, save, preview kinds/options, preview_data, logs, versions -->
 
-Send only fields for the event you are testing. A preview runs the handler and records its actions; it does not
-open a Discord screen. Read the bot's manifest and previous preview actions for names and ids.
+Send only fields for the tested event; read manifest/prior actions for names and ids.
 
-- Message: `{kind: "message", content: "hello"}`. A message not for the bot still needs ordinary text, not an empty
-  string. A file-only message needs `attachments`. Another bot: `as: "pip"`, only with `kind: "message"` and hearBots.
-- Command: `{kind: "command", command: "settings", options: {role: "Moderator"}}`. Use the manifest name without `/`.
-  Omit `as` to run as the owner; Alex and Sam have no permissions, so use them only for member paths or permission checks.
-- Button/select: `{kind: "interaction", customId: "ticket:open", messageId: "<id from actions>"}`; selects also need
-  `values`. Copy the customId and message id from the previous actions. Omit `fields`, `selected`, `checked`, `modal`.
-- Command form: `{kind: "interaction", customId: "apply", fields: {reason: "test"}}`. Submit required text values in
-  `fields`, select arrays in `selected`, booleans in `checked`, using the manifest's field ids. Never send empty maps
-  to see a form open. A button's form also needs `modal` (manifest name), and its button's customId and messageId.
-- Test-server names: people `you`, `alex`, `sam`; roles `Moderator`, `Member`, or roles the bot made; channels `try`,
-  `general`. Use these names or Discord ids in options/selects, never invented roles like Staff.
-- Schedule: use a name listed by `preview_transcript`; first run the code that sets a dynamic alarm. An alarm fires
-  once, so set it again before testing it again. Say when you fired one by hand.
-- A refusal says which input is missing: correct it before trying again; never repeat the same invalid call.
+- Message: `{ kind: "message", content: "hello" }` (non-empty text, or `attachments`; `as: "pip"` only with `hearBots`).
+- Command: `{ kind: "command", command: "settings", options: { role: "Moderator" } }` (no `/`; omit `as` for owner, `alex`/`sam` for member paths).
+- Button/select: `{ kind: "interaction", customId: "ticket:open", messageId: "<id>" }` (+ `values` for selects; omit form maps).
+- Form: `{ kind: "interaction", customId: "apply", fields: { reason: "test" } }` (`fields`/`selected`/`checked` by manifest field ids; button forms add `modal` + `messageId`). Never send empty maps to open a form.
+- Test-server defaults: people `you`/`alex`/`sam`; roles `Moderator`/`Member`; channels `try`/`general` (never invent roles like Staff).
+- Schedule: name from `preview_transcript`; alarms fire once (re-set before re-testing). Fix missing inputs on refusal; never repeat invalid calls.
 
 ## Deciding with ctx.decide: moderation, classifying, routing
 <!-- index: ai: before using ctx.ai, .decide, .transcribe, .images or .fetch -->
 
-Any decision with a typed answer (moderate, classify, route, triage, score) is `ctx.decide`, not `ctx.ai`: about 0.3 s,
-a fraction of a cent, calibrated probabilities instead of free text a model can make up. Ask all of a message's
-questions in one call and act on thresholds; use `ctx.ai` only when someone needs an explanation written.
-
-The shapes exactly (types `Questions`, `DecisionAnswer`, `DecisionResult` in `read_sdk_reference`):
+Use `ctx.decide` (not `ctx.ai`) for typed decisions (moderate, classify, route, triage, score): ~0.3s, cheap, calibrated probabilities. Batch all questions in one call; reserve `ctx.ai` for prose.
 
 ```ts
 // One state: up to 32 questions by id. A state is text or JSON, 64,000 characters at most.
@@ -105,526 +61,221 @@ ctx.decide({ items: [{ state: "first", questions: RULES }, { state: "second", qu
 // → { results: [{ answers: { … as above } }, { error: { message: "…" } }] }
 ```
 
-- A moderation bot is `ctx.decide` on each message with one `noul` question per rule (toxic, spam, scam links) and
-  `messages: true` in its manifest: delete above a threshold, and post to a mod-log channel for the middle.
+- A moderation bot is `ctx.decide` on each message with one `noul` question per rule (toxic, spam, scam links) and `messages: true` in its manifest: delete above a threshold, and post to a mod-log channel for the middle.
 - A moderation bot starts from the `moderation` template (`use_template`), and changes its rules to fit.
-- Thresholds (delete above 0.9, flag 0.5 to 0.9) are a start: a preview's logs show each answer's probabilities
-  (`camel: ctx.decide …`), so try clean and bad messages and tune them; make them a setting when the person asks.
-- `{ items }` is for a backlog (`fetchMessages`): check each result's `error` before its `answers`.
-- `choice` routes (a ticket's team, a question's topic); `score` rates (urgency, quality). `ctx.decide` uses its own
-  daily allowance first ($0.25 per bot per UTC day by default), then the bot's AI budget. Previews use camel-builder's budget.
-  When today's AI budget is used up, errors from `ctx.ai`, `ctx.decide`, `ctx.transcribe`, `ctx.images.generate`
-  and `ctx.agent().send` have `error.limit === "day"`. Agent events keep `error.code === "budget"`;
-  `error.limit` distinguishes `"day"` from the turn's own `"turn"` limit. With a partial answer,
-  `stopped === "budget"` has the same distinction in `stoppedBy`. Older platforms may omit these fields.
-- Cards, banners, charts: use `ctx.images.renderSvg(svg, { width?, height?, background?, name? })` (or `encodePng({ width, height, rgba, name? })`) — fast, free PNGs, not JS PNG encoders or `generate`. Inline images as `data:image/png;base64,...` (no external URLs/DOCTYPE; max 256 KiB, 2048px, 16/event).
+- Thresholds (delete above 0.9, flag 0.5 to 0.9): tune from preview logs (`camel: ctx.decide …`). For `{ items }` backlogs, check `result.error` before `result.answers`.
+- Allowance: $0.25/bot/UTC day first, then bot AI budget (previews use builder budget). Exhaustion sets `error.limit === "day"` (agents: `error.code === "budget"`, `error.limit: "day" | "turn"`, or `stopped === "budget"` + `stoppedBy`).
+- Cards/banners/charts: `ctx.images.renderSvg(svg, { width?, height?, background?, name? })` or `encodePng({ width, height, rgba, name? })` (free PNGs, no JS encoders; inline `data:image/png;base64,...`, no external URLs/DOCTYPE; max 256 KiB, 2048px, 16/event).
 
 ## Limits
 <!-- index: limits: before saying it can't: camel-bots and Discord limits, API keys -->
 
-Before telling someone a bot can't do something, check `read_sdk_reference`: what bots can do grows every week. Discord
-lets bots do nearly anything a moderator can, so most gaps are camel-bots', not Discord's: say "camel-bots can't do that
-yet", offer the nearest thing it can, and send `report_issue` (feedback) when they want it. Never say Discord forbids it.
+Check the SDK before refusing. Most gaps are camel-bots', not Discord's: say "camel-bots can't do that yet", offer the closest alternative, and offer `report_issue` (feedback) if asked again. Never blame Discord.
 
-camel-bots' own limits (Discord allows these):
-- No YouTube, Spotify or SoundCloud in voice (pages, not audio files; no DRM workarounds). A bot plays MP3, Ogg Opus
-  or WAV files and links the owner has rights to (`playAudio`, `read_guide` voice), says set words, and talks with
-  people as a voice character (`speak`).
-- No emojis or stickers to make; no presence from code (the camel app's status is shared; an own app's is
-  `update_app_profile`'s: no rotating status). User installs only on own apps (`userInstall`, answering only), no web
-  dashboards. A file's link lasts about a day: keep what matters as text.
-- `listMembers` and member joins need `members: true`, which the camel app has only while Discord allows: count with
-  `getServer` instead.
+camel-bots limits (Discord allows):
+- No YouTube/Spotify/SoundCloud voice streaming (no DRM workarounds). Offer `/play` for owner-licensed MP3/Ogg Opus/WAV files or links (`playAudio`), or a SQL link queue.
+- No creating custom emojis/stickers from scratch; no runtime rotating presence (`update_app_profile` for static own-app status). `userInstall` needs an own app (reply-only). File URLs expire (~1d). `listMembers`/joins need `members: true` (use `getServer` for counts).
 
-Asked for one of these, answer once, in two lines: camel-bots can't do it yet, and the nearest thing it can, built if
-they want it. Asked again, don't explain again: offer `report_issue` (feedback) so the team counts it.
-- Music from YouTube or Spotify: a `/play` that plays audio files they upload or link (`playAudio`), or posts the
-  song's link with buttons and a queue kept in `ctx.sql`.
-
-Discord's own (say so): 25 options a command and 25 choices an option; 2,000 characters a message; 5 rows of components;
-bulk deletes only of messages under 14 days old; no action on the server's owner or anyone whose role is above the bot's;
-a DM fails when the member turned DMs off.
+Discord limits: 25 options/command, 25 choices/option, 2,000 chars/msg, 5 rows; bulk delete < 14d; cannot act on server owner or >= bot role; DMs fail if closed.
 
 Camel's app only: DMs to the owner, the server owner (once per 10 minutes) and people who used the bot in 7 days;
 20 an hour, 100 a day, no server invites; 10 kicks or bans an hour, 30 a day. Own apps: none.
 
-Often wrongly refused, but possible: deleting anyone's messages and purges (`messages: true`), a
-button opening a form (`modal`), reaction roles, nicknames and timeouts, member counts, boosts and the server's info
-(`getServer`), member lists and joins (`members: true`), avatars (`user.avatar`), invite tracking (`invites`), the audit
-log and anti-nuke (`audit`), voice joins and leaves (`voice`), categories and voice channels, up to 100 commands in
-groups, private channels and threads (tickets), reading history, a bot's own name, picture and banner in its servers
-(`set_bot_profile`) and an own app's (`set_app_pictures`), re-posting a member's video or file (`ctx.fetch` its `url`, 20
-MiB), reading a file's bytes and a picture's size (`ctx.files`).
+Possible (do not refuse): delete/purge (`messages: true`), modals, reaction roles, nicknames/timeouts, `getServer`, `listMembers`/`members`, avatars, `invites`, `audit`/anti-nuke, `voice` events, categories/voice channels, 100 grouped commands, ticket channels/threads, `history`, bot/app profiles, reposting <= 20 MiB (`ctx.fetch`), and `ctx.files`.
 
 ## Server, voice, boosts, invites and the audit log
 <!-- index: moderation: before kicks, bans, timeouts, roles, reactions, members, purges, boosts, invites, audit log -->
 
-`ctx.discord.botRole(guild?)` gives the app's highest role as `{ id, name, position }`, or null for only @everyone.
-It needs `roles` or `moderation` and uses the same read budget as `listRoles`. Shared-app bots are one Discord user.
-Compare with `listRoles` and `fetchMember` before moderating. On Camel's app, DMs and kicks are capped (`read_guide` limits).
-
-- `ctx.discord.getServer(g?)`: name, icon, owner, `members`, `online`, `boosts`, `level`; needs nothing.
-  `listMembers(g?, { limit: 1000, after })` pages members: `members: true` (Server Members; it throws without it).
-- `members: true` needs no `member` handler (it unlocks `listMembers` too).
-- `listChannels(g?)`; `memberPermissions(g, user, ch?)` (all for admins); `leaveServer(g)`; `moveMember(g, user,
-  voiceCh | null)` with `moveMembers: true`.
-- `voice: true` and a `voice` handler: `event.action` join, leave or move, `event.channel` (null on a leave),
-  `event.from`. For voice time, a join for someone already in voice is nothing new (it can repeat after a restart).
-- `boosts: true` and a `boost` handler, from Discord's boost message (the server's system channel must post them):
-  `event.boost.count`, `event.boost.level`; `ctx.reply` answers that message. Discord sends no boost removals.
-- `invites: true` (Manage Server): `listInvites(g?)` gives code, inviter, uses. Who invited a joiner (`members`): list
-  the invites on the join and compare uses with what you stored; the one that went up.
-- `audit: true` (View Audit Log): an `audit` handler (`event.entry.action`: channelDelete, roleDelete, ban, kick,
-  webhookCreate, …; `entry.user` who did it, `entry.target` what) and `fetchAuditLog(g?, { action, user, limit })`.
-  Anti-nuke: count deletes and bans per `entry.user` in a minute, then act (`moderation`, `roles`). camel bots' own
-  actions show the camel app as the user.
-- `createChannel({ type: "category" | "voice" | "stage" | "announcement" | "forum" })` (text by default; `category: id`
-  puts it under one).
-- Previews: kinds `voice` (`action` join, leave or move), `boost` and `audit` (`auditAction`; `as`: who).
+- `botRole(guild?)` -> `{ id, name, position } | null` (`roles`/`moderation`; compare vs `listRoles`/`fetchMember`).
+- `getServer(g?)`: name, icon, owner, `members`, `online`, `boosts`, `level` (no flag). `listMembers(g?, { limit: 1000, after })` needs `members: true` (no `member` handler needed).
+- `listChannels(g?)`, `memberPermissions(g, user, ch?)`, `leaveServer(g)`, `moveMember(g, user, voiceCh | null)` (`moveMembers: true`).
+- `voice: true` + `voice`: `action` (`join`/`leave`/`move`), `channel`, `from` (dedupe joins on restarts).
+- `boosts: true` + `boost`: `event.boost.count`, `level` (needs system boost messages; no unboost).
+- `invites: true` (Manage Server): `listInvites(g?)` (`code`, `inviter`, `uses`; diff on join).
+- `audit: true` (View Audit Log): `audit` (`entry.action`, `user`, `target`) + `fetchAuditLog(g?, { action, user, limit })`. Anti-nuke: count deletes/bans per `entry.user`/min, act with `moderation`/`roles`.
+- `createChannel({ type: "category" | "voice" | "stage" | "announcement" | "forum", category? })`. Previews: `voice`, `boost`, `audit`.
 
 ## Adding people to servers
 <!-- index: join-servers: before adding consenting people to servers: authorize links, join buttons; own apps only -->
 
-- A bot under its own app can add people to its servers once they allow it (`joinServers: true`): a "join our
-  server" button, a verification gate that adds the verified to a second server, a hub that adds members to a
-  partner server. Never on the camel app: offer an own app (`request_bot_token`).
-- It needs the app's client secret and camel's redirect, as one-screen Add to Discord does (`request_client_secret`;
-  the redirect the card names). Without them `authorizeLink` throws saying which is missing.
-- `const { url } = await ctx.discord.authorizeLink({ data: guild })` gives a link to Discord's screen (30 minutes):
-  send it in a link button (`url`); a `userInstall` command may send it anywhere. When they allow it, the bot's `authorized` handler runs with `event.user` and
-  `event.data`; no `ctx.reply` there: DM them or post in one of its channels.
-- `await ctx.discord.addToServer(guild, userId, { roles })` adds them (`added` false: they were in already), only to a
-  server the bot is in, and only someone who authorized this bot. 10 a minute; past 50 in 10 minutes camel stops it
-  for 30 minutes (its limit against pulling people in en masse). Their authorization lasts while they use it (30 days
-  unused, it goes): when it throws that they removed it or never gave it, send a new link.
-- Only people who chose to, into servers they were told about: the button says which server. Never mass-add a member
-  list, never re-add people who left. Preview: kind `authorized` (`content`: the data, `as`: who); addToServer is
-  recorded there, never done.
+- Own apps only (`joinServers: true` + client secret/redirect via `request_client_secret`; offer `request_bot_token` on camel app).
+- `const { url } = await ctx.discord.authorizeLink({ data: guild })` (30m expiry): send as link button (`url`); works in `userInstall`. Approval runs `authorized` (`event.user`, `event.data`; no `ctx.reply`, use DM/channel send).
+- `addToServer(guild, userId, { roles })` (`added: false` if present). Limits: 10/m; > 50/10m pauses 30m; expires 30d unused or on revoke. Consent only—name target server; never mass-add/re-add leavers. Preview: `{ kind: "authorized", content, as }`.
 
 ## Roblox
 <!-- index: roblox: Roblox verification, ranks, groups, games, ER:LC -->
 
-- Roblox bots (verification, group ranks, roleplay departments, game stats) use `ctx.roblox`, never `ctx.fetch` to
-  roblox.com or a proxy (roproxy): every bot shares camel's addresses and Roblox limits each, so hand-made calls fail
-  when busy. ctx.roblox caches and waits out the limit; a read that still can't throws "try again in N s": say so.
-- Reads (ids are numbers, null when none): `user(id | "username")` (`name`, `displayName`, `description`, `created`,
-  `banned`), `users(ids)` (100 at once), `avatar(id, { type: "headshot" | "bust" | "full", size })` (a PNG URL for a
-  thumbnail), `groups(id)` (each `{ group, role: { name, rank } }`), `rank(id, groupId)` (their role or null),
-  `group(id)` (with `roles`), `game(universeId)` or `game(placeId, { place: true })` (`playing`, `visits`).
-- Verify with camel's link page, never a code the bot checks itself: `const link = await ctx.roblox.linked(event.user)`
-  is the Roblox account they linked (`id`, `name`, `displayName`), or null. When null, reply (ephemeral) with a link
-  button to `await ctx.roblox.linkUrl()` ("Link Roblox") and a "Done" button that checks again. They sign in with
-  Discord and Roblox there once, for every camel bot, and can unlink there. Then give the verified role, set the
-  nickname (`moderation`), or sync group ranks to roles. Previews: everyone is linked to Roblox's account (id 1).
-- `linked` answers for the event's person or members of the bot's servers. A rank sync (a schedule) pages members
-  (`members: true`, `listMembers`), reads `linked` and `rank` for each, and changes roles only when they differ.
-- Rank changes in a group: `robloxRanks: true` and `await ctx.roblox.setRank(groupId, robloxUserId, "Officer" | 100,
-  { reason })` (`guild` when the event has none). The group's owner makes an Open Cloud API key at create.roblox.com
-  (Creations, the group, Open Cloud, API keys: group:write, for that group) and adds it as the bot's secret
-  ROBLOX_API_KEY (another name: `{ secret: "NAME" }`). Ask them for it (`request_bot_secret`); never in chat. It
-  can't give rank 0 or 255, or roles above the key owner's. 120 a minute; past 60 in 10 minutes camel stops it for 30
-  minutes. `changed` false: they had it. Promote only on a staff command (`requires`) or a rule they asked for.
-- ER:LC (PRC's private server API): `const server = ctx.roblox.erlc()`, the key in the bot's secret ERLC_SERVER_KEY
-  (`request_bot_secret`; they copy it from the private server's settings, ER:LC API). `server()`, `players()`,
-  `queue()`, `staff()`, `vehicles()`, `logs()`, `joinLogs()`, `killLogs()`, `commandLogs()`, `modCalls()`. Never
-  `ctx.fetch` to api.policeroleplay.community or api.erlc.gg.
-- New log entries (joins, kills, commands, mod calls, 911 calls): `erlc: { events: ["join", "leave"] }` and an `erlc`
-  handler (`event.entries`), not a schedule that polls and dedupes. Preview: kind `erlc` (`content` ":h hi" a command,
-  else `action` join or leave).
-- `server.command(":h Shift starting", { reason })` needs `erlcCommands: true`: 1 per 5 s per server; kicks and bans
-  count toward camel's runaway limit. Only on a staff command (`requires`) or a rule they asked for.
-- Other roleplay APIs (Melonly's) stay on `ctx.fetch` with the person's key in a secret.
+- Use `ctx.roblox`, never `ctx.fetch` to `roblox.com`/`roproxy` (cached/rate-limited; throws `"try again in N s"` if busy).
+- Reads (numeric ids, `null` if missing): `user(id | name)`, `users(ids)` (max 100), `avatar(id, { type: "headshot" | "bust" | "full", size })`, `groups(id)`, `rank(id, groupId)`, `group(id)` (w/ `roles`), `game(universeId)` or `game(placeId, { place: true })`.
+- Verify via `ctx.roblox.linked(event.user)` (`{ id, name, displayName } | null`, never DIY codes). If null: ephemeral reply with link button `await ctx.roblox.linkUrl()` + "Done" button. Preview: everyone links to id `1`. Rank sync: page `listMembers` (`members: true`), diff `linked` + `rank`.
+- Ranks: `robloxRanks: true` + `setRank(groupId, robloxUserId, "Officer" | 100, { reason, guild?, secret? })` using `ROBLOX_API_KEY` (`group:write` via `request_bot_secret`). No rank 0/255 or >= key owner. Limits: 120/m; > 60/10m pauses 30m. Staff-gate (`requires`).
+- ER:LC: `const s = ctx.roblox.erlc()` (`ERLC_SERVER_KEY` via `request_bot_secret`; never `ctx.fetch` to PRC/erlc.gg): `server()`, `players()`, `queue()`, `staff()`, `vehicles()`, `logs()`, `joinLogs()`, `killLogs()`, `commandLogs()`, `modCalls()`.
+- ER:LC events: `erlc: { events: ["join", "leave"] }` + `erlc` handler (`event.entries`). Preview: `{ kind: "erlc", content: ":h hi" }` or `action`. `s.command(..., { reason })` needs `erlcCommands: true` (1/5s/server; staff-gated). Other RP APIs use `ctx.fetch` + secret.
 
 ## Twitch alerts
 <!-- index: twitch: before a Twitch bot: go-live alerts, reads -->
 
-- Go-live alerts come from camel's own Twitch app: no Twitch keys (don't ask for a Client-ID or secret), no
-  `ctx.fetch` to Twitch, no polling. The manifest's `twitch: { channels: ["shroud"], events: ["online", "offline"] }`
-  (`online` alone by default) and a `twitch` handler: it runs seconds after a stream starts, once per bot.
-- Streamers picked in Discord: `twitch: {}` and commands calling `ctx.twitch.follow(login)` (a login or twitch.tv
-  link; throws for a channel Twitch doesn't have; `followed` false when it had it) and `unfollow`; `following()` lists
-  them, `status` "pending" for about a minute. 100 channels a bot (the manifest's too), 300 across a person's bots.
-- No server, channel or person, and `ctx.reply` throws: keep where each server wants alerts (and a role to ping) in
-  `ctx.sql` (a `/twitch setup` command), then `ctx.discord.send(channel, ...)` in each. `event.action`;
-  `event.streamer`: `login`, `name`, `url`, `avatar`; online, `event.stream`: `title`, `game`, `thumbnail`
-  (1280x720), `startedAt`, `type` ("live"; else a rerun or premiere). `title` and `game` are absent when Twitch was
-  slow: then `ctx.twitch.stream(login)`.
-- The post: a layout (or embed) with the title, game, `stream.thumbnail` as its picture and a link button to
-  `streamer.url`. Ping a selected role with the message's `pingRoles: [roleId]` and `<@&roleId>` in its text (no
-  capability needed; personas support mentionable roles too). `mentionRoles: true` keeps bot-wide role pings;
-  @everyone still needs `mentionEveryone: true`. Offline: edit the live
-  post (keep its id) or say nothing. Twitch can repeat a go-live after a short drop: skip one within 10 minutes.
-- Reads (cached; 60 calls to Twitch a minute a bot): `ctx.twitch.channel(login)` (who, title, game, live or not),
-  `stream(login)` (null when offline; viewers), `clips(login, { days, limit })` (most viewed), `videos(login,
-  { type, limit })` (newest; "archive" is past broadcasts).
-- Preview: kind `twitch` (`content` the login, the manifest's first by default; `action` online or offline): a
-  made-up go-live, no Twitch needed. Follows there are noted, never made; reads are real.
+- Uses camel's Twitch app: no keys, no `ctx.fetch`, no polling. Manifest `twitch: { channels: ["shroud"], events: ["online", "offline"] }` (`online` default) + `twitch` handler.
+- Dynamic: `twitch: {}` + `ctx.twitch.follow(login)` / `unfollow` / `following()` (`status: "pending"` ~1m). Limits: 100/bot, 300/owner.
+- No guild/channel/user (`ctx.reply` throws): store channel/role in `ctx.sql`, post via `ctx.discord.send`. Event: `action`, `streamer` (`login`, `name`, `url`, `avatar`), `stream` (`title`, `game`, `thumbnail`, `startedAt`, `type: "live"`); fallback `ctx.twitch.stream(login)` if title/game missing.
+- Post layout/embed + `stream.thumbnail` + link button to `streamer.url`; `pingRoles: [roleId]` + `<@&roleId>`. Dedupe repeats within 10m.
+- Reads (60/m/bot, cached): `channel`, `stream`, `clips(login, { days, limit })`, `videos(login, { type, limit })`. Preview: `{ kind: "twitch", content: "<login>", action: "online" | "offline" }`.
 
 ## Tickets
 <!-- index: channels: before threads/channels (tickets), history, page commands -->
 
-A ticket is a private thread in the bot's channel (`createThread`; one asked for in a thread is made in its
-channel) or a private channel (`createChannel` with `members`, `roles`, `permissions`);
-`editThread(id, { archived, locked })` closes a thread. With `roles: true` too, `addMember`, `removeMember` and
-`setPermissions` change a made channel's people later.
-
-- A channel or thread the bot made is its own, like one it is added to: every message there (and in its threads)
-  reaches its `message` handler. That is how a ticket reads plain messages.
-- Make a ticket one way, once: a private channel (`createChannel`) or a private thread (`createThread`); both hear
-  everything. Don't switch between them.
+Use private threads (`createThread`; close via `editThread(id, { archived, locked })`) or private channels (`createChannel` w/ `members`, `roles`, `permissions`; `roles: true` unlocks `addMember`/`removeMember`/`setPermissions`). Bot-created threads/channels hear all messages. Pick one style and stay consistent.
 
 ## Commands and forms a page sets
 
-- A dashboard action (a `ui.methods` handler run by a server manager or the owner) can set that server's own slash
-  commands and Discord forms: people make `/rules` on the page, and ticket questions edited on the page show as a
-  Discord form before the ticket opens.
-- `await ctx.discord.setServerCommands([{ name: "rules", description: "Read the rules", ephemeral: true }])` replaces
-  this server's commands and returns how people type each: `/mochi rules` on Camel's app, `/rules` on the bot's own
-  app. At most 10, no options; a name can't be one of the manifest's. `form: "apply"` opens that form instead;
-  its submit's `customId` is `"/" + name` (no `message`).
-- They reach `command` like any other: `event.name` is "rules". Keep each one's reply in your own table by server and
-  name, and answer from it.
-- `await ctx.discord.setServerForms({ "ticket-support": { title: "Support", fields: [...] } })` replaces this server's
-  forms (at most 10, the manifest's form shape). Buttons and selects open one with `modal: "ticket-support"`; a name
-  the manifest also has means this server's version, so name forms in code (`ticket-<id>`), never with words a
-  manager typed. Set forms before what names them; a form a command opens stays until that command changes.
-- Only in a method, always for `call.guild.id`. Save your rows, then call. An unchanged set costs nothing; at most 20
-  changes an hour a server. Discord may say "This command is outdated" until people reload.
-- The manifest's commands always win: a page command with one of their names, or past Discord's room, is left out.
-  Own apps' page commands replace that server's commands made outside camelBots. Previews keep their own sets and send
-  nothing to Discord.
-- `<Modal of={bot.data("form", { id: row.id })} />` draws a form as Discord will; with `live` inside a Form it follows
-  the typing, like `<Message live>`.
-- Tickets: a panel's Window lists its categories (`opens="category"`); the category's Window edits its questions
-  (a FieldList and a live Modal). Saving calls `setServerForms` with every category's form, `ticket-<id>`; the panel's
-  buttons say `modal: "ticket-<id>"`, and the submit opens the channel with the answers.
+- `ui.methods` (owner/guildAdmin) manage per-server commands/forms for `call.guild.id` (save rows first; max 20/hr/server; manifest wins; previews don't push):
+  - `setServerCommands([{ name, description, ephemeral?, form? }])` (max 10, no options, no manifest collision; `form` opens modal with submit `customId: "/" + name`).
+  - `setServerForms({ "ticket-support": { title, fields } })` (max 10; code-named `ticket-<id>`; set before buttons/selects reference `modal`).
+- `<Modal of={bot.data("form", { id: row.id })} />` (`live` in `Form`) previews Discord modals. Ticket UI: panel `Window` lists categories (`opens="category"`), category `Window` edits questions (`FieldList` + live `Modal`), save calls `setServerForms`.
 
 ## Outside APIs and their keys
 
-- A key or token for another service (Stripe, Twitch, Gemini) is a secret of the bot's: `request_bot_secret` with
-  its name (`STRIPE_KEY`) shows the person a card to its page, where they paste it. Never in the chat, the code,
-  NOTES.md or the bot's data. 25 a bot.
-  Give each secret its hosts (the API's hostname, such as api.stripe.com): ctx.fetch sends it only there, in headers or the URL; set inBody only if that API needs the key in the body.
-  A shared bot's secrets work only once they have hosts.
-- The code reads `ctx.secrets.STRIPE_KEY`: undefined until it's added, so check first and answer with what's
-  missing ("STRIPE_KEY isn't set: its owner adds it on the bot's page"). It is a stand-in that only `ctx.fetch`
-  turns into the key: put it in the URL or a header as it is (`authorization: "Bearer " + key`; Basic auth
-  as `"Basic " + id + ":" + secret`, which ctx.fetch encodes). Logged, replied or stored, it shows the stand-in; it can't be hashed or
-  signed except with ctx.crypto.hmac. A key the API echoes back is hidden from the bot.
-- Previews use the same secrets: a test channel calls the real API. `list_bots` and `open_bot` give the names set.
+- Store API keys via `request_bot_secret` (max 25/bot), never in chat, code, `NOTES.md`, or data. Set `hosts` (e.g. `["api.stripe.com"]`; required on shared bots; `inBody` only if API requires key in body).
+- Read `ctx.secrets.STRIPE_KEY` (check undefined and direct user to bot page). Substituted only by `ctx.fetch` (URL/headers; `"Basic " + id + ":" + secret` auto-encoded) or `ctx.crypto.hmac`; echoed keys redacted. Previews use live secrets.
 
 ## Forms from selects
 <!-- index: replies: before rich replies: sends, edits, embeds, buttons, selects, forms, panels, files -->
 
-- `type: "select"` takes `disabled` and up to 25 `options`, each with `label`, `value`, optional `description`, `default`,
-  and `emoji` (Unicode `"📁"` or custom `"<:name:id>"` / `"<a:name:id>"` from `ctx.discord.listEmojis()`; modal `select`
-  options take `emoji` too). When asked for a "bottom sheet / popup menu / modal sheet with icons" (a ticket or shop
-  category picker), use `type: "select"`: Discord mobile shows it as a bottom-sheet picker titled by `placeholder` with
-  each option's `emoji` on the left.
-- A select (`select`, `userSelect`, `roleSelect`, `channelSelect`) takes `modal: "<name>"` as a button does: choosing
-  opens the form, and its submit is an interaction with the select's `customId`, the form's fields, and `values` (what
-  was chosen). The customId, the form's name and the longest choice fit in about 90 characters.
-- Preview it as an interaction with `customId`, `modal`, `values` and `fields`.
+- `type: "select"` takes `disabled` + <= 25 `options` (`label`, `value`, `description?`, `default?`, `emoji?` Unicode or `<:name:id>` from `listEmojis()`; modal selects support `emoji` too). Use for bottom-sheet/icon pickers.
+- Any select (`select`, `userSelect`, `roleSelect`, `channelSelect`) takes `modal: "<name>"`; submit carries `customId`, `values`, and fields (`customId` + modal + longest value <= ~90 chars). Preview with `customId`, `modal`, `values`, `fields`.
 - Buttons, selects and form submits carry `event.permissions`: the presser's channel permissions by name, all for
   the owner or an Administrator, absent in DMs. Check these before a restricted action; no lookup or manifest flag.
 
 ## Chat in DMs
 
-- A bot with `dmChat: true` gets a **Chat in DMs** button on its server messages that start a chat (its greeting, a
-  scene, a help panel) unless the person says not to: `{ type: "button", dm: true }` in a row (`label` "Chat in DMs"
-  and `customId` "dm" when left out; keep that label unless asked; never a url or modal). A click opens the person's
-  DM with the camel app talking to the bot and tells them "Check your DMs". Then it is an interaction with
-  `dmOpened: true`: greet them in the DM, picking up what they were doing, with `ctx.discord.dm(event.user.id, …)`
-  (no `messages: true` needed for them; `ctx.reply` answers in the server). No handler needed for the button to work.
-  DMs closed: camel tells them how to open them; the bot gets nothing. On an own app it is a plain button (a warning
-  in the logs). Preview a click with its `customId` and the `messageId` the preview showed it on: it has `dmOpened`.
+With `dmChat: true`, add `{ type: "button", dm: true }` (`label: "Chat in DMs"`, `customId: "dm"` default; no `url`/`modal`) on server greeting/help messages unless told not to. Click opens DM and fires `dmOpened: true`: greet via `ctx.discord.dm(event.user.id, ...)` (no `messages: true` needed; `ctx.reply` stays in server). Own app: plain button (warns). Preview with `customId` + `messageId`.
 
 ## User installs
 
-- On its own app, a command with `userInstall: true` can be added to people's own accounts ("Add to my apps" on the
-  app's profile or its install link): they use it in any server, even one the app isn't in, and in DMs and group DMs.
-  camel turns the app's user install on when a release has one (a Custom URL install link stays the owner's).
-- Run that way, `event.context` is "user" (and on a click of a button on its answer): the bot can only answer it,
-  with `ctx.reply`, or edit or delete the message its button is on. Every other `ctx.discord` call is refused: its app
-  isn't there. Make such commands self-contained (a lookup, a game, a card, an AI answer); `event.guild` may be a
-  server the bot isn't in. Where the app is installed, the same command runs as any other, with no `context`.
-- Not with `requires` (no member permissions to check there). The camel app's commands are never user-installed
-  (its "Add to my apps" is /camel's): someone who wants it needs the bot on its own app (`request_bot_token`, then
-  `switch_app`); never say it works there. Preview with `userInstall: true` (the command, or a click on its answer)
-  to run it as from someone's own install. After the release, give them `userInstallUrl` (publish_bot, list_apps).
+- Own app only: `userInstall: true` on a command enables "Add to my apps" (any server/DM/group DM; incompatible with `requires`; never on camel app—offer `request_bot_token` + `switch_app`).
+- When `event.context === "user"`, only `ctx.reply` and editing/deleting its own message work; other `ctx.discord` calls throw. Make self-contained. Preview with `userInstall: true`; share `userInstallUrl`.
 
 ## DMs with camelBot
 <!-- index: conversation: which bot, ask_user, unanswered cards, DMs, ChatGPT, workers for several bots -->
 
-- One DM chat holds you and every camel bot; people talk to one at a time. Chatting in DMs needs a bot's `dmChat`, not
-  a server. In their DM with camelBot people reach a bot by **Try it here** (camelBot's card after you publish it
-  there), **Talk to mochi** on one of its DM messages, or a reply to one of its messages; they find it by a Chat in DMs
-  button on a server message, or when it DMs them. Never say it needs a server for that.
-- You get only what is sent to you in that DM: never what bots send or get, so you can't see their chats. A DM's
-  `<dm>` block says how it came, who they talk to or just left, which bot wrote last, and whose each bot is (names are
-  unique only per person). When a message plainly continues a bot's chat, say so in a sentence and point them to
-  **Talk to mochi** on its message; you can't switch them or add buttons.
+- One DM chat holds you and every camel bot; people talk to one at a time. Chatting in DMs needs a bot's `dmChat`, not a server. Reach bots via **Try it here**, **Talk to mochi**, replying, or **Chat in DMs**. Never say it needs a server for that.
+- You get only what is sent to you: never what bots send or get. `<dm>` names who they talked to, last bot, and whose each bot is (names are unique only per person). If a message clearly continues a bot's chat, say so and point them to **Talk to mochi** on its message; you can't switch them or add buttons.
 
 ## Talking in voice
 <!-- index: voice: before voice: listen, ctx.voice, realtime model, persona, transcripts -->
 
-`listen: true` asks servers for Connect; `speak: true` adds Speak. A realtime model hears and answers the call.
+`listen: true` requests Connect; `speak: true` adds Speak. A realtime model hears and answers calls.
 
-- Its persona: its name and description, its **first agent's instructions**, and the join's `style`. Write the
-  instructions as who it is and how it talks ("You are Mochi, a cheerful cat. Short, playful answers."). For anything
-  beyond talk (facts, the web, its data, its tools) the model asks that agent (one conversation per server's call, key
-  `voice-<server>`) and says the answer in its own words. Without an agent it only talks.
-- **It joins by itself** with `autoJoin: true` (give it to every bot that talks) or voice channel ids: it joins the
-  channel a person enters, and leaves once nobody else is there. It never moves, and waits 10 minutes after `/leave`.
-- `ctx.voice.join(channelId?, options?)` joins (without a channel: the event's person's); camel posts in its chat that
-  it listens. `leave(guild?)`, `list()` (one call per server), `channelOf(user, guild?)` (null: none). It throws,
-  saying why: not a voice channel in its servers, no Connect (or Speak), another camel bot in voice there, or a
-  schedule after an unused call (use `autoJoin`): catch it and reply with the message.
-- Join options: `voice` (left out: the bot's Voice setting), `style` ("Warm, slow, a pirate's accent"), `bargeIn:
-  false` (talks on when someone speaks), `pauseMs`, `language`, `vocabulary` (names to hear right), `only` (whose
-  speech comes as events), `ignore` (members never heard).
-- In a group call it answers what is said to it. With `wakeWords` it answers only turns that name it or come from
-  someone already talking with it.
-- A `speech` handler gets transcripts: `event.text`, `event.user`, `event.addressed`, `event.seconds`,
-  `event.language`, `event.channel`. For notes, scores, moderation, in text (`ctx.reply` writes in the voice chat,
-  never spoken). Other bots' speech never arrives.
-- From code, any event (a command, a schedule, a join), nobody having spoken: `ctx.voice.say(text, { interrupt? })`
-  says it word for word in its voice; `ctx.voice.prompt(instructions)` has the model speak up in its own words. They
-  wait their turn (`interrupt: true` cuts in). `ctx.voice.stop()` cuts off what it says and what waits.
-- Audio (`playAudio: true`): `ctx.voice.play(url | attachment | file, { title?, volume? })` queues MP3, Ogg Opus or WAV
-  files and streams; `ctx.voice.audio.pause()`, `resume()`, `skip()`, `stop()`, `volume(0..1)`, `state()`. Music
-  holds while it talks. Not YouTube, Spotify or SoundCloud pages (no DRM workarounds): only audio the owner has rights
-  to, such as files they upload or link.
-- Gone (check refuses them): `ctx.voice.converse`, a spoken `ctx.reply`, `voiceReplies`, `speechEvents`,
-  `followUpSeconds`.
-- Previews: kind `speech` (`content`, `as`) runs the speech handler; say and play are described. To hear the bot, the
-  person starts a live voice test in the test channel.
-- camel leaves by itself: no one else there for a minute, 30 minutes of silence, 4 hours, the AI budget used up, or
-  someone disconnecting it; the bot's logs and the voice chat say which. Talking and saying are paid from its AI budget;
-  playing audio isn't.
-
-- For a character voice or another realtime provider, `read_guide` voice-character.
+- **Persona**: name/description + **first agent's instructions** + join `style`. Delegates facts/web/data/tools to that agent (key `voice-<server>`).
+- **Auto-join**: `autoJoin: true` (default for talking bots) or `[channelIds]`; joins when a user enters, leaves alone, waits 10m after `/leave`.
+- **Control**: `ctx.voice.join(channelId?, options?)` (defaults to caller's channel; posts listening notice), `leave(guild?)`, `list()`, `channelOf(user, guild?)`. Catch throws and reply with the message.
+- **Options**: `voice`, `style`, `bargeIn: false`, `pauseMs`, `language`, `vocabulary`, `only`, `ignore`; manifest `wakeWords` for groups.
+- **`speech` handler**: transcripts (`text`, `user`, `addressed`, `seconds`, `language`, `channel`; no bots). `ctx.reply` writes text chat only.
+- **Programmatic**: `ctx.voice.say(text, { interrupt? })`, `prompt(instructions)`, `stop()`.
+- **Audio (`playAudio: true`)**: `ctx.voice.play(url | attachment | file, { title?, volume? })` (owner-licensed MP3/Ogg Opus/WAV; no YouTube/Spotify/SoundCloud), `audio.pause()/resume()/skip()/stop()/volume(0..1)/state()`.
+- **Removed (check rejects)**: `ctx.voice.converse`, spoken `ctx.reply`, `voiceReplies`, `speechEvents`, `followUpSeconds`.
+- **Limits/preview**: leaves after 1m alone, 30m silence, 4h max, or budget exhaustion (speech bills AI; `play` is free). Preview: `{ kind: "speech", content, as }`; live voice test for audio.
 
 ## Voice characters
 <!-- index: voice-character: before choosing a realtime provider or voice: IDs, previews, library ownership -->
 
-- Character voices: set `manifest.voiceCharacter: { provider: "elevenlabs", id: "<voice_id>", name: "<library name>", previewUrl: "<public HTTPS preview>" }`.
-  Providers: `openai` (default), `gemini`, `grok`, `elevenlabs`. The ID is the provider's native voice: an ElevenLabs
-  library `voice_id`, a Grok/xAI name (for example `ara`), a Gemini name (`Kore`), or an OpenAI name (`marin`).
-  For “a cute cartoon cat voice”, use ElevenLabs with a real library ID; persona/style alone does not select that voice.
-  `ctx.voice.join(channel, { voice: { provider, id, name, previewUrl, publicOwnerId } })` overrides the manifest for that call.
-  Otherwise the manifest wins over Settings → Voice. With neither, the existing voice names and OpenAI default apply.
-  Live browser tests use the saved manifest; Discord uses the released manifest. Changes apply on the next call.
-- Never write a voice ID from memory. Always call `search_voices` (query, provider defaulting to elevenlabs,
-  optional category) and use an ID it returned. Show 2–3 options with preview links, or pick the best match if asked
-  to choose. Save its `name`, `previewUrl` and `publicOwnerId` when present, alongside provider and id.
-  camelRun holds the provider key; never request it. Fixed catalogs reject unknown IDs. ElevenLabs search cannot prove
-  account access: check/save warn. Try a live voice test before publishing.
+- Set `manifest.voiceCharacter: { provider, id, name, previewUrl, publicOwnerId? }`. Providers: `openai` (default, e.g. `marin`), `gemini` (`Kore`), `grok` (`ara`), `elevenlabs` (library `voice_id` — required for cartoon/character voices; `style` alone won't match). Per-call override: `join(ch, { voice: { ... } })`. Manifest beats Settings → Voice.
+- Never invent a voice ID from memory: call `search_voices` (default `elevenlabs`), show 2–3 preview links (or pick if asked), and save `name`, `previewUrl`, `publicOwnerId`. Never request provider keys; try a live voice test.
 
 ## Voice bots: characters, hosts, companions
 <!-- index: voice-bots: before voice bots (characters, companions, note takers, game hosts): /join, /leave -->
 
-- A voice bot people talk with (a character, a companion, a game host, a note taker) starts from the `voice` template (`use_template`).
-- It joins and answers aloud by itself: change who it is in `lib/voice/persona.ts`, and read the `voice` README first. Add `character` (`use_template`) for the same character in text. A recorder or audio player has no template: build it as below.
-- Ask once, in one `ask_user` when the request doesn't say: who it is (its persona: the agent's instructions), the name
-  it answers to (its name, `wakeWords`), whether it talks (`speak`) or just listens, and whether it should join any
-  voice channel by itself (`autoJoin: true`, the default you write for one that talks) or only some (`autoJoin: [ids]`) or only on `/join`.
-- With `autoJoin` it joins by itself: tell them to just join a voice channel. `/join` and `/leave` are optional extras
-  (give them by default; a bot that only listens needs `/join`, or `autoJoin: true`): `/join`'s `channel` option is
-  optional, `channelTypes: ["voice"]`; `ctx.voice.join()` without one joins the caller's channel. Tell them camel posts
-  in the voice chat that it is listening (always), and leaves by itself, saying why there.
-- Test: preview `/join` (`channel: lounge`, or none); tell the person to start a live voice test in the test channel
-  to talk with it. After publishing: join a voice channel in the server (or `/join`). A server that added it before it
-  listened (or talked) grants Connect (or Speak) (its page: Grant).
-
-A voice character (the shape for "a bot I can talk to in voice"):
+- Talking voice bots start from the `voice` template (`use_template`): edit `lib/voice/persona.ts`, read `lib/voice/README.md`.
+- Add `character` (`use_template`) for the same persona in text. Recorders/players have no template.
+- If unclear, ask once (`ask_user`): persona, `wakeWords`, `speak` vs listen-only, `autoJoin: true` (default) vs `/join`-only. Always add `/join` (`channelTypes: ["voice"]`, optional) and `/leave`. Preview `/join`; suggest a live voice test.
 
 ```ts
 export const manifest = {
   listen: true, speak: true, autoJoin: true, wakeWords: ["mochi"],
-  agents: { mochi: { instructions: "You are Mochi, a cheerful cat who loves fish. You talk in Discord voice calls: short, playful spoken answers." } },
+  agents: { mochi: { instructions: "You are Mochi, a cheerful cat. Short, playful spoken answers." } },
   commands: [
-    { name: "join", description: "Join your voice channel, or the one you pick", options: [{ name: "channel", type: "channel", channelTypes: ["voice"], description: "A voice channel" }] },
+    { name: "join", description: "Join voice", options: [{ name: "channel", type: "channel", channelTypes: ["voice"], description: "Voice channel" }] },
     { name: "leave", description: "Leave voice" },
   ],
 } satisfies Manifest;
 export default {
   async command(event, ctx) {
-    if (event.name === "leave") return ctx.reply((await ctx.voice.leave()).left ? "Bye!" : "I'm not in voice.");
+    if (event.name === "leave") return ctx.reply((await ctx.voice.leave()).left ? "Bye!" : "Not in voice.");
     try {
-      await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined, { style: "Playful and warm, a little purr in it." });
-      await ctx.reply("Joined! Say “Mochi” to talk to me. (I also join by myself when you come into a voice channel.)");
-    } catch (error) { await ctx.reply(`I can't join: ${(error as Error).message}`); }
+      await ctx.voice.join(event.options.channel ? String(event.options.channel) : undefined, { style: "Playful and warm." });
+      await ctx.reply("Joined! Say “Mochi” to talk.");
+    } catch (error) { await ctx.reply(`Can't join: ${(error as Error).message}`); }
   },
 } satisfies Bot;
 ```
 
-Other voice bots, the same way:
-
-- **Note taker or moderator**: `listen` only (no `speak`): muted, it never talks. Its `speech` handler writes each
-  transcript to `ctx.sql` (who, text, `event.at`); a `/notes` command summarizes the call with `ctx.ai`. A moderator
-  matches its word list in `speech` and acts in text (`ctx.reply` in the voice chat, a timeout with `moderation`).
-- **Game host** (trivia, word games): `speak: true`; its agent's instructions run the game aloud; its tools (or `ctx.sql` through
-  them) keep the score, so the model asks the agent to record answers. `vocabulary` with the answers' hard words.
-- **Recorder** (a meeting's audio): `listen: true, recordVoice: true`; `/record` runs `ctx.voice.record.start()`, `/stop`
-  posts `ctx.voice.record.stop()`'s files (`ctx.reply({ files: rec.files })`), and a `recording` handler posts one that
-  ended by itself (its `maxMinutes`, the call ended). One mixed file (about 7 MB an hour), or `tracks: "speakers"`;
-  `ctx.transcribe(rec.files[0])` for text (30 minutes at most). camel tells the channel; tell the owner that asking the
-  people recorded for consent is theirs to do.
-- Can't: say set words at set times (an announcer, a timer read aloud): post in the voice chat instead.
+- **Note taker / mod**: `listen: true` only; save `speech` to `ctx.sql`, summarize with `ctx.ai` or moderate in text chat.
+- **Game host**: `speak: true`; agent + tools/SQL track scores; set `vocabulary`.
+- **Recorder**: `listen: true, recordVoice: true`; `record.start()`/`stop()` -> `rec.files` (~7 MB/hr mixed or `tracks: "speakers"`), `recording` handler for auto-stop (`maxMinutes`, call end); `ctx.transcribe` <= 30m. Remind owner to get consent.
+- No scheduled voice announcements without an active call: post to voice text chat instead.
 
 ## Templates: bots made of modules
 <!-- index: templates: before changing a template bot (bot.ts composing lib/ modules): modules, core's helpers -->
 
-- A bot made from templates is `bot.ts` composing modules (`compose([moderation, tickets, custom])`, from
-  `lib/core/index.ts`), each `lib/<id>/` with an `index.ts` that default-exports `defineModule({ id, title, manifest,
-  settings, migrations, message, command, interaction, ... })`. `NOTES.md` lists them; a module's `README.md` says what
-  to change where (read it first); `lib/core/README.md` is the API they are written against.
-- A `message` goes through the modules in compose's order until one returns `STOP` (it deleted the message: later
-  modules must not see it). A command goes to the module that declares it, by group and name (`event.group`): a
-  preview names a grouped command alone (`command: "panel"`, not "ticket panel") unless two groups have one of that name
-  ("verify setup"). A bot of one template module registers its commands without the group (`/panel`); adding a
-  second module groups them (`/ticket panel`), so tell the person the new names. Buttons go by customId prefix (`<id>:`).
-- What the person asked for that a module does otherwise (a message's words, a number, a role that earns more) is
-  changed in that module: its `settings.ts` defaults, then its code. Keep its files and names; staff change settings
-  per server in `/settings`, so a default is what every server starts with.
-- What no template does is a module of its own, last in `compose([...])`: `defineModule({ id: "custom", ... })` in
-  bot.ts, or `lib/<custom>/index.ts`. Its customIds start `<id>:`, its tables `<id>_`, its commands sit in their own
-  `group`; it answers only what is for it (`forOtherBot`, `mentionsBot`).
-- A module may come with a dashboard page, `ui/<module>.tsx`. Its data and actions are the module's (`ui` in
-  `lib/<module>/`), and the module's README, section "Dashboard", lists each one with its fields. A bot without its
-  module's page (it never had one, or it was taken out) gets it from a template update the owner asks for
-  (template_updates), not by hand.
-- To change the dashboard, edit that page: delete a tab to hide it, reorder or rename parts, add a column from a field
-  the README lists. Never write a second page for the same job. Template updates keep an edited page as it is and still
-  update the module under it.
-- Never remove or loosen a check in a module's page handlers: each one decides who may see or do what in a server.
-- Handlers get `(event, ctx, core)`. `await core.settings(guild)` is the module's settings in a server, with defaults
-  (one query an event); `core.post({ guild, channel, purpose }, message)` sends to a channel a server chose (never
-  throws; refusals show in `/settings`); `core.timers.set({ guild, kind, key, when })` acts later (never
-  `ctx.schedule`); `core.queue.add(guild, kind, items, lane)` acts on many members within the rate caps (a `job`
-  handler); `core.isStaff(guild, user)` checks a staff button (with `staff: true` on the module);
-  `core.cooldown(guild, user, name, ms)` is 0 when they may go. Modules never import each other: they tell each other
-  with `core.emit(name, data)` and `on: { name: handler }`, and read each other with `core.module(id)`.
-- Tables come from `migrations`, run once each in order: never edit one that ran, add an `alter table`. Each table's
-  key starts with `guild_id`: one database serves every server.
-- `lib/core/` is rarely changed: every module relies on it, and its functions keep their shapes.
-- A template bot keeps its modules' `/settings`; use `manifest.config` only for a custom module's own settings.
+- Template bots compose `lib/<id>/index.ts` modules via `compose([moderation, tickets, custom])` (`lib/core/index.ts`); each exports `defineModule({ id, title, manifest, settings, migrations, message, command, interaction, ... })`. Read `NOTES.md`, module `README.md`, and `lib/core/README.md` first.
+- `message` runs in order until one returns `STOP`. Commands route by `event.group`: a preview names a grouped command alone (`command: "panel"`, not "ticket panel") unless ambiguous. One module = ungrouped (`/panel`); 2+ modules = grouped (`/ticket panel`). Buttons route by `<id>:` prefix.
+- Modify module behavior changed in that module: its `settings.ts` defaults, then its code (preserve filenames; staff override via `/settings`).
+- New features: add a custom module last in `compose([...])`: `defineModule({ id: "custom", ... })` in bot.ts, or `lib/<custom>/index.ts` (`<id>:` customIds, `<id>_` tables, own `group`, check `forOtherBot`/`mentionsBot`).
+- Dashboard (`ui/<module>.tsx`): edit directly (never duplicate; never weaken access checks). Missing pages come via `template_updates`.
+- Core helpers `(event, ctx, core)`: `await core.settings(guild)`, `core.post({ guild, channel, purpose }, message)`, `core.timers.set({ guild, kind, key, when })` (never `ctx.schedule`), `core.queue.add(guild, kind, items, lane)` (`job`), `core.isStaff(guild, user)` (`staff: true`), `core.cooldown(guild, user, name, ms)`, `core.emit`/`on`, `core.module(id)`.
+- Append-only `migrations` (keyed by `guild_id`). `lib/core/` is rarely changed. Use `manifest.config` only for custom modules.
 
 ## Inbound webhooks
 <!-- index: webhooks: inbound webhooks, signatures -->
 
-Declare `webhooks: [{ name: "github" }]` in the manifest and export a `webhook(event, ctx)` handler. Publishing makes
-a secret URL on bots.camelai.com for each; `open_bot` and `publish_bot` return them, and the owner copies, rotates or
-tests them in Settings → Webhooks. Live code can also `ctx.webhooks.create("github")` (and `list`, `rotate`, `remove`
-its own). Names: up to 64 lowercase letters, digits, - or _, starting with a letter. A URL is a password: never log it
-or post it in Discord. Rotating stops the old one at once. Publishing removes hooks dropped from the manifest.
+Declare `webhooks: [{ name: "github" }]` + `webhook(event, ctx)` (or `ctx.webhooks.create/list/rotate/remove`; names `^[a-z][a-z0-9_-]{0,63}$`). Secret URLs appear on publish/`open_bot`/Settings → Webhooks (never log/post). POST only: 202 queued, 503 paused, 410 unpublished, 404 unknown/rotated, 429 limited.
 
-POST only: 202 once stored, before the handler runs. A paused bot answers 503, an unpublished one 410, an unknown or
-rotated URL 404, limits 429.
+Event: `name`, `method`, lowercase `headers` (sensitive stripped), `query`, `contentType`, `body`, `rawBody` (`Uint8Array`), `receivedAt` (ms). No guild/channel—post via `ctx.discord.send`.
 
-The event: `name`, `method`, lowercase `headers` (no Cookie, Authorization, hop-by-hop or proxy headers), `query` (each
-name's values), `contentType`, `body` (UTF-8 text), `rawBody` (the exact bytes, a Uint8Array), `receivedAt` (ms). No
-user, guild or channel: post with `ctx.discord.send` to a channel the bot was set up with.
+Limits: 10/bot, 100/owner; 256 KB body, 64 headers/16 KB, 8 KB query; 30/m/hook, 60/m/bot, 120/m/owner or IP; 2k/day/bot, 5k/day/owner; 20 queued/bot. Dedupe retries by provider event id in `ctx.sql`.
 
-Limits: 10 hooks a bot, 100 an owner; 256 KB body, 64 headers or 16 KB, 8 KB query. A minute: 30 a hook, 60 a bot,
-120 an owner or a sender address. A UTC day: 2,000 a bot, 5,000 an owner. Waiting to run: 20 a bot, 100 an owner.
-Payloads are erased once run (or given up on, after 14 minutes). Senders retry: after verifying, keep the provider's
-event id in `ctx.sql` (a primary key, pruned after a week) and skip ids seen.
+Verify signatures on `rawBody` (secret via `request_bot_secret` w/o `hosts`) using `ctx.crypto.hmac("sha256"|"sha1"|"sha512", ctx.secrets.NAME, data)` (<= 1 MB) + `ctx.crypto.timingSafeEqual(a, b)`:
 
-Check signatures on `rawBody`, never on `body`. The owner adds the signing secret on the bot's page (camel-builder:
-request_bot_secret with hosts omitted for HMAC-only secrets); `ctx.crypto.hmac(algorithm, ctx.secrets.NAME, data)` ("sha256", "sha1" or "sha512"; data text or
-bytes, up to 1 MB) gives lowercase hex, its value never in the bot's code. `ctx.crypto.timingSafeEqual(a, b)` compares.
-
-GitHub (the secret set on the webhook, as GITHUB_WEBHOOK_SECRET):
 ```ts
-async function github(event, ctx) {
-  const expected = "sha256=" + await ctx.crypto.hmac("sha256", ctx.secrets.GITHUB_WEBHOOK_SECRET, event.rawBody);
-  return ctx.crypto.timingSafeEqual(expected, event.headers["x-hub-signature-256"] ?? "");
-}
+// GitHub (GITHUB_WEBHOOK_SECRET)
+const expected = "sha256=" + await ctx.crypto.hmac("sha256", ctx.secrets.GITHUB_WEBHOOK_SECRET, event.rawBody);
+const ok = await ctx.crypto.timingSafeEqual(expected, event.headers["x-hub-signature-256"] ?? "");
+// Stripe (STRIPE_WEBHOOK_SECRET, whsec_...)
+const parts = (event.headers["stripe-signature"] ?? "").split(",").map(p => p.split("="));
+const t = parts.find(([k]) => k === "t")?.[1] ?? "";
+if (!/^\d+$/.test(t) || Math.abs(event.receivedAt / 1000 - Number(t)) > 300) return false;
+const signed = new Uint8Array(t.length + 1 + event.rawBody.length);
+signed.set(Uint8Array.from(t + ".", c => c.charCodeAt(0)));
+signed.set(event.rawBody, t.length + 1);
+const sig = await ctx.crypto.hmac("sha256", ctx.secrets.STRIPE_WEBHOOK_SECRET, signed);
 ```
 
-Stripe (the endpoint's signing secret, whsec_…, as STRIPE_WEBHOOK_SECRET; not an API key):
-```ts
-async function stripe(event, ctx) {
-  const parts = (event.headers["stripe-signature"] ?? "").split(",").map(part => part.split("="));
-  const t = parts.find(([key]) => key === "t")?.[1] ?? "";
-  if (!/^\d+$/.test(t) || Math.abs(event.receivedAt / 1000 - Number(t)) > 300) return false;
-  const signed = new Uint8Array(t.length + 1 + event.rawBody.length);
-  signed.set(Uint8Array.from(t + ".", c => c.charCodeAt(0)));
-  signed.set(event.rawBody, t.length + 1);
-  const expected = await ctx.crypto.hmac("sha256", ctx.secrets.STRIPE_WEBHOOK_SECRET, signed);
-  for (const [key, value] of parts) if (key === "v1" && await ctx.crypto.timingSafeEqual(expected, value ?? "")) return true;
-  return false;
-}
-```
-Parse JSON and act only after it verifies. Test with `preview` `{kind:"webhook", webhook:"github", content:"{}",
-headers:{...}}`: the test channel runs it on test data; `ctx.webhooks` there says it is live only.
+Parse JSON only after verifying. Preview: `{ kind: "webhook", webhook: "github", content: "{}", headers: {...} }`.
 
 ## Game servers
 <!-- index: games: Minecraft/Bedrock/Source/FiveM -->
 
-Use `ctx.games.status({ kind, host, port? })` for public game servers. No manifest flag, proxy, API key or
-`ctx.fetch` is needed. `kind` is `minecraft` (Java TCP server-list ping), `bedrock` (UDP RakNet), `source`
-(Source/CS2 A2S_INFO and best-effort A2S_PLAYER), or `fivem` (HTTP info.json and players.json).
+`ctx.games.status({ kind, host, port? })` (no flag/key/`ctx.fetch`): `minecraft` (TCP 25565, SRV if `port` omitted), `bedrock` (UDP 19132), `source` (query port 27015, uncompressed), `fivem` (HTTP 30120). Custom ports 1024–65535; hostname/IP only.
 
 ```ts
-const status = await ctx.games.status({ kind: "minecraft", host: "play.example.com" });
-await ctx.reply(status.online
-  ? `${status.motd ?? status.name ?? "Server"}: ${status.players.online}/${status.players.max}`
-  : "The server did not answer. Try again later.");
+const s = await ctx.games.status({ kind: "minecraft", host: "play.example.com" });
+await ctx.reply(s.online ? `${s.motd ?? s.name ?? "Server"}: ${s.players.online}/${s.players.max}` : "Offline.");
 ```
 
-Give a hostname or IP, without a URL or port suffix. Default ports: Java 25565, Bedrock 19132, Source 27015,
-FiveM 30120; any other must be 1024 to 65535. For Java, omitting `port` enables Minecraft SRV lookup; an explicit port skips SRV. Source needs
-its query port, which can differ from its game port. Bedrock servers must support RakNet queries.
-
-The result has `online`, `players: { online, max, sample? }`, `latencyMs`, and when available `name`, `motd`,
-`version`, `map` and selected game-specific `raw` fields. Unknown counts are 0. Samples have at most 20 names;
-Java samples may include UUIDs. FiveM identifiers and endpoints are not returned. Raw data is at most 8 KiB,
-strings 1024 characters, arrays 20 items. Source player samples are optional; compressed Source replies are
-unsupported.
-
-An unreachable server, timeout or malformed reply returns `online: false`. Invalid input, private/local/reserved
-IP addresses (including DNS and SRV answers), and rate limits throw; catch them and explain the error. The
-whole query takes at most 3 seconds. Preview/test-channel calls are real read-only queries, just like `ctx.fetch`.
-
-Results, including offline, share a 45-second cache on each node. Poll on a schedule of at least a minute and
-reuse the result for commands. Per node: 60 calls/bot/minute, 300/owner/minute, 1000 total/minute, including cache
-hits; 300 uncached queries/minute and 32 in flight. Limits reset with the node. There is no AI charge. No server
-data is saved by this feature; save only what your bot needs.
+Returns `{ online, players: { online, max, sample? }, latencyMs, name?, motd?, version?, map?, raw? }` (<= 20 samples, 8 KiB raw, 1024 chars/str). Offline/timeout -> `online: false`; invalid/private IP/rate limits throw (3s max). 45s cache; poll >= 1m. Limits/node: 60/m/bot, 300/m/owner, 1000/m total, 300 uncached/m, 32 in-flight. Free; previews run live.
 
 ## Feeds
 <!-- index: feeds: RSS/Atom/YouTube -->
 
-Use native feeds for RSS 2.0, Atom, news, patch notes and YouTube uploads. Do not schedule XML fetching or write
-XML parsing and deduplication in the bot. Add `feeds: [{url: "https://example.com/feed.xml", name: "news"}]` to the
-manifest and `async feed(event, ctx) { await ctx.discord.send(savedChannel, event.item.title + " " + event.item.link); }`
-to its default export. Save the destination channel through a command; feed events have no channel, guild or user.
-YouTube: `https://www.youtube.com/feeds/videos.xml?channel_id=UC...` (the channel ID, not its @handle).
+Native feeds (no DIY XML polling): manifest `feeds: [{ url, name }]` + `feed(event, ctx)`, or `ctx.feeds.watch/unwatch/list`. Save target channel in storage (no guild/channel on `feed`). YouTube: `https://www.youtube.com/feeds/videos.xml?channel_id=UC...` (channel ID, not `@handle`).
 
-`ctx.feeds.watch(url, name?)`, `.unwatch(url)` and `.list()` manage dynamic subscriptions; manifest subscriptions
-are changed in the manifest. Each URL is polled once for every bot watching it, every 5-15 minutes; failures back
-off to six hours. A new subscription's first poll sends no old items; after that each new item ID is a `feed` event,
-oldest first, at most the 10 newest a poll. Paused bots skip items. An item whose text changes is not sent again.
+Polled 5–15m (backoff 6h); first poll silent, then <= 10 new items oldest-first (edits ignored; paused skips). `event.feed = { url, name? }`; `event.item = { id, title, link, published, author, summary (<= 4k), image? }` (untrusted). `ctx.feeds.read(url)` -> latest 50 (5m cache). Preview: `{ kind: "feed", feed: "https://..." }`.
 
-`event.feed` is `{url, name?}`. `event.item` has `id`, `title`, `link`, `published` (ISO time or null), `author`
-(text or null), `summary` (plain text, 4000 characters maximum) and optional `image` URL. Treat all as untrusted
-site content. `ctx.feeds.read(url)` returns the latest 50 items, newest first, cached for five minutes. Use it for
-"show latest" commands. Preview: `{kind: "feed", feed: "https://example.com/feed.xml"}` runs the latest item as a
-fake event. Preview never adds or removes live subscriptions; watch/unwatch there throw.
-
-Limits: 20 subscriptions per bot, 100 per owner; reads 30 per owner a minute; a feed 1 MiB. Seen IDs are kept for
-30 days (1000 a feed): an item reappearing after that may be sent again. HTTPS only, public addresses only, up to 3
-redirects. A site that answers HTML or 403 is a failure (`read` throws): it blocks the platform; ask for an
-accessible official feed. Fetching has no AI charge; handler AI calls use the bot's usual budget.
+Limits: 20/bot, 100/owner, 30 reads/owner/m, 1 MiB, 30d/1000 seen IDs, public HTTPS <= 3 redirects (HTML/403 fails). Free.
 
 ## Digests
 
-A scheduled summary (of channels, an API or a feed) reads each source from where the last run stopped: keep a
-bookmark per source in `ctx.kv` (the newest id or time read), never a fixed "last 24 hours". A source that fails is
-not a quiet day: keep its bookmark, post from the others and name what couldn't be read. Before posting, check
-today's post isn't there already; move bookmarks only after the send succeeded.
+Keep per-source bookmarks in `ctx.kv` (last id/time), not "last 24h". On error, keep its bookmark, post others, note failure. Dedupe today's post; advance bookmarks only after send succeeds.
 
 ## Module example
 <!-- index: module: before coding: files, manifest, commands, handlers, events, CPU and time -->
@@ -668,58 +319,33 @@ export default {
 
 ## Configuration
 
-`manifest.config` maps keys to `{ type, label, default }`: boolean, text (`multiline`, `max`), number (`min`, `max`), select (`choices: [{ label, value }]`), duration (ms; people type 10m, 2h, 1d; `min`, `max`), timezone (an IANA name), and the server pickers channel, channels, role and roles; optional `group` and `showIf: { key, equals }` control display.
-Pickers are server settings defaulting to `""` or `[]` (none): `channelTypes` limits kinds, `max` caps picks; a deleted pick keeps its id (handle Discord's unknown channel or role error).
-Fields are server settings unless declared `scope: "bot"`: owners set bot-wide defaults in Settings, and owners and server admins (Manage Server) override them per server; `ctx.config` resolves for the event's server, and events with none (DMs, schedules, webhooks, feeds) get the bot-wide values.
-Previews use separate values; `ctx.config` is fixed for each event.
-`configChanged` runs after a live Settings save (never in previews or when a release changes defaults) with `oldValues`, `newValues`, `changedKeys`, `revision`, `baseRevision`, `scope`, `guild`, `user` and `actor` (`kind` "camel" or "discord", `id`, `rights` "owner" or "manager": a server's managers edit its server settings too; `<@id>` only when `kind` is "discord"); failures do not undo settings, and incompatible overrides inherit their fallback.
-Use `ctx.secrets` for credentials and bot storage for documents (text: 8,000 characters; schema/values: 32 KiB each).
+`manifest.config`: `{ type, label, default }` (`boolean`, `text` `multiline`/`max`, `number` `min`/`max`, `select` `choices`, `duration` ms `10m`/`2h`/`1d`, `timezone` IANA, server pickers `channel`/`channels`/`role`/`roles` `""`/`[]` + `channelTypes`/`max`; handle deleted ids; optional `group`, `showIf`). Per-server default (`scope: "bot"` for bot-wide). `configChanged` fires on live Settings saves (`oldValues`, `newValues`, `changedKeys`, `revision`, `baseRevision`, `scope`, `guild`, `user`, `actor`). Limits: text 8k chars, schema/values 32 KiB.
 
 ## Per-server data
 <!-- index: server-data: storage for every new bot and template -->
 
-Every new bot, including templates, keeps `storage: "server"` in the manifest. Then `ctx.sql` and `ctx.kv` are the event's own server's database: tables need no guild column, and one server never sees another's rows. `ctx.shared.sql` and `ctx.shared.kv` are the bot-wide database, only for what must cross servers (a global leaderboard, data that follows a user, licence keys). Events with no server (DMs, webhooks, feeds) get the shared database as `ctx.sql`. A schedule or alarm set during a server's event runs in that server's database. No transaction spans both.
-What a page reads from `ctx.shared` shows to members of every server the bot is in, the same as in its commands.
-Create tables in `manifest.migrations` (SQL strings, oldest first), not in handlers: each server's database gets them before its next event. The shared database's tables go in `sharedMigrations`; events with no server see only those. To change a table add a migration; never edit a released one.
-Never switch an existing bot's storage mode without a reviewed data migration: its old data would stay behind. Template modules use their own append-only migration runner per database; never flatten module migrations into one manifest list. `preview_data` takes `server` to read one server's database.
-On its own app, a bot with one database shows only its Settings in servers its owner or editors don't own; per-server storage is what keeps its pages there, so give a new public bot `storage: "server"` from the start.
+Every new bot/template sets `storage: "server"`: `ctx.sql`/`ctx.kv` isolate per server (no `guild` column) and keep pages visible on own-app public servers. Use `ctx.shared.sql`/`ctx.shared.kv` only for cross-server data (DMs/webhooks/feeds also use shared; no cross-DB transactions). Define tables in append-only `manifest.migrations` (`sharedMigrations` for shared)—never edit released migrations or switch storage without migrating data. Don't flatten template module migrations. `preview_data` takes `server`.
 
 ## Pages
 <!-- index: pages: before a bot's web page: tables, charts, cards, windows -->
-A page is `ui/<id>.tsx` (`ui/index.tsx` first): only `@camel/ui` imports and `export default (<Page>…</Page>)`.
-Components: Page, Section, Text, Stat, Progress, Table, List, Chart, Form+Field+Submit, FieldList, Switch, Button, Tabs+Tab, Image, Settings, Person, Tag, DiscordLink, Window, Message, Modal.
-Values are literals, `config.KEY`, `bot.data("name", args)` and its fields, or the row in `(row) => …` under List or Table. No other code: compute in the data handler, format with `format` (percent takes 0.25).
-Handlers: `export const ui = { data: { name: { access, input, output, run(args, ctx, call) } }, methods: { … } }`. `call` is trusted (`call.user`, `call.guild`, `call.rights`); filter every row by `call.guild.id`; `args` is untrusted.
-`access` on Page, data and methods: "owner" (default), "guildAdmin" (Manage Server), "member" (anyone in the server). A member method changes only `call.user.id`'s rows; member data shows only what any member may see, whatever `args` holds.
-Data handlers only read (no writes, `ctx.ai`, fetch or Discord actions); methods make changes, once per click.
-`<Person name avatar detail time>`, `<Tag text tone>`, `<DiscordLink channel message label>` or `user` (`name=` for a #mention). No web addresses. Table columns take `avatar`, `tag`, `channel`, `message` or `progress` (the max), each a row field, and `unit` words.
-Text and Table columns take `format="markdown"` (Discord markdown, mentions, `</command>` pills), `format="role"` (coloured role pill) or `format="channel"` (#channel pill). Store ids, not names.
-A page names at most 64 fields, 16 deep; return other names from data handlers.
-A List row starting with `<Person>` looks like a Discord message: `time`, `<Text quote>` (`spoiler` hides it), small Texts and links, a Tag, Buttons.
-`<Progress value max label />` is a bar. Chart `kind`: line, bar (`stacked`), donut; `names={{ warns: "Warnings" }}` names its `y`. `icon="trophy"` on Stat, Progress or a titled Section; `unit="coins"` (or `config.KEY`) on Stat and Progress.
-`<List columns={3}>` draws cards; `<Section columns={4}>` four tiles. `<Section title="Rules" fold>` opens on a click. `<Tab title="Appeals" count={bot.data("a").open}>` shows a red count. `<Message of={bot.data("x")} />` draws what `send` takes, as Discord will: build it with the code that posts it.
-Big lists: on Table or List write `paged`, `search="hint"`, `filters={[{ name, label, choices }]}`, `limit={10}`, and read `of={bot.data("x").rows}`. The handler declares `q`, `page` (from 1), `limit` and each filter in `input`, checks `page` and `limit` are whole numbers, clamps `limit` to 200 and returns `{ rows, total }`, each row with an `id`. `choices: "items"` reads them from the answer's `items`. Pass `q` to SQL as a value, never log it; check filter values.
-`<Window id="member" title="Member">{(row) => <Section>…</Section>}</Window>` in Page, opened by `opens="member"` on a Table or List. Only in a Window may `bot.data` take the row: `bot.data("person", { user: row.user_id })`. A Table row fits two Buttons and about 5 columns; the rest goes in its Window. A list in a Window may open one more Window over it.
-`when={row.x}` hides a part while the value is false, 0, empty or missing, `when={!row.x}` while it isn't, and `disabled={!row.x}` fades a Button; the handler still checks. `<Section tone="danger" title="…">` is a red notice box (`warning` amber). `order={10}` on Page sorts pages.
-`<Section title="Joined" fact>` is a small label over one Text, Tag, DiscordLink or Person. `highlight="isMe"` (a row field) marks the viewer's row; `zone={config.tz}` shows dates in that zone.
-Forms, fields, second buttons, switches, reorder, pictures, asking first, saying no: read_guide pages-forms.
-One `<Settings />` per page or Tab. A bot without `ui/` gets a Settings page. After saving, run preview_ui as owner then member, fix problems, then point to its page on bots.camelai.com, and admins to Settings → Server settings.
+
+- `ui/<id>.tsx` (`ui/index.tsx` first): `@camel/ui` imports only, `export default (<Page>...</Page>)`.
+- Components: `Page`, `Section`, `Text`, `Stat`, `Progress`, `Table`, `List`, `Chart`, `Form`+`Field`+`Submit`, `FieldList`, `Switch`, `Button`, `Tabs`+`Tab`, `Image`, `Settings`, `Person`, `Tag`, `DiscordLink`, `Window`, `Message`, `Modal`.
+- Values: literals, `config.KEY`, `bot.data("name", args)` fields, or `(row) => ...` in `List`/`Table`. No JS logic—compute in handlers, format via `format` (`percent` `0.25`, `markdown`, `role`, `channel`; store ids). Max 64 fields, depth 16.
+- `export const ui = { data: { name: { access, input, output, run(args, ctx, call) } }, methods: { ... } }`. `call` (`user`, `guild`, `rights`) is trusted; `args` untrusted—filter by `call.guild.id`. `access`: `"owner"` (default), `"guildAdmin"`, `"member"` (member methods edit only `call.user.id`; member data is public-only). Data is read-only; methods mutate.
+- UI props: `<Person name avatar detail time>`, `<Tag text tone>`, `<DiscordLink channel message label | user name>`, Table cols (`avatar`/`tag`/`channel`/`message`/`progress`/`unit`), `<Progress value max label icon unit />`, `<Chart kind="line|bar|donut" stacked names={{...}} />`, `<List columns={3}>`, `<Section columns={4} | fold | tone="danger|warning" | fact>`, `<Tab title count>`, `<Message of={...} />`, `when`, `disabled`, `order`, `highlight="isMe"`, `zone={config.tz}`.
+- Paging/search: `paged`, `search="hint"`, `filters`, `limit={10}`, `of={bot.data("x").rows}`. Handler accepts `q`, `page` (>=1), `limit` (clamp <=200), filters -> `{ rows, total }` with `id` per row; parameterize `q`, never log it.
+- `<Window id="member" title="Member">{(row) => ...}</Window>` via `opens="member"` (only place `bot.data` takes `row`; keep Table <= ~5 cols + 2 buttons; max 1 nested Window).
+- One `<Settings />` per page/Tab. Run `preview_ui` as `owner` and `member`, fix errors, link bots.camelai.com.
 
 ## Page forms
 <!-- index: pages-forms: before a page that changes things: forms, switches, reorder -->
-`<Form action={bot.method("save")} args={{ id: row.id }} submit="Save">` holds `<Field>`s, sent beside `args`. A Field has `name`, `label`, `hint="help under it"`, `default`, `required`.
-`type`: text (`multiline`), number (`min`, `max`), boolean, select (`choices={[{ label, value }]}`, or from data: `choices={bot.data("shop").items}`), duration (ms), date (`YYYY-MM-DD`), datetime (UTC ISO), time (`"18:00"`), color (a number, as an embed's `color`), emoji (😀 or `<:name:id>`); and for guildAdmin methods channel, role, member (ids; `channelTypes={["text"]}`, "thread" for threads) and picture (a `pic_…` id: put it where an image URL goes in `send`). `multiple` sends a list: several picks, or words as chips on text (at most `max`, up to 500; keep words short to fit the 32 KiB save).
-`zone={config.tz}` (a timezone setting, or data: `bot.data("s").tz`) on date, datetime and time picks in that zone; say the zone in the `hint` too.
-`showIf={{ key: "action", equals: "timeout" }}` shows a Field only while an earlier Field has that value (`equals` may be a list). A hidden Field isn't sent; `required` counts only while shown.
-`<FieldList name="questions" label="Questions" add="Add a question" max={10}>` holds 1 to 5 Fields, only in a Form. People add, remove and drag rows; the method gets `questions: [{ … }]` in their order, `[]` when empty. To edit saved rows: `default={bot.data("panel").questions}`.
-A Form editing saved values takes defaults from data (`default={bot.data("panel", { id: row.id }).name}`), not the row, so it shows them after a save.
-Live preview: `<Message of={bot.data("preview")} live />` inside a Form re-reads `preview` with the form's values as args as people type. Build it with the code that posts it, so `{user}` comes out right; declare the fields in its `input`. `<Text live>{bot.data("test").answer}</Text>` and `<Tag live …>` do the same for a test answer; a Form may hold plain `<Text>` too, and `showIf` works on them.
-`<Submit action={bot.method("post")} label="Save and post" />` in a Form is a second button (2 at most): its method gets the same fields; `keep` leaves them as typed (a test).
-`<Switch label="Welcome new members" value={bot.data("w").on} action={bot.method("setWelcome")} />` saves when pressed; the method gets `{ ...args, on: true }` or `false` (`name="enabled"` renames it). In a row: `label={row.name} value={row.enabled} args={{ id: row.id }}`.
-Reorder and FieldList methods each serve only their list; give Buttons and Switches their own methods.
-`reorder={bot.method("move")}` on a whole List or Table (up to 200 rows; no paged, search, filters, limit or cards) lets people drag rows; the method gets `ids` in the new order (plus `reorderArgs`: `{ panel: row.id }` in a Window), checks they're exactly the current rows and saves the order.
-A Button's `label` may be the row's (`label={row.pauseLabel}`). Asking first: `confirm="They can join again with a new invite."` opens a window holding `<Text title>Ban {row.name}?</Text>`, Texts and up to 8 Fields; `submit="Ban"` names its button. Labels name the thing ("Close ticket").
-Saying no: `return call.refuse("You need Ban Members")` stops the handler, undoes its writes and shows the words to whoever pressed; returning `{ done: "Banned." }` shows its words after. Plain text, 200 characters, never an error's message. Check first, act after; anything else thrown is a crash.
-Commands and Discord forms set on the page: read_guide channels.
-The server checks pickers, colours, emojis, times, chips, pictures and row lists before a method runs. Choices from data, filter values, reorder ids and everything in `args` are yours to check.
-Opened by anyone but the owner or an editor (and by them in a server that added the bot by its link), a handler's Discord calls reach only `call.guild.id`: another server's channels, threads, messages and roles throw; `dm` reaches only that server's members.
+
+- `<Form action={bot.method("save")} args={{ id: row.id }} submit="Save">` holds `<Field name label hint default required type ... />`.
+- Types: `text` (`multiline`), `number` (`min`/`max`), `boolean`, `select` (`choices`), `duration` (ms), `date` (`YYYY-MM-DD`), `datetime` (UTC ISO), `time` (`"18:00"`), `color` (int), `emoji`; `guildAdmin`: `channel` (`channelTypes`), `role`, `member`, `picture` (`pic_...` id usable as image URL). `multiple` -> arrays/chips (`max` <= 500, <= 32 KiB). `zone={config.tz}` (note in `hint`). `showIf={{ key, equals }}` hides conditionally.
+- `<FieldList name label add max={10}>` (1–5 Fields in Form; ordered array; edit via `default={bot.data(...).questions}`). Editing Forms take `default` from `bot.data(...)`, not `row`.
+- Live preview: `<Message of={bot.data("preview")} live />`, `<Text live>`, `<Tag live>` pass form values as args (declare in `input`).
+- `<Submit action={bot.method("post")} label="Save and post" keep? />` (<= 2 extra buttons). `<Switch label value action args name? />` sends `{ ...args, on: boolean }`. Give Buttons/Switches/Reorder/FieldList separate methods.
+- `reorder={bot.method("move")}` (non-paged, <= 200 rows) passes `ids` (+ `reorderArgs`); verify exact row set. `Button` supports `label={row.x}` and `confirm="..."` (<= 8 Fields, `submit`).
+- `return call.refuse("...")` aborts & rolls back; `{ done: "..." }` shows toast (plain text <= 200 chars, never raw error messages).
+- Validate data-driven choices, filters, reorder ids, and `args` in code. Non-owner/public-server handlers are scoped to `call.guild.id`.

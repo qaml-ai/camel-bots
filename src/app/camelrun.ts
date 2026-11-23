@@ -5,7 +5,8 @@
 
 import { setTimeout as pause } from "node:timers/promises";
 import type { EndUser, EndUserLedgerEntry } from "@camelai/run";
-import { BUILDER_V2_RUNTIME, v2RecordFromRun, type BuilderV2, type BuilderV2Tenant, type V2AgentUpsert, type V2Run } from "./builder-v2.ts";
+import { BUILDER_V2_RUNTIME, V2_COMPACT_THRESHOLD_TOKENS, v2RecordFromRun, type BuilderV2, type BuilderV2Tenant, type V2AgentUpsert, type V2Run } from "./builder-v2.ts";
+export { V2_COMPACT_THRESHOLD_TOKENS, type V2AgentUpsert };
 import { encodeSkillSlug, type CamelRunSkillInput, type CamelRunSkillSummary } from "../api/skills.ts";
 
 /** Usage sums for an end user (served by LocalEndUserCredits in Postgres). Micro-USD. */

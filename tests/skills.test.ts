@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { managerDefinitionKey, managerKey, managerV2Instructions } from "../src/api/bot-managers.ts";
+import { BotWorkers, workerKey, workerV2Instructions } from "../src/api/bot-workers.ts";
 import { TOPICS } from "../src/api/guides.ts";
 import {
   BUILDER_SKILL_SLUGS,
@@ -18,7 +19,7 @@ import {
   syncCamelRunSkills,
   type CamelRunSkillSummary,
 } from "../src/api/skills.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH } from "../src/app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { BOT_SDK } from "../src/runtime/typecheck.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -52,12 +53,16 @@ test("camel-bots skills catalog: valid slugs, YAML frontmatter, lean sizes, and 
     assert.ok(body.length > 200, `${skill.slug} body too short: ${body.length}`);
 
     // No single skill is a 150KB+ monolith; every file stays lean.
-    assert.ok(skill.markdown.length <= 16_000, `${skill.slug} SKILL.md too large: ${skill.markdown.length}`);
+    assert.ok(skill.markdown.length <= 8_000, `${skill.slug} SKILL.md too large: ${skill.markdown.length}`);
     const sdkFile = skill.files?.["references/sdk.d.ts"];
     if (sdkFile) {
       assert.ok(sdkFile.length <= 40_000, `${skill.slug} references/sdk.d.ts too large: ${sdkFile.length}`);
     }
   }
+
+  // Condensed total SKILL.md budget across all 13 skills (~40-50 KB, down from 88.8 KB).
+  const totalSkillBytes = CAMEL_BOT_SKILLS.reduce((sum, s) => sum + Buffer.byteLength(s.markdown), 0);
+  assert.ok(totalSkillBytes <= 52_000, `total SKILL.md bytes too large: ${totalSkillBytes}`);
 
   // builder-chat is tagged "builder" and strictly excluded from CODE_SKILL_SLUGS (bot-manager).
   const builderChat = CAMEL_BOT_SKILLS.find(s => s.slug === "camel-bots/builder-chat")!;
@@ -325,17 +330,39 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
 
   const builderPayload = agents.get(userAgentKey(PUBLIC_URL, OWNER));
   assert.deepEqual(builderPayload.skills, [...BUILDER_SKILL_SLUGS]);
+  assert.equal(builderPayload.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
   const managerPayload = agents.get(managerKey(PUBLIC_URL, botId));
   assert.deepEqual(managerPayload.skills, [...CODE_SKILL_SLUGS]);
   assert.equal(managerPayload.skills.includes("camel-bots/builder-chat"), false);
+  assert.equal(managerPayload.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
 
-  // Instructions mention <skills> (`read_skill` / `search_skills`).
+  // Worker v2 agent upsert also carries CODE_SKILL_SLUGS, compactThresholdTokens: 36_000, and lean instructions.
+  const workers = new BotWorkers({
+    db,
+    publicUrl: PUBLIC_URL,
+    v2Tenant: V2_TENANT,
+    v2Fetch: fetchV2,
+  });
+  await workers.ensure(OWNER, botId, { id: repoId });
+  const workerPayload = agents.get(workerKey(PUBLIC_URL, botId));
+  assert.deepEqual(workerPayload.skills, [...CODE_SKILL_SLUGS]);
+  assert.equal(workerPayload.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
+  assert.ok(Buffer.byteLength(workerV2Instructions(true, true)) <= 5_000);
+  assert.match(workerV2Instructions(true, true), /offset.*limit/);
+
+  // Instructions are lean (~4-5 KB), mention <skills> (`read_skill` / `search_skills`) and `read_file` offset/limit, and strip legacy read_guide/read_sdk_reference boilerplate.
   const builderDef = defs.get(definitionKey(PUBLIC_URL));
   const managerDef = defs.get(managerDefinitionKey(PUBLIC_URL));
+  assert.ok(Buffer.byteLength(builderDef.instructions) <= 5_000, `builder v2 instructions too large: ${Buffer.byteLength(builderDef.instructions)}`);
+  assert.ok(Buffer.byteLength(managerDef.instructions) <= 5_000, `manager v2 instructions too large: ${Buffer.byteLength(managerDef.instructions)}`);
   assert.match(builderDef.instructions, /read_skill/);
   assert.match(builderDef.instructions, /search_skills/);
+  assert.match(builderDef.instructions, /offset.*limit/);
+  assert.doesNotMatch(builderDef.instructions, /read_guide|read_sdk_reference/);
   assert.match(managerDef.instructions, /read_skill/);
   assert.match(managerDef.instructions, /search_skills/);
+  assert.match(managerDef.instructions, /offset.*limit/);
+  assert.doesNotMatch(managerDef.instructions, /read_guide|read_sdk_reference/);
   assert.doesNotMatch(managerV2Instructions(true, false), /read_skill/);
 
   // Builder v2 MCP tool list drops read_guide & read_sdk_reference when skills are enabled.

@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import type { Agents, DefinitionInput, VolumeHandle } from "@camelai/run";
 import type { Db } from "../db.ts";
 import { BUILDER_BUCKET } from "../app/credits.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, type BuilderV2Tenant } from "../app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, V2_COMPACT_THRESHOLD_TOKENS, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { CamelRunError, DATA_POLICY } from "../app/camelrun.ts";
 import { mountDraft } from "./drafts.ts";
-import { guideDoc, leanWorkerInstructions, withoutTemplates, type PromptMode } from "./guides.ts";
+import { guideDoc, leanWorkerInstructions, leanWorkerV2Core, withoutTemplates, type PromptMode } from "./guides.ts";
 import { CODE_SKILL_SLUGS } from "./skills.ts";
 import { HEAL_BUCKET, HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
@@ -44,10 +44,21 @@ export const WORKER_INSTRUCTIONS = [
   guideDoc("bot-authoring.md"),
 ].join("\n");
 
+const WORKER_V2_PREAMBLE = [
+  "Your bot's source repository (CamelFS) is mounted directly in your workspace.",
+  "Use your built-in file tools (`read_file`, `edit_file`, `write_file`, `delete_file`, `grep`, `list_files`) with relative paths like `bot.ts`, `NOTES.md`, `lib/...`, and `ui/...` (never prefix with `/bot/`). On large files, pass `offset` and `limit` to `read_file`.",
+  "For exact SDK types (`references/sdk.d.ts`) and Discord, Pages, SQL, Voice, AI, and integration guides, use your attached `<skills>` via `read_skill` and `search_skills`.",
+].join(" ");
+
 export const workerInstructions = (prompt: PromptMode | undefined, templates = true) => {
   const text = prompt === "lean" ? leanWorkerInstructions(templates) : WORKER_INSTRUCTIONS;
   return templates ? text : withoutTemplates(text);
 };
+
+export const workerV2Instructions = (templates = true, useSkills = true, prompt?: PromptMode) =>
+  useSkills
+    ? `${WORKER_V2_PREAMBLE}\n\n${leanWorkerV2Core(templates)}`
+    : workerInstructions(prompt, templates);
 
 /** The builder tools a manager/worker has (no release/approval/install tools, no direct `*_draft_file` tools). */
 export const WORKER_TOOLS = ["search_voices", "read_sdk_reference", "read_guide", "use_template", "check", "save", "preview", "preview_ui", "preview_data", "preview_transcript", "read_test_server", "logs", "failures", "versions", "read_version_file"] as const;
@@ -155,10 +166,7 @@ export class BotWorkers {
       return (await this.config.agents.runtime.upsertDefinition(slug, body)).id;
     }
     const useSkills = this.config.useSkills !== false;
-    const baseInstructions = workerInstructions(prompt, this.config.templates !== false);
-    const instructions = useSkills
-      ? `For exact SDK types (\`references/sdk.d.ts\`) and Discord, Pages, SQL, Voice, AI, and integration guides, use your attached \`<skills>\` via \`read_skill\` and \`search_skills\` (instead of \`read_guide\` / \`read_sdk_reference\`).\n\n${baseInstructions}`
-      : baseInstructions;
+    const instructions = workerV2Instructions(this.config.templates !== false, useSkills, prompt);
     await this.v2Call("PUT", `/definitions/${encodeURIComponent(slug)}`, {
       name: "camel-bot-worker",
       instructions,
@@ -185,6 +193,7 @@ export class BotWorkers {
     const made = await this.v2Call<{ id: string }>("PUT", `/agents/${encodeURIComponent(workerKey(this.config.publicUrl, bot))}`, {
       definition,
       repoId: draft.id,
+      compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
       ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       toolIdentity: { subject: owner, context: { builder: "worker", bot } },
     });
@@ -205,6 +214,7 @@ export class BotWorkers {
     const made = await this.v2Call<{ id: string }>("PUT", `/agents/${encodeURIComponent(healKey(this.config.publicUrl, bot))}`, {
       definition,
       repoId: scratch.id,
+      compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
       ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       toolIdentity: { subject: HEAL_SUBJECT, context: { builder: "worker", bot, heal: true } },
     });

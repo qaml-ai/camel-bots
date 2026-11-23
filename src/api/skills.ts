@@ -408,25 +408,60 @@ function combineGuideTopics(topics: readonly GuideTopic[], extraSections: readon
   return rendered.join("\n\n");
 }
 
-function buildImagesAndSvgGuide(): string {
-  const guidesSections = sectionsOf(guideDoc("guides.md"));
-  const builderSections = sectionsOf(guideDoc("builder.md"));
-  const decideSection = guidesSections.get("Deciding with ctx.decide: moderation, classifying, routing") ?? "";
-  const svgBullet = decideSection.split("\n").find(line => line.includes("ctx.images.renderSvg"))?.trim() ?? "";
-  const ctxSection = builderSections.get("ctx") ?? "";
-  const imagesBullet = ctxSection.split("\n").find(line => line.includes("ctx.images.generate"))?.trim() ?? "";
-  const limitsSection = guidesSections.get("Limits") ?? "";
-  const filesNote = limitsSection.split("\n").find(line => line.includes("ctx.files"))?.trim() ?? "";
+/**
+ * Tighten generated SKILL.md markdown without dropping facts or breaking fenced code blocks:
+ * - Unwraps hard-wrapped prose lines inside bullets/paragraphs into single lines
+ * - Updates legacy `read_guide` / `read_sdk_reference` references to `<skills>` / `references/sdk.d.ts`
+ * - Drops redundant self-referential guide cross-pointers
+ */
+function tightenSkillMarkdown(markdown: string): string {
+  const lines = markdown.split("\n");
+  const out: string[] = [];
+  let inFence = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^```/.test(line.trimStart())) {
+      inFence = !inFence;
+      out.push(line);
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      continue;
+    }
+    const trimmed = line.trim();
+    if (!trimmed) {
+      if (out.length && out[out.length - 1] !== "") out.push("");
+      continue;
+    }
+    const isHeading = /^#{1,6}\s/.test(trimmed);
+    const isBullet = /^-\s/.test(trimmed);
+    const isQuote = /^>\s/.test(trimmed);
+    const prev = out.length ? out[out.length - 1]! : "";
+    const prevIsJoinable = prev !== "" && !/^#{1,6}\s/.test(prev) && !/^```/.test(prev) && !/^>\s/.test(prev);
+    if (!isHeading && !isBullet && !isQuote && prevIsJoinable) {
+      out[out.length - 1] = `${prev} ${trimmed}`;
+    } else {
+      out.push(trimmed);
+    }
+  }
+  return out
+    .join("\n")
+    .replaceAll("`read_sdk_reference`", "`references/sdk.d.ts`")
+    .replace(/`read_guide`\s+([a-z-]+)/g, "`read_skill` ($1)")
+    .replace(/\bread_guide\s+([a-z-]+)/g, "`read_skill` ($1)")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
 
+function buildImagesAndSvgGuide(): string {
   return [
     "## Images, SVG Cards, and Binary Files",
     [
-      svgBullet || "- Cards, banners, charts: use `ctx.images.renderSvg(svg, { width?, height?, background?, name? })` (or `encodePng({ width, height, rgba, name? })`) — fast, free PNGs, not JS PNG encoders or `generate`. Inline images as `data:image/png;base64,...` (no external URLs/DOCTYPE; max 256 KiB, 2048px, 16/event).",
-      imagesBullet || "- `ctx.images.generate` bills the AI budget; `ctx.images.renderSvg` and `ctx.images.encodePng` are fast, deterministic, and free (never hand-write JS PNG/CRC32/zlib encoders or pixel loops).",
-      "- Use `ctx.images.renderSvg(svg, options)` for rank cards, profile/TCG cards, leaderboards, welcome banners, charts, and badges. Use `ctx.images.encodePng({ width, height, rgba, name? })` for procedural pixel art or heatmaps. Use `ctx.images.generate({ prompt, size?, quality?, images? })` only for AI-generated artwork or image editing.",
-      "- Limits for `renderSvg` / `encodePng`: up to 256 KiB of SVG, 2048×2048 pixels (4,194,304 total), 8 MiB PNG output, and 16 renders per event (shared between `renderSvg` and `encodePng`). External URLs (`http:`, `https:`, `file:`) and XML `<!DOCTYPE`/`<!ENTITY` are refused; `#fragment` refs and inline `data:image/(png|jpeg|webp|gif);base64,...` URIs are allowed.",
-      "- Reading attachments & files: `ctx.files.read(file)` reads up to 8 MiB as `Uint8Array`; `ctx.files.info(file)` returns size, content type, and image format/dimensions without decoding.",
-      ...(filesNote ? [`- ${filesNote}`] : []),
+      "- **SVG & PNG rendering (free, deterministic)**: use `ctx.images.renderSvg(svg, { width?, height?, background?, name? })` for rank/profile/TCG cards, leaderboards, welcome banners, charts, and badges; use `ctx.images.encodePng({ width, height, rgba, name? })` for procedural pixel art or heatmaps. Never hand-write JS PNG/CRC32/zlib encoders or pixel loops.",
+      "- **AI artwork (`ctx.images.generate`)**: bills the AI budget — use only for AI-generated artwork or image editing (`{ prompt, size?, quality?, images? }`).",
+      "- **Limits (`renderSvg` / `encodePng`)**: max 256 KiB SVG, 2048×2048 px (4,194,304 px total), 8 MiB PNG output, 16 renders/event shared. External URLs (`http:`, `https:`, `file:`) and `<!DOCTYPE`/`<!ENTITY` are refused; `#fragment` refs and inline `data:image/(png|jpeg|webp|gif);base64,...` URIs are allowed.",
+      "- **Reading attachments & files**: `ctx.files.read(file)` reads up to 8 MiB as `Uint8Array`; `ctx.files.info(file)` returns size, content type, and image format/dimensions without decoding.",
     ].join("\n"),
   ].join("\n\n");
 }
@@ -600,11 +635,52 @@ export function buildCamelBotSkills(options: BuildSkillsOptions = {}): SkillPack
     const topics = templates ? spec.topics : spec.topics.filter(t => t !== "templates");
     let body = combineGuideTopics(topics, spec.extraSections?.() ?? []);
     if (!templates) body = withoutTemplates(body);
+    if (spec.slug === "camel-bots/voice") {
+      // `## Moderation, roles, reactions and members` only contributed a brief voice summary bullet already covered in `## Talking in voice` + `## Voice characters`.
+      body = body.replace(/\n*## Moderation, roles, reactions and members\n\n- Voice:[\s\S]*?(?=\n## |$)/, "");
+    }
+    if (spec.slug === "camel-bots/drafts-templates") {
+      // `## How you work` repeats system-prompt workflow & `/bot` rules; merge the `Previews change nothing` note into `## Previews`.
+      body = body
+        .replace(/^## How you work\n[\s\S]*?(?=^## )/m, "")
+        .replace(/\n*## Moderation, roles, reactions and members\n\n/, "\n");
+    }
+    if (spec.slug === "camel-bots/builder-chat") {
+      // System prompt already covers `Which bot`, `Build first, ask little`, `Several bots at once`, and `Releases wait for the person's click` core rules.
+      body = body
+        .replace(/^## Which bot\n[\s\S]*?(?=^## )/m, "")
+        .replace(/^## Build first, ask little\n[\s\S]*?(?=^## )/m, "")
+        .replace(/^## Several bots at once\n[\s\S]*?(?=^## )/m, "");
+    }
+    if (spec.slug === "camel-bots/integrations") {
+      // `## ctx` only contributed 2 one-line pointers to `## Roblox` and `## Twitch alerts` right below.
+      body = body.replace(/\n*## ctx\n[\s\S]*?(?=\n## |$)/, "");
+    }
+    if (spec.slug === "camel-bots/ai-and-agents") {
+      // `## ctx` repeats `ctx.decide` and `renderSvg` rules already in `## Deciding with ctx.decide` and `images-and-svg`.
+      body = body.replace(/^## ctx\n[\s\S]*?(?=^## )/m, "## AI Budget\n\n- `ctx.ai`, `ctx.transcribe`, `ctx.images.generate` bill AI budget (previews use builder budget); `renderSvg`/`encodePng` are free (`images-and-svg`). Voice messages have `content: \"\"` + `voice` attachment.\n\n");
+    }
+    if (spec.slug === "camel-bots/sql-storage") {
+      // `## The API` intro repeats `Storage calls` + `Per-server data`, and `messageEvents` belongs in `discord-messages-ui`.
+      body = body
+        .replace(/\n*## The API\n[\s\S]*?(?=\n## |$)/, "\n\n## API & Context\n\n- Pass values in `?` params, not SQL text; `await` each call sequentially. `ctx.commandPrefix`: bot name on shared app (`\"mochi\"`), `\"\"` on own app.\n")
+        .replace(/^- Messages reach a bot only with a `message` handler\.[\s\S]*?(?=\n- |\n\n|$)/m, "");
+    }
+    if (spec.slug === "camel-bots/discord-messages-ui") {
+      // `forOtherBot` is already in `## Messages`; drop the duplicate extra section heading.
+      body = body.replace(/\n*## How events and your writes fit together\n[\s\S]*?(?=\n## |$)/, "");
+    }
+    if (spec.slug === "camel-bots/schedules-feeds-webhooks") {
+      // Merge the single `ctx.schedule.at` bullet into `## Schedules and alarms` without an extra `## ctx` heading.
+      body = body.replace(/^## ctx\n\n/, "").replace(/\n\n## Schedules and alarms\n\n/, "\n");
+      body = `## Schedules and alarms\n\n${body}`;
+    }
     if (spec.slug === "camel-bots/builder-chat" && options.transformBuilderChat) {
       body = options.transformBuilderChat(body);
     }
+    body = tightenSkillMarkdown(body);
     const refNote = sdkSlice
-      ? "\n\n> Exact TypeScript declarations for this domain live in `references/sdk.d.ts` (read with `read_skill`).\n"
+      ? "\n\n> SDK types: `references/sdk.d.ts` (read with `read_skill`).\n"
       : "\n";
     const markdown = `${formatFrontmatter(spec)}\n\n# ${spec.title}${refNote}\n${body.trim()}\n`;
     return {
